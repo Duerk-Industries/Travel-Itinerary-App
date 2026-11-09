@@ -487,6 +487,43 @@ describe('Overview UI (nested itinerary)', () => {
     await findByTestId('overview-day-card-1');
   });
 
+  test("does not show the previous trip's itinerary when the next trip fails to load", async () => {
+    let offline = false;
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (offline) throw new TypeError('Network request failed');
+      const path = String(url);
+      if (path.endsWith('/api/itineraries')) return { ok: true, status: 200, json: async () => [{ id: 'it-1', tripId: 'trip1' }] };
+      if (path.endsWith('/api/itineraries/it-1/details')) {
+        return { ok: true, status: 200, json: async () => [{ id: 'd1', day: 1, time: '09:00', activity: 'Trip one museum' }] };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    const view = await renderOverview(<OverviewTab {...baseProps} />);
+    expect(await view.findByText('Trip one museum')).toBeTruthy();
+    offline = true;
+    view.rerender(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, id: 'trip2', name: 'Second Trip' }} />);
+    await waitFor(() => expect(view.queryByText('Trip one museum')).toBeNull());
+  });
+
+  test("keeps the current trip's itinerary when a reload fails", async () => {
+    let offline = false;
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (offline) throw new TypeError('Network request failed');
+      const path = String(url);
+      if (path.endsWith('/api/itineraries')) return { ok: true, status: 200, json: async () => [{ id: 'it-1', tripId: 'trip1' }] };
+      if (path.endsWith('/api/itineraries/it-1/details')) {
+        return { ok: true, status: 200, json: async () => [{ id: 'd1', day: 1, time: '09:00', activity: 'Trip one museum' }] };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    const view = await renderOverview(<OverviewTab {...baseProps} />);
+    expect(await view.findByText('Trip one museum')).toBeTruthy();
+    offline = true;
+    view.rerender(<OverviewTab {...baseProps} headers={{}} />); // new headers re-run the load for the same trip
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(view.queryByText('Trip one museum')).toBeTruthy();
+  });
+
   test('renders a cached itinerary without requesting itinerary data while offline', async () => {
     const onItineraryCacheChange = jest.fn();
     const { findByText } = await renderOverview(

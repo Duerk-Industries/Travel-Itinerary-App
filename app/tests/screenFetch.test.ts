@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { ScreenCache } from '../cache/screenCache';
 import { screenFetch } from '../cache/screenFetch';
-import { registerScreenSession } from '../cache/screenSession';
+import { areScreenReadsPaused, registerScreenSession, updateScreenSessionToken } from '../cache/screenSession';
 import { httpCachePolicy } from '../cache/httpCachePolicy';
 import { isCurrentHttpView } from '../cache/httpViews';
 import * as storage from '../cache/screenCacheStorage';
@@ -121,11 +121,12 @@ it('a mutation cancels an old read so it cannot overwrite the next result', asyn
   const network = global.fetch as jest.Mock;
   network.mockImplementationOnce(() => new Promise<Response>(done => { finish = done; })).mockResolvedValueOnce(json({ id: 'saved' })).mockResolvedValueOnce(json(['fresh']));
   const old = screenFetch(endpoint, { headers: auth });
-  const cancelled = expect(old).rejects.toMatchObject({ name: 'AbortError' });
   await new Promise(done => setTimeout(done, 0));
   await screenFetch('https://test.example/api/activities', { headers: auth, method: 'POST', body: '{}' });
-  finish(json(['stale'])); await cancelled;
-  expect(await (await screenFetch(endpoint, { headers: auth })).json()).toEqual(['fresh']);
+  finish(json(['stale']));
+  // The interrupted read re-runs after the write instead of returning the pre-write response.
+  expect(await (await old).json()).toEqual(['fresh']);
+  expect(network).toHaveBeenCalledTimes(3);
   expect(cache.client.getQueryData(['http', '/api/activities?tripId=trip-a'])).toEqual(['fresh']);
 });
 
@@ -160,7 +161,7 @@ it('removes a cached object view when access is rejected during a background ref
   const url = 'https://test.example/api/trips/trip-a/blog';
   network.mockResolvedValueOnce(json({ days: [], title: 'Private title' })).mockResolvedValueOnce(json({ error: 'Forbidden' }, 403));
   const unavailable = jest.fn();
-  await screenFetch(url, { headers: auth, onCached: jest.fn(), onUnavailable: unavailable });
+  await screenFetch(url, { headers: auth, onCached: jest.fn(), onUnavailable: unavailable, isCurrent: () => true });
   await cache.client.refetchQueries({ queryKey: ['http'] });
   expect(unavailable).toHaveBeenCalledTimes(1);
   expect(cache.client.getQueryData(['http', '/api/trips/trip-a/blog'])).toBeNull();
@@ -212,4 +213,114 @@ it('access rejection still clears a view while another dialog pauses ordinary re
   expect(unavailable).toHaveBeenCalledTimes(1);
   expect(cache.client.getQueryData(['http', '/api/activities?tripId=trip-a'])).toBeNull();
   close();
+});
+
+describe('screen views and writes', () => {
+  const key = ['http', '/api/activities?tripId=trip-a'];
+  const pending = () => { let resolve!: (response: Response) => void; return { promise: new Promise<Response>(done => { resolve = done; }), resolve: (r: Response) => resolve(r) }; };
+
+  it('delivers background updates to every current screen showing the same list', async () => {
+    const cache = session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValueOnce(json([{ id: 'first' }])).mockResolvedValueOnce(json([{ id: 'first' }])).mockResolvedValueOnce(json([{ id: 'second' }]));
+    const trips = jest.fn(); const details = jest.fn();
+    await screenFetch(endpoint, { headers: auth, onCached: trips, isCurrent: () => true });
+    await screenFetch(endpoint, { headers: auth, onCached: details, isCurrent: () => true });
+    trips.mockClear(); details.mockClear();
+    await cache.client.refetchQueries({ predicate: query => isCurrentHttpView(cache, query) });
+    expect(trips).toHaveBeenLastCalledWith([{ id: 'second' }]);
+    expect(details).toHaveBeenLastCalledWith([{ id: 'second' }]);
+  });
+
+  it('a caller without isCurrent gets the saved preview but is never registered for background updates', async () => {
+    const cache = session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValueOnce(json([{ id: 'saved' }])).mockResolvedValueOnce(json([{ id: 'fresh' }]));
+    await screenFetch(endpoint, { headers: auth });
+    const preview = jest.fn();
+    await screenFetch(endpoint, { headers: auth, onCached: preview });
+    expect(preview).toHaveBeenCalledWith([{ id: 'saved' }]);
+    expect(isCurrentHttpView(cache, cache.client.getQueryCache().find({ queryKey: key })!)).toBe(false);
+  });
+
+  it('drops a screen once it stops being current, even when another screen keeps the list', async () => {
+    const cache = session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValue(json([{ id: 'x' }]));
+    let first = true; const gone = jest.fn(); const kept = jest.fn();
+    await screenFetch(endpoint, { headers: auth, onCached: gone, isCurrent: () => first });
+    await screenFetch(endpoint, { headers: auth, onCached: kept, isCurrent: () => true });
+    first = false; gone.mockClear(); kept.mockClear();
+    await cache.client.refetchQueries({ predicate: query => isCurrentHttpView(cache, query) });
+    expect(gone).not.toHaveBeenCalled();
+    expect(kept).toHaveBeenCalled();
+  });
+
+  it('a read in flight when a write starts re-runs after the write instead of returning saved pre-write data', async () => {
+    session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValueOnce(json([{ id: 'old' }]));
+    await screenFetch(endpoint, { headers: auth });
+    const read = pending();
+    network.mockImplementationOnce(() => read.promise).mockResolvedValueOnce(json({ ok: true })).mockResolvedValueOnce(json([{ id: 'new' }]));
+    const inFlight = screenFetch(endpoint, { headers: auth });
+    await new Promise(done => setTimeout(done, 0));
+    await screenFetch('https://test.example/api/activities', { method: 'POST', headers: auth, body: '{}' });
+    read.resolve(json([{ id: 'stale' }]));
+    const response = await inFlight;
+    expect(await response.json()).toEqual([{ id: 'new' }]);
+    expect(response.headers.get('X-WanderBunnies-Cache')).toBeNull();
+  });
+
+  it('does not fall back to pre-write saved data when the retried read fails', async () => {
+    session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValueOnce(json([{ id: 'old' }]));
+    await screenFetch(endpoint, { headers: auth });
+    const read = pending();
+    network.mockImplementationOnce(() => read.promise).mockResolvedValueOnce(json({ ok: true })).mockRejectedValueOnce(new TypeError('Network request failed'));
+    const inFlight = screenFetch(endpoint, { headers: auth });
+    await new Promise(done => setTimeout(done, 0));
+    await screenFetch('https://test.example/api/activities', { method: 'POST', headers: auth, body: '{}' });
+    read.resolve(json([{ id: 'stale' }]));
+    await expect(inFlight).rejects.toThrow('Network request failed');
+  });
+
+  it('invalidates saved data after a successful write even if the calling screen closed meanwhile', async () => {
+    const cache = session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValueOnce(json([{ id: 'old' }]));
+    await screenFetch(endpoint, { headers: auth });
+    const save = pending(); let open = true;
+    network.mockImplementationOnce(() => save.promise);
+    const write = screenFetch('https://test.example/api/activities', { method: 'POST', headers: auth, body: '{}', isCurrent: () => open });
+    open = false; save.resolve(json({ ok: true })); await write;
+    expect(cache.client.getQueryState(key)?.isInvalidated).toBe(true);
+    network.mockRejectedValueOnce(new TypeError('offline'));
+    await expect(screenFetch(endpoint, { headers: auth })).rejects.toThrow('offline'); // no pre-save fallback
+  });
+});
+
+describe('session tokens and server URLs', () => {
+  it('keeps the cache across a re-issued token and refreshes with the latest token', async () => {
+    const cache = session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValue(json([{ id: 'x' }]));
+    await screenFetch(endpoint, { headers: auth, onCached: jest.fn(), isCurrent: () => true });
+    updateScreenSessionToken(cache, 'session-b');
+    // A callback created before the change still carries the old token and still uses the cache.
+    const preview = jest.fn();
+    await screenFetch(endpoint, { headers: auth, onCached: preview, isCurrent: () => true });
+    expect(preview).toHaveBeenCalledWith([{ id: 'x' }]);
+    network.mockClear();
+    await cache.client.refetchQueries({ predicate: query => isCurrentHttpView(cache, query) });
+    const headers = new Headers(network.mock.calls[0][1].headers);
+    expect(headers.get('Authorization')).toBe('Bearer session-b');
+    // A token never issued to this session does not reach it.
+    network.mockClear();
+    await screenFetch(endpoint, { headers: { Authorization: 'Bearer someone-else' } });
+    expect(network.mock.calls[0][1].signal).toBeUndefined(); // raw fetch, not the cached query
+  });
+
+  it('matches a paused session whether or not the server URL ends in a slash', () => {
+    const cache = session('alex', 'https://test.example/');
+    const resume = cache.pauseReads();
+    expect(areScreenReadsPaused('https://test.example', 'session-a')).toBe(true);
+    expect(areScreenReadsPaused('https://test.example/', 'session-a')).toBe(true);
+    resume();
+    expect(areScreenReadsPaused('https://test.example', 'session-a')).toBe(false);
+  });
 });

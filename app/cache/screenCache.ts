@@ -5,6 +5,8 @@ import * as storage from './screenCacheStorage';
 
 export type CacheOwner = { userId: string; environment: string };
 export const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Successful reads are batched into one disk write; saves and logout write or erase immediately. */
+export const PERSIST_DELAY_MS = 500;
 export const cachePolicies = {
   trip: { staleTime: 30_000, persist: true },
   reference: { staleTime: 60 * 60_000, persist: true },
@@ -26,6 +28,8 @@ export class ScreenCache {
   } } });
   readonly key: string;
   private active = true;
+  private erased = false;
+  private persistTimer?: ReturnType<typeof setTimeout>;
   private pausedReads = 0;
   get readsPaused(): boolean { return this.pausedReads > 0; }
   pauseReads(): () => void {
@@ -63,6 +67,7 @@ export class ScreenCache {
   }
   start(): void {
     this.active = true;
+    this.erased = false;
     const clients = live.get(this.key) ?? new Set<ScreenCache>();
     clients.add(this); live.set(this.key, clients);
     this.unsubscribe?.();
@@ -77,12 +82,22 @@ export class ScreenCache {
           .sort((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt).slice(0, excess)) {
           this.client.removeQueries({ queryKey: query.queryKey, exact: true });
         }
-        this.persist();
+        this.schedulePersist();
       }
     });
   }
+  /** Coalesce bursts of successful reads (a screen often loads several lists at once). */
+  schedulePersist(): void {
+    if (!this.active || this.erased || this.persistTimer) return;
+    this.persistTimer = setTimeout(() => { this.persistTimer = undefined; this.persist(); }, PERSIST_DELAY_MS);
+  }
+  /** Write a pending batched snapshot now (app backgrounded, page hidden, session ending). */
+  flushPersist(): void {
+    if (this.persistTimer) this.persist();
+  }
   persist(): void {
-    if (!this.active) return;
+    if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = undefined; }
+    if (!this.active || this.erased) return;
     const state = dehydrate(this.client, { shouldDehydrateQuery: query =>
       query.meta?.persist === true && query.state.data != null && !isHttpDirty(this, query.queryKey) &&
       Date.now() - query.state.dataUpdatedAt < CACHE_MAX_AGE_MS,
@@ -104,22 +119,30 @@ export class ScreenCache {
     try { raw = JSON.stringify({ version: 1, owner: this.key, state }); }
     catch { return; }
     if (raw.length > 2_000_000) return;
-    this.serial = this.serial.catch(() => undefined).then(() => this.active ? storage.write(this.key, raw) : undefined).catch(() => undefined);
+    this.serial = this.serial.catch(() => undefined).then(() => this.erased ? undefined : storage.write(this.key, raw)).catch(() => undefined);
   }
   discardPersisted(): void {
     // Remove the previous disk copy even if a replacement snapshot cannot be serialized.
     this.serial = this.serial.catch(() => undefined).then(() => storage.remove(this.key)).catch(() => undefined);
   }
   stop(): void {
+    // Keep the last batched reads unless logout is erasing this snapshot.
+    this.flushPersist();
+    if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = undefined; }
     this.active = false;
     clearHttpViews(this);
     this.restoration = undefined;
     this.unsubscribe?.();
     this.client.clear();
-    live.get(this.key)?.delete(this);
-    if (!live.get(this.key)?.size) live.delete(this.key);
+    // Stay reachable by clearScreenCache until queued writes finish, so logout can still stop them.
+    void this.serial.catch(() => undefined).then(() => {
+      if (this.active) return; // Restarted (for example by a development double-mount).
+      live.get(this.key)?.delete(this);
+      if (!live.get(this.key)?.size) live.delete(this.key);
+    });
   }
   async erase(): Promise<void> {
+    this.erased = true;
     this.stop();
     await this.serial.catch(() => undefined);
     await storage.remove(this.key);

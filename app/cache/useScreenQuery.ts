@@ -35,7 +35,7 @@ export function useScreenQuery<T>({ queryKey, fetcher, validate, enabled = true,
         if (!validate(value)) throw new Error('The server returned an invalid response.');
         return value;
       } catch (error) {
-        if (error instanceof ScreenRequestError && [401, 403, 404].includes(error.status)) {
+        if (error instanceof ScreenRequestError && [401, 402, 403, 404].includes(error.status)) {
           // Do not show a saved private response after access has been rejected.
           client.setQueryData(queryKey, null);
           scope?.cache.discardPersisted();

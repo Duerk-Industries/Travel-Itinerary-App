@@ -143,12 +143,14 @@ interface FetchFamilyRelationshipsParams {
   backendUrl: string;
   token?: string | null;
   setFamilyRelationships: Setter<any[]>;
+  /** Required for background updates of the saved list. */
+  isCurrent?: () => boolean;
 }
 
-export const fetchFamilyRelationships = async ({ backendUrl, token, setFamilyRelationships }: FetchFamilyRelationshipsParams) => {
+export const fetchFamilyRelationships = async ({ backendUrl, token, setFamilyRelationships, isCurrent }: FetchFamilyRelationshipsParams) => {
   if (!token) return;
   try {
-    const res = await fetch(`${backendUrl}/api/account/family`, { headers: { Authorization: `Bearer ${token}` },
+    const res = await fetch(`${backendUrl}/api/account/family`, { headers: { Authorization: `Bearer ${token}` }, isCurrent,
       onCached: raw => { if (Array.isArray(raw)) setFamilyRelationships(raw); },
       onUnavailable: () => setFamilyRelationships([]),
     });
@@ -164,12 +166,14 @@ interface FetchFellowTravelersParams {
   backendUrl: string;
   token?: string | null;
   setFellowTravelers: Setter<FellowTraveler[]>;
+  /** Required for background updates of the saved list. */
+  isCurrent?: () => boolean;
 }
 
-export const fetchFellowTravelers = async ({ backendUrl, token, setFellowTravelers }: FetchFellowTravelersParams) => {
+export const fetchFellowTravelers = async ({ backendUrl, token, setFellowTravelers, isCurrent }: FetchFellowTravelersParams) => {
   if (!token) return;
   try {
-    const res = await fetch(`${backendUrl}/api/account/fellow-travelers`, { headers: { Authorization: `Bearer ${token}` },
+    const res = await fetch(`${backendUrl}/api/account/fellow-travelers`, { headers: { Authorization: `Bearer ${token}` }, isCurrent,
       onCached: raw => { if (Array.isArray(raw)) setFellowTravelers(raw); },
       onUnavailable: () => setFellowTravelers([]),
     });

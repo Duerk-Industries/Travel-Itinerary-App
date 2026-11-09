@@ -745,10 +745,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   }, [selectedDay]);
 
 
+  // The trip whose itinerary is on screen, so a failed load for another trip never shows this one.
+  const itineraryTripRef = useRef<string | null>(null);
   useEffect(() => {
     let current = true;
+    const showingTrip = () => { itineraryTripRef.current = trip?.id ?? null; };
     const loadItinerary = async () => {
       if (cachedItinerary !== undefined && itineraryReload === 0) {
+        showingTrip();
         setItineraryDetails((cachedItinerary?.details ?? []) as ItineraryDetail[]);
         setItineraryId(cachedItinerary?.id ?? null);
         setItineraryPlanMarkdown(cachedItinerary?.planMarkdown ?? null);
@@ -756,6 +760,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         return;
       }
       if (!trip?.id) {
+        showingTrip();
         setItineraryDetails([]);
         setItineraryId(null);
         setItineraryPlanMarkdown(null);
@@ -772,7 +777,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             if (latest) { setItineraryId(latest.id); setItineraryPlanMarkdown(latest.planMarkdown ?? null); }
           },
         });
+        if (!current) return;
         if (!res.ok) {
+          showingTrip();
           setItineraryDetails([]);
           setItineraryId(null);
           setItineraryPlanMarkdown(null);
@@ -782,6 +789,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         if (!current) return;
         const records = (Array.isArray(data) ? data : []).filter((i) => i.tripId === trip.id);
         if (!records.length) {
+          showingTrip();
           setItineraryDetails([]);
           setItineraryId(null);
           setItineraryPlanMarkdown(null);
@@ -797,8 +805,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         setItineraryPlanMarkdown(typeof latest.planMarkdown === 'string' && latest.planMarkdown.trim() ? latest.planMarkdown : null);
         const detailsRes = await fetch(`${backendUrl}/api/itineraries/${latest.id}/details`, { headers, isCurrent: () => current,
           onUnavailable: () => { if (current) setItineraryDetails([]); },
-          onCached: raw => { if (current && Array.isArray(raw)) setItineraryDetails(raw); },
+          onCached: raw => { if (current && Array.isArray(raw)) { showingTrip(); setItineraryDetails(raw); } },
         });
+        if (!current) return;
+        showingTrip();
         if (!detailsRes.ok) {
           setItineraryDetails([]);
           return;
@@ -807,7 +817,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         if (!current) return;
         setItineraryDetails(Array.isArray(details) ? details : []);
       } catch {
-        // Preserve the saved itinerary on network/cancellation errors; denied responses clear it above.
+        // Keep a saved itinerary for this trip on network/cancellation errors; denied responses clear it above.
+        // Never leave the previous trip's itinerary under this one.
+        if (current && itineraryTripRef.current !== trip.id) {
+          showingTrip();
+          setItineraryDetails([]);
+          setItineraryId(null);
+          setItineraryPlanMarkdown(null);
+        }
       } finally {
         if (current) setItineraryLoading(false);
       }

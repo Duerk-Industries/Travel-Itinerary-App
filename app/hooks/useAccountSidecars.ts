@@ -29,6 +29,7 @@ export const useAccountSidecars = ({ backendUrl, userToken }: UseAccountSidecars
         backendUrl,
         token: token ?? userToken,
         setFamilyRelationships: value => { if (scopeRef.current === scope) setFamilyRelationships(value); },
+        isCurrent: () => scopeRef.current === scope,
       }),
     [backendUrl, userToken]
   );
@@ -39,6 +40,7 @@ export const useAccountSidecars = ({ backendUrl, userToken }: UseAccountSidecars
         backendUrl,
         token: token ?? userToken,
         setFellowTravelers: value => { if (scopeRef.current === scope) setFellowTravelers(value); },
+        isCurrent: () => scopeRef.current === scope,
       }),
     [backendUrl, userToken]
   );

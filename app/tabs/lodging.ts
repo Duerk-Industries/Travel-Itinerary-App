@@ -214,7 +214,7 @@ export const fetchLodgingsApi = async (backendUrl: string, activeTripId: string,
     ...(cache.freshOnly ? { cache: 'no-store' as const } : {}),
     isCurrent: cache.isCurrent,
     onUnavailable: () => { if (cache.onUnavailable) cache.onUnavailable(); else cache.onCached?.([]); },
-    onCached: raw => { if (Array.isArray(raw)) cache.onCached?.(raw.map(normalizeLodgingFromApi)); },
+    onCached: cache.onCached ? raw => { if (Array.isArray(raw)) cache.onCached?.(raw.map(normalizeLodgingFromApi)); } : undefined,
   });
   if (!res.ok) { if ([401, 402, 403, 404].includes(res.status)) (cache.onUnavailable ? cache.onUnavailable() : cache.onCached?.([])); throw new Error('Unable to load trip details'); }
   const data = await res.json();

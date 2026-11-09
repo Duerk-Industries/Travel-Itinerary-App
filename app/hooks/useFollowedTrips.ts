@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchFollowedTripsApi,
   loadFollowCodes,
@@ -52,6 +52,8 @@ export const useFollowedTrips = ({
   userToken,
 }: UseFollowedTripsParams) => {
   const [followedTrips, setFollowedTrips] = useState<FollowedTrip[]>([]);
+  // The latest followed-trips read owns the list; an older one (other token/server) must not apply.
+  const followedScopeRef = useRef('');
   const [followInviteCode, setFollowInviteCode] = useState('');
   const [followLoading, setFollowLoading] = useState(false);
   const [followError, setFollowError] = useState('');
@@ -125,9 +127,13 @@ export const useFollowedTrips = ({
         return [];
       }
       try {
+        const scope = `${backendUrl}:${authToken}`;
+        followedScopeRef.current = scope;
+        const isCurrent = () => followedScopeRef.current === scope;
         const trips = await fetchFollowedTripsApi(backendUrl, {
           Authorization: `Bearer ${authToken}`,
-        }, setFollowedTrips);
+        }, list => { if (isCurrent()) setFollowedTrips(list); }, isCurrent);
+        if (!isCurrent()) return trips;
         setFollowedTrips(trips);
         return trips;
       } catch (err) {

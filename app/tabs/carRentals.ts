@@ -146,7 +146,7 @@ export const fetchCarRentalsForTrip = async (params: {
     ...(freshOnly ? { cache: 'no-store' as const } : {}),
     isCurrent,
     onUnavailable: () => { if (onUnavailable) onUnavailable(); else onCached?.([]); },
-    onCached: raw => { if (Array.isArray(raw)) onCached?.(raw.map(normalizeCarRentalFromApi)); },
+    onCached: onCached ? raw => { if (Array.isArray(raw)) onCached(raw.map(normalizeCarRentalFromApi)); } : undefined,
   });
   if (!res.ok) { if ([401, 402, 403, 404].includes(res.status)) (onUnavailable ? onUnavailable() : onCached?.([])); throw new Error('Unable to load trip details'); }
   const data = await res.json();

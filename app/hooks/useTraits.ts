@@ -39,7 +39,7 @@ export const useTraits = ({ backendUrl, userToken }: UseTraitsParams) => {
   const fetchTraits = useCallback(async (): Promise<void> => {
     if (!userToken) return;
     try {
-      const data = await requestJson<Trait[]>(`${backendUrl}/api/traits`, { token: userToken,
+      const data = await requestJson<Trait[]>(`${backendUrl}/api/traits`, { token: userToken, isCurrent: () => scopeRef.current === scope,
         onUnavailable: () => { if (scopeRef.current === scope) { setTraits([]); setSelectedTraitNames(new Set()); } },
         onCached: raw => { if (scopeRef.current === scope && !areScreenReadsPaused(backendUrl, userToken) && Array.isArray(raw)) { setTraits(raw); setSelectedTraitNames(new Set(raw.map((trait: Trait) => trait.name))); } },
       });

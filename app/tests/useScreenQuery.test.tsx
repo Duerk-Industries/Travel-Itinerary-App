@@ -77,8 +77,8 @@ test('the shared stale notice can retry a failed imperative screen read and upda
     .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'fresh' }]), { status: 200 }));
   const apply = jest.fn();
   await act(async () => {
-    await screenFetch('test/api/activities?tripId=retry-test', { headers: { Authorization: 'Bearer session' }, onCached: apply });
-    await screenFetch('test/api/activities?tripId=retry-test', { headers: { Authorization: 'Bearer session' }, onCached: apply });
+    await screenFetch('test/api/activities?tripId=retry-test', { headers: { Authorization: 'Bearer session' }, onCached: apply, isCurrent: () => true });
+    await screenFetch('test/api/activities?tripId=retry-test', { headers: { Authorization: 'Bearer session' }, onCached: apply, isCurrent: () => true });
   });
   await waitFor(() => expect(hook.result.current?.stale).toBe(true));
   act(() => { hook.result.current?.refresh(); });

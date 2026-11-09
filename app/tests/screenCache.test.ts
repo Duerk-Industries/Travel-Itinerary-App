@@ -1,4 +1,4 @@
-import { ScreenCache, clearScreenCache, screenCacheKey, screenQueryKey, CACHE_MAX_AGE_MS } from '../cache/screenCache';
+import { ScreenCache, clearScreenCache, screenCacheKey, screenQueryKey, CACHE_MAX_AGE_MS, PERSIST_DELAY_MS } from '../cache/screenCache';
 import * as storage from '../cache/screenCacheStorage';
 
 jest.mock('../cache/screenCacheStorage', () => {
@@ -60,6 +60,7 @@ test('logout waits for an in-flight storage write before erasing and blocks late
   const implementation = write.getMockImplementation()!;
   write.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
   seed(cache, ['private']);
+  cache.persist(); // Reads are batched; write now so the erase races an in-flight write.
   await Promise.resolve(); await Promise.resolve();
   const cleared = clearScreenCache(owner);
   finish(); await cleared;
@@ -92,4 +93,63 @@ test('a large response cannot prevent smaller trip lists from being persisted', 
   const restored = create(); await restored.restore();
   expect(restored.client.getQueryData(key)).toEqual(['small']);
   expect(restored.client.getQueryData(large)).toBeUndefined();
+});
+
+describe('batched persistence', () => {
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  afterEach(() => { jest.useRealTimers(); });
+
+  test('coalesces a burst of successful reads into one disk write', async () => {
+    jest.useFakeTimers();
+    const cache = create(); cache.start();
+    seed(cache, ['one']);
+    cache.client.setQueryDefaults(['packing', 'trip-2'], { meta: { persist: true } });
+    cache.client.setQueryData(['packing', 'trip-2'], ['two']);
+    expect(storage.write).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(PERSIST_DELAY_MS);
+    jest.useRealTimers(); await settle();
+    expect(storage.write).toHaveBeenCalledTimes(1);
+    const saved = (storage.write as jest.Mock).mock.calls[0][1] as string;
+    expect(saved).toContain('one'); expect(saved).toContain('two');
+  });
+
+  test('flushPersist writes a pending batch immediately and is a no-op otherwise', async () => {
+    const cache = create(); cache.start();
+    cache.flushPersist(); await settle();
+    expect(storage.write).not.toHaveBeenCalled();
+    seed(cache, ['flushed']);
+    cache.flushPersist(); await settle();
+    expect(storage.write).toHaveBeenCalledTimes(1);
+  });
+
+  test('stopping a session saves its pending batch, but logout erases it without writing', async () => {
+    const kept = create(); kept.start(); seed(kept, ['kept']);
+    kept.stop(); await settle();
+    expect(storage.write).toHaveBeenCalledTimes(1);
+    const restored = create(); await restored.restore();
+    expect(restored.client.getQueryData(key)).toEqual(['kept']);
+    jest.mocked(storage.write).mockClear();
+    const other = { userId: 'someone', environment: 'https://test.example' };
+    const erased = create(other); erased.start();
+    erased.client.setQueryDefaults(key, { meta: { persist: true } }); erased.client.setQueryData(key, ['private']);
+    await clearScreenCache(other); await settle();
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(await storage.read(screenCacheKey(other))).toBeNull();
+  });
+
+  test('logout still blocks a write queued by a session that already stopped', async () => {
+    const cache = create(); cache.start();
+    let finish!: () => void;
+    const write = jest.mocked(storage.write);
+    const implementation = write.getMockImplementation()!;
+    write.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    seed(cache, ['first']); cache.persist();          // in flight
+    seed(cache, ['second']); cache.stop();            // stop flushes a second, queued write
+    while (!finish) await Promise.resolve();          // the first write has started
+    const cleared = clearScreenCache(owner);          // the stopped session is still reachable
+    finish(); await cleared;
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await storage.read(screenCacheKey(owner))).toBeNull();
+    write.mockImplementation(implementation);
+  });
 });

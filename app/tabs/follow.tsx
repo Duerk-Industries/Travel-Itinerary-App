@@ -92,8 +92,9 @@ const normalizeFollowedTrips = (data: unknown): FollowedTrip[] => {
     .filter((t) => t.tripId);
 };
 
-export const fetchFollowedTripsApi = async (backendUrl: string, headers: Record<string, string>, onCached?: (trips: FollowedTrip[]) => void): Promise<FollowedTrip[]> => {
-  const res = await fetch(`${backendUrl}/api/trips/followed`, { headers, onUnavailable: () => onCached?.([]), onCached: raw => onCached?.(normalizeFollowedTrips(raw)) });
+export const fetchFollowedTripsApi = async (backendUrl: string, headers: Record<string, string>, onCached?: (trips: FollowedTrip[]) => void, isCurrent?: () => boolean): Promise<FollowedTrip[]> => {
+  const res = await fetch(`${backendUrl}/api/trips/followed`, { headers, isCurrent,
+    onUnavailable: () => onCached?.([]), onCached: onCached ? raw => onCached(normalizeFollowedTrips(raw)) : undefined });
   if (res.status === 401) {
     const err = new Error('Unauthorized');
     (err as any).code = 'UNAUTHORIZED';

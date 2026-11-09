@@ -1,12 +1,16 @@
-import { bindHttpView, isHttpDirty, markHttpDirty, revokeHttpView } from './httpViews';
-import { isCancelledError, type Query } from '@tanstack/react-query';
-import { findScreenSession } from './screenSession';
+import { bindHttpView, isHttpDirty, markHttpDirty, markWriteCancelled, revokeHttpView, writeThatCancelled } from './httpViews';
+import { isCancelledError, type Query, type QueryKey } from '@tanstack/react-query';
+import { currentScreenToken, findScreenSession, normalizeEnvironment } from './screenSession';
 import { httpCachePolicy, mutationCategories, validHttpPayload, type HttpCacheCategory } from './httpCachePolicy';
+import type { ScreenCache } from './screenCache';
 
 export type ScreenFetchOptions = RequestInit & {
   /** Display saved server data while the fresh request runs. Never pass a draft setter. */
   onCached?: (value: unknown) => void;
-  /** Reject a callback after navigation, filtering or unmount. */
+  /**
+   * Reject a callback after navigation, filtering or unmount. Required for background updates:
+   * without it `onCached` only receives the saved preview for this call.
+   */
   isCurrent?: () => boolean;
   onUnavailable?: () => void;
 };
@@ -16,6 +20,7 @@ const asResponse = (data: unknown, stale = false): Response => new Response(JSON
 });
 const cancelled = () => Object.assign(new Error('The request is no longer current.'), { name: 'AbortError' });
 const copy = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const DENIED = [401, 402, 403, 404];
 
 const authorization = (headers?: HeadersInit): string | undefined => {
   if (!headers) return undefined;
@@ -32,25 +37,30 @@ const forCaller = <T,>(promise: Promise<T>, signal?: AbortSignal | null): Promis
     void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 };
+/** Background refreshes rerun this request later; send the session's latest token, not the one it started with. */
+const withLatestToken = (cache: ScreenCache, input: RequestInfo | URL, init: RequestInit, started: string | undefined): RequestInit => {
+  const latest = currentScreenToken(cache);
+  if (!latest || latest === started) return init;
+  const headers = new Headers(init.headers ?? (typeof input === 'object' && 'headers' in input ? input.headers : undefined));
+  headers.set('Authorization', `Bearer ${latest}`);
+  return { ...init, headers };
+};
 
-/** Explicit fetch import for screens/helpers; does not patch the platform fetch implementation. */
-export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetchOptions = {}): Promise<Response> => {
-  const { onCached, isCurrent, onUnavailable, ...init } = options;
-  if (options.isCurrent?.() === false || options.signal?.aborted) throw cancelled();
-  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-  const token = authorization(init.headers ?? (typeof input === 'object' && 'headers' in input ? input.headers : undefined))?.replace(/^Bearer\s+/i, '');
-  const cache = token ? findScreenSession(url, token) : undefined;
-  if (!cache) return globalThis.fetch(input, init);
-  const path = url.slice(cache.owner.environment.replace(/\/$/, '').length);
-  const pathname = path.split('?')[0];
-  const method = (init.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase();
-  const current = () => cache.isActive && !init.signal?.aborted && (isCurrent?.() ?? true);
-  if (method !== 'GET') {
-    const categories = mutationCategories(pathname);
-    const affected = (query: Query) => categories.includes(query.meta?.httpCategory as HttpCacheCategory);
-    if (categories.length) void cache.client.cancelQueries({ predicate: affected });
+const write = async (cache: ScreenCache, pathname: string, input: RequestInfo | URL, init: RequestInit): Promise<Response> => {
+  const categories = mutationCategories(pathname);
+  if (!categories.length) return globalThis.fetch(input, init);
+  const affected = (query: Query) => categories.includes(query.meta?.httpCategory as HttpCacheCategory);
+  let finish = () => {};
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  // Reads already in flight would return pre-write data; their callers retry once this write settles.
+  for (const query of cache.client.getQueryCache().getAll()) {
+    if (affected(query) && query.state.fetchStatus === 'fetching') markWriteCancelled(cache, query, finished);
+  }
+  void cache.client.cancelQueries({ predicate: affected });
+  try {
     const response = await globalThis.fetch(input, init);
-    if (response.ok && current() && categories.length) {
+    // Invalidate even if the calling screen closed: the server data changed either way.
+    if (response.ok && cache.isActive) {
       for (const query of cache.client.getQueryCache().getAll().filter(affected)) markHttpDirty(cache, query);
       cache.persist();
       // Revalidate on next read; do not refresh an open form behind its draft.
@@ -60,58 +70,100 @@ export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetch
       }
     }
     return response;
-  }
+  } finally { finish(); }
+};
+
+/** Explicit fetch import for screens/helpers; does not patch the platform fetch implementation. */
+export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetchOptions = {}): Promise<Response> => {
+  const { onCached, isCurrent, onUnavailable, ...init } = options;
+  if (options.isCurrent?.() === false || options.signal?.aborted) throw cancelled();
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const token = authorization(init.headers ?? (typeof input === 'object' && 'headers' in input ? input.headers : undefined))?.replace(/^Bearer\s+/i, '');
+  const cache = token ? findScreenSession(url, token) : undefined;
+  if (!cache) return globalThis.fetch(input, init);
+  const path = url.slice(normalizeEnvironment(cache.owner.environment).length);
+  const pathname = path.split('?')[0];
+  const method = (init.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase();
+  const current = () => cache.isActive && !init.signal?.aborted && (isCurrent?.() ?? true);
+  if (method !== 'GET') return write(cache, pathname, input, init);
+
   const policy = httpCachePolicy(pathname);
   if (!policy || init.cache === 'no-store') return globalThis.fetch(input, init);
   await cache.restore();
   if (!current()) throw cancelled();
-  const key = ['http', path];
-  let saved = policy.cachedView && !isHttpDirty(cache, key) ? cache.client.getQueryData(key) : undefined;
+  const key: QueryKey = ['http', path];
+  const savedNow = () => policy.cachedView && !isHttpDirty(cache, key) ? cache.client.getQueryData(key) : undefined;
+  let saved = savedNow();
   let finishRead = () => {};
   if (onCached && policy.cachedView) {
-    finishRead = bindHttpView(cache, key, { apply: onCached, current, unavailable: onUnavailable });
+    // Only a caller that can say when it is no longer current receives later background updates.
+    if (isCurrent) finishRead = bindHttpView(cache, key, { apply: onCached, current, unavailable: onUnavailable });
     if (saved != null && current()) {
       try { onCached(copy(saved)); }
       catch { saved = undefined; cache.client.removeQueries({ queryKey: key, exact: true }); cache.discardPersisted(); }
     }
   }
-  try {
-    const data = await forCaller(cache.client.fetchQuery({
-      queryKey: key, staleTime: policy.staleTime,
-      meta: { persist: policy.persist, httpCategory: policy.category, httpStaleTime: policy.staleTime },
-      queryFn: async ({ signal }) => {
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        signal.addEventListener('abort', abort, { once: true });
-        try {
-          const response = await globalThis.fetch(input, { ...init, signal: controller.signal });
-          if ([401, 402, 403, 404].includes(response.status)) {
-            revokeHttpView(cache, key, cache.client.getQueryData(key));
-            cache.client.setQueryData(key, null);
-            cache.discardPersisted();
-          }
-          if (!response.ok || response.status !== 200) throw new HttpResult(response);
-          const contentType = response.headers?.get?.('Content-Type') ?? '';
-          if (/^(image|audio|video)\/|application\/(octet-stream|pdf)/i.test(contentType)) throw new HttpResult(response);
-          let value: unknown;
-          try { value = await response.clone().json(); } catch { throw new HttpResult(response); }
-          if (!validHttpPayload(pathname, value)) throw new Error('The server returned an invalid response.');
-          return value;
-        } finally {
-          signal.removeEventListener('abort', abort);
+  const fetchOnce = () => forCaller(cache.client.fetchQuery({
+    queryKey: key, staleTime: policy.staleTime,
+    meta: { persist: policy.persist, httpCategory: policy.category, httpStaleTime: policy.staleTime },
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      try {
+        const response = await globalThis.fetch(input, { ...withLatestToken(cache, input, init, token), signal: controller.signal });
+        if (DENIED.includes(response.status)) {
+          revokeHttpView(cache, key, cache.client.getQueryData(key));
+          cache.client.setQueryData(key, null);
+          cache.discardPersisted();
         }
-      },
-    }), init.signal);
+        if (!response.ok || response.status !== 200) throw new HttpResult(response);
+        const contentType = response.headers?.get?.('Content-Type') ?? '';
+        if (/^(image|audio|video)\/|application\/(octet-stream|pdf)/i.test(contentType)) throw new HttpResult(response);
+        let value: unknown;
+        try { value = await response.clone().json(); } catch { throw new HttpResult(response); }
+        if (!validHttpPayload(pathname, value)) throw new Error('The server returned an invalid response.');
+        return value;
+      } finally {
+        signal.removeEventListener('abort', abort);
+      }
+    },
+  }), init.signal);
+  /** One read; `retry` means a write cancelled it and its result (if any) is pre-write data. */
+  const readOnce = async (): Promise<{ value: unknown } | { retry: Promise<void> }> => {
+    const updates = cache.client.getQueryState(key)?.dataUpdateCount ?? 0;
+    try {
+      const value = await fetchOnce();
+      const blocking = writeThatCancelled(cache, key);
+      if (blocking && (cache.client.getQueryState(key)?.dataUpdateCount ?? 0) === updates) return { retry: blocking };
+      return { value };
+    } catch (error) {
+      const blocking = writeThatCancelled(cache, key);
+      if (blocking && isCancelledError(error)) return { retry: blocking };
+      throw error;
+    }
+  };
+  try {
+    let result = await readOnce();
+    if ('retry' in result) {
+      await result.retry;
+      if (!current()) throw cancelled();
+      result = await readOnce();
+      if ('retry' in result) throw cancelled();
+    }
     if (!current()) throw cancelled();
-    return asResponse(data);
+    return asResponse(result.value);
   } catch (error) {
     if (!current() || isCancelledError(error) || (error instanceof Error && error.name === 'AbortError')) throw cancelled();
-    if (error instanceof HttpResult && [401, 402, 403, 404].includes(error.response.status)) {
+    if (error instanceof HttpResult && DENIED.includes(error.response.status)) {
       cache.client.removeQueries({ queryKey: key, exact: true });
       cache.discardPersisted();
       return typeof error.response.clone === 'function' ? error.response.clone() : error.response;
     }
-    if (saved != null && policy.cachedView && (!(error instanceof HttpResult) || error.response.status >= 500)) return asResponse(copy(saved), true);
+    // A write since this read started makes the saved copy pre-write data; don't offer it as a fallback.
+    if (saved != null && savedNow() != null && policy.cachedView && (!(error instanceof HttpResult) || error.response.status >= 500)) {
+      return asResponse(copy(saved), true);
+    }
     if (error instanceof HttpResult) return typeof error.response.clone === 'function' ? error.response.clone() : error.response;
     throw error;
   } finally { finishRead(); }
