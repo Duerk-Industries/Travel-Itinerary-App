@@ -157,6 +157,7 @@ Use the [current application and operator guides](README.md#current-application-
 - [Itinerary Phase 2 design](implementation_plans/itinerary-phase-2-design.md)
 - [Itinerary Phase 3 design](implementation_plans/itinerary-phase-3-design.md)
 - [Itinerary Phase 4 design](implementation_plans/itinerary-phase-4-design.md)
+- [MCP and A2A agent integration plan](implementation_plans/mcp-a2a-agent-integration-plan.md)
 - [Packing Lists v2 — Phased Implementation Plan](implementation_plans/packing-lists-v2-implementation-plan.md)
 - [Packing Lists v2 — Requirements and Architecture Plan](implementation_plans/packing-lists-v2-plan.md)
 - [R1: blog public visibility discovery](implementation_plans/r1-blog-visibility-discovery.md)

@@ -117,6 +117,7 @@ Start with these maintained guides. Implementation plans below capture design in
 - [Implementation Plan: UX Remediation](implementation_plans/implementation-plan-ux-remediation.md)
 - [Implementation Plan: Wanderlog Competitive Analysis](implementation_plans/implementation-plan-wanderlog-competitive-analysis.md)
 - [Implementation Plan: Gap Closing (map, discovery, email import, dark features, offline)](implementation_plans/implementation-plan-gap-closing.md)
+- [MCP and A2A Agent Integration Plan (outside models generate/refine itineraries; WanderBunnies reviews and shares)](implementation_plans/mcp-a2a-agent-integration-plan.md)
 - [Stay22 Integration Plan (hotel affiliate links, gap-closing §11.3 H1)](implementation_plans/stay22-integration-plan.md)
 - [Stay22 Implementation Plan (PRs, tests, rollout)](implementation_plans/stay22-implementation-plan.md)
 - [Stay22 Phase 0 Partner Contract Record](implementation_plans/stay22-phase-0-contract.md)
