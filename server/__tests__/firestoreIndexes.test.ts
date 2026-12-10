@@ -12,6 +12,7 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   { collection: 'itinerary_draft_revisions', fields: ['draftId', 'revision'], query: 'listItineraryDraftRevisions: draftId, orderBy revision desc' },
   { collection: 'itinerary_draft_applications', fields: ['draftId', 'createdAt'], query: 'listItineraryDraftApplications: draftId, orderBy createdAt desc' },
   { collection: 'itinerary_draft_feedback', fields: ['draftId', 'sequence'], query: 'listItineraryDraftFeedback: draftId, sequence > n' },
+  { collection: 'agent_grants', fields: ['userId', 'createdAt'], query: 'firebaseAgentAuthStore.listAgentGrantsForUser: userId, orderBy createdAt desc' },
   { collection: 'domain_event_outbox', fields: ['pending', 'dispatchedAt'], query: 'pruneDomainEvents: pending == false, dispatchedAt < cutoff' },
   { collection: 'domain_event_outbox', fields: ['pending', 'nextAttemptAt'], query: 'claimDomainEvents: pending == true, nextAttemptAt <= now' },
   { collection: 'notification_work', fields: ['completed', 'dueAt'], query: 'claimNotificationWork: completed == false, dueAt <= now, orderBy dueAt' },

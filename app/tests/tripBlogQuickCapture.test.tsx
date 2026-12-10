@@ -50,7 +50,7 @@ describe('TripBlogTab quick photo capture', () => {
     await findByTestId('blog-camera-capture');
 
     fireEvent.press(getByText('Edit blog'));
-    await waitFor(() => expect(queryByTestId('blog-camera-capture')).toBeNull());
+    await waitFor(() => expect(queryByTestId('blog-camera-capture')).not.toBeOnTheScreen());
   });
 
   it('never shows the camera quick-capture button in a read-only view', async () => {
@@ -108,7 +108,7 @@ describe('TripBlogTab quick photo capture', () => {
     await findByTestId('blog-media-metadata-editor');
 
     fireEvent.press(await findByTestId('blog-quick-capture-done'));
-    await waitFor(() => expect(queryByTestId('blog-media-metadata-editor')).toBeNull());
+    await waitFor(() => expect(queryByTestId('blog-media-metadata-editor')).not.toBeOnTheScreen());
   });
 
   it('skips the permission/camera call on web (expo-image-picker handles permission itself there)', async () => {

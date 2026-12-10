@@ -27,7 +27,7 @@ describe('PackingPresetSelector', () => {
   test('renders nothing when packing_lists_v2 is disabled (404)', async () => {
     jest.spyOn(global, 'fetch' as any).mockResolvedValue({ status: 404, ok: false } as any);
     const { queryByTestId } = render(<PackingPresetSelector {...baseProps} />);
-    await waitFor(() => expect(queryByTestId('account-packing-presets-loading')).toBeNull());
+    await waitFor(() => expect(queryByTestId('account-packing-presets-loading')).not.toBeOnTheScreen());
     expect(queryByTestId('account-packing-presets')).toBeNull();
   });
 

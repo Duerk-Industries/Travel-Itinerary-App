@@ -882,6 +882,8 @@ export const initDb = async (): Promise<void> => {
     { key: 'multiple_groups',         description: 'Create more than one group' },
     { key: 'trip_creation',           description: 'Create new trips' },
     { key: 'itinerary_document_import', description: 'Import itinerary documents' },
+    { key: 'agent_mcp_server',        description: 'Connect outside AI assistants (MCP)' },
+    { key: 'agent_a2a_server',        description: 'Connect outside AI agents (A2A)' },
   ];
   for (const feature of featureSeeds) {
     const ref = db.collection('features').doc(feature.key);
@@ -909,6 +911,12 @@ export const initDb = async (): Promise<void> => {
     { tierKey: 'premium', featureKey: 'receipt_scanning', isAllowed: true },
     { tierKey: 'pro', featureKey: 'cost_tracking', isAllowed: true },
     { tierKey: 'pro', featureKey: 'receipt_scanning', isAllowed: true },
+    { tierKey: 'free', featureKey: 'agent_mcp_server', isAllowed: true },
+    { tierKey: 'premium', featureKey: 'agent_mcp_server', isAllowed: true },
+    { tierKey: 'pro', featureKey: 'agent_mcp_server', isAllowed: true },
+    { tierKey: 'free', featureKey: 'agent_a2a_server', isAllowed: true },
+    { tierKey: 'premium', featureKey: 'agent_a2a_server', isAllowed: true },
+    { tierKey: 'pro', featureKey: 'agent_a2a_server', isAllowed: true },
   ];
   for (const { tierKey, featureKey, isAllowed } of tierEntitlementSeeds) {
     const docId = `${tierKey}_${featureKey}`;
@@ -10342,3 +10350,4 @@ export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, se
 
 // Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
 export { firebaseDraftStore as itineraryDraftStore } from './agents/store/firebaseDraftStore';
+export { firebaseAgentAuthStore as agentAuthStore } from './agents/store/firebaseAgentAuthStore';

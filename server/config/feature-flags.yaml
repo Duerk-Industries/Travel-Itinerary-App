@@ -424,3 +424,19 @@ flags:
   itinerary_drafts:
     enabled: false
     description: "Owner: planning. Model and generator itineraries land as private drafts that people review, partially apply and undo (MCP/A2A plan Phase 1). Off = today's generate-and-write behavior. Missing row = off."
+
+  agent_mcp_server:
+    enabled: false
+    description: "Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off."
+
+  agent_a2a_server:
+    enabled: false
+    description: "Owner: planning. The A2A endpoint at /a2a and its Agent Card (MCP/A2A plan Phase 5; not built yet, the endpoint answers 404). Missing row = off."
+
+  agent_direct_apply:
+    enabled: false
+    description: "Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval (MCP/A2A plan Phase 4; not built yet). Missing row = off."
+
+  agent_a2a_planners:
+    enabled: false
+    description: "Owner: planning. Outside A2A planners inside the app (MCP/A2A plan Phase 6; deferred, not built). Missing row = off."

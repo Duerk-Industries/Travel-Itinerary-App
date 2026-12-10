@@ -922,6 +922,7 @@ export const copyPublicActivity = async (...args: Parameters<ReturnType<typeof a
 export const undoCatalogActivity = async (...args: Parameters<ReturnType<typeof adapter>['undoCatalogActivity']>) => adapter().undoCatalogActivity(...args);
 /** Itinerary draft store of the active adapter (agents/store). */
 export const itineraryDraftStore = (): import('./agents/store/draftStoreTypes').DraftStore => adapter().itineraryDraftStore;
+export const agentAuthStore = (): import('./agents/store/agentAuthStoreTypes').AgentAuthStore => adapter().agentAuthStore;
 
 export const getPlanningRevision = async (...args: Parameters<ReturnType<typeof adapter>['getPlanningRevision']>) => adapter().getPlanningRevision(...args);
 

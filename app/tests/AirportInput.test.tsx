@@ -13,7 +13,7 @@ test('airport suggestions can be selected and return the full label and code', a
     fireEvent(view.getByTestId('airport'), 'focus');
     fireEvent.press(await view.findByTestId('airport-option-BOS'));
     expect(onChange).toHaveBeenCalledWith('Boston (BOS)', 'BOS');
-    await waitFor(() => expect(view.queryByTestId('airport-option-BOS')).toBeNull());
+    await waitFor(() => expect(view.queryByTestId('airport-option-BOS')).not.toBeOnTheScreen());
     expect(view.queryByText('Other location')).toBeNull();
   } finally { fetchMock.mockRestore(); }
 });

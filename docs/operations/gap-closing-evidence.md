@@ -8,7 +8,7 @@ that the artifacts establish the claimed outcome. Synthetic tests are not field 
 
 ## Collect and check a packet
 
-Use Node 20+ and the workspace dependencies. Work from the repository root on the exact
+Use Node 22.12+ and the workspace dependencies. Work from the repository root on the exact
 release commit with a clean working tree. Store the packet and **redacted** artifacts together
 in an access-controlled directory; do not commit mail, tokens, private locations or database exports.
 

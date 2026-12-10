@@ -126,6 +126,8 @@ export interface DomainEventClaim {
 /** Non-transactional reads and the outbox, implemented by both adapters. */
 export interface DraftStore {
   runItineraryDraftTransaction<T>(work: (tx: DraftTx) => Promise<T>): Promise<T>;
+  /** The live trip, canonical itinerary, activities and details, read consistently without locking. */
+  loadLiveTrip(tripId: string): Promise<LiveTripRaw>;
   getItineraryDraft(draftId: string): Promise<ItineraryDraft | null>;
   /**
    * Drafts of a trip the viewer may see, newest first. Visibility is part of the query: a private

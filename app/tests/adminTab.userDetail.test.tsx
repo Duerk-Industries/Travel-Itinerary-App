@@ -183,6 +183,6 @@ describe('AdminTab user detail tier controls', () => {
     expect(await findByText('Current Tier: pro')).toBeTruthy();
     expect(await findByText('Admin users are automatically assigned the Pro tier.')).toBeTruthy();
     expect(queryByTestId('user-tier-dropdown-button')).toBeNull();
-    await waitFor(() => expect(queryByText('Premium')).toBeNull());
+    await waitFor(() => expect(queryByText('Premium')).not.toBeOnTheScreen());
   });
 });

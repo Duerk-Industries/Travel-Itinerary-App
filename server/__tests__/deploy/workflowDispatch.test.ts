@@ -28,7 +28,7 @@ describe('Phase 11 workflow dispatch wiring', () => {
     }
   });
 
-  it('deploys the API from its Node 20 Dockerfile without unsupported runtime flags', () => {
+  it('deploys the API from its Node 22 Dockerfile without unsupported runtime flags', () => {
     const workflow = fs.readFileSync(path.join(root, '.github/workflows/deploy-api.yml'), 'utf8');
     const dockerfile = fs.readFileSync(path.join(root, 'server/Dockerfile'), 'utf8');
 
@@ -38,6 +38,6 @@ describe('Phase 11 workflow dispatch wiring', () => {
     expect(workflow).toContain('--max-instances 1');
     expect(workflow).toContain('--to-latest');
     expect(workflow).not.toContain('--runtime');
-    expect(dockerfile).toMatch(/^FROM node:20-/m);
+    expect(dockerfile).toMatch(/^FROM node:22-/m);
   });
 });

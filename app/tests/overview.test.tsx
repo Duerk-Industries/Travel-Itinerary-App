@@ -502,7 +502,7 @@ describe('Overview UI (nested itinerary)', () => {
     expect(await view.findByText('Trip one museum')).toBeTruthy();
     offline = true;
     view.rerender(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, id: 'trip2', name: 'Second Trip' }} />);
-    await waitFor(() => expect(view.queryByText('Trip one museum')).toBeNull());
+    await waitFor(() => expect(view.queryByText('Trip one museum')).not.toBeOnTheScreen());
   });
 
   test("keeps the current trip's itinerary when a reload fails", async () => {

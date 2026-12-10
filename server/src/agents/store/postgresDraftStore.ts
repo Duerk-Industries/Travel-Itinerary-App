@@ -85,7 +85,7 @@ const columnValue = (field: string, value: unknown): unknown => {
 
 const mapDraftRow = (row: any): ItineraryDraft => parse<ItineraryDraft>(row.data);
 
-const pgTx = (client: PoolClient): DraftTx => {
+const pgTx = (client: PoolClient, options: { lock?: boolean } = {}): DraftTx => {
   const q = <T extends import('pg').QueryResultRow = any>(sql: string, params: unknown[] = []) => client.query<T>(sql, params as any[]);
   const insertOrConflict = async (what: DraftStoreConflict['what'], sql: string, params: unknown[]): Promise<void> => {
     // The conflict aborts the whole transaction (the caller rethrows it), so no savepoint is
@@ -201,7 +201,7 @@ const pgTx = (client: PoolClient): DraftTx => {
     },
     async loadLive(tripId): Promise<LiveTripRaw> {
       // Serializes applies, undos and revision writes per trip.
-      await q('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [tripId]);
+      if (options.lock !== false) await q('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [tripId]);
       const trip = await postgres.getTripById(tripId);
       if (!trip) throw new Error('Trip not found');
       const itineraryRows = await q(
@@ -303,6 +303,8 @@ const DEFAULT_PAGE = 20;
 
 export const postgresDraftStore: DraftStore = {
   runItineraryDraftTransaction: (work) => postgres.withPlanningTransaction((client) => work(pgTx(client))),
+  // A consistent read of the live itinerary without the trip row lock (agent read tools).
+  loadLiveTrip: (tripId) => postgres.withPlanningTransaction((client) => pgTx(client, { lock: false }).loadLive(tripId)),
   async getItineraryDraft(draftId) {
     const { rows } = await postgres.queryBlog('SELECT data FROM itinerary_drafts WHERE id = $1', [draftId]);
     return rows[0] ? mapDraftRow(rows[0]) : null;

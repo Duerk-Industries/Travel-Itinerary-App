@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import IconText from './IconText';
 import { useAppTheme } from '../theme/ThemeContext';
 import { themeStyle } from '../theme/theme';
 import {
@@ -228,7 +229,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                     testID={`draft-op-toggle-${op.id}`}
                     style={s.opRow}
                   >
-                    <Text style={[s.checkbox, !op.selectable ? s.disabled : null]}>{op.selectable ? (checked ? '☑' : '☐') : '⊘'}</Text>
+                    <IconText style={[s.checkbox, !op.selectable ? s.disabled : null]}>{op.selectable ? (checked ? '☑' : '☐') : '⊘'}</IconText>
                     <View style={s.fill}>
                       <Text style={s.opTitle}>
                         <Text style={s.badge}>{OPERATION_LABELS[op.kind]}</Text> {op.title}
@@ -248,8 +249,8 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                   </TouchableOpacity>
                   {item && !closed ? (
                     <View style={s.opActions}>
-                      <TouchableOpacity onPress={() => react(item.ref, 1)} testID={`draft-op-like-${op.id}`}><Text style={s.link}>👍 {reactions.filter((r) => r.value === 'up').length || ''}</Text></TouchableOpacity>
-                      <TouchableOpacity onPress={() => react(item.ref, -1)} testID={`draft-op-dislike-${op.id}`}><Text style={s.link}>👎 {reactions.filter((r) => r.value === 'down').length || ''}</Text></TouchableOpacity>
+                      <TouchableOpacity onPress={() => react(item.ref, 1)} testID={`draft-op-like-${op.id}`}><IconText style={s.link}>👍 {reactions.filter((r) => r.value === 'up').length || ''}</IconText></TouchableOpacity>
+                      <TouchableOpacity onPress={() => react(item.ref, -1)} testID={`draft-op-dislike-${op.id}`}><IconText style={s.link}>👎 {reactions.filter((r) => r.value === 'down').length || ''}</IconText></TouchableOpacity>
                       <TouchableOpacity onPress={() => setEditing({ ref: item.ref, title: item.title, notes: String(item.notes ?? '') })} testID={`draft-op-edit-${op.id}`}><Text style={s.link}>Edit</Text></TouchableOpacity>
                     </View>
                   ) : null}

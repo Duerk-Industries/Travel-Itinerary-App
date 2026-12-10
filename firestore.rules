@@ -423,6 +423,19 @@ service cloud.firestore {
     match /itinerary_draft_feedback/{id} { allow read, write: if false; }
     match /domain_event_outbox/{id} { allow read, write: if false; }
 
+    // Outside-assistant OAuth: server-only. oidc-provider records live in oauth_<model> collections.
+    match /agent_grants/{id} { allow read, write: if false; }
+    match /oauth_session/{id} { allow read, write: if false; }
+    match /oauth_interaction/{id} { allow read, write: if false; }
+    match /oauth_authorizationcode/{id} { allow read, write: if false; }
+    match /oauth_accesstoken/{id} { allow read, write: if false; }
+    match /oauth_refreshtoken/{id} { allow read, write: if false; }
+    match /oauth_grant/{id} { allow read, write: if false; }
+    match /oauth_client/{id} { allow read, write: if false; }
+    match /oauth_replaydetection/{id} { allow read, write: if false; }
+    match /oauth_pushedauthorizationrequest/{id} { allow read, write: if false; }
+    match /oauth_registrationaccesstoken/{id} { allow read, write: if false; }
+
     match /{document=**} {
       allow read, write: if false;
     }

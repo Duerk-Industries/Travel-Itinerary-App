@@ -141,7 +141,7 @@ describe('App startup', () => {
     await findByTestId('offline-unlock-screen');
     fireEvent.press(getByTestId('offline-unlock-button'));
     await waitFor(() => expect(LocalAuthentication.authenticateAsync).toHaveBeenCalled());
-    await waitFor(() => expect(queryByTestId('offline-unlock-screen')).toBeNull());
+    await waitFor(() => expect(queryByTestId('offline-unlock-screen')).not.toBeOnTheScreen());
     await findByText('Offline Trip');
   });
 

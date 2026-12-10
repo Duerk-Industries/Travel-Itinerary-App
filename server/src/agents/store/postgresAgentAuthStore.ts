@@ -1,0 +1,102 @@
+import * as postgres from '../../db.postgres';
+import type { AgentAuthStore, AgentGrant, OAuthRecord } from './agentAuthStoreTypes';
+
+const parse = <T>(value: unknown): T => (typeof value === 'string' ? JSON.parse(value) : value) as T;
+const iso = (value: unknown): string | null => (value == null ? null : value instanceof Date ? value.toISOString() : String(value));
+
+const toRecord = (row: { payload: unknown; consumed_at: unknown }): OAuthRecord => ({
+  payload: parse<Record<string, unknown>>(row.payload),
+  consumedAt: iso(row.consumed_at),
+});
+
+const toGrant = (row: { data: unknown; revoked_at: unknown }): AgentGrant => ({ ...parse<AgentGrant>(row.data), revokedAt: iso(row.revoked_at) });
+
+export const postgresAgentAuthStore: AgentAuthStore = {
+  async upsertOAuthRecord(model, idHash, payload, expiresAt, index) {
+    await postgres.queryBlog(
+      `INSERT INTO oauth_records (model, id_hash, payload, grant_id, uid_hash, expires_at, consumed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL)
+       ON CONFLICT (model, id_hash) DO UPDATE SET payload = EXCLUDED.payload, grant_id = EXCLUDED.grant_id,
+         uid_hash = EXCLUDED.uid_hash, expires_at = EXCLUDED.expires_at`,
+      [model, idHash, JSON.stringify(payload), index.grantHash ?? null, index.uidHash ?? null, expiresAt],
+    );
+  },
+  async findOAuthRecord(model, idHash) {
+    const { rows } = await postgres.queryBlog('SELECT payload, consumed_at FROM oauth_records WHERE model = $1 AND id_hash = $2', [model, idHash]);
+    return rows[0] ? toRecord(rows[0]) : null;
+  },
+  async findOAuthRecordByUid(model, uidHash) {
+    const { rows } = await postgres.queryBlog('SELECT payload, consumed_at FROM oauth_records WHERE model = $1 AND uid_hash = $2 LIMIT 1', [model, uidHash]);
+    return rows[0] ? toRecord(rows[0]) : null;
+  },
+  async consumeOAuthRecord(model, idHash, at) {
+    const { rowCount } = await postgres.queryBlog(
+      'UPDATE oauth_records SET consumed_at = $3 WHERE model = $1 AND id_hash = $2 AND consumed_at IS NULL',
+      [model, idHash, at],
+    );
+    return rowCount === 1;
+  },
+  async destroyOAuthRecord(model, idHash) {
+    await postgres.queryBlog('DELETE FROM oauth_records WHERE model = $1 AND id_hash = $2', [model, idHash]);
+  },
+  async revokeOAuthRecordsByGrant(model, grantHash) {
+    const { rowCount } = await postgres.queryBlog('DELETE FROM oauth_records WHERE model = $1 AND grant_id = $2', [model, grantHash]);
+    return rowCount;
+  },
+  async pruneExpiredOAuthRecords(models, before, limit) {
+    let deleted = 0;
+    for (const model of models) {
+      if (deleted >= limit) break;
+      const { rows } = await postgres.queryBlog(
+        'SELECT id_hash FROM oauth_records WHERE model = $1 AND expires_at IS NOT NULL AND expires_at < $2 LIMIT $3',
+        [model, before, limit - deleted],
+      );
+      for (const row of rows) {
+        await postgres.queryBlog('DELETE FROM oauth_records WHERE model = $1 AND id_hash = $2', [model, row.id_hash]);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  },
+
+  async putAgentGrant(grant) {
+    await postgres.queryBlog(
+      `INSERT INTO agent_grants (id, user_id, client_id, resource, revoked_at, created_at, data)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at, data = EXCLUDED.data`,
+      [grant.id, grant.userId, grant.clientId, grant.resource, grant.revokedAt, grant.createdAt, JSON.stringify(grant)],
+    );
+  },
+  async getAgentGrant(id) {
+    const { rows } = await postgres.queryBlog('SELECT data, revoked_at FROM agent_grants WHERE id = $1', [id]);
+    return rows[0] ? toGrant(rows[0]) : null;
+  },
+  async listAgentGrantsForUser(userId) {
+    const { rows } = await postgres.queryBlog('SELECT data, revoked_at FROM agent_grants WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200', [userId]);
+    return rows.map(toGrant);
+  },
+  async revokeAgentGrant(id, at, reason) {
+    const current = await this.getAgentGrant(id);
+    if (!current) return null;
+    if (current.revokedAt) return current;
+    const next: AgentGrant = { ...current, revokedAt: at, revokedReason: reason };
+    // Conditional on revoked_at still being empty, so two revocations keep the first reason.
+    await postgres.queryBlog('UPDATE agent_grants SET revoked_at = $2, data = $3 WHERE id = $1 AND revoked_at IS NULL', [id, at, JSON.stringify(next)]);
+    return this.getAgentGrant(id);
+  },
+  async touchAgentGrant(id, at) {
+    const current = await this.getAgentGrant(id);
+    if (!current) return;
+    await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1', [id, JSON.stringify({ ...current, lastUsedAt: at })]);
+  },
+  async removeTripFromUserGrants(userId, tripId) {
+    let changed = 0;
+    for (const grant of await this.listAgentGrantsForUser(userId)) {
+      if (!grant.tripIds.includes(tripId)) continue;
+      const next = { ...grant, tripIds: grant.tripIds.filter((id) => id !== tripId) };
+      await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1', [grant.id, JSON.stringify(next)]);
+      changed += 1;
+    }
+    return changed;
+  },
+};

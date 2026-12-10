@@ -1560,6 +1560,8 @@ export const initDb = async (): Promise<void> => {
     await del('feature_flags');
     await del('tiers');
     await del('features');
+    await del('agent_grants');
+    await del('oauth_records');
     await del('domain_event_outbox');
     await del('itinerary_draft_feedback');
     await del('itinerary_draft_lineage');
@@ -1625,6 +1627,8 @@ export const initDb = async (): Promise<void> => {
     ['multiple_groups',         'Create more than one group',         true],
     ['trip_creation',           'Create new trips',                   true],
     ['itinerary_document_import', 'Import itinerary documents',       true],
+    ['agent_mcp_server',        'Connect outside AI assistants (MCP)', true],
+    ['agent_a2a_server',        'Connect outside AI agents (A2A)',     true],
   ];
   for (const [key, description, defaultEnabled] of featureSeedRows) {
     await p.query(
@@ -1655,6 +1659,8 @@ export const initDb = async (): Promise<void> => {
     ['free', 'itinerary_document_import', false],
     ['premium', 'itinerary_document_import', true],
     ['pro', 'itinerary_document_import', true],
+    ['free', 'agent_mcp_server', true], ['premium', 'agent_mcp_server', true], ['pro', 'agent_mcp_server', true],
+    ['free', 'agent_a2a_server', true], ['premium', 'agent_a2a_server', true], ['pro', 'agent_a2a_server', true],
     ['premium', 'cost_tracking', true],
     ['premium', 'receipt_scanning', true],
     ['pro', 'cost_tracking', true],
@@ -14472,3 +14478,4 @@ export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, se
 
 // Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
 export { postgresDraftStore as itineraryDraftStore } from './agents/store/postgresDraftStore';
+export { postgresAgentAuthStore as agentAuthStore } from './agents/store/postgresAgentAuthStore';

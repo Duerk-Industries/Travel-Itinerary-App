@@ -107,6 +107,9 @@ export const seedEntitlementDefaults = async (): Promise<void> => {
     ['pro', 'receipt_scanning', true],
     ['pro', 'flight_parser', true],
     ['pro', 'itinerary_document_import', true],
+    // Connecting an outside model is free in every tier (MCP/A2A plan §6.6, decided 2026-12-09).
+    ['free', 'agent_mcp_server', true], ['premium', 'agent_mcp_server', true], ['pro', 'agent_mcp_server', true],
+    ['free', 'agent_a2a_server', true], ['premium', 'agent_a2a_server', true], ['pro', 'agent_a2a_server', true],
   ];
   for (const [tierKey, featureKey, isAllowed] of entitlementSeeds) {
     const tier = tierByKey.get(tierKey);
@@ -187,6 +190,8 @@ const FAIL_CLOSED_FLAGS = new Set([
   'itinerary_live_weather_variants',
   'itinerary_anchor_schedule_verification',
   'itinerary_document_import',
+  // MCP/A2A plan: every agent surface stays off until switched on, even with no DB row.
+  'agent_mcp_server', 'agent_a2a_server', 'agent_direct_apply', 'agent_a2a_planners',
   // Explicitly "off until infra is provisioned" — see feature-flags.yaml's description
   // (GOOGLE_STATIC_MAPS_API_KEY / GOOGLE_MAPS_API_KEY). An unseeded DB row must default
   // to off, not on, or a deployment whose seeding pass hasn't caught up yet silently

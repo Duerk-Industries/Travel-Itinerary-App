@@ -62,6 +62,6 @@ describe('PackingListTable print button on native platforms', () => {
     );
 
     expect(await findByText('Passport')).toBeTruthy();
-    await waitFor(() => expect(queryByTestId('trip-packing-print')).toBeNull());
+    await waitFor(() => expect(queryByTestId('trip-packing-print')).not.toBeOnTheScreen());
   });
 });

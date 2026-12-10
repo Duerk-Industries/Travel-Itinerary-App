@@ -6,7 +6,7 @@ Reviewed against source on 2026-11-08. Commands below run from the repository ro
 
 ## Local setup
 
-Install Node 20+ and npm, then `npm ci`. Create `server/.env` with a minimal local configuration:
+Install Node 22.12+ and npm, then `npm ci`. Create `server/.env` with a minimal local configuration:
 
 ```dotenv
 RUN_LOCAL=1

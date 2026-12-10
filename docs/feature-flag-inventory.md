@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (131 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (135 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -19,7 +19,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (131 in total), generate
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (27)
+- [Core and other](#core-and-other) (31)
 
 ## Planning, maps and discovery
 
@@ -167,6 +167,10 @@ Every flag seeded in `server/config/feature-flags.yaml` (131 in total), generate
 | `activity_lodging_csv_export` | on | on |  | Enable canonical CSV exports for Activities and Lodging |
 | `activity_lodging_csv_import` | on | on |  | Enable reviewed CSV imports for Activities and Lodging |
 | `activity_recap` | off | **off** |  | Completion recap prompt: rate an activity and add tagged trip-blog notes, photos, or videos |
+| `agent_a2a_planners` | off | **off** |  | Owner: planning. Outside A2A planners inside the app (MCP/A2A plan Phase 6; deferred, not built). Missing row = off. |
+| `agent_a2a_server` | off | **off** |  | Owner: planning. The A2A endpoint at /a2a and its Agent Card (MCP/A2A plan Phase 5; not built yet, the endpoint answers 404). Missing row = off. |
+| `agent_direct_apply` | off | **off** |  | Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval (MCP/A2A plan Phase 4; not built yet). Missing row = off. |
+| `agent_mcp_server` | off | **off** |  | Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off. |
 | `car_rental_csv_export` | off | on |  | Enable CSV export of car rentals; also needs csv_export. Off until released |
 | `car_rental_csv_import` | off | on |  | Enable reviewed CSV imports for car rentals; also needs activity_lodging_csv_import. Off until released |
 | `car_rentals` | on | on |  | Enable car rental booking integration |

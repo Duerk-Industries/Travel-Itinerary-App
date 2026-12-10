@@ -221,7 +221,7 @@ describe('Activity dialog layout', () => {
     fireEvent.changeText(getByPlaceholderText('Cost'), '$10');
     fireEvent.press(getByTestId('activity-save'));
 
-    await waitFor(() => expect(queryByTestId('activity-form-modal')).toBeNull());
+    await waitFor(() => expect(queryByTestId('activity-form-modal')).not.toBeOnTheScreen());
     expect(getByText('Museum Tour')).toBeTruthy();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
@@ -237,7 +237,7 @@ describe('Activity dialog layout', () => {
     fireEvent.press(within(getByTestId('activity-near-hotel')).getByLabelText('Near hotel'));
     fireEvent.press(getByTestId('activity-near-hotel-option-hotel-1'));
     fireEvent.press(getByTestId('activity-save'));
-    await waitFor(() => expect(queryByTestId('activity-form-modal')).toBeNull());
+    await waitFor(() => expect(queryByTestId('activity-form-modal')).not.toBeOnTheScreen());
     expect(getByText('Optional')).toBeTruthy();
   });
 

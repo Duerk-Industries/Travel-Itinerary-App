@@ -1,4 +1,4 @@
-// Jest Snapshot v1, https://goo.gl/fbAQLP
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
 exports[`published JSON Schema matches the checked-in snapshot (change the schema on purpose, then update it) 1`] = `
 {

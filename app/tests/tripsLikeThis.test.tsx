@@ -41,7 +41,7 @@ describe('Trips like this and sharing controls', () => {
     const view = render(<TripsLikeThis {...props} />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
     view.rerender(<TripsLikeThis {...props} tripId="other-trip" headers={{ Authorization: 'Bearer two' }} />);
-    await waitFor(() => expect(view.queryByText('Trips like this')).toBeNull());
+    await waitFor(() => expect(view.queryByText('Trips like this')).not.toBeOnTheScreen());
     await act(async () => { release(json({ trips: [source] })); });
     expect(view.queryByText('Paris ideas · Source blog')).toBeNull();
   });

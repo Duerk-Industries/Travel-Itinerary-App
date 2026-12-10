@@ -324,6 +324,11 @@ export const firebaseDraftStore: DraftStore = {
       throw error;
     }
   },
+  // A consistent read of the live itinerary in a read-only transaction (no locks; agent read tools).
+  async loadLiveTrip(tripId) {
+    const db = getDb();
+    return db.runTransaction((tx) => fbTx(db, tx).api.loadLive(tripId), { readOnly: true });
+  },
   async getItineraryDraft(draftId) {
     const snap = await draftsCol().doc(draftId).get();
     return snap.exists ? stripListed(snap.data() as Record<string, unknown>) : null;

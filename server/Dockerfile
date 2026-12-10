@@ -1,4 +1,5 @@
-FROM node:20-bookworm-slim AS build
+# Node 22: the MCP/A2A SDKs and oidc-provider need require(esm) (Phase 0 record §0.1).
+FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
 
@@ -9,7 +10,7 @@ COPY . .
 RUN npm run build
 RUN npm prune --omit=dev
 
-FROM node:20-bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS runtime
 
 ENV NODE_ENV=production
 WORKDIR /app

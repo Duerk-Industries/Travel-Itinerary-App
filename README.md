@@ -42,7 +42,7 @@ WanderBunnies is a shared trip-planning application for web, iOS, and Android. I
 
 ## Quick Start
 
-Requires Node 20+ and npm (the repository declares npm 10.8.2). Run commands from the repository root.
+Requires Node 22.12+ and npm (the repository declares npm 10.8.2). Run commands from the repository root.
 
 ```sh
 npm ci

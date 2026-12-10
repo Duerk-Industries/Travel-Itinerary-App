@@ -254,7 +254,7 @@ describe('Activities grid editing', () => {
     fireEvent.changeText(getByDisplayValue('Museum Tour'), 'Updated Museum Tour');
     await pressAndSettle(getByTestId('activity-table-save'));
 
-    await waitFor(() => expect(queryByTestId('activity-table-save')).toBeNull(), ASYNC_WAIT_OPTIONS);
+    await waitFor(() => expect(queryByTestId('activity-table-save')).not.toBeOnTheScreen(), ASYNC_WAIT_OPTIONS);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String((fetchSpy.mock.calls[0][1] as any).body));
     expect(body.updates).toEqual([{ id: 'tour-1', fields: { name: 'Updated Museum Tour' } }]);
@@ -289,7 +289,7 @@ describe('Activities grid editing', () => {
     });
     await pressAndSettle(getByTestId('activity-table-save'));
 
-    await waitFor(() => expect(queryByTestId('activity-table-save')).toBeNull(), ASYNC_WAIT_OPTIONS);
+    await waitFor(() => expect(queryByTestId('activity-table-save')).not.toBeOnTheScreen(), ASYNC_WAIT_OPTIONS);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const retryBody = JSON.parse(String((fetchSpy.mock.calls[1][1] as any).body));
     // tour-2 must not be resubmitted for deletion — it already succeeded on the first attempt.

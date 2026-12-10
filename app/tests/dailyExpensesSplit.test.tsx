@@ -89,7 +89,7 @@ describe('Daily expense form: who it is for', () => {
     expect(JSON.parse(post.init.body)).toMatchObject({ forIds: ['m1', 'm2'], forShares: { m1: 1, m2: 2 }, amount: 60 });
 
     // Split unevenly but leave every weight at one: that is just an equal split.
-    await waitFor(() => expect(screen.queryByTestId('expense-add-modal')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('expense-add-modal')).not.toBeOnTheScreen());
     calls.length = 0;
     fireEvent.press(screen.getByTestId('expense-add-button'));
     fireEvent.changeText(screen.getByPlaceholderText('Amount'), '10');

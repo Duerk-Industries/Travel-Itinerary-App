@@ -116,7 +116,7 @@ describe('TripBlogTab gallery rendering', () => {
     );
 
     expect(await findByText('Public preview — only content intended for public sharing is shown.')).toBeTruthy();
-    await waitFor(() => expect(queryByText('Rainier hike')).toBeNull());
+    await waitFor(() => expect(queryByText('Rainier hike')).not.toBeOnTheScreen());
     expect(queryByText('Planned activities')).toBeNull();
   });
 
