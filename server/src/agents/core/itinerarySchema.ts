@@ -3,6 +3,7 @@
 // Structural rules live in the Zod schema; rules that need the trip (dates, day numbers) live in
 // validateItineraryPayload.
 import { z } from 'zod';
+import { PlanningError } from '../../services/planningOperations';
 import { ACTIVITY_TYPES } from '../../utils/activityTypes';
 import { WB_ITINERARY_SCHEMA, type WbDay, type WbItinerary } from '../../types';
 
@@ -25,6 +26,12 @@ export const ITINERARY_LIMITS = {
 } as const;
 
 const utf8Bytes = (value: string): number => Buffer.byteLength(value, 'utf8');
+
+/** Throws PAYLOAD_TOO_LARGE past the itinerary byte limit (checked before validation, on any entry point). */
+export const assertItineraryPayloadSize = (payload: unknown): void => {
+  const bytes = Buffer.byteLength(JSON.stringify(payload ?? null), 'utf8');
+  if (bytes > ITINERARY_LIMITS.maxPayloadBytes) throw new PlanningError('PAYLOAD_TOO_LARGE', 413, `The itinerary is ${bytes} bytes; the limit is ${ITINERARY_LIMITS.maxPayloadBytes}.`);
+};
 
 const boundedText = (maxBytes: number) =>
   z.string().refine((value) => utf8Bytes(value) <= maxBytes, { message: `must be at most ${maxBytes} bytes` });

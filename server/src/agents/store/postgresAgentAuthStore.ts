@@ -103,4 +103,14 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     }
     return changed;
   },
+  async addTripToGrant(grantId, tripId) {
+    // Read-modify-write on one JSON column: re-read and retry so two trips created at the same time both end up in the grant.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const grant = await this.getAgentGrant(grantId);
+      if (!grant || grant.revokedAt || grant.allTrips) return false;
+      if (grant.tripIds.includes(tripId)) return true;
+      await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1 AND revoked_at IS NULL', [grantId, JSON.stringify({ ...grant, tripIds: [...grant.tripIds, tripId] })]);
+    }
+    return Boolean((await this.getAgentGrant(grantId))?.tripIds.includes(tripId));
+  },
 };

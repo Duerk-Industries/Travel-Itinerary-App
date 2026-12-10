@@ -217,6 +217,7 @@ const TRIP_ACTIVITY_TYPES: TripActivityType[] = [
   'LODGING_ADDED',
   'TOUR_ADDED',
   'NOTE_ADDED',
+  'ITINERARY_DRAFT_SHARED',
 ];
 
 const normalizePackingText = (value: string): string => value.trim().replace(/\s+/g, ' ');
@@ -6980,6 +6981,12 @@ export const listTrips = async (userId: string): Promise<Array<Trip & { groupNam
   return rows;
 };
 
+/** Extra options for createTrip. Agents create trips with a fixed id (a retry finds it) and must never reactivate a removed member. */
+export interface CreateTripOptions {
+  tripId?: string;
+  requireActiveMember?: boolean;
+}
+
 export const createTrip = async (
   userId: string,
   groupId: string,
@@ -6996,13 +7003,17 @@ export const createTrip = async (
     startYear?: number | null;
     durationDays?: number | null;
     currency?: string | null;
-  }
+  },
+  options?: CreateTripOptions
 ): Promise<Trip> => {
   const p = getPool();
   const existing = await p.query(
     `SELECT id, removed_at FROM group_members WHERE group_id = $1 AND user_id = $2 LIMIT 1`,
     [groupId, userId]
   );
+  if (options?.requireActiveMember && (!existing.rowCount || (existing.rows[0] as any).removed_at)) {
+    throw new Error('Not an active member of this group');
+  }
   if (existing.rowCount) {
     const removedAt = (existing.rows[0] as any).removed_at;
     if (removedAt) {
@@ -7021,7 +7032,7 @@ export const createTrip = async (
     );
   }
 
-  const id = randomUUID();
+  const id = options?.tripId ?? randomUUID();
   const { rows } = await p.query<Trip>(
     `INSERT INTO trips (id, group_id, name, description, notes, destination, location_ids, start_date, end_date, start_month, start_year, duration_days, currency, covered_by, must_see_attractions, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)

@@ -80,6 +80,8 @@ A release that only changes a flag still needs testing. Turning on a feature tha
 
 With `agent_mcp_server` on in the test environment, run the [client matrix](../agents.md#compatibility-results) **through the public Hosting URL**, not the Cloud Run URL: (1) MCP Inspector, (2) Claude (Desktop and claude.ai), (3) ChatGPT, (4) Gemini. For each: connect, approve one trip, call `list_trips` and `get_trip_context`, confirm an unselected trip is refused, disconnect from Account → Privacy and confirm the next call fails. Then confirm `curl -i https://<site>/mcp` answers `401` with a `WWW-Authenticate` header and `https://<site>/.well-known/oauth-protected-resource/mcp` returns JSON, and that none of `/mcp`, `/a2a`, `/.well-known/*` returns HTML. Record the results in the compatibility table.
 
+With `itinerary_drafts` on and a connection granted `itinerary:draft feedback:read trips:create`, run the refinement loop in each client: (0) `list_groups`, `create_trip` (confirm the trip appears for the whole group and that repeating the call returns the same trip); (1) ask it to plan the trip, confirm a private draft and a review link, and that another traveler cannot see the draft; (1b) have it share the draft and confirm one notification and one feed entry naming the connection; (2) react and comment as another traveler; (3) ask it to update the plan from the feedback and confirm it revises the same draft; (4) apply some items in the app and confirm they arrive as Proposed or Needs Booking with no expense created. Record each client's result.
+
 ## 5. Promote and verify production
 
 Proceed only when required checks pass, or a named owner explicitly records an accepted exception and its reason. Do not treat missing evidence as a pass.

@@ -61,6 +61,7 @@ const EVENT_ICON: Record<string, string> = {
   LODGING_ADDED: '🏨',
   TOUR_ADDED: '🎟️',
   NOTE_ADDED: '📝',
+  ITINERARY_DRAFT_SHARED: '📨',
 };
 
 // Intl.RelativeTimeFormat is available in Hermes on RN 0.71+ but older runtimes

@@ -135,9 +135,11 @@ export interface CreateDraftInput {
   lineage?: Record<string, string> | null;
   /** Deterministic id for an idempotent create: a retry returns the draft already made. */
   draftId?: string;
+  /** With draftId: the request hash, so the same key used for a different request is a conflict. */
+  operationHash?: string;
 }
 
-export const createDraft = async (actor: DraftActor, tripId: string, input: CreateDraftInput): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision }> => {
+export const createDraft = async (actor: DraftActor, tripId: string, input: CreateDraftInput): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision; replayed?: boolean }> => {
   const payload = await validate(tripId, input.payload);
   if (payload.basedOnRevision !== null) throw new PlanningError('REVISION_CONFLICT', 409, 'A new draft must have basedOnRevision: null.');
   return runTx(async (tx) => {
@@ -146,8 +148,10 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
       const existing = await tx.getDraft(input.draftId);
       if (existing) {
         const first = existing.tripId === tripId && existing.createdBy === actor.userId ? await tx.getRevision(existing.id, 1) : null;
-        if (!first) throw new PlanningError('IDEMPOTENCY_CONFLICT', 409, 'This operation key was already used.');
-        return { draft: existing, revision: first };
+        if (!first || (input.operationHash && first.operationHash && first.operationHash !== input.operationHash)) {
+          throw new PlanningError('IDEMPOTENCY_CONFLICT', 409, 'This operation key was already used for a different request.');
+        }
+        return { draft: existing, revision: first, replayed: true };
       }
     }
     const active = await tx.listActiveDrafts(tripId);
@@ -183,6 +187,7 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
       suggestions: (input.suggestions ?? []).slice(0, 50),
       summary: payload.summary ?? null,
       author: author(actor),
+      operationHash: input.operationHash ?? null,
       createdAt,
     };
     await tx.putDraft(draft);
@@ -196,12 +201,18 @@ export const addRevision = async (
   tripId: string,
   draftId: string,
   rawPayload: unknown,
-): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision }> => {
+  options: { operationHash?: string } = {},
+): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision; replayed?: boolean }> => {
   const payload = await validate(tripId, rawPayload);
   return runTx(async (tx) => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
     if (isClosed(draft)) throw new PlanningError('DRAFT_CLOSED', 409, 'This draft was discarded.');
+    if (options.operationHash && payload.basedOnRevision !== null && payload.basedOnRevision !== draft.latestRevision) {
+      // A retry of a write that already landed (the response was lost): return that revision.
+      const written = await tx.getRevision(draftId, payload.basedOnRevision + 1);
+      if (written?.operationHash === options.operationHash && written.author.userId === actor.userId) return { draft, revision: written, replayed: true };
+    }
     if (payload.basedOnRevision !== draft.latestRevision) {
       throw new PlanningError('REVISION_CONFLICT', 409, `This draft is at revision ${draft.latestRevision}. Base your change on it.`);
     }
@@ -218,6 +229,7 @@ export const addRevision = async (
       suggestions: previous?.suggestions ?? [],
       summary: payload.summary ?? null,
       author: author(actor),
+      operationHash: options.operationHash ?? null,
       createdAt,
     };
     const updated: ItineraryDraft = { ...draft, latestRevision: revision.revision, updatedAt: createdAt, status: draft.status === 'applied' ? 'open' : draft.status };
@@ -244,7 +256,7 @@ export const restoreRevision = async (actor: DraftActor, tripId: string, draftId
  * the same logical items (and cannot both add one); approvals, history and comments do not.
  * The fork keeps its own copy of the content, so pruning the source never affects it.
  */
-export const forkDraft = async (actor: DraftActor, tripId: string, sourceDraftId: string, revisionNumber: number, operationKey: string) => {
+export const forkDraft = async (actor: DraftActor, tripId: string, sourceDraftId: string, revisionNumber: number, operationKey: string, forkSource: DraftSource = { kind: 'human' }) => {
   const source = await store().getItineraryDraft(sourceDraftId);
   if (!source || source.tripId !== tripId || !canViewDraft(source, actor.userId)) throw notFound();
   if (source.visibility !== 'group') throw new PlanningError('DRAFT_FORBIDDEN', 403, 'Only a shared draft can be forked.');
@@ -254,7 +266,7 @@ export const forkDraft = async (actor: DraftActor, tripId: string, sourceDraftId
   return createDraft(actor, tripId, {
     payload: { ...revision.payload, basedOnRevision: null },
     title: `${source.title} (fork)`.slice(0, 200),
-    source: { kind: 'human' },
+    source: forkSource,
     suggestions: revision.suggestions,
     forkedFrom: { draftId: sourceDraftId, revision: revisionNumber },
     lineage: revision.lineage,
@@ -271,6 +283,12 @@ export const shareDraft = async (actor: DraftActor, tripId: string, draftId: str
   const at = nowIso();
   const shared: ItineraryDraft = { ...draft, visibility: 'group', sharedAt: at, sharedBy: actor.userId, updatedAt: at };
   await tx.putDraft(shared);
+  await tx.feed({
+    tripId, actorUserId: actor.userId, type: 'ITINERARY_DRAFT_SHARED', title: 'Itinerary draft shared',
+    summary: `"${draft.title}" was shared for review`,
+    // The connection is a label the client registered, not a verified claim about the model.
+    metadata: { draftId, ...(draft.source.kind === 'mcp' && draft.source.agentName ? { connection: draft.source.agentName } : {}) },
+  });
   await tx.enqueueEvent(event('itinerary_draft_shared', tripId, actor.userId, `shared:${draftId}`, { draftId, revision: draft.latestRevision }));
   await tx.audit({ actorUserId: actor.userId, action: 'ITINERARY_DRAFT_SHARED', afterState: { tripId, draftId } });
   return shared;
@@ -600,7 +618,8 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     await tx.feed({
       tripId, actorUserId: actor.userId, type: 'ITINERARY_ITEM_UPDATED', title: 'Itinerary updated',
       // No draft content here: a private draft's title or items must not reach the group feed.
-      summary: `${steps.length} itinerary change${steps.length === 1 ? '' : 's'} applied`, metadata: { applicationId },
+      summary: `${steps.length} itinerary change${steps.length === 1 ? '' : 's'} applied`,
+      metadata: { applicationId, ...(draft.visibility === 'group' && draft.source.kind === 'mcp' && draft.source.agentName ? { connection: draft.source.agentName } : {}) },
     });
     await tx.enqueueEvent(event('itinerary_draft_applied', tripId, actor.userId, `applied:${applicationId}`, {
       draftId, applicationId, changes: steps.length, visibility: draft.visibility,

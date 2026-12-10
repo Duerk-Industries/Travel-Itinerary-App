@@ -7,6 +7,7 @@ import * as db from '../../db';
 import { EntitlementError } from '../../errors';
 import { PlanningError } from '../../services/planningOperations';
 import { canUseFeature } from '../../services/entitlementService';
+import { PastTripDateError } from '../../services/tripCreationChecks';
 import type { AgentScope } from '../store/agentAuthStoreTypes';
 import type { AgentAuth } from '../auth/authenticateAgent';
 
@@ -46,6 +47,7 @@ export const toolErrorResult = (error: unknown) => {
   let guidance: string | undefined;
   if (error instanceof AgentToolError) ({ code, message, guidance } = error);
   else if (error instanceof PlanningError) { code = error.code; message = error.message; }
+  else if (error instanceof PastTripDateError) { code = 'PAST_TRIP_DATE'; message = error.message; guidance = 'Use dates that are not in the past.'; }
   else if (error instanceof EntitlementError) { code = error.code || 'ENTITLEMENT'; message = error.message; guidance = 'The traveler can check their plan in WanderBunnies.'; }
   else if (error && typeof error === 'object' && (error as { name?: string }).name === 'ZodError') { code = 'INVALID_INPUT'; message = 'The input did not match the tool schema.'; }
   return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify({ error: { code, message, ...(guidance ? { guidance } : {}) } }) }] };

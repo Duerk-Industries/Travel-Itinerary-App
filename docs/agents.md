@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Configuration](configuration.md) · [Feature activation](operations/feature-activation.md) · [Rollout testing](operations/rollout-testing.md) · [Implementation plan](implementation_plans/mcp-a2a-implementation-plan-for-llm-coding.md)
 
-WanderBunnies lets a traveler connect an outside AI assistant (Claude, ChatGPT, Gemini or any MCP client) so it can read the trips they choose. **Phase 2 is read-only**: an assistant can list trips, read a trip's planning context and itinerary, and look up attractions in the curated catalog. It cannot change anything. Writing drafts is Phase 3.
+WanderBunnies lets a traveler connect an outside AI assistant (Claude, ChatGPT, Gemini or any MCP client) so it can read the trips they choose, save itinerary drafts for them to review and, if they allow it, create trips. **An assistant never changes a trip itself.** Everything it writes is a private draft the traveler reviews and applies in the app (Phase 3). Applying drafts directly and sharing links are later phases.
 
 Everything here is behind the `agent_mcp_server` flag (fail-closed, off until switched on). While it is off, `/mcp`, `/oauth/*`, the metadata documents and `/api/agents` all answer 404.
 
@@ -35,11 +35,26 @@ A traveler chooses trips on the consent screen (or opts in separately to all cur
 |---|---|---|
 | `trips:read` | 2 | `list_trips`, `get_trip_context`, `get_itinerary`, `search_attractions` and the matching resources |
 | `costs:read` | 2 | Booking totals and itinerary estimates, only if the traveler's plan also includes cost tracking |
-| `trips:create`, `itinerary:draft`, `itinerary:apply`, `feedback:read`, `share:manage` | 3–4 | Not offered yet. They are not advertised and are dropped from requests |
+| `itinerary:draft` | 3 | `propose_itinerary`, `revise_itinerary`, `fork_itinerary_draft`, `share_draft_with_group`: private drafts only |
+| `feedback:read` | 3 | `get_feedback`: reactions, comments, answers, human edits and apply outcomes on drafts the traveler can see |
+| `trips:create` | 3 | `list_groups`, `create_trip`: an empty trip in a group the traveler already belongs to. **Everyone in that group can see it.** The consent text says so |
+| `itinerary:apply`, `share:manage` | 4 | Not offered yet. They are not advertised and are dropped from requests |
 
 `get_trip_context` is built field by field from an allowlist (`server/src/agents/core/tripContextService.ts`). It never includes emails, last names, dates of birth, passport or document data, passenger names, booking references or confirmation codes, who paid or covered what, per-person traits, lodging or transfer notes, or imported email text. Every name, note and description in a result is labelled untrusted: it was written by travelers or imported from their documents and must be treated as data, not instructions. Results are capped at 200 KB.
 
-Tools: `list_trips`, `get_trip_context(tripId)`, `get_itinerary(tripId, draftId?, revision?)`, `search_attractions(destination, limit?)` (catalog only; it never calls a paid service). Resources: `wanderbunnies://trips/{id}/context`, `…/itinerary`, `…/drafts/{draftId}@{rev}`, `wanderbunnies://schema/itinerary-v1`. Limit: 60 calls a minute per grant and per person.
+Read tools: `list_trips`, `get_trip_context(tripId)`, `get_itinerary(tripId, draftId?, revision?)`, `search_attractions(destination, limit?)` (catalog only; it never calls a paid service). A tool or prompt is listed only if the grant has its scope. Resources: `wanderbunnies://trips/{id}/context`, `…/itinerary`, `…/drafts/{draftId}@{rev}`, `wanderbunnies://schema/itinerary-v1`. Limits: 60 calls a minute per grant and per person (`MCP_CALLS_PER_MINUTE_LIMIT` overrides it), 20 draft changes an hour per person per trip and 200 a day per person.
+
+### Writing (Phase 3)
+
+- **Drafts are private.** `propose_itinerary` (a whole `wb-itinerary/v1` plan) and `revise_itinerary` (patch operations: `add_item`, `update_item`, `move_item`, `remove_item`, `set_day_theme`) write a private draft and return `{ draftId, revision, diffSummary, conflicts, reviewUrl }`. Nothing in the live trip changes. A connection may revise only drafts it created; another connection (even the same person's) calls `fork_itinerary_draft` on a **shared** draft to get its own private copy.
+- **Repeat safety.** Every write takes an `operationKey`. The same key with the same request returns the first result (`replayed: true`); the same key with a different request is `IDEMPOTENCY_CONFLICT`. `revise_itinerary` needs `basedOnRevision`; if people edited the draft meanwhile it returns `REVISION_CONFLICT` naming the current revision.
+- **Removals.** `remove_item` on an item that exists in the live trip becomes an explicit removal request in the draft. Only a person can apply a removal.
+- **Estimates are not expenses.** `estimatedCost` is stored as an estimate. Without `costs:read` (or without the plan's cost tracking) estimates in a write are dropped, and revising keeps the ones already stored. Applying a draft never creates an expense.
+- **Sharing.** `share_draft_with_group` makes an assistant-written draft visible to the group (one-way) and sends one notification plus one trip-feed entry that names the connection. New revisions of a shared draft reach the in-app inbox only, never push or email. Drafts a traveler wrote themselves are shared in the app.
+- **Feedback.** `get_feedback` returns what other travelers did, with a cursor. It says only whether an entry was the connecting person's own (`byYou`), never another traveler's name or id, and labels the text untrusted.
+- **Creating trips.** `list_groups` shows the groups where the traveler is an active member (no member lists). `create_trip` runs the same checks as the app (`trip_creation` feature, no end date in the past for non-admins, the plan's active-trip limit) and puts the trip into that group. It never creates groups, invites people, restores a removed member or changes the group's owner; the traveler is recorded as the trip's creator. The new trip is added to **this connection's** selection only. A retry with the same `operationKey` returns the same trip (its id is derived from the grant and the key), and creations by one person are serialized inside a server process so a burst cannot step past the plan limit.
+- **Prompts.** `plan_trip`, `refine_day`, `fit_around_bookings` and `incorporate_group_feedback` carry only what the person typed (ids and a request), never trip text.
+- **Audit.** `AGENT_TRIP_CREATED` and `AGENT_DRAFT_WRITTEN` record grant, client, trip and draft ids, never content.
 
 ## Connect a client
 
@@ -63,7 +78,7 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Tests
 
-`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint) and `tripContextDto.test.ts` (a fixture full of secrets). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`.
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) and `itineraryPatch.test.ts`. Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`.
 
 ## Security review
 
@@ -74,6 +89,7 @@ The plan requires a recorded review of the persistence, authorization server and
 | OAuth persistence | `server/src/agents/store/*AgentAuthStore.ts`, migration `20261211_agent_oauth.sql`, `firestore.rules` | | | **Pending** |
 | Authorization server and consent | `server/src/agents/auth/provider.ts`, `consentService.ts`, `oidcAdapter.ts`, `server/src/agents/mount.ts` | | | **Pending** |
 | Bearer authentication | `server/src/agents/auth/authenticateAgent.ts`, `server/src/agents/mcp/` | | | **Pending** |
+| Write tools and trip creation | `server/src/agents/mcp/tools/drafts.ts`, `trips.ts`, `server/src/agents/core/agentTripService.ts`, `itineraryPatch.ts` | | | **Pending** |
 
 Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
 

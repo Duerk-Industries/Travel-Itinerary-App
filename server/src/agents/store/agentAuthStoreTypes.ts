@@ -66,6 +66,8 @@ export interface AgentAuthStore {
   deleteAgentGrantsForUser(userId: string): Promise<number>;
   /** Removes one trip from every grant of a person (they left or were removed from it). */
   removeTripFromUserGrants(userId: string, tripId: string): Promise<number>;
+  /** Adds a trip to one grant's selection (a trip that grant created). A no-op for an all-trips or revoked grant. */
+  addTripToGrant(grantId: string, tripId: string): Promise<boolean>;
 }
 
 /** The oidc-provider models whose records are pruned after they expire. */

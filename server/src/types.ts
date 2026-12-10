@@ -286,7 +286,9 @@ export type AuditAction =
   | 'ITINERARY_DRAFT_DISCARDED'
   | 'AGENT_GRANT_CREATED'
   | 'AGENT_GRANT_REVOKED'
-  | 'AGENT_REFRESH_REUSE_DETECTED';
+  | 'AGENT_REFRESH_REUSE_DETECTED'
+  | 'AGENT_TRIP_CREATED'
+  | 'AGENT_DRAFT_WRITTEN';
 
 export interface AuditLogEntry {
   id: string;
@@ -1089,7 +1091,8 @@ export type TripActivityType =
   | 'FLIGHT_ADDED'
   | 'LODGING_ADDED'
   | 'TOUR_ADDED'
-  | 'NOTE_ADDED';
+  | 'NOTE_ADDED'
+  | 'ITINERARY_DRAFT_SHARED';
 
 export interface TripActivity {
   id: string;
@@ -1763,6 +1766,8 @@ export interface ItineraryDraftRevision {
   suggestions: DraftSuggestion[];
   summary: string | null;
   author: DraftAuthor;
+  /** Hash of the operation key and request that wrote this revision (agent writes): a retry returns it instead of conflicting. */
+  operationHash?: string | null;
   createdAt: string;
 }
 

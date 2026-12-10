@@ -21,6 +21,7 @@ export const startAgentServer = async (): Promise<Harness> => {
   process.env.WEB_URL = origin;
   process.env.BACKEND_URL = origin;
   process.env.NODE_ENV = 'test';
+  process.env.MCP_CALLS_PER_MINUTE_LIMIT = process.env.MCP_CALLS_PER_MINUTE_LIMIT ?? '5000';
   const { resetAgentConfigForTesting } = require('../../src/agents/config');
   resetAgentConfigForTesting();
   const { resetOidcProviderForTesting } = require('../../src/agents/auth/provider');

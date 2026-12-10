@@ -1,0 +1,315 @@
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
+import * as db from '../../src/db';
+import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
+import { notificationRepository } from '../../src/services/notificationRepository';
+import { dispatchDraftEvents } from '../../src/agents/core/draftOutboxDispatcher';
+import { makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
+import { addTripMember } from '../providerRows';
+import { connectAssistant, startAgentServer, type Harness } from './agentOAuthHarness';
+import { callTool, mcpClient, toolNames } from './agentToolHarness';
+
+// Plan 3.6: the write tools over the real OAuth flow and the real /mcp endpoint.
+
+const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures/agents/wb-itinerary-dated.json'), 'utf8'));
+const WRITE_SCOPES = 'trips:read itinerary:draft feedback:read costs:read';
+const drain = async () => { for (let i = 0; i < 5 && (await dispatchDraftEvents({ limit: 100 })) > 0; i += 1) { /* drain */ } };
+const key = () => randomUUID();
+
+describe('MCP write tools', () => {
+  let h: Harness;
+  let owner: { token: string; userId: string };
+  let member: { token: string; userId: string };
+  let tripId: string;
+  let itinerary: any;
+  const post = (token: string, p: string, body: unknown) => fetch(`${h.origin}${p}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+
+  const newTrip = async (name: string) => {
+    const group = (await post(owner.token, '/api/groups', { name: `${name} group` })).body;
+    const id = (await post(owner.token, '/api/trips', { groupId: group.id, name, destination: 'Paris', startDate: '2027-04-12', endDate: '2027-04-14' })).body.id as string;
+    await addTripMember(id, member.userId);
+    return id;
+  };
+  const connect = async (who: { token: string }, trips: string[], scope = WRITE_SCOPES) => {
+    const connected = await connectAssistant(h, who.token, { scope, tripIds: trips });
+    return mcpClient(h, connected.accessToken);
+  };
+  const propose = (client: any, extra: Record<string, unknown> = {}) =>
+    callTool(client, 'propose_itinerary', { tripId, operationKey: key(), itinerary: itinerary(tripId), ...extra });
+  const liveCounts = async () => ({
+    activities: (await db.listActivities(owner.userId, tripId)).length,
+    expenses: (await db.listExpenses(owner.userId, tripId)).length,
+  });
+
+  beforeAll(async () => {
+    await db.initDb();
+    h = await startAgentServer();
+    await seedTiersForTest();
+    const stamp = Date.now();
+    owner = await makeAdminUser({ firstName: 'Ada', lastName: 'Writes', email: `writes-owner-${stamp}@example.com`, password: 'secret123' });
+    member = await registerAndLoginWebUser({ firstName: 'Ben', lastName: 'Writes', email: `writes-member-${stamp}@example.com`, password: 'secret123' });
+    itinerary = (id: string) => ({ ...JSON.parse(JSON.stringify(fixture.payload)), tripId: id });
+    await db.setFeatureFlag('agent_mcp_server', true, null);
+    await db.setFeatureFlag('itinerary_drafts', true, null);
+    clearFeatureFlagCacheForTesting();
+  });
+  // Each test gets its own trip: a person may have only five open drafts on one.
+  let trips = 0;
+  beforeEach(async () => { trips += 1; tripId = await newTrip(`Writes trip ${trips}`); });
+  afterAll(async () => { await h.close(); });
+
+  it('shows only the tools and prompts the grant allows', async () => {
+    const readOnly = await connect(owner, [tripId], 'trips:read');
+    expect(await toolNames(readOnly)).toEqual(['get_itinerary', 'get_trip_context', 'list_trips', 'search_attractions']);
+    expect((await readOnly.listPrompts()).prompts).toEqual([]);
+    await readOnly.close();
+
+    const writer = await connect(owner, [tripId]);
+    expect(await toolNames(writer)).toEqual(expect.arrayContaining(['propose_itinerary', 'revise_itinerary', 'fork_itinerary_draft', 'share_draft_with_group', 'get_feedback']));
+    expect(await toolNames(writer)).not.toContain('create_trip');
+    expect((await writer.listPrompts()).prompts.map((p) => p.name).sort()).toEqual(['fit_around_bookings', 'incorporate_group_feedback', 'plan_trip', 'refine_day']);
+    // Descriptions are static text: no trip content ever appears in them.
+    const text = JSON.stringify((await writer.listTools()).tools) + JSON.stringify((await writer.listPrompts()).prompts);
+    expect(text).not.toContain('Writes trip');
+    const prompt = await writer.getPrompt({ name: 'plan_trip', arguments: { tripId } });
+    expect(JSON.stringify(prompt)).not.toContain('Writes trip');
+    expect(JSON.stringify(prompt)).toContain('propose_itinerary');
+    await writer.close();
+  });
+
+  it('saves a private draft, never touches the live trip, and is repeat-safe', async () => {
+    const before = await liveCounts();
+    const writer = await connect(owner, [tripId]);
+    const request = { tripId, operationKey: key(), itinerary: itinerary(tripId) };
+    const first = await callTool(writer, 'propose_itinerary', request);
+    expect(first.isError).toBe(false);
+    expect(first.body).toMatchObject({ revision: 1, visibility: 'private', replayed: false });
+    expect(first.body.reviewUrl).toContain(`/app/trips/${tripId}/drafts/${first.body.draftId}`);
+    expect(first.body.diffSummary.added).toBeGreaterThan(0);
+
+    const again = await callTool(writer, 'propose_itinerary', request);
+    expect(again.body).toMatchObject({ draftId: first.body.draftId, replayed: true });
+    const changed = await callTool(writer, 'propose_itinerary', { ...request, itinerary: { ...itinerary(tripId), summary: 'A different plan' } });
+    expect(changed.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+
+    expect(await liveCounts()).toEqual(before);
+    await writer.close();
+  });
+
+  it('keeps a private draft from other travelers, and shows hasDraft only to its author', async () => {
+    const writer = await connect(owner, [tripId]);
+    const made = await propose(writer);
+    const theirs = await connect(member, [tripId]);
+    const peek = await callTool(theirs, 'get_itinerary', { tripId, draftId: made.body.draftId });
+    expect(peek.body.error.code).toBe('DRAFT_NOT_FOUND');
+    const trips = await callTool(theirs, 'list_trips');
+    expect(trips.body.trips.find((t: any) => t.id === tripId).hasDraft).toBe(false);
+    const feedback = await callTool(theirs, 'get_feedback', { tripId, draftId: made.body.draftId });
+    expect(feedback.body.error.code).toBe('DRAFT_NOT_FOUND');
+    await writer.close(); await theirs.close();
+  });
+
+  it('revises with patch operations, rejects a stale base and replays a lost response', async () => {
+    const writer = await connect(owner, [tripId]);
+    const made = await propose(writer);
+    const draftId = made.body.draftId;
+    const operations = [
+      { op: 'add_item', day: { date: '2027-04-14' }, item: { ref: 'itm_new_cafe', kind: 'activity', title: 'Musée d\'Orsay', time: '10:00', durationMinutes: 120 } },
+      { op: 'update_item', ref: 'itm_louvre', set: { time: '11:00', notes: 'Later start.' } },
+      { op: 'move_item', ref: 'itm_falafel', toDay: { date: '2027-04-13' }, position: 0 },
+      { op: 'set_day_theme', day: { date: '2027-04-14' }, theme: 'Art day' },
+    ];
+    const revise = { tripId, draftId, basedOnRevision: 1, operationKey: key(), operations };
+    const second = await callTool(writer, 'revise_itinerary', revise);
+    expect(second.body).not.toHaveProperty('error');
+    expect(second).toMatchObject({ isError: false });
+    expect(second.body).toMatchObject({ revision: 2, replayed: false });
+
+    const read = await callTool(writer, 'get_itinerary', { tripId, draftId });
+    const days = read.body.itinerary.days;
+    const byDate = (date: string) => days.find((d: any) => d.date === date);
+    expect(byDate('2027-04-14').theme).toBe('Art day');
+    expect(byDate('2027-04-14').items.map((i: any) => i.ref)).toContain('itm_new_cafe');
+    expect(byDate('2027-04-13').items[0].ref).toBe('itm_falafel');
+    expect(byDate('2027-04-12').items.find((i: any) => i.ref === 'itm_louvre')).toMatchObject({ time: '11:00', notes: 'Later start.' });
+
+    // The response to the first call was lost: the same call again returns revision 2, writes no revision 3.
+    const retry = await callTool(writer, 'revise_itinerary', revise);
+    expect(retry.body).toMatchObject({ revision: 2, replayed: true });
+    // A different change on the old base is a conflict that says where the draft is now.
+    const stale = await callTool(writer, 'revise_itinerary', { ...revise, operationKey: key(), operations: [{ op: 'set_day_theme', day: { date: '2027-04-12' }, theme: 'Other' }] });
+    expect(stale.body.error.code).toBe('REVISION_CONFLICT');
+    expect(stale.body.error.message).toContain('revision 2');
+    await writer.close();
+  });
+
+  it('rejects patches that change identity, repeat a ref, or break the schema', async () => {
+    const writer = await connect(owner, [tripId]);
+    const draftId = (await propose(writer)).body.draftId;
+    const base = { tripId, draftId, basedOnRevision: 1 };
+    const locked = await callTool(writer, 'revise_itinerary', { ...base, operationKey: key(), operations: [{ op: 'update_item', ref: 'itm_louvre', set: { ref: 'other' } }] });
+    expect(locked.body.error.code).toBe('INVALID_PATCH');
+    const duplicate = await callTool(writer, 'revise_itinerary', { ...base, operationKey: key(), operations: [{ op: 'add_item', day: { date: '2027-04-12' }, item: { ref: 'itm_louvre', kind: 'note', title: 'Again' } }] });
+    expect(duplicate.body.error.code).toBe('INVALID_PATCH');
+    const missing = await callTool(writer, 'revise_itinerary', { ...base, operationKey: key(), operations: [{ op: 'remove_item', ref: 'nope' }] });
+    expect(missing.body.error.code).toBe('INVALID_PATCH');
+    const outside = await callTool(writer, 'revise_itinerary', { ...base, operationKey: key(), operations: [{ op: 'update_item', ref: 'itm_louvre', set: { time: '25:99' } }] });
+    expect(outside.body.error.code).toBe('INVALID_ITINERARY');
+    // Nothing was written by any of them.
+    expect((await callTool(writer, 'get_itinerary', { tripId, draftId })).body.draft.revision).toBe(1);
+    await writer.close();
+  });
+
+  it('lets a connection revise only what it wrote: others fork the shared draft instead', async () => {
+    const first = await connect(owner, [tripId]);
+    const second = await connect(owner, [tripId]); // the same person, a different connection
+    const theirs = await connect(member, [tripId]);
+    const draftId = (await propose(first)).body.draftId;
+    const patch = { tripId, draftId, basedOnRevision: 1, operationKey: key(), operations: [{ op: 'set_day_theme', day: { date: '2027-04-12' }, theme: 'Mine' }] };
+
+    expect((await callTool(second, 'revise_itinerary', patch)).body.error.code).toBe('DRAFT_NOT_YOURS');
+    // Private: the member cannot even fork it.
+    expect((await callTool(theirs, 'fork_itinerary_draft', { tripId, draftId, operationKey: key() })).body.error.code).toBe('DRAFT_NOT_FOUND');
+
+    const shared = await callTool(first, 'share_draft_with_group', { tripId, draftId });
+    expect(shared.body).toMatchObject({ visibility: 'group' });
+    // Shared: the member sees it but cannot revise someone else's draft.
+    expect((await callTool(theirs, 'get_itinerary', { tripId, draftId })).isError).toBe(false);
+    expect((await callTool(theirs, 'revise_itinerary', { ...patch, operationKey: key() })).body.error.code).toBe('DRAFT_NOT_YOURS');
+
+    const forkKey = key();
+    const fork = await callTool(theirs, 'fork_itinerary_draft', { tripId, draftId, operationKey: forkKey });
+    expect(fork.isError).toBe(false);
+    expect(fork.body).toMatchObject({ visibility: 'private', forkedFrom: { draftId, revision: 1 } });
+    expect(fork.body.draftId).not.toBe(draftId);
+    const forkAgain = await callTool(theirs, 'fork_itinerary_draft', { tripId, draftId, operationKey: forkKey });
+    expect(forkAgain.body.draftId).toBe(fork.body.draftId);
+
+    const revised = await callTool(theirs, 'revise_itinerary', { tripId, draftId: fork.body.draftId, basedOnRevision: 1, operationKey: key(), operations: patch.operations });
+    expect(revised.body.revision).toBe(2);
+    // The source draft did not move.
+    expect((await callTool(first, 'get_itinerary', { tripId, draftId })).body.draft.revision).toBe(1);
+    await first.close(); await second.close(); await theirs.close();
+  });
+
+  it('notifies the group exactly once when a draft is shared, and only in-app for revisions', async () => {
+    const tripForNotice = await newTrip('Notice trip');
+    const writer = await connectAssistant(h, owner.token, { scope: WRITE_SCOPES, tripIds: [tripForNotice] }).then((c) => mcpClient(h, c.accessToken));
+    const made = await callTool(writer, 'propose_itinerary', { tripId: tripForNotice, operationKey: key(), itinerary: itinerary(tripForNotice) });
+    await drain();
+    const inboxOf = async () => (await notificationRepository().listNotifications(member.userId, { limit: 100 })).filter((n: any) => JSON.stringify(n).includes(tripForNotice));
+    expect(await inboxOf()).toHaveLength(0); // private: nothing reaches the group
+
+    await callTool(writer, 'share_draft_with_group', { tripId: tripForNotice, draftId: made.body.draftId });
+    await callTool(writer, 'share_draft_with_group', { tripId: tripForNotice, draftId: made.body.draftId }); // idempotent
+    await drain();
+    expect((await inboxOf()).filter((n: any) => n.category === 'itinerary_draft_shared')).toHaveLength(1);
+
+    await callTool(writer, 'revise_itinerary', { tripId: tripForNotice, draftId: made.body.draftId, basedOnRevision: 1, operationKey: key(), operations: [{ op: 'set_day_theme', day: { date: '2027-04-12' }, theme: 'Changed' }] });
+    await drain();
+    const after = await inboxOf();
+    expect(after.filter((n: any) => n.category === 'itinerary_draft_shared')).toHaveLength(1);
+    expect(after.filter((n: any) => n.category === 'itinerary_draft_revised')).toHaveLength(1);
+
+    // The group sees the share in the trip feed, with the connection named and the person as actor.
+    const feed = await db.listTripActivity(tripForNotice, { limit: 20 });
+    const entry = feed.events.find((e) => e.type === 'ITINERARY_DRAFT_SHARED');
+    expect(entry).toBeTruthy();
+    expect(entry?.actorUserId).toBe(owner.userId);
+    expect(entry?.metadata.connection).toBe('Test Assistant');
+    expect(feed.events.filter((e) => e.type === 'ITINERARY_DRAFT_SHARED')).toHaveLength(1);
+    await writer.close();
+  });
+
+  it('returns feedback without other travelers\' identities, and advances with its cursor', async () => {
+    const writer = await connect(owner, [tripId]);
+    const draftId = (await propose(writer)).body.draftId;
+    await callTool(writer, 'share_draft_with_group', { tripId, draftId });
+    const react = await post(member.token, `/api/trips/${tripId}/itinerary-drafts/${draftId}/feedback`, { revision: 1, kind: 'reaction', itemRef: 'itm_louvre', value: -1 });
+    expect(react).toMatchObject({ status: 201 });
+    await post(member.token, `/api/trips/${tripId}/itinerary-drafts/${draftId}/feedback`, { revision: 1, kind: 'comment', itemRef: 'itm_louvre', value: 'Too early for us.' });
+
+    const first = await callTool(writer, 'get_feedback', { tripId, draftId });
+    expect(first.body.feedback.map((f: any) => f.kind)).toEqual(['reaction', 'comment']);
+    expect(first.body.feedback.every((f: any) => f.byYou === false)).toBe(true);
+    expect(JSON.stringify(first.body)).not.toContain(member.userId);
+    expect(first.body.notice).toContain('untrusted_user_content');
+    const next = await callTool(writer, 'get_feedback', { tripId, draftId, cursor: first.body.cursor });
+    expect(next.body.feedback).toEqual([]);
+    await writer.close();
+  });
+
+  it('needs the feedback and draft scopes', async () => {
+    const readOnly = await connect(owner, [tripId], 'trips:read');
+    expect(await toolNames(readOnly)).not.toContain('get_feedback');
+    const noFeedback = await connect(owner, [tripId], 'trips:read itinerary:draft');
+    const names = await toolNames(noFeedback);
+    expect(names).toContain('propose_itinerary');
+    expect(names).not.toContain('get_feedback');
+    expect((await noFeedback.listPrompts()).prompts.map((p) => p.name)).not.toContain('incorporate_group_feedback');
+    await readOnly.close(); await noFeedback.close();
+  });
+
+  it('refuses every write tool when the itinerary_drafts flag is off, and when the grant lacks the trip', async () => {
+    const writer = await connect(owner, [tripId]);
+    const other = await newTrip('Not in the grant');
+    expect((await callTool(writer, 'propose_itinerary', { tripId: other, operationKey: key(), itinerary: itinerary(other) })).body.error.code).toBe('TRIP_NOT_FOUND');
+    await db.setFeatureFlag('itinerary_drafts', false, null);
+    clearFeatureFlagCacheForTesting();
+    const off = await propose(writer);
+    expect(off.isError).toBe(true);
+    expect(off.body.error.code).toBe('FEATURE_DISABLED');
+    await db.setFeatureFlag('itinerary_drafts', true, null);
+    clearFeatureFlagCacheForTesting();
+    await writer.close();
+  });
+
+  it('keeps estimates out of the ledger: applying leaves cost at 0 and creates no expense', async () => {
+    const trip = await newTrip('Estimates trip');
+    const writer = await connectAssistant(h, owner.token, { scope: WRITE_SCOPES, tripIds: [trip] }).then((c) => mcpClient(h, c.accessToken));
+    const made = await callTool(writer, 'propose_itinerary', { tripId: trip, operationKey: key(), itinerary: itinerary(trip) });
+    expect(made.isError).toBe(false);
+    const before = { expenses: (await db.listExpenses(owner.userId, trip)).length };
+    const diff = (await (await fetch(`${h.origin}/api/trips/${trip}/itinerary-drafts/${made.body.draftId}`, { headers: { authorization: `Bearer ${owner.token}` } })).json()).diff;
+    const adds = diff.operations.filter((op: any) => op.kind === 'add').map((op: any) => op.id);
+    const applied = await post(owner.token, `/api/trips/${trip}/itinerary-drafts/${made.body.draftId}/apply`, { revision: 1, operationIds: adds, operationKey: key() });
+    expect(applied.status).toBe(200);
+    const louvre = (await db.listActivities(owner.userId, trip)).find((a: any) => /louvre/i.test(a.name));
+    expect(louvre).toBeTruthy();
+    expect(Number((louvre as any).cost ?? 0)).toBe(0);
+    expect((await db.listExpenses(owner.userId, trip)).length).toBe(before.expenses);
+    await writer.close();
+  });
+
+  it('drops estimates a grant without costs:read tries to write, and keeps the stored ones when revising', async () => {
+    const trip = await newTrip('Costs trip');
+    const noCosts = await connectAssistant(h, owner.token, { scope: 'trips:read itinerary:draft', tripIds: [trip] }).then((c) => mcpClient(h, c.accessToken));
+    const made = await callTool(noCosts, 'propose_itinerary', { tripId: trip, operationKey: key(), itinerary: itinerary(trip) });
+    expect(made.isError).toBe(false);
+    const stored = (await (await fetch(`${h.origin}/api/trips/${trip}/itinerary-drafts/${made.body.draftId}`, { headers: { authorization: `Bearer ${owner.token}` } })).json()).revision.payload;
+    const everyItem = [...stored.days.flatMap((d: any) => d.items), ...(stored.unscheduled ?? [])];
+    expect(everyItem.some((item: any) => item.estimatedCost != null)).toBe(false);
+    // And an update that tries to set one is ignored rather than stored.
+    const revised = await callTool(noCosts, 'revise_itinerary', { tripId: trip, draftId: made.body.draftId, basedOnRevision: 1, operationKey: key(), operations: [{ op: 'update_item', ref: 'itm_louvre', set: { estimatedCost: 99, notes: 'ok' } }] });
+    expect(revised.isError).toBe(false);
+    const read = await callTool(noCosts, 'get_itinerary', { tripId: trip, draftId: made.body.draftId });
+    expect(JSON.stringify(read.body)).not.toContain('estimatedCost');
+    await noCosts.close();
+  });
+
+  it('limits draft changes to 20 an hour per trip', async () => {
+    const trip = await newTrip('Rate trip');
+    const writer = await connectAssistant(h, owner.token, { scope: WRITE_SCOPES, tripIds: [trip] }).then((c) => mcpClient(h, c.accessToken));
+    const made = await callTool(writer, 'propose_itinerary', { tripId: trip, operationKey: key(), itinerary: itinerary(trip) });
+    let revision = 1;
+    let limited: any = null;
+    for (let i = 0; i < 25 && !limited; i += 1) {
+      const result = await callTool(writer, 'revise_itinerary', { tripId: trip, draftId: made.body.draftId, basedOnRevision: revision, operationKey: key(), operations: [{ op: 'set_day_theme', day: { date: '2027-04-12' }, theme: `Theme ${i}` }] });
+      if (result.isError) limited = result.body.error; else revision = result.body.revision;
+    }
+    expect(limited?.code).toBe('RATE_LIMITED');
+    expect(revision).toBeLessThanOrEqual(20); // the proposal counted too
+    await writer.close();
+  });
+});

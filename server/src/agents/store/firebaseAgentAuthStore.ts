@@ -111,4 +111,15 @@ export const firebaseAgentAuthStore: AgentAuthStore = {
     }
     return changed;
   },
+  async addTripToGrant(grantId, tripId) {
+    const ref = grants().doc(grantId);
+    return getDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      const grant = snap.data() as AgentGrant;
+      if (grant.revokedAt || grant.allTrips) return false;
+      if (!grant.tripIds.includes(tripId)) tx.update(ref, { tripIds: [...grant.tripIds, tripId] });
+      return true;
+    });
+  },
 };

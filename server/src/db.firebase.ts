@@ -746,6 +746,7 @@ const TRIP_ACTIVITY_TYPES: TripActivityType[] = [
   'LODGING_ADDED',
   'TOUR_ADDED',
   'NOTE_ADDED',
+  'ITINERARY_DRAFT_SHARED',
 ];
 
 export const getDb = (): Firestore => {
@@ -2605,10 +2606,12 @@ export const createTrip = async (
   userId: string,
   groupId: string,
   name: string,
-  details: Partial<Trip> = {}
+  details: Partial<Trip> = {},
+  options: { tripId?: string; requireActiveMember?: boolean } = {}
 ): Promise<Trip> => {
   const db = getDb();
   const allowed = await ensureMembership(groupId, userId);
+  if (!allowed && options.requireActiveMember) throw new Error('Not an active member of this group');
   if (!allowed) {
     await db.collection('group_members').doc(randomUUID()).set({
       groupId,
@@ -2618,7 +2621,7 @@ export const createTrip = async (
       removedAt: null,
     });
   }
-  const id = randomUUID();
+  const id = options.tripId ?? randomUUID();
   const payload = {
     createdBy: userId,
     groupId,
@@ -2637,7 +2640,8 @@ export const createTrip = async (
     coveredBy: details.coveredBy ?? {},
     createdAt: nowIso(),
   };
-  await db.collection('trips').doc(id).set(payload);
+  if (options.tripId) await db.collection('trips').doc(id).create(payload);
+  else await db.collection('trips').doc(id).set(payload);
   await rebuildTripAccessForTrip(id);
   await ensureTripPackingList(id);
   const activeUserIds = await listActiveGroupUserIds(groupId);

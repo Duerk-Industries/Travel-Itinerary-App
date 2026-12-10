@@ -1,4 +1,5 @@
 import { defaultTripCurrency } from '../services/tripCurrencyDefaults';
+import { assertMayCreateTrip, PastTripDateError } from '../services/tripCreationChecks';
 import { ensureUserInTrip, getFeatureFlag } from '../db';
 import { getPlanningDayPoints } from '../services/planningPointsService';
 import { locateTripItem } from '../services/locateItemService';
@@ -767,12 +768,7 @@ router.post('/', async (req, res) => {
     return;
   }
   try {
-    await assertCanUseFeature(userId, 'trip_creation', role);
-    if (role !== 'admin' && isPastUtcDate(typeof endDate === 'string' ? endDate : null)) {
-      res.status(403).json({ error: 'Non-admin users cannot create trips that end in the past.' });
-      return;
-    }
-    await assertUnderActiveTripLimit(userId, role);
+    await assertMayCreateTrip(userId, role, typeof endDate === 'string' ? endDate : null);
     const trip = await createTrip(userId, groupId, name.trim(), {
       description: typeof description === 'string' ? description.trim() || null : null,
       notes: typeof notes === 'string' ? notes.trim() || null : null,
@@ -791,6 +787,10 @@ router.post('/', async (req, res) => {
     recordServerEvent({ userId, role, eventName: 'trip_created', tripId: trip.id, properties: { via_wizard: false } });
     res.status(201).json(trip);
   } catch (err) {
+    if (err instanceof PastTripDateError) {
+      res.status(403).json({ error: err.message });
+      return;
+    }
     if (err instanceof EntitlementError) {
       res.status(402).json({ error: err.message, code: err.code });
       return;

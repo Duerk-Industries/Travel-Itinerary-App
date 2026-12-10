@@ -6,7 +6,7 @@ import { logError } from '../logger';
 import { canUseFeature, assertCanUseFeature } from '../services/entitlementService';
 import { PlanningError } from '../services/planningOperations';
 import type { UserRole } from '../types';
-import { ITINERARY_LIMITS } from '../agents/core/itinerarySchema';
+import { assertItineraryPayloadSize } from '../agents/core/itinerarySchema';
 import {
   addRevision,
   applyDraft,
@@ -78,12 +78,7 @@ const parse = <T extends z.ZodTypeAny>(schema: T, value: unknown, res: Response)
   return result.data;
 };
 
-const assertPayloadSize = (payload: unknown): void => {
-  const bytes = Buffer.byteLength(JSON.stringify(payload ?? null), 'utf8');
-  if (bytes > ITINERARY_LIMITS.maxPayloadBytes) {
-    throw new PlanningError('PAYLOAD_TOO_LARGE', 413, `The itinerary is ${bytes} bytes; the limit is ${ITINERARY_LIMITS.maxPayloadBytes}.`);
-  }
-};
+const assertPayloadSize = assertItineraryPayloadSize;
 
 const id = z.string().min(1).max(100);
 const cursorSchema = z.object({ updatedAt: z.string().max(40), id: z.string().max(100) });
