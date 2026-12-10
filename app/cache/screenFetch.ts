@@ -21,6 +21,16 @@ const asResponse = (data: unknown, stale = false): Response => new Response(JSON
 const cancelled = () => Object.assign(new Error('The request is no longer current.'), { name: 'AbortError' });
 const copy = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const DENIED = [401, 402, 403, 404];
+type PendingWrite = { categories: HttpCacheCategory[]; finished: Promise<void> };
+const pendingWrites = new WeakMap<ScreenCache, Set<PendingWrite>>();
+const waitForWrites = async (cache: ScreenCache, category: HttpCacheCategory): Promise<void> => {
+  // Another save can start while an earlier one settles.
+  for (;;) {
+    const pending = [...(pendingWrites.get(cache) ?? [])].filter(write => write.categories.includes(category));
+    if (!pending.length) return;
+    await Promise.all(pending.map(write => write.finished));
+  }
+};
 
 const authorization = (headers?: HeadersInit): string | undefined => {
   if (!headers) return undefined;
@@ -52,6 +62,9 @@ const write = async (cache: ScreenCache, pathname: string, input: RequestInfo | 
   const affected = (query: Query) => categories.includes(query.meta?.httpCategory as HttpCacheCategory);
   let finish = () => {};
   const finished = new Promise<void>(resolve => { finish = resolve; });
+  const pending = pendingWrites.get(cache) ?? new Set<PendingWrite>();
+  const entry = { categories, finished };
+  pending.add(entry); pendingWrites.set(cache, pending);
   // Reads already in flight would return pre-write data; their callers retry once this write settles.
   for (const query of cache.client.getQueryCache().getAll()) {
     if (affected(query) && query.state.fetchStatus === 'fetching') markWriteCancelled(cache, query, finished);
@@ -70,7 +83,7 @@ const write = async (cache: ScreenCache, pathname: string, input: RequestInfo | 
       }
     }
     return response;
-  } finally { finish(); }
+  } finally { pending.delete(entry); finish(); }
 };
 
 /** Explicit fetch import for screens/helpers; does not patch the platform fetch implementation. */
@@ -89,6 +102,7 @@ export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetch
 
   const policy = httpCachePolicy(pathname);
   if (!policy || init.cache === 'no-store') return globalThis.fetch(input, init);
+  await forCaller(waitForWrites(cache, policy.category), init.signal);
   await cache.restore();
   if (!current()) throw cancelled();
   const key: QueryKey = ['http', path];
@@ -107,6 +121,8 @@ export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetch
     queryKey: key, staleTime: policy.staleTime,
     meta: { persist: policy.persist, httpCategory: policy.category, httpStaleTime: policy.staleTime },
     queryFn: async ({ signal }) => {
+      await forCaller(waitForWrites(cache, policy.category), signal);
+      if (signal.aborted) throw cancelled();
       const controller = new AbortController();
       const abort = () => controller.abort();
       signal.addEventListener('abort', abort, { once: true });

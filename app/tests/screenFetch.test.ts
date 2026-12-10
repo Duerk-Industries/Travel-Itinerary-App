@@ -219,6 +219,57 @@ describe('screen views and writes', () => {
   const key = ['http', '/api/activities?tripId=trip-a'];
   const pending = () => { let resolve!: (response: Response) => void; return { promise: new Promise<Response>(done => { resolve = done; }), resolve: (r: Response) => resolve(r) }; };
 
+  it('retains current HTTP views under memory pressure so background refresh still reaches them', async () => {
+    const cache = session(); const network = global.fetch as jest.Mock;
+    network.mockImplementation(async () => json([{ id: 'initial' }]));
+    const apply = jest.fn();
+    await screenFetch(endpoint, { headers: auth, onCached: apply, isCurrent: () => true });
+    for (let i = 0; i < 85; i++) {
+      await screenFetch(`https://test.example/api/activities?tripId=other-${i}`, { headers: auth });
+    }
+    expect(cache.client.getQueryCache().getAll().length).toBeLessThanOrEqual(80);
+    expect(cache.client.getQueryData(key)).toEqual([{ id: 'initial' }]);
+    network.mockImplementation(async () => json([{ id: 'updated' }]));
+    await cache.client.refetchQueries({ predicate: query => isCurrentHttpView(cache, query) });
+    expect(apply).toHaveBeenLastCalledWith([{ id: 'updated' }]);
+  });
+
+  it('a view opened during a save waits for confirmation before previewing or fetching its data', async () => {
+    session(); const network = global.fetch as jest.Mock;
+    network.mockResolvedValueOnce(json([{ id: 'old' }]));
+    await screenFetch(endpoint, { headers: auth });
+    const save = pending();
+    network.mockImplementationOnce(() => save.promise).mockResolvedValueOnce(json([{ id: 'new' }]));
+    const writing = screenFetch('https://test.example/api/activities', { method: 'POST', headers: auth, body: '{}' });
+    const preview = jest.fn();
+    const reading = screenFetch(endpoint, { headers: auth, onCached: preview });
+    await new Promise(done => setTimeout(done, 0));
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(preview).not.toHaveBeenCalled();
+    save.resolve(json({ ok: true })); await writing;
+    expect(await (await reading).json()).toEqual([{ id: 'new' }]);
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('waits for all overlapping saves and lets a waiting reader abort independently', async () => {
+    session(); const network = global.fetch as jest.Mock;
+    const first = pending(); const second = pending();
+    network.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise)
+      .mockResolvedValueOnce(json([{ id: 'confirmed' }]));
+    const one = screenFetch(endpoint, { headers: auth, method: 'POST', body: '{}' });
+    const two = screenFetch(endpoint, { headers: auth, method: 'POST', body: '{}' });
+    const controller = new AbortController();
+    const aborted = screenFetch(endpoint, { headers: auth, signal: controller.signal });
+    const rejection = expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+    const reader = screenFetch(endpoint, { headers: auth });
+    controller.abort(); await rejection;
+    first.resolve(json({ ok: true })); await one;
+    await new Promise(done => setTimeout(done, 0));
+    expect(network).toHaveBeenCalledTimes(2);
+    second.resolve(json({ error: 'save failed' }, 500)); await two;
+    expect(await (await reader).json()).toEqual([{ id: 'confirmed' }]);
+  });
+
   it('delivers background updates to every current screen showing the same list', async () => {
     const cache = session(); const network = global.fetch as jest.Mock;
     network.mockResolvedValueOnce(json([{ id: 'first' }])).mockResolvedValueOnce(json([{ id: 'first' }])).mockResolvedValueOnce(json([{ id: 'second' }]));

@@ -1,5 +1,5 @@
 import { notifyScreenReadResume } from './screenSession';
-import { clearHttpViews, forgetHttpQuery, isHttpDirty, publishHttpView } from './httpViews';
+import { clearHttpViews, forgetHttpQuery, isCurrentHttpView, isHttpDirty, publishHttpView } from './httpViews';
 import { QueryClient, dehydrate, hydrate, type QueryKey } from '@tanstack/react-query';
 import * as storage from './screenCacheStorage';
 
@@ -78,7 +78,7 @@ export class ScreenCache {
         // Bound inactive memory entries without per-query timers surviving account teardown.
         const queries = this.client.getQueryCache().getAll();
         const excess = queries.length - 80;
-        if (excess > 0) for (const query of queries.filter(query => !query.isActive())
+        if (excess > 0) for (const query of queries.filter(query => !query.isActive() && query.state.fetchStatus !== 'fetching' && !isCurrentHttpView(this, query))
           .sort((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt).slice(0, excess)) {
           this.client.removeQueries({ queryKey: query.queryKey, exact: true });
         }

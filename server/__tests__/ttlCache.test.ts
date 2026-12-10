@@ -121,6 +121,23 @@ describe('TtlCache', () => {
     expect(cache.get('b')).toBe(2);
   });
 
+  it.each(['delete', 'clear', 'set'] as const)('%s retires pending fetches without letting them overwrite newer data', async operation => {
+    const { TtlCache } = await import('../src/utils/ttlCache');
+    const cache = new TtlCache<number>();
+    let finish!: (value: number) => void;
+    const older = cache.getOrFetch('a', () => new Promise<number>(resolve => { finish = resolve; }));
+    await Promise.resolve();
+    if (operation === 'clear') cache.clear();
+    else if (operation === 'delete') cache.delete('a');
+    else cache.set('a', 2);
+    const fresh = jest.fn(async () => 2);
+    expect(await cache.getOrFetch('a', fresh)).toBe(2);
+    expect(fresh).toHaveBeenCalledTimes(operation === 'set' ? 0 : 1);
+    finish(1);
+    expect(await older).toBe(1);
+    expect(cache.get('a')).toBe(2);
+  });
+
   it('respects per-call ttl override in set()', () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
