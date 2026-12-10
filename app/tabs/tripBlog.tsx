@@ -820,6 +820,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   };
   const closePhotoComposer = () => { setComposerFiles(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
 
+  // Add actions enter authoring before the photo effect waits for editable days.
+  useEffect(() => {
+    if (!readOnly && (autoOpenAddPhotos || autoOpenActivityCapture?.date)) setEditMode(true);
+  }, [readOnly, autoOpenAddPhotos, autoOpenActivityCapture?.date]);
+
   // Deep-link target for the evening trip reminder notification (see tripReminderNotifications.ts
   // / App.tsx's notification response listener) — opens the same picker the "+ Add photos" button
   // does, defaulted to today, once this tab has finished loading enough to edit.
