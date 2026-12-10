@@ -232,6 +232,9 @@ const FAIL_CLOSED_FLAGS = new Set([
   // An unseeded DB row must not silently enable AI-driven writes on a fresh or
   // misconfigured deployment.
   'ai_assistant_actions',
+  // MCP/A2A plan Phase 1: drafts replace the generator's direct writes and add a new apply path
+  // into live trips. A deployment whose seed has not arrived must keep today's behavior.
+  'itinerary_drafts',
 ]);
 
 /**

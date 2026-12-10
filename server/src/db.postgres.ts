@@ -1560,6 +1560,12 @@ export const initDb = async (): Promise<void> => {
     await del('feature_flags');
     await del('tiers');
     await del('features');
+    await del('domain_event_outbox');
+    await del('itinerary_draft_feedback');
+    await del('itinerary_draft_lineage');
+    await del('itinerary_draft_applications');
+    await del('itinerary_draft_revisions');
+    await del('itinerary_drafts');
     await del('message_reads');
     await del('trip_messages');
     await del('trip_comments');
@@ -14463,3 +14469,6 @@ export const listTripTemplates = async (options: { enabledOnly?: boolean } = {})
 };
 
 export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, setLastExpenseCurrency } from './services/moneyMetadataPostgres';
+
+// Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
+export { postgresDraftStore as itineraryDraftStore } from './agents/store/postgresDraftStore';

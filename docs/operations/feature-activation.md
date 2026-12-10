@@ -77,6 +77,12 @@ Enable these strictly in order; each step depends on the one before.
 | **Receiver trust** (verified forwarder) | A trusted gateway that signs observations; `INGESTION_RECEIVER_AUTH_SECRET`, `INGESTION_RECEIVER_AUTH_ID`, `INGESTION_RECEIVER_AUTH_POLICY_VERSION`; real Gmail/Outlook/Apple fixtures validated | `feature_ingest_receiver_auth` | A forward from a verified address is marked trusted; anything else stays a suggestion | [Receiver auth](gap-closing-receiver-auth.md) |
 | **Automatic adding** | All of the above, **plus** the pilot gate: ≥99% precision over ≥200 audited assignments, zero wrong-trip (gap-closing §10.1 #7) | `planning_auto_assign` (**cohort**): admins first, then everyone | A confident match is added with "Added to … · Undo"; Undo works for 7 days; ambiguous matches still ask | [Matching and review](gap-closing-matching-review.md) |
 
+## Itinerary drafts
+
+| Feature | Before you enable | Flags, in order | Check | Details |
+|---|---|---|---|---|
+| **Itinerary drafts** (review before applying; paste import; built-in generator saves a draft) | Migration `server/migrations/20261210_itinerary_drafts.sql` applied (Postgres); Firestore indexes from `firestore.indexes.json` deployed and **Enabled** (the emulator does not check them); privacy notice updated for draft retention (closed drafts 90 days, dispatched events 30 days) | `itinerary_drafts` (fail-closed: a missing row means off) | Generate an itinerary → a private draft appears in the overview banner and the trip is unchanged; apply some changes → items appear as Proposed/Needs Booking with "est." values and **no** ledger expense; apply again with the same key → nothing duplicates; Undo restores the trip; share → group members get a notification; a follower sees no banner. Turning the flag off returns generation to writing the trip directly | [Draft format](../itinerary-import-export-schema.md#13-format-e--wb-itineraryv1-drafts) |
+
 ## Premium and billing features
 
 These use the `premium` master flag plus per-option settings in Admin → Billing → Premium parsing. See [feature flags: Premium and parsing options](../feature-flags.md#premium-and-parsing-options) and the [subscription checklist](../stripe-premium-subscriptions-checklist.md). Bank import (`expense_import_plaid*`) has its own [plan](../plaid-transaction-import-plan.md); its flags are fail-closed and must never block disconnect or deletion cleanup.

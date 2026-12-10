@@ -29,3 +29,11 @@ reservedUsernames:
   - status
   - null
   - undefined
+  - app
+  - trips
+  - public
+  - confirm
+  - confirm-email
+  - mcp
+  - a2a
+  - well-known

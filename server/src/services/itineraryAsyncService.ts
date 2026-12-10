@@ -23,7 +23,9 @@ import { logError, logInfo } from '../logger';
 import { repairGeneratedLocations } from '../utils/generatedLocations';
 import { getEnvFlag, isLocalEnv } from '../env';
 import { incrementMetric, recordTiming } from '../metrics';
-import { failGenerationUsage, finalizeGenerationUsage } from './entitlementService';
+import { failGenerationUsage, finalizeGenerationUsage, isFeatureEnabled } from './entitlementService';
+import { createDraft } from '../agents/core/itineraryDraftService';
+import { generatedResultToWbItinerary } from '../agents/core/generatorDraft';
 import {
   generateItineraryViaPromptPlan,
   type ItineraryGeneratedItems,
@@ -66,6 +68,8 @@ export type AsyncItineraryJob = {
    * over time via ETA_CALIBRATION below as real job durations are observed. */
   etaSeconds?: number | null;
   result?: {
+    /** Set when the itinerary_drafts flag is on: the result is a private draft, the live trip is untouched. */
+    draftId?: string;
     itineraryId: string;
     detailsCount: number;
     transfersCount: number;
@@ -483,6 +487,21 @@ const ensureItineraryId = async (params: {
     Number(params.budget ?? 0)
   );
   return created.id;
+};
+
+/** Stores a generation as a private draft (source 'builtin'); returns its id. */
+const saveGenerationAsDraft = async (
+  userId: string,
+  tripId: string,
+  result: Pick<ItineraryPromptPlanResult, 'details' | 'generatedItems' | 'planMarkdown'>,
+): Promise<string> => {
+  const trip = await getTripById(tripId);
+  if (!trip) throw new Error('Trip not found');
+  const { payload, suggestions } = generatedResultToWbItinerary(trip, result);
+  const { draft } = await createDraft({ userId, kind: 'human' }, tripId, {
+    payload, suggestions, title: 'Generated itinerary', source: { kind: 'builtin', agentName: 'WanderBunnies generator' },
+  });
+  return draft.id;
 };
 
 const persistResult = async (params: {
@@ -906,6 +925,31 @@ const runJob = async (jobId: string, input: QueueInput): Promise<void> => {
       await writeLocalGenerationArtifacts(jobId, input, generationInput, result).catch((err) =>
         logError('[itinerary] failed to write local generation artifacts', err)
       );
+    }
+
+    if (await isFeatureEnabled('itinerary_drafts', input.userId).catch(() => false)) {
+      // Spec §8.3: with drafts on, generation never touches the live itinerary, its details or
+      // booking records. It becomes a private draft for the requester to review and apply.
+      updateJobStage(jobId, 'saving', input.days);
+      const draftId = await saveGenerationAsDraft(input.userId, input.tripId, result);
+      job.status = 'completed';
+      job.updatedAt = nowIso();
+      job.etaSeconds = 0;
+      job.result = {
+        draftId, itineraryId: '', detailsCount: 0, transfersCount: 0, lodgingsCount: 0, activitiesCount: 0, carRentalsCount: 0,
+        annotations: result.annotations, ...(result.roadTrip ? { roadTrip: result.roadTrip } : {}),
+      };
+      jobs.set(jobId, job);
+      if (input.idempotencyKey && input.usageWindowKey) {
+        await finalizeGenerationUsage({
+          userId: input.userId, windowKey: input.usageWindowKey, idempotencyKey: input.idempotencyKey,
+          responseBody: { jobId, tripId: input.tripId, itineraryId: '', draftId, status: 'completed', result: job.result },
+        });
+      }
+      logInfo(`[itinerary][async] completed job=${jobId} trip=${input.tripId} as draft=${draftId}`);
+      incrementMetric('itinerary_generation_success');
+      recordTiming('itinerary_generation_duration_ms', Date.now() - jobStart, { success: true });
+      return;
     }
 
     const itineraryId = await ensureItineraryId({

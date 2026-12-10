@@ -96,6 +96,7 @@ import { orderDayActivities } from './utils/dayOrder';
 import type { DayOrderOutcome } from './db.postgres';
 import { buildPackingListDisplayGroups } from './utils/packingListDisplay';
 import { getApiLimitsConfig } from './config/apiLimits';
+import { getReservedUsernames } from './config/authFlags';
 import { DEFAULT_PACKING_LIST_ITEMS } from './config/defaultPackingList';
 import { ActivityBlockSchema, LocationProfileSchema, type ActivityBlock, type LocationProfile } from './schemas/itineraryCacheSchemas';
 
@@ -217,7 +218,14 @@ const generateUniqueUsername = async (
 
   let candidate = base.slice(0, USERNAME_MAX_LEN);
   let counter = 2;
-  while (!USERNAME_ALLOWED_REGEX.test(candidate) || !(await isUsernameAvailable(candidate, excludeUserId))) {
+  // Same reserved-name rule as the Postgres adapter: route segments such as `oauth`, `app` or `admin`
+  // must never become a username, or a public blog URL /{username}/{trip} would collide with them.
+  const reserved = new Set(getReservedUsernames().map((name) => name.toLowerCase()));
+  while (
+    !USERNAME_ALLOWED_REGEX.test(candidate) ||
+    reserved.has(candidate.toLowerCase()) ||
+    !(await isUsernameAvailable(candidate, excludeUserId))
+  ) {
     candidate = appendUsernameSuffix(base, counter);
     counter += 1;
     if (counter > 100000) {
@@ -2693,7 +2701,9 @@ export const updateTripCovering = async (
 // collection must be cleared explicitly here.
 const deleteAllTripArtifacts = async (tripId: string): Promise<void> => {
   const db = getDb();
-  for (const collection of ['trip_blog_privacy_choices', 'blog_visibility_transitions']) {
+  // Itinerary drafts and everything hanging off them (Phase 0 record §0.6: trip deletion cascades).
+  for (const collection of ['trip_blog_privacy_choices', 'blog_visibility_transitions', 'itinerary_draft_feedback', 'itinerary_draft_applications',
+    'itinerary_draft_bases', 'itinerary_draft_revisions', 'itinerary_draft_lineage', 'domain_event_outbox', 'itinerary_drafts']) {
     for (;;) {
       const page = await db.collection(collection).where('tripId', '==', tripId).limit(200).get();
       if (page.empty) break;
@@ -10329,3 +10339,6 @@ export const listTripTemplates = async (options: { enabledOnly?: boolean } = {})
 };
 
 export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, setLastExpenseCurrency } from './services/moneyMetadataFirebase';
+
+// Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
+export { firebaseDraftStore as itineraryDraftStore } from './agents/store/firebaseDraftStore';

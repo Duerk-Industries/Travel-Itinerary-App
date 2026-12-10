@@ -74,6 +74,8 @@ router.get('/:id/open', safe(async (req, res) => {
     if (!activity || activity.tripId !== tripId) { res.status(404).json({ error: 'This activity is no longer available.' }); return; }
   }
   // Never return an arbitrary stored URL for the client to follow.
-  res.json({ tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : (row.category === 'activity_recap' || row.category === 'blog_visibility') ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
+  // Shared/revised draft notifications open the review; an applied one opens the live trip only.
+  const draftId = (row.category === 'itinerary_draft_shared' || row.category === 'itinerary_draft_revised') && typeof row.payload?.draftId === 'string' ? row.payload.draftId : null;
+  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : (row.category === 'activity_recap' || row.category === 'blog_visibility') ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
 }));
 export default router;

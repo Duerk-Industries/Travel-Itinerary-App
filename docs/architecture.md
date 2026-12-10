@@ -46,6 +46,7 @@ Routes authorize account/group/trip access, apply feature and entitlement checks
 | `/api/lodgings`, `/api/activities`, `/api/car-rentals` | Trip items and completed-item ratings |
 | `/api/expenses`, `/api/payments` | Expenses and ledger payments |
 | `/api/itinerary`, `/api/itineraries` | Generation jobs and stored itinerary/day records |
+| `/api/trips/:id/itinerary-drafts` | Itinerary drafts: review, partial apply, undo, revisions, forks and feedback (flag `itinerary_drafts`) |
 | `/api/ingestion`, `/api/ingestion/gmail` | Document/mail intake, review and Gmail integration |
 | `/api/billing`, `/api/plaid` | Optional subscription billing and bank transaction import |
 | `/api/places`, `/api/maps`, `/api/affiliate` | Place lookup, maps and affiliate descriptors |
@@ -78,6 +79,22 @@ Many subsystems ship switched off behind flags. The [feature activation guide](o
 | AI | `server/src/ai/`, itinerary services | `ai_*`, `itinerary_*` | [AI chapters](implementation_plans/Chapter_02_Core_AI_Platform_Architecture.md) |
 | Billing and bank import | `server/src/billing/`, `packages/plaid-transactions/` | `premium`, `expense_import_plaid*` | [Tiers](tiers.md), [subscriptions](stripe-premium-subscriptions-checklist.md) |
 | Chat and presence | `server/src/socket/`, `packages/messaging/` | — | [WebSockets and chat](websockets-and-chat.md) |
+| Itinerary drafts | `server/src/agents/core/` (service, diff, outbox, retention), `server/src/agents/store/` (one store per adapter), `itineraryDraftRoutes.ts`; client `ItineraryDraftsPanel.tsx`, `ItineraryDraftReview.tsx` | `itinerary_drafts` (fail-closed) | [Draft format](itinerary-import-export-schema.md#13-format-e--wb-itineraryv1-drafts), [plan](implementation_plans/mcp-a2a-implementation-plan-for-llm-coding.md) |
+
+#### Itinerary drafts
+
+A generated or imported itinerary is stored as a **draft**, not written to the trip. People review the difference against the live trip and apply the changes they pick. The parts:
+
+- **Format.** Drafts hold `wb-itinerary/v1` payloads, validated by `server/src/agents/core/itinerarySchema.ts`.
+- **Revisions.** Each draft keeps numbered revisions. The 50 newest are kept; any revision an application or a piece of feedback refers to is never pruned.
+- **Store.** Business rules live once in `itineraryDraftService.ts`. Each adapter supplies a `DraftTx` transaction:
+  - Postgres takes a row lock on the trip.
+  - Firestore runs a buffered transaction, and a document create fails on duplicates.
+- **Diff.** `itineraryDiff.ts` compares three ways: the draft, the trip as it was when the item entered the draft (the base), and the trip now. Booked, Completed and Cancelled items are never changed.
+- **Apply and undo.** An apply is idempotent per operation key and records before-images. Undo restores the before-images, and only while nothing changed since the apply.
+- **Estimates.** Estimates are stored as `estimatedCost`. They never become expenses.
+- **Side effects.** Notifications, blog sync and the socket event `itinerary:drafts_changed` go through `domain_event_outbox`. The outbox is written in the same transaction as the change and dispatched by a leased sweep, so its state lives in the database rather than in process memory.
+- **Built-in generator.** When the flag is on, the generator saves its result as a private draft instead of writing to the trip.
 
 Use [WebSockets and chat](websockets-and-chat.md), [blog architecture](trip-blog-social-architecture.md), [ingestion rollout](ingestion-rollout.md), and the [AI implementation chapters](implementation_plans/Chapter_02_Core_AI_Platform_Architecture.md) for subsystem detail. The chapters include design/planning material; the checked-in service and flags determine actual behavior.
 

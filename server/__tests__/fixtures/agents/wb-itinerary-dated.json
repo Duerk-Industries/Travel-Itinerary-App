@@ -1,0 +1,52 @@
+{
+  "trip": { "id": "trip_dated", "startDate": "2027-04-12", "endDate": "2027-04-14", "startMonth": null, "durationDays": 3, "currency": "EUR" },
+  "payload": {
+    "schema": "wb-itinerary/v1",
+    "tripId": "trip_dated",
+    "basedOnRevision": null,
+    "basePlanningRevision": "pr_0",
+    "summary": "Three Paris days, slow mornings",
+    "tripGuideMarkdown": "## Paris\nStart late, walk a lot. See [the Louvre](https://www.louvre.fr).",
+    "days": [
+      {
+        "dayNumber": 1,
+        "date": "2027-04-12",
+        "theme": "Le Marais and the islands",
+        "items": [
+          { "ref": "itm_louvre", "wbTarget": null, "kind": "activity", "title": "Louvre Museum", "activityType": "Ticketed Attraction", "time": "09:30", "durationMinutes": 180, "location": { "name": "Musée du Louvre", "address": "Rue de Rivoli, 75001 Paris", "lat": 48.8606, "lng": 2.3376 }, "estimatedCost": 22, "estimatedCostCurrency": "EUR", "needsBooking": true, "notes": "Book the timed entry." },
+          { "ref": "itm_falafel", "wbTarget": null, "kind": "place", "title": "L'As du Fallafel", "time": "13:00", "location": { "name": "L'As du Fallafel", "address": "34 Rue des Rosiers, 75004 Paris" }, "estimatedCost": 12 },
+          { "ref": "itm_note_metro", "wbTarget": null, "kind": "note", "title": "Metro tip", "notes": "Buy a Navigo Easy card at the first station." }
+        ]
+      },
+      {
+        "dayNumber": 2,
+        "date": "2027-04-13",
+        "theme": "Versailles",
+        "items": [
+          { "ref": "itm_versailles", "wbTarget": null, "kind": "activity", "title": "Palace of Versailles", "activityType": "Ticketed Attraction", "time": "08:30", "durationMinutes": 300, "needsBooking": true },
+          { "ref": "itm_pack", "wbTarget": null, "kind": "checklist", "title": "Day bag", "entries": ["Tickets", "Water", "Comfortable shoes"] }
+        ]
+      },
+      { "dayNumber": 3, "date": "2027-04-14", "items": [] }
+    ],
+    "unscheduled": [
+      { "ref": "itm_orsay", "wbTarget": null, "kind": "activity", "title": "Musée d'Orsay", "activityType": "Ticketed Attraction", "durationMinutes": 150, "needsBooking": false }
+    ],
+    "assumptions": ["Travelers prefer public transit"],
+    "openQuestions": [{ "id": "q_versailles_start", "text": "Is anyone OK with an 8am start for Versailles?" }]
+  },
+  "expectedLive": {
+    "activities": [
+      { "ref": "itm_louvre", "name": "Louvre Museum", "date": "2027-04-12", "startTime": "09:30", "duration": "3h", "status": "Needs Booking", "cost": 0, "estimatedCost": 22, "estimatedCostCurrency": "EUR", "dayPosition": 0, "startLocation": "Musée du Louvre, Rue de Rivoli, 75001 Paris" },
+      { "ref": "itm_versailles", "name": "Palace of Versailles", "date": "2027-04-13", "startTime": "08:30", "duration": "5h", "status": "Needs Booking", "cost": 0, "dayPosition": 0 },
+      { "ref": "itm_orsay", "name": "Musée d'Orsay", "date": "", "startTime": "", "duration": "2h 30m", "status": "Proposed", "cost": 0 }
+    ],
+    "itineraryDetails": [
+      { "ref": "itm_falafel", "kind": "place", "day": 1, "activity": "L'As du Fallafel", "time": "13:00", "position": 1, "estimatedCost": 12 },
+      { "ref": "itm_note_metro", "kind": "note", "day": 1, "activity": "Metro tip", "noteBody": "Buy a Navigo Easy card at the first station.", "position": 2 },
+      { "ref": "itm_pack", "kind": "checklist", "day": 2, "activity": "Day bag", "position": 1, "checklistItems": [ { "label": "Tickets", "position": 0 }, { "label": "Water", "position": 1 }, { "label": "Comfortable shoes", "position": 2 } ] }
+    ],
+    "itinerary": { "dayThemes": { "1": "Le Marais and the islands", "2": "Versailles" }, "planMarkdown": "## Paris\nStart late, walk a lot. See [the Louvre](https://www.louvre.fr)." },
+    "expensesCreated": 0
+  }
+}

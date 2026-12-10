@@ -1,0 +1,313 @@
+// The `wb-itinerary/v1` exchange format (docs/implementation_plans/mcp-a2a-agent-integration-plan.md §4).
+// One definition serves MCP tool input, A2A data parts, draft storage and the review screen.
+// Structural rules live in the Zod schema; rules that need the trip (dates, day numbers) live in
+// validateItineraryPayload.
+import { z } from 'zod';
+import { ACTIVITY_TYPES } from '../../utils/activityTypes';
+import { WB_ITINERARY_SCHEMA, type WbDay, type WbItinerary } from '../../types';
+
+export const ITINERARY_LIMITS = {
+  maxDays: 60,
+  maxItemsPerDay: 40,
+  maxUnscheduled: 100,
+  maxItems: 1000,
+  maxPayloadBytes: 256 * 1024,
+  maxTextBytes: 2 * 1024,
+  maxTitleChars: 300,
+  maxGuideBytes: 32 * 1024,
+  maxChecklistEntries: 100,
+  maxChecklistEntryChars: 300,
+  maxAssumptions: 20,
+  maxOpenQuestions: 20,
+  maxRemovals: 100,
+  maxPatchOperations: 100,
+  maxCost: 10_000_000,
+} as const;
+
+const utf8Bytes = (value: string): number => Buffer.byteLength(value, 'utf8');
+
+const boundedText = (maxBytes: number) =>
+  z.string().refine((value) => utf8Bytes(value) <= maxBytes, { message: `must be at most ${maxBytes} bytes` });
+
+const text = boundedText(ITINERARY_LIMITS.maxTextBytes);
+const title = z.string().trim().min(1).max(ITINERARY_LIMITS.maxTitleChars);
+const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/, 'must be 1-64 letters, digits, _ . : or -');
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:mm (24-hour)');
+const currency = z.string().regex(/^[A-Z]{3}$/, 'must be an ISO 4217 code such as EUR');
+const cost = z.number().finite().min(0).max(ITINERARY_LIMITS.maxCost);
+
+/** True only for a real calendar date written as YYYY-MM-DD. */
+export const isIsoDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+};
+const isoDate = z.string().refine(isIsoDate, { message: 'must be a real date written YYYY-MM-DD' });
+
+export const wbTargetSchema = z.strictObject({
+  type: z.enum(['activity', 'itinerary_detail']),
+  id: z.string().min(1).max(128),
+});
+
+const locationSchema = z.strictObject({
+  name: text.nullish(),
+  address: text.nullish(),
+  lat: z.number().finite().min(-90).max(90).nullish(),
+  lng: z.number().finite().min(-180).max(180).nullish(),
+});
+
+const itemBase = {
+  ref: key,
+  wbTarget: wbTargetSchema.nullish(),
+  title,
+  time: time.nullish(),
+  notes: text.nullish(),
+};
+
+export const activityItemSchema = z.strictObject({
+  ...itemBase,
+  kind: z.literal('activity'),
+  activityType: z.enum(ACTIVITY_TYPES).nullish(),
+  durationMinutes: z.number().int().min(0).max(24 * 60).nullish(),
+  location: locationSchema.nullish(),
+  estimatedCost: cost.nullish(),
+  estimatedCostCurrency: currency.nullish(),
+  needsBooking: z.boolean().nullish(),
+});
+
+const placeItemSchema = z.strictObject({
+  ...itemBase,
+  kind: z.literal('place'),
+  location: locationSchema.nullish(),
+  estimatedCost: cost.nullish(),
+  estimatedCostCurrency: currency.nullish(),
+});
+
+const noteItemSchema = z.strictObject({ ...itemBase, kind: z.literal('note') });
+
+const checklistItemSchema = z.strictObject({
+  ...itemBase,
+  kind: z.literal('checklist'),
+  entries: z.array(z.string().trim().min(1).max(ITINERARY_LIMITS.maxChecklistEntryChars)).max(ITINERARY_LIMITS.maxChecklistEntries).nullish(),
+});
+
+export const itemSchema = z.discriminatedUnion('kind', [activityItemSchema, placeItemSchema, noteItemSchema, checklistItemSchema]);
+
+const daySchema = z.strictObject({
+  dayNumber: z.number().int().min(1).max(ITINERARY_LIMITS.maxDays).nullish(),
+  date: isoDate.nullish(),
+  theme: text.nullish(),
+  items: z.array(itemSchema).max(ITINERARY_LIMITS.maxItemsPerDay),
+});
+
+export const itinerarySchema = z.strictObject({
+  schema: z.literal(WB_ITINERARY_SCHEMA),
+  tripId: z.string().min(1).max(128),
+  basedOnRevision: z.number().int().min(1).nullable(),
+  basePlanningRevision: z.string().max(4096).nullish(),
+  summary: text.nullish(),
+  tripGuideMarkdown: boundedText(ITINERARY_LIMITS.maxGuideBytes).nullish(),
+  days: z.array(daySchema).max(ITINERARY_LIMITS.maxDays),
+  unscheduled: z.array(activityItemSchema.extend({ time: z.null().optional() })).max(ITINERARY_LIMITS.maxUnscheduled).optional(),
+  removals: z.array(z.strictObject({ wbTarget: wbTargetSchema, reason: text.nullish() })).max(ITINERARY_LIMITS.maxRemovals).optional(),
+  assumptions: z.array(text).max(ITINERARY_LIMITS.maxAssumptions).optional(),
+  openQuestions: z.array(z.strictObject({ id: key, text })).max(ITINERARY_LIMITS.maxOpenQuestions).optional(),
+});
+
+// The Zod output must stay assignable to the hand-written shared type (types.ts).
+type SchemaOutput = z.infer<typeof itinerarySchema>;
+const assignable = (value: SchemaOutput): WbItinerary => value as WbItinerary;
+void assignable;
+
+// ---------------------------------------------------------------------------
+// Patch operations for revise_itinerary (§7.1). Pure shape only; applying them is Phase 3.
+// ---------------------------------------------------------------------------
+
+const dayRef = z.union([
+  z.strictObject({ dayNumber: z.number().int().min(1).max(ITINERARY_LIMITS.maxDays) }),
+  z.strictObject({ date: isoDate }),
+  z.literal('unscheduled'),
+]);
+
+export const patchOperationSchema = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('add_item'), day: dayRef, item: itemSchema, position: z.number().int().min(0).max(ITINERARY_LIMITS.maxItemsPerDay).optional() }),
+  z.strictObject({ op: z.literal('update_item'), ref: key, set: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ op: z.literal('move_item'), ref: key, toDay: dayRef, position: z.number().int().min(0).max(ITINERARY_LIMITS.maxItemsPerDay).optional() }),
+  z.strictObject({ op: z.literal('remove_item'), ref: key }),
+  z.strictObject({ op: z.literal('set_day_theme'), day: dayRef, theme: text.nullable() }),
+]);
+
+export const patchRequestSchema = z.strictObject({
+  draftId: z.string().min(1).max(128),
+  basedOnRevision: z.number().int().min(1),
+  operationKey: z.string().min(8).max(128),
+  operations: z.array(patchOperationSchema).min(1).max(ITINERARY_LIMITS.maxPatchOperations),
+});
+
+// ---------------------------------------------------------------------------
+// Trip calendar: dated trips use real dates; month-only trips use day numbers over a stored
+// placeholder start (app/utils/tripDates.ts nextMonthStart). See Phase 0 record §0.4.
+// ---------------------------------------------------------------------------
+
+export interface TripCalendarInput {
+  id: string;
+  startDate?: string | Date | null;
+  endDate?: string | Date | null;
+  startMonth?: number | null;
+  startYear?: number | null;
+  durationDays?: number | null;
+}
+
+export interface TripCalendar {
+  mode: 'dated' | 'month';
+  /** Real first day (dated) or the stored placeholder start (month), YYYY-MM-DD, if known. */
+  startDate: string | null;
+  durationDays: number;
+}
+
+const DAY_MS = 86_400_000;
+const toIsoDay = (value: string | Date | null | undefined): string | null => {
+  if (!value) return null;
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  const day = text.slice(0, 10);
+  return isIsoDate(day) ? day : null;
+};
+export const addDaysIso = (isoDay: string, days: number): string =>
+  new Date(Date.parse(`${isoDay}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+export const daysBetweenIso = (from: string, to: string): number =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+
+/** The 1st of the trip's month, when a month-only trip has no stored placeholder start. */
+const monthPlaceholder = (trip: TripCalendarInput): string | null => {
+  const month = Number(trip.startMonth);
+  const year = Number(trip.startYear);
+  if (!(month >= 1 && month <= 12) || !(year >= 2000 && year <= 2200)) return null;
+  return `${year}-${String(month).padStart(2, '0')}-01`;
+};
+
+export const tripCalendar = (trip: TripCalendarInput): TripCalendar => {
+  const start = toIsoDay(trip.startDate) ?? (Number(trip.startMonth) > 0 ? monthPlaceholder(trip) : null);
+  const end = toIsoDay(trip.endDate);
+  const isMonth = Number(trip.startMonth) > 0 || !start || !end;
+  const fromRange = start && end ? daysBetweenIso(start, end) + 1 : null;
+  const declared = Number(trip.durationDays) > 0 ? Math.round(Number(trip.durationDays)) : null;
+  const durationDays = Math.min(ITINERARY_LIMITS.maxDays, Math.max(1, (isMonth ? declared ?? fromRange : fromRange ?? declared) ?? 1));
+  return { mode: isMonth ? 'month' : 'dated', startDate: start, durationDays };
+};
+
+/** The 1-based day a payload day refers to (validated input only). */
+export const dayNumberOf = (day: Pick<WbDay, 'dayNumber' | 'date'>, calendar: TripCalendar): number | null => {
+  if (calendar.mode === 'dated' && day.date && calendar.startDate) return daysBetweenIso(calendar.startDate, day.date) + 1;
+  return day.dayNumber ?? null;
+};
+
+/** The ISO date stored on an Activity for a day (placeholder-based for month-only trips). */
+export const storedDateForDay = (dayNumber: number | null, calendar: TripCalendar): string => {
+  if (dayNumber == null || !calendar.startDate) return '';
+  return addDaysIso(calendar.startDate, dayNumber - 1);
+};
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+export type ValidationResult =
+  | { ok: true; value: WbItinerary; bytes: number; itemCount: number }
+  | { ok: false; issues: ValidationIssue[] };
+
+const zodPath = (path: ReadonlyArray<PropertyKey>): string =>
+  path.map((part) => (typeof part === 'number' ? `[${part}]` : `.${String(part)}`)).join('').replace(/^\./, '') || '(root)';
+
+export const validateItineraryPayload = (raw: unknown, trip: TripCalendarInput): ValidationResult => {
+  let bytes: number;
+  try {
+    bytes = utf8Bytes(JSON.stringify(raw) ?? '');
+  } catch {
+    return { ok: false, issues: [{ path: '(root)', message: 'must be JSON' }] };
+  }
+  if (bytes > ITINERARY_LIMITS.maxPayloadBytes) {
+    return { ok: false, issues: [{ path: '(root)', message: `is ${bytes} bytes; the limit is ${ITINERARY_LIMITS.maxPayloadBytes}` }] };
+  }
+  const parsed = itinerarySchema.safeParse(raw);
+  if (!parsed.success) {
+    return { ok: false, issues: parsed.error.issues.slice(0, 50).map((issue) => ({ path: zodPath(issue.path), message: issue.message })) };
+  }
+  const value = parsed.data as WbItinerary;
+  const issues: ValidationIssue[] = [];
+  if (value.tripId !== trip.id) issues.push({ path: 'tripId', message: 'does not match this trip' });
+
+  const calendar = tripCalendar(trip);
+  const endDate = calendar.mode === 'dated' && calendar.startDate ? addDaysIso(calendar.startDate, calendar.durationDays - 1) : null;
+  const seenDays = new Set<number>();
+  const refs = new Set<string>();
+  const targets = new Set<string>();
+  let itemCount = 0;
+  const noteRef = (ref: string, path: string) => {
+    if (refs.has(ref)) issues.push({ path, message: `ref "${ref}" is used more than once` });
+    refs.add(ref);
+  };
+  const noteTarget = (target: { type: string; id: string } | null | undefined, path: string) => {
+    if (!target) return;
+    const k = `${target.type}:${target.id}`;
+    if (targets.has(k)) issues.push({ path, message: 'the same wbTarget is used more than once' });
+    targets.add(k);
+  };
+
+  value.days.forEach((day, index) => {
+    const path = `days[${index}]`;
+    let dayNumber: number | null = null;
+    if (calendar.mode === 'dated') {
+      if (!day.date) {
+        issues.push({ path: `${path}.date`, message: 'is required for a trip with dates' });
+      } else if (!calendar.startDate || !endDate || day.date < calendar.startDate || day.date > endDate) {
+        issues.push({ path: `${path}.date`, message: `must be within the trip (${calendar.startDate} to ${endDate})` });
+      } else {
+        dayNumber = daysBetweenIso(calendar.startDate, day.date) + 1;
+        if (day.dayNumber != null && day.dayNumber !== dayNumber) issues.push({ path: `${path}.dayNumber`, message: `must be ${dayNumber} for ${day.date}` });
+      }
+    } else {
+      if (day.date) issues.push({ path: `${path}.date`, message: 'must be omitted: this trip has no fixed dates yet; use dayNumber' });
+      if (day.dayNumber == null) issues.push({ path: `${path}.dayNumber`, message: 'is required for a trip without fixed dates' });
+      else if (day.dayNumber > calendar.durationDays) issues.push({ path: `${path}.dayNumber`, message: `must be between 1 and ${calendar.durationDays}` });
+      else dayNumber = day.dayNumber;
+    }
+    if (dayNumber != null) {
+      if (seenDays.has(dayNumber)) issues.push({ path, message: `day ${dayNumber} appears more than once` });
+      seenDays.add(dayNumber);
+    }
+    day.items.forEach((item, itemIndex) => {
+      noteRef(item.ref, `${path}.items[${itemIndex}].ref`);
+      noteTarget(item.wbTarget, `${path}.items[${itemIndex}].wbTarget`);
+      itemCount += 1;
+    });
+  });
+  (value.unscheduled ?? []).forEach((item, index) => {
+    noteRef(item.ref, `unscheduled[${index}].ref`);
+    noteTarget(item.wbTarget, `unscheduled[${index}].wbTarget`);
+    if (item.wbTarget && item.wbTarget.type !== 'activity') issues.push({ path: `unscheduled[${index}].wbTarget`, message: 'an unscheduled item can only be an activity' });
+    itemCount += 1;
+  });
+  (value.removals ?? []).forEach((removal, index) => {
+    const k = `${removal.wbTarget.type}:${removal.wbTarget.id}`;
+    if (targets.has(k)) issues.push({ path: `removals[${index}]`, message: 'an item cannot be both kept and removed' });
+    noteTarget(removal.wbTarget, `removals[${index}].wbTarget`);
+  });
+  const questionIds = new Set<string>();
+  (value.openQuestions ?? []).forEach((question, index) => {
+    if (questionIds.has(question.id)) issues.push({ path: `openQuestions[${index}].id`, message: `question id "${question.id}" is used more than once` });
+    questionIds.add(question.id);
+  });
+  if (itemCount > ITINERARY_LIMITS.maxItems) issues.push({ path: '(root)', message: `has ${itemCount} items; the limit is ${ITINERARY_LIMITS.maxItems}` });
+
+  return issues.length ? { ok: false, issues: issues.slice(0, 50) } : { ok: true, value, bytes, itemCount };
+};
+
+/** JSON Schema for clients (MCP resource wanderbunnies://schema/itinerary-v1, Agent Card). */
+export const itineraryJsonSchema = (): Record<string, unknown> =>
+  z.toJSONSchema(itinerarySchema, { target: 'draft-2020-12', unrepresentable: 'any' }) as Record<string, unknown>;

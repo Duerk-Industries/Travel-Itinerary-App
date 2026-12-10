@@ -5,7 +5,7 @@ import { app } from '../src/app';
 import * as db from '../src/db';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 import { orderDayActivities } from '../src/utils/dayOrder';
-import { registerAndLoginWebUser, seedTiersForTest } from './helpers';
+import { futureDateString, futureDateStringPlusDays, registerAndLoginWebUser, seedTiersForTest } from './helpers';
 
 describe('PUT /api/activities/day-order', () => {
   const uniq = Date.now();
@@ -13,8 +13,8 @@ describe('PUT /api/activities/day-order', () => {
   let outsiderToken: string;
   let tripId: string;
   let otherTripId: string;
-  const DAY = '2027-05-02';
-  const OTHER_DAY = '2027-05-03';
+  const DAY = futureDateStringPlusDays(1);
+  const OTHER_DAY = futureDateStringPlusDays(2);
 
   const create = async (name: string, startTime: string, date = DAY, trip = () => tripId) =>
     (
@@ -39,9 +39,9 @@ describe('PUT /api/activities/day-order', () => {
     ({ token } = await registerAndLoginWebUser({ firstName: 'Day', lastName: 'Order', email: `day-order+${uniq}@example.com`, password: 'secret123' }));
     ({ token: outsiderToken } = await registerAndLoginWebUser({ firstName: 'Out', lastName: 'Sider', email: `day-order-out+${uniq}@example.com`, password: 'secret123' }));
     const group = await request(app).post('/api/groups').set('Authorization', `Bearer ${token}`).send({ name: `Order group ${uniq}` }).expect(201);
-    const trip = await request(app).post('/api/trips').set('Authorization', `Bearer ${token}`).send({ groupId: group.body.id, name: 'Order trip', startDate: '2027-05-01', endDate: '2027-05-05' }).expect(201);
+    const trip = await request(app).post('/api/trips').set('Authorization', `Bearer ${token}`).send({ groupId: group.body.id, name: 'Order trip', startDate: futureDateString(), endDate: futureDateStringPlusDays(4) }).expect(201);
     tripId = trip.body.id;
-    const other = await request(app).post('/api/trips').set('Authorization', `Bearer ${token}`).send({ groupId: group.body.id, name: 'Other trip', startDate: '2027-05-01', endDate: '2027-05-05' }).expect(201);
+    const other = await request(app).post('/api/trips').set('Authorization', `Bearer ${token}`).send({ groupId: group.body.id, name: 'Other trip', startDate: futureDateString(), endDate: futureDateStringPlusDays(4) }).expect(201);
     otherTripId = other.body.id;
     await db.setFeatureFlag('planning_day_order', true, null);
     clearFeatureFlagCacheForTesting();
@@ -60,7 +60,7 @@ describe('PUT /api/activities/day-order', () => {
   });
 
   it('persists pins with an expected-pin check and refuses invalid or stale pins atomically', async () => {
-    const date = '2027-05-01';
+    const date = futureDateString();
     const a = await create('Pinned stop', '09:00', date), b = await create('Flexible stop', '10:00', date);
     const body = { tripId, date, expectedIds: [a, b], orderedIds: [a, b], pinnedIds: [a], expectedPinnedIds: [] };
     await reorder(body).expect(200);
@@ -86,7 +86,7 @@ describe('PUT /api/activities/day-order', () => {
   });
 
   it('rejects an order that adds, drops or repeats an activity', async () => {
-    const day = '2027-05-04';
+    const day = futureDateStringPlusDays(3);
     const p = await create('Papa', '09:00', day);
     const q = await create('Quebec', '10:00', day);
     const dropped = await reorder({ tripId, date: day, expectedIds: [p, q], orderedIds: [p] }).expect(409);
@@ -98,33 +98,33 @@ describe('PUT /api/activities/day-order', () => {
   });
 
   it('only touches the requested day and the requested trip', async () => {
-    const day = '2027-05-05';
+    const day = futureDateStringPlusDays(4);
     const m = await create('Mike', '09:00', day);
     const n = await create('November', '10:00', day);
-    const otherDayId = await create('Oscar', '09:00', '2027-05-01');
+    const otherDayId = await create('Oscar', '09:00', futureDateString());
     const otherTripActivity = await create('Papa-other-trip', '09:00', day, () => otherTripId);
     await reorder({ tripId, date: day, expectedIds: [m, n], orderedIds: [n, m] }).expect(200);
 
-    expect((await listDay('2027-05-01')).find((r) => r.id === otherDayId)?.dayPosition ?? null).toBeNull();
+    expect((await listDay(futureDateString())).find((r) => r.id === otherDayId)?.dayPosition ?? null).toBeNull();
     const otherTrip = ((await request(app).get(`/api/activities?tripId=${otherTripId}`).set('Authorization', `Bearer ${token}`).expect(200)).body as any[]);
     expect(otherTrip.find((r) => r.id === otherTripActivity)?.dayPosition ?? null).toBeNull();
   });
 
   it('clears a stop\'s position when it is moved to a different day', async () => {
-    const day = '2027-05-02';
+    const day = futureDateStringPlusDays(1);
     const moving = await create('Zulu', '08:00', day);
     const anchor = await create('Zebra', '08:30', day);
     const current = orderDayActivities(await listDay(day)).map((r) => r.id);
     await reorder({ tripId, date: day, expectedIds: current, orderedIds: [...current], pinnedIds: [moving], expectedPinnedIds: [] }).expect(200);
-    await request(app).put(`/api/activities/${moving}`).set('Authorization', `Bearer ${token}`).send({ date: '2027-05-04' }).expect(200);
-    const moved = (await listDay('2027-05-04')).find((r) => r.id === moving);
+    await request(app).put(`/api/activities/${moving}`).set('Authorization', `Bearer ${token}`).send({ date: futureDateStringPlusDays(3) }).expect(200);
+    const moved = (await listDay(futureDateStringPlusDays(3))).find((r) => r.id === moving);
     expect(moved?.dayPosition ?? null).toBeNull();
     expect(moved?.dayOrderPinned).toBe(false);
     expect((await listDay(day)).some((r) => r.id === anchor)).toBe(true);
   });
 
   it('refuses people outside the trip', async () => {
-    const day = '2027-05-02';
+    const day = futureDateStringPlusDays(1);
     const ids = (await listDay(day)).map((r) => r.id);
     await reorder({ tripId, date: day, expectedIds: ids, orderedIds: [...ids].reverse() }, outsiderToken).expect(403);
   });

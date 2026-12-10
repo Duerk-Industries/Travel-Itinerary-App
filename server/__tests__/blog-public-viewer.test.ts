@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag } from '../src/db';
 import { followTripAs, insertPublicAlias, insertPublicEpoch, setStoredVisibility } from './providerRows';
-import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser } from './helpers';
+import { cleanupTestUsersByEmail, confirmWebUser, futureDateString, loginWebUser, registerWebUser } from './helpers';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 
 // The public page offers a comment box to signed-in followers and a Hide button to travelers. This
@@ -13,7 +13,7 @@ describe('public blog viewer context', () => {
   const owner = user('Owner');
   const follower = user('Follower');
   const stranger = user('Stranger');
-  const dayDate = '2026-12-02';
+  const dayDate = futureDateString();
   const slugs = { username: 'public-viewer-owner', trip: 'public-viewer-trip' };
   const viewerUrl = `/public/blog/${slugs.username}/${slugs.trip}/viewer`;
 

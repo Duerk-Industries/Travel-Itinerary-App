@@ -109,6 +109,17 @@ registerErasureStep({
   },
 });
 registerErasureStep({
+  // Phase 0 record §0.6: private drafts go; shared drafts stay with authorship removed.
+  name: 'itinerary_drafts',
+  scopes: ['account'],
+  run: async (userId) => {
+    // Lazy for the same import-cycle reason as push_tokens above.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { itineraryDraftStore } = require('../db') as typeof import('../db');
+    return { affected: await itineraryDraftStore().eraseDraftAuthor(userId), note: 'Private drafts deleted; authorship removed from shared drafts and feedback.' };
+  },
+});
+registerErasureStep({
   name: 'ai_captures',
   scopes: ['analytics', 'account'],
   run: async () => ({

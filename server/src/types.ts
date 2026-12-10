@@ -279,7 +279,11 @@ export type AuditAction =
   | 'BLOG_COMMENT_HIDDEN'
   | 'BLOG_COMMENT_UNHIDDEN'
   | 'TRIP_TEMPLATES_IMPORTED'
-  | 'TRIP_TEMPLATE_IMPORT_REMOVED';
+  | 'TRIP_TEMPLATE_IMPORT_REMOVED'
+  | 'ITINERARY_DRAFT_APPLIED'
+  | 'ITINERARY_DRAFT_APPLICATION_UNDONE'
+  | 'ITINERARY_DRAFT_SHARED'
+  | 'ITINERARY_DRAFT_DISCARDED';
 
 export interface AuditLogEntry {
   id: string;
@@ -609,7 +613,8 @@ export interface Trait {
   createdAt: string;
 }
 
-export type CoordinateSource = 'catalog' | 'airport' | 'manual' | 'geocoder';
+/** 'agent': coordinates a model or import supplied in an itinerary draft (unverified). */
+export type CoordinateSource = 'catalog' | 'airport' | 'manual' | 'geocoder' | 'agent';
 export interface PlanningCoordinates {
   lat?: number | null;
   lng?: number | null;
@@ -707,6 +712,10 @@ export interface Activity extends PlanningCoordinates {
   startTime: string;
   duration: string;
   cost: number;
+  /** A model's or generator's estimate, shown as "est."; never an expense and never the actual `cost`. */
+  estimatedCost?: number | null;
+  /** ISO 4217 currency of `estimatedCost`; null means the trip currency. */
+  estimatedCostCurrency?: string | null;
   freeCancelBy?: string | null;
   bookedOn: string;
   reference: string;
@@ -778,6 +787,8 @@ export interface Itinerary {
    * narrative sections. Null for itineraries created before this field existed, or created
    * manually rather than via AI generation. */
   planMarkdown?: string | null;
+  /** Per-day theme line keyed by 1-based day number ("1": "Le Marais and the islands"). */
+  dayThemes?: Record<string, string> | null;
 }
 
 export type ItineraryDetailKind = 'activity' | 'place' | 'note' | 'checklist';
@@ -799,6 +810,9 @@ export interface ItineraryDetail {
   time?: string | null;
   activity: string;
   cost?: number | null;
+  /** Estimate from an itinerary draft; never an expense. */
+  estimatedCost?: number | null;
+  estimatedCostCurrency?: string | null;
   kind?: ItineraryDetailKind;
   placeId?: string | null;
   noteBody?: string | null;
@@ -1449,7 +1463,7 @@ export interface AnalyticsEventRecord {
   expiresAt: string;
 }
 
-export type NotificationCategory = 'chat_mention' | 'blog_mention' | 'blog_comment_reply' | 'blog_nudge' | 'blog_reaction_digest' | 'blog_memory_lane' | 'blog_milestone' | 'blog_visibility' | 'blog_day_photo_reminder' | 'activity_recap' | 'import_result' | 'cancellation_deadline' | 'ai_finished' | 'trip_digest';
+export type NotificationCategory = 'chat_mention' | 'blog_mention' | 'blog_comment_reply' | 'blog_nudge' | 'blog_reaction_digest' | 'blog_memory_lane' | 'blog_milestone' | 'blog_visibility' | 'blog_day_photo_reminder' | 'activity_recap' | 'itinerary_draft_shared' | 'itinerary_draft_applied' | 'itinerary_draft_revised' | 'import_result' | 'cancellation_deadline' | 'ai_finished' | 'trip_digest';
 
 export interface ChatMentionableUser {
   userId: string;
@@ -1544,3 +1558,316 @@ export type ApiSpendReservation = {
 };
 
 export type LegacyBlogMapArtifact = {tripId:string;dayDate:string;pointsHash:string;path:string};
+
+// ---------------------------------------------------------------------------
+// Itinerary drafts (docs/implementation_plans/mcp-a2a-agent-integration-plan.md §4–§5).
+// A model, the built-in generator or a person proposes a whole itinerary as a draft; people
+// review the differences against the live trip and apply some or all of them.
+// ---------------------------------------------------------------------------
+
+export const WB_ITINERARY_SCHEMA = 'wb-itinerary/v1' as const;
+
+/** A typed reference to a live record of this trip. The server checks it; it is never permission. */
+export interface WbTarget {
+  type: 'activity' | 'itinerary_detail';
+  id: string;
+}
+
+export interface WbLocation {
+  name?: string | null;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+/**
+ * Field convention for every item: `undefined` (omitted) means "no change" to a live record,
+ * `null` means "clear this value". Omitting a whole item never removes it.
+ */
+interface WbItemBase {
+  /** Model-chosen key, unique within the draft and stable across its revisions. */
+  ref: string;
+  wbTarget?: WbTarget | null;
+  title: string;
+  time?: string | null;
+  notes?: string | null;
+}
+
+export interface WbActivityItem extends WbItemBase {
+  kind: 'activity';
+  activityType?: ActivityType | null;
+  durationMinutes?: number | null;
+  location?: WbLocation | null;
+  estimatedCost?: number | null;
+  estimatedCostCurrency?: string | null;
+  needsBooking?: boolean | null;
+}
+
+export interface WbPlaceItem extends WbItemBase {
+  kind: 'place';
+  location?: WbLocation | null;
+  estimatedCost?: number | null;
+  estimatedCostCurrency?: string | null;
+}
+
+export interface WbNoteItem extends WbItemBase {
+  kind: 'note';
+}
+
+export interface WbChecklistItem extends WbItemBase {
+  kind: 'checklist';
+  entries?: string[] | null;
+}
+
+export type WbItem = WbActivityItem | WbPlaceItem | WbNoteItem | WbChecklistItem;
+export type WbItemKind = WbItem['kind'];
+
+export interface WbDay {
+  /** 1-based. Required for month-only trips; for dated trips it must match `date`. */
+  dayNumber?: number | null;
+  /** ISO YYYY-MM-DD. Required for dated trips; omitted or null for month-only trips. */
+  date?: string | null;
+  theme?: string | null;
+  items: WbItem[];
+}
+
+export interface WbOpenQuestion {
+  id: string;
+  text: string;
+}
+
+/** An explicit request to remove a live item. Only a person can apply one (§12.1 decision 2). */
+export interface WbRemoval {
+  wbTarget: WbTarget;
+  reason?: string | null;
+}
+
+export interface WbItinerary {
+  schema: typeof WB_ITINERARY_SCHEMA;
+  tripId: string;
+  /** The draft revision this one is based on; null only when creating a draft. */
+  basedOnRevision: number | null;
+  /** Server-issued live-trip version the author read, from get_trip_context. Informational. */
+  basePlanningRevision?: string | null;
+  summary?: string | null;
+  tripGuideMarkdown?: string | null;
+  days: WbDay[];
+  /** Activities with no day. Only `kind: 'activity'` can be unscheduled. */
+  unscheduled?: WbActivityItem[];
+  removals?: WbRemoval[];
+  assumptions?: string[];
+  openQuestions?: WbOpenQuestion[];
+}
+
+/** Read-only suggestions the built-in generator produced outside the format (§8.3, §12.3). */
+export interface DraftSuggestion {
+  kind: 'transfer' | 'lodging' | 'car_rental';
+  title: string;
+  details: Record<string, string | number | boolean | null>;
+}
+
+export type DraftVisibility = 'private' | 'group';
+export type DraftStatus = 'open' | 'partially_applied' | 'applied' | 'discarded' | 'superseded';
+export type DraftSourceKind = 'mcp' | 'a2a' | 'builtin' | 'import' | 'human';
+
+export interface DraftSource {
+  kind: DraftSourceKind;
+  grantId?: string | null;
+  clientId?: string | null;
+  /** Display label only; never a verified claim about which model wrote it. */
+  agentName?: string | null;
+}
+
+export interface DraftAuthor {
+  kind: 'agent' | 'human';
+  userId?: string | null;
+  grantId?: string | null;
+  clientId?: string | null;
+}
+
+export interface ItineraryDraft {
+  id: string;
+  tripId: string;
+  groupId: string;
+  title: string;
+  visibility: DraftVisibility;
+  status: DraftStatus;
+  source: DraftSource;
+  forkedFrom?: { draftId: string; revision: number } | null;
+  latestRevision: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  sharedAt?: string | null;
+  sharedBy?: string | null;
+  feedbackSequence: number;
+}
+
+/** Normalized planning fields of one item, live or proposed, used for diffs and hashes. */
+export interface DraftItemFields {
+  kind: WbItemKind;
+  title: string;
+  /** 1-based day; null = unscheduled. */
+  day: number | null;
+  time: string | null;
+  durationMinutes: number | null;
+  activityType: string | null;
+  locationText: string | null;
+  lat: number | null;
+  lng: number | null;
+  notes: string | null;
+  estimatedCost: number | null;
+  estimatedCostCurrency: string | null;
+  needsBooking: boolean | null;
+  entries: string[] | null;
+  position: number | null;
+}
+
+/** One live item as the draft engine sees it. */
+export interface LiveItem {
+  target: WbTarget;
+  fields: DraftItemFields;
+  /** Booked, Completed or Cancelled activities (and details linked to them) never change. */
+  protected: boolean;
+  status: ItineraryStatus | null;
+  /** Legacy generator line shown as a note (§0.4 of the Phase 0 record). */
+  legacyActivityLine?: boolean;
+}
+
+/** Everything the diff needs from the live trip at one moment. */
+export interface LiveProjection {
+  tripId: string;
+  mode: 'dated' | 'month';
+  startDate: string | null;
+  durationDays: number;
+  currency: string | null;
+  itineraryId: string | null;
+  items: LiveItem[];
+  dayThemes: Record<string, string>;
+  guideMarkdown: string | null;
+  planningRevision: string;
+}
+
+export interface ItineraryDraftRevision {
+  draftId: string;
+  revision: number;
+  payload: WbItinerary;
+  /** ref → server lineage key, so the same logical item is recognized across revisions and forks. */
+  lineage: Record<string, string>;
+  /** Live state when this revision was written: the "base" of the three-way diff. Server-only. */
+  baseSnapshot: LiveProjection;
+  basePlanningRevision: string;
+  suggestions: DraftSuggestion[];
+  summary: string | null;
+  author: DraftAuthor;
+  createdAt: string;
+}
+
+export type DraftOperationKind = 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'conflict';
+
+export type DraftConflictReason =
+  | 'PROTECTED'          // the live item is Booked, Completed or Cancelled
+  | 'CONCURRENT_EDIT'    // someone changed the same field in the live trip since the draft's base
+  | 'DELETED_IN_LIVE'    // the item this draft applied earlier is gone from the live trip
+  | 'UNKNOWN_TARGET'     // wbTarget does not name a record of this trip
+  | 'KIND_MISMATCH';     // the draft item's kind cannot be stored on the record it targets
+
+export interface DraftFieldChange {
+  field: keyof DraftItemFields | 'theme' | 'guide';
+  /** The live value. */
+  from: unknown;
+  /** The draft's value. */
+  to: unknown;
+  /** For a concurrent-edit conflict: the value both sides started from. */
+  base?: unknown;
+}
+
+export interface DraftOperation {
+  /** Stable for identical content; changes whenever the proposal or the live item changes. */
+  id: string;
+  kind: DraftOperationKind;
+  ref: string | null;
+  target: WbTarget | null;
+  itemKind: WbItemKind | null;
+  title: string;
+  day: number | null;
+  changes: DraftFieldChange[];
+  moved: boolean;
+  /** Only a person in the app may apply it (live removals). */
+  requiresHuman: boolean;
+  /** Can be chosen for apply. A concurrent-edit conflict is selectable ("use the draft's value"). */
+  selectable: boolean;
+  conflict?: { reason: DraftConflictReason; fields?: Array<keyof DraftItemFields> } | null;
+  possibleDuplicateOf?: WbTarget | null;
+}
+
+export interface DraftDiff {
+  draftId: string;
+  revision: number;
+  planningRevision: string;
+  operations: DraftOperation[];
+  summary: { added: number; updated: number; moved: number; removed: number; conflicts: number; other: number };
+}
+
+export interface DraftApplicationStep {
+  operationId: string;
+  kind: Exclude<DraftOperationKind, 'conflict'>;
+  target: WbTarget | { type: 'itinerary'; id: string };
+  ref: string | null;
+  lineageKey: string | null;
+  /** Raw stored fields before the change (null for an add). Server-only evidence. */
+  before: Record<string, unknown> | null;
+  afterHash: string;
+}
+
+export interface ItineraryDraftApplication {
+  id: string;
+  draftId: string;
+  tripId: string;
+  revision: number;
+  actorUserId: string;
+  grantId?: string | null;
+  operationKey: string;
+  requestHash: string;
+  operationIds: string[];
+  steps: DraftApplicationStep[];
+  createdAt: string;
+  undoneAt?: string | null;
+  undoneBy?: string | null;
+}
+
+export type DraftFeedbackKind = 'reaction' | 'comment' | 'answer';
+
+export interface ItineraryDraftFeedback {
+  id: string;
+  tripId: string;
+  draftId: string;
+  revision: number;
+  sequence: number;
+  itemRef?: string | null;
+  questionId?: string | null;
+  kind: DraftFeedbackKind;
+  /** Null once the author's account is deleted ("Former member"). */
+  authorUserId: string | null;
+  /** 'up' or 'down' for a reaction; text for a comment or an answer. */
+  value: string;
+  /** Content hash of the item when the feedback was given; differs once the item changes. */
+  itemHash?: string | null;
+  createdAt: string;
+}
+
+export type DomainEventKind = 'itinerary_draft_shared' | 'itinerary_draft_applied' | 'itinerary_draft_revised' | 'itinerary_draft_application_undone';
+
+export interface DomainEvent {
+  id: string;
+  kind: DomainEventKind;
+  tripId: string;
+  actorUserId: string | null;
+  payload: Record<string, unknown>;
+  dedupeKey: string;
+  createdAt: string;
+  dispatchedAt?: string | null;
+  attempts: number;
+  nextAttemptAt: string;
+  lastError?: string | null;
+}

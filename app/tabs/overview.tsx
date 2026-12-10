@@ -119,6 +119,7 @@ import AddItemPopover, { type AddItemActivityOption, type AddItemKind } from '..
 import NoteInputDialog, { type NoteSubmit } from '../components/NoteInputDialog';
 import ChecklistInputDialog, { type ChecklistSubmit } from '../components/ChecklistInputDialog';
 import ItineraryDocumentImport, { canShowItineraryDocumentImport } from '../components/ItineraryDocumentImport';
+import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
 // AsyncStorage is loaded lazily (see getAsyncStorage below) so the day-card
 // cache import doesn't add @react-native-async-storage/async-storage to the
 // module-evaluation graph of every tab that ends up importing this file.
@@ -306,6 +307,11 @@ type OverviewTabProps = {
   featureItineraryReactions?: boolean;
   featureItineraryItemKinds?: boolean;
   featureItineraryDocumentImport?: boolean;
+  // Itinerary drafts (fail-closed flag): review banner, draft review screen and JSON import.
+  featureItineraryDrafts?: boolean;
+  currentUserId?: string | null;
+  openDraftLink?: { tripId: string; draftId: string; revision: number | null } | null;
+  onOpenDraftLinkHandled?: () => void;
   // Day-plan (notes, checklists, places) CSV import/export.
   featureDayPlanCsvImport?: boolean;
   featureDayPlanCsvExport?: boolean;
@@ -544,6 +550,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   featureItineraryReactions = true,
   featureItineraryItemKinds = true,
   featureItineraryDocumentImport = false,
+  featureItineraryDrafts = false,
+  currentUserId = null,
+  openDraftLink = null,
+  onOpenDraftLinkHandled,
   featureDayPlanCsvImport = false,
   featureDayPlanCsvExport = false,
   userTier,
@@ -2802,6 +2812,22 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     </View>
   ));
 
+  const renderDraftsPanel = () => (featureItineraryDrafts && trip?.id ? (
+    <ItineraryDraftsPanel
+      backendUrl={backendUrl}
+      headers={headers}
+      tripId={trip.id}
+      currentUserId={currentUserId}
+      readOnly={readOnly}
+      openLink={openDraftLink}
+      onOpenLinkHandled={onOpenDraftLinkHandled}
+      onTripChanged={() => {
+        setItineraryReload((count) => count + 1);
+        void Promise.resolve(onTourDataChanged());
+      }}
+    />
+  ) : null);
+
   const renderDocumentImporter = () => trip?.id ? (
     <ItineraryDocumentImport
       backendUrl={backendUrl}
@@ -3467,6 +3493,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             </View>
           </View>
           {renderDocumentImporter()}
+          {renderDraftsPanel()}
           <Text style={styles.flightTitle}>{trip.name}</Text>
           {isUnscheduled ? <Text style={styles.helperText}>Dates not set · {trip.durationDays} day(s)</Text> : null}
           {travelerAvatars.length ? (
@@ -3584,6 +3611,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           )}
         </View>
         {renderDocumentImporter()}
+        {renderDraftsPanel()}
         <Text style={styles.flightTitle}>{trip.name}</Text>
         {tripLocationLabel ? <Text style={styles.helperText}>Locations: {tripLocationLabel}</Text> : null}
         {tripAttractionsLabel ? <Text style={styles.helperText}>Must-see: {tripAttractionsLabel}</Text> : null}

@@ -1,0 +1,847 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`published JSON Schema matches the checked-in snapshot (change the schema on purpose, then update it) 1`] = `
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "assumptions": {
+      "items": {
+        "type": "string",
+      },
+      "maxItems": 20,
+      "type": "array",
+    },
+    "basePlanningRevision": {
+      "anyOf": [
+        {
+          "maxLength": 4096,
+          "type": "string",
+        },
+        {
+          "type": "null",
+        },
+      ],
+    },
+    "basedOnRevision": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+        },
+        {
+          "type": "null",
+        },
+      ],
+    },
+    "days": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "dayNumber": {
+            "anyOf": [
+              {
+                "maximum": 60,
+                "minimum": 1,
+                "type": "integer",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "items": {
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "activityType": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "Class",
+                            "Concert/Show",
+                            "Day Trip",
+                            "Event",
+                            "Food & Drink",
+                            "Fun & Games",
+                            "Hike",
+                            "Nightlife",
+                            "Other",
+                            "Open Access",
+                            "Outdoor Activity",
+                            "Reservation",
+                            "Shopping",
+                            "Sights & Landmarks",
+                            "Spa/Wellness",
+                            "Ticketed Attraction",
+                            "Tour",
+                          ],
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "durationMinutes": {
+                      "anyOf": [
+                        {
+                          "maximum": 1440,
+                          "minimum": 0,
+                          "type": "integer",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "estimatedCost": {
+                      "anyOf": [
+                        {
+                          "maximum": 10000000,
+                          "minimum": 0,
+                          "type": "number",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "estimatedCostCurrency": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Z]{3}$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "kind": {
+                      "const": "activity",
+                      "type": "string",
+                    },
+                    "location": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "lat": {
+                              "anyOf": [
+                                {
+                                  "maximum": 90,
+                                  "minimum": -90,
+                                  "type": "number",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "lng": {
+                              "anyOf": [
+                                {
+                                  "maximum": 180,
+                                  "minimum": -180,
+                                  "type": "number",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "needsBooking": {
+                      "type": [
+                        "boolean",
+                        "null",
+                      ],
+                    },
+                    "notes": {
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "ref": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                      "type": "string",
+                    },
+                    "time": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "title": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "wbTarget": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string",
+                            },
+                            "type": {
+                              "enum": [
+                                "activity",
+                                "itinerary_detail",
+                              ],
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "type",
+                            "id",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                  },
+                  "required": [
+                    "ref",
+                    "title",
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "estimatedCost": {
+                      "anyOf": [
+                        {
+                          "maximum": 10000000,
+                          "minimum": 0,
+                          "type": "number",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "estimatedCostCurrency": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Z]{3}$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "kind": {
+                      "const": "place",
+                      "type": "string",
+                    },
+                    "location": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "lat": {
+                              "anyOf": [
+                                {
+                                  "maximum": 90,
+                                  "minimum": -90,
+                                  "type": "number",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "lng": {
+                              "anyOf": [
+                                {
+                                  "maximum": 180,
+                                  "minimum": -180,
+                                  "type": "number",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "notes": {
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "ref": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                      "type": "string",
+                    },
+                    "time": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "title": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "wbTarget": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string",
+                            },
+                            "type": {
+                              "enum": [
+                                "activity",
+                                "itinerary_detail",
+                              ],
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "type",
+                            "id",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                  },
+                  "required": [
+                    "ref",
+                    "title",
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "note",
+                      "type": "string",
+                    },
+                    "notes": {
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "ref": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                      "type": "string",
+                    },
+                    "time": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "title": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "wbTarget": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string",
+                            },
+                            "type": {
+                              "enum": [
+                                "activity",
+                                "itinerary_detail",
+                              ],
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "type",
+                            "id",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                  },
+                  "required": [
+                    "ref",
+                    "title",
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "entries": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "maxLength": 300,
+                            "minLength": 1,
+                            "type": "string",
+                          },
+                          "maxItems": 100,
+                          "type": "array",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "kind": {
+                      "const": "checklist",
+                      "type": "string",
+                    },
+                    "notes": {
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "ref": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                      "type": "string",
+                    },
+                    "time": {
+                      "anyOf": [
+                        {
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "title": {
+                      "maxLength": 300,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "wbTarget": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string",
+                            },
+                            "type": {
+                              "enum": [
+                                "activity",
+                                "itinerary_detail",
+                              ],
+                              "type": "string",
+                            },
+                          },
+                          "required": [
+                            "type",
+                            "id",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                  },
+                  "required": [
+                    "ref",
+                    "title",
+                    "kind",
+                  ],
+                  "type": "object",
+                },
+              ],
+            },
+            "maxItems": 40,
+            "type": "array",
+          },
+          "theme": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+        },
+        "required": [
+          "items",
+        ],
+        "type": "object",
+      },
+      "maxItems": 60,
+      "type": "array",
+    },
+    "openQuestions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string",
+          },
+          "text": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "id",
+          "text",
+        ],
+        "type": "object",
+      },
+      "maxItems": 20,
+      "type": "array",
+    },
+    "removals": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "wbTarget": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string",
+              },
+              "type": {
+                "enum": [
+                  "activity",
+                  "itinerary_detail",
+                ],
+                "type": "string",
+              },
+            },
+            "required": [
+              "type",
+              "id",
+            ],
+            "type": "object",
+          },
+        },
+        "required": [
+          "wbTarget",
+        ],
+        "type": "object",
+      },
+      "maxItems": 100,
+      "type": "array",
+    },
+    "schema": {
+      "const": "wb-itinerary/v1",
+      "type": "string",
+    },
+    "summary": {
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "tripGuideMarkdown": {
+      "type": [
+        "string",
+        "null",
+      ],
+    },
+    "tripId": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string",
+    },
+    "unscheduled": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "activityType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Class",
+                  "Concert/Show",
+                  "Day Trip",
+                  "Event",
+                  "Food & Drink",
+                  "Fun & Games",
+                  "Hike",
+                  "Nightlife",
+                  "Other",
+                  "Open Access",
+                  "Outdoor Activity",
+                  "Reservation",
+                  "Shopping",
+                  "Sights & Landmarks",
+                  "Spa/Wellness",
+                  "Ticketed Attraction",
+                  "Tour",
+                ],
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "durationMinutes": {
+            "anyOf": [
+              {
+                "maximum": 1440,
+                "minimum": 0,
+                "type": "integer",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "estimatedCost": {
+            "anyOf": [
+              {
+                "maximum": 10000000,
+                "minimum": 0,
+                "type": "number",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "estimatedCostCurrency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "kind": {
+            "const": "activity",
+            "type": "string",
+          },
+          "location": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "lat": {
+                    "anyOf": [
+                      {
+                        "maximum": 90,
+                        "minimum": -90,
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "lng": {
+                    "anyOf": [
+                      {
+                        "maximum": 180,
+                        "minimum": -180,
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                },
+                "type": "object",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "needsBooking": {
+            "type": [
+              "boolean",
+              "null",
+            ],
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "ref": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+            "type": "string",
+          },
+          "time": {
+            "type": "null",
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string",
+          },
+          "wbTarget": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "type": {
+                    "enum": [
+                      "activity",
+                      "itinerary_detail",
+                    ],
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "type",
+                  "id",
+                ],
+                "type": "object",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+        },
+        "required": [
+          "ref",
+          "title",
+          "kind",
+        ],
+        "type": "object",
+      },
+      "maxItems": 100,
+      "type": "array",
+    },
+  },
+  "required": [
+    "schema",
+    "tripId",
+    "basedOnRevision",
+    "days",
+  ],
+  "type": "object",
+}
+`;

@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag } from '../src/db';
 import { followTripAs, insertPublicAlias, insertPublicEpoch, publishUploadedAsset, setStoredVisibility, softDeleteItemOfAsset, visitorReactionCount } from './providerRows';
-import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser } from './helpers';
+import { cleanupTestUsersByEmail, confirmWebUser, futureDateString, loginWebUser, registerWebUser } from './helpers';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 
 // Phase 4 of docs/trip-blog-social-implementation-plan.md, architecture §5.1/§14.7 — the
@@ -20,7 +20,7 @@ describe('public blog engagement endpoint', () => {
   let followerToken = '';
   let followerId = '';
   let tripId = '';
-  const dayDate = '2026-12-01';
+  const dayDate = futureDateString();
   let publicItemId = '';
   let travelersOnlyItemId = '';
   let usernameSlug = '';

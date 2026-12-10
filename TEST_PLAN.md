@@ -78,6 +78,7 @@ Failures retain screenshots/traces in `test-results/`. Use `npx playwright show-
 | AI/imports | Quotas, retry/idempotency/duplicate behavior, invalid inputs, recorded provider/model, review/assign; one controlled provider check where applicable |
 | Billing/privacy | Signed webhook/cleanup behavior and entitlement reconciliation; use subsystem runbooks |
 | Web/native UI | Phone/desktop layout and keyboard/modal behavior; physical devices for native changes |
+| Itinerary drafts | `server/__tests__/agents/` on pg-mem **and** the Firestore emulator (`npm --prefix server run test:firestore -- __tests__/agents`); the race tests in `draftForks.test.ts` are skipped on pg-mem and must pass on Firestore (and on real Postgres when available). App: `ItineraryDraftReview.test.tsx`, `itineraryDrafts.test.ts`, `appRoutes.test.ts`. E2E: `app/e2e/itineraryDrafts.spec.ts`. Check by hand: estimates never create a ledger expense; with the flag off, generation writes to the trip exactly as before |
 | Deployment tooling | `npm --prefix server run test:single -- --runInBand __tests__/deploy __tests__/middleware/canarySafeMode.test.ts`; dry runs and paired artifact/evidence validation |
 
 ## Manual rollout testing

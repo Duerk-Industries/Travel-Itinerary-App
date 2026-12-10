@@ -420,3 +420,7 @@ flags:
   planning_notifications:
     enabled: false
     description: "Owner: planning. Durable deadline/digest scheduler; retire after measured rollout."
+
+  itinerary_drafts:
+    enabled: false
+    description: "Owner: planning. Model and generator itineraries land as private drafts that people review, partially apply and undo (MCP/A2A plan Phase 1). Off = today's generate-and-write behavior. Missing row = off."

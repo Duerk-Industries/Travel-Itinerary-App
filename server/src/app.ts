@@ -1,4 +1,5 @@
 console.log('Backend starting... WanderBunnies v1.0.0');
+import itineraryDraftRoutes, { ITINERARY_DRAFT_BODY_LIMIT } from './routes/itineraryDraftRoutes';
 import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
@@ -168,6 +169,8 @@ app.use((req, res, next) => {
 app.use('/api', dataTransferRoutes);
 // Template bundles are large, so this router brings its own (admin-only) JSON parser and goes first.
 app.use('/api/admin/trip-templates', adminTripTemplateRoutes);
+// Whole itineraries (up to 256 KiB) are posted here; body-parser skips a body that is already parsed.
+app.use('/api/trips/:id/itinerary-drafts', express.json({ limit: ITINERARY_DRAFT_BODY_LIMIT }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -481,6 +484,7 @@ app.use('/api/transfers', trackItemSaved('transfer'), confirmEditedItem('transfe
 // Backward-compatible alias for older clients/tests still calling flights endpoints — do not remove.
 app.use('/api/flights', trackItemSaved('transfer'), confirmEditedItem('transfer'), transferRoutes);
 app.use('/api/groups', groupsRouter);
+app.use('/api/trips/:id/itinerary-drafts', itineraryDraftRoutes);
 app.use('/api/trips', tripRoutes);
 app.use('/api/trip-templates', tripTemplateRoutes);
 app.use('/api/template-images', templateImageRoutes);

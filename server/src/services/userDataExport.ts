@@ -98,8 +98,30 @@ export interface UserDataExport {
   diagnostics: {
     itineraryGenerations: Awaited<ReturnType<typeof listItineraryGenerationMetricsForUser>>;
   };
+  /** Drafts the user created (latest revision's content) and the user's own draft feedback. */
+  itineraryDrafts: {
+    drafts: Array<{ id: string; tripId: string; title: string; visibility: string; status: string; createdAt: string; latestRevision: number; content: unknown }>;
+    feedback: Array<{ draftId: string; revision: number; kind: string; itemRef: string | null; questionId: string | null; value: string; createdAt: string }>;
+  };
   analytics: Record<string, unknown>;
 }
+
+const exportItineraryDrafts = async (userId: string): Promise<UserDataExport['itineraryDrafts']> => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { itineraryDraftStore } = require('../db') as typeof import('../db');
+  const store = itineraryDraftStore();
+  const [drafts, feedback] = await Promise.all([store.listDraftsByAuthor(userId), store.listFeedbackByAuthor(userId)]);
+  const latest = await Promise.all(drafts.map((d) => store.getItineraryDraftRevision(d.id, d.latestRevision).catch(() => null)));
+  return {
+    drafts: drafts.map((d, i) => ({
+      id: d.id, tripId: d.tripId, title: d.title, visibility: d.visibility, status: d.status, createdAt: d.createdAt,
+      latestRevision: d.latestRevision, content: latest[i]?.payload ?? null,
+    })),
+    feedback: feedback.map((f) => ({
+      draftId: f.draftId, revision: f.revision, kind: f.kind, itemRef: f.itemRef ?? null, questionId: f.questionId ?? null, value: f.value, createdAt: f.createdAt,
+    })),
+  };
+};
 
 export const buildUserDataExport = async (userId: string): Promise<UserDataExport> => {
   const [
@@ -142,6 +164,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
     listItineraryGenerationMetricsForUser(userId).catch(() => []),
   ]);
 
+  const itineraryDrafts = await exportItineraryDrafts(userId).catch(() => ({ drafts: [], feedback: [] }));
   const subjects = await listAnalyticsSubjectsForUser(userId).catch(() => [] as string[]);
   const productEvents = await listAnalyticsEventsForSubjects(subjects).catch(() => []);
   const analytics: Record<string, unknown> = {
@@ -218,6 +241,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
       estimatedCostUsd: entry.estimatedCostMicros == null ? null : entry.estimatedCostMicros / 1_000_000,
     })),
     diagnostics: { itineraryGenerations },
+    itineraryDrafts,
     analytics,
   };
 };

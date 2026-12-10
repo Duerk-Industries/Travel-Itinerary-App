@@ -1,0 +1,279 @@
+import { canonicalOperationHash } from '../../services/planningOperations';
+import type {
+  DraftDiff,
+  DraftFieldChange,
+  DraftItemFields,
+  DraftOperation,
+  ItineraryDraftRevision,
+  LiveItem,
+  LiveProjection,
+  WbItem,
+  WbTarget,
+} from '../../types';
+import { dayNumberOf, type TripCalendar } from './itinerarySchema';
+import { emptyFields, normalizeName, targetKey } from './liveProjection';
+
+// Three-way diff between a draft revision, the live trip it was written against (its base) and
+// the live trip now (spec §4–§5, plan task 1.11). Pure: no database access.
+//
+// Rules:
+// - A field the draft leaves out (undefined) is never changed; `null` clears it.
+// - Leaving an item out never removes it; only `removals[]` does, and only a person applies it.
+// - Per field: draft == live → nothing to do; draft == base → the live side changed since, live
+//   wins; live == base → a clean change; otherwise both changed → CONCURRENT_EDIT conflict.
+// - Booked, Completed and Cancelled items never change (PROTECTED).
+// - Operation ids hash the draft id and the operation's full content (including live values), so
+//   an id stays the same while nothing relevant changes and disappears once applied.
+
+export const DIFF_FIELDS: Array<keyof DraftItemFields> = [
+  'title', 'day', 'time', 'durationMinutes', 'activityType', 'locationText', 'lat', 'lng',
+  'notes', 'estimatedCost', 'estimatedCostCurrency', 'needsBooking', 'entries',
+];
+
+export type ProposedFields = { [K in keyof DraftItemFields]?: DraftItemFields[K] };
+
+export interface ProposedItem {
+  ref: string;
+  lineageKey: string | null;
+  wbTarget: WbTarget | null;
+  kind: WbItem['kind'];
+  fields: ProposedFields;
+}
+
+/** Lineage key → the live record an earlier apply created for it. */
+export type LineageTargets = Map<string, WbTarget>;
+
+const text = (value: string | null | undefined): string | null | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+};
+
+export const locationText = (location: { name?: string | null; address?: string | null } | null | undefined): string | null | undefined => {
+  if (location === undefined) return undefined;
+  if (location === null) return null;
+  const parts = [text(location.name), text(location.address)].filter((part): part is string => Boolean(part));
+  return parts.length ? [...new Set(parts)].join(', ') : null;
+};
+
+/** The fields one draft item proposes. Keys whose value is undefined mean "no change". */
+export const proposedFields = (item: WbItem, day: number | null, position: number): ProposedFields => {
+  const fields: ProposedFields = {
+    kind: item.kind,
+    title: item.title.trim(),
+    day,
+    position,
+    time: text(item.time),
+    notes: text(item.notes),
+  };
+  if (item.kind === 'activity') {
+    fields.activityType = item.activityType === undefined ? undefined : item.activityType ?? null;
+    fields.durationMinutes = item.durationMinutes;
+    fields.locationText = locationText(item.location);
+    fields.lat = item.location === undefined ? undefined : item.location?.lat ?? null;
+    fields.lng = item.location === undefined ? undefined : item.location?.lng ?? null;
+    fields.estimatedCost = item.estimatedCost;
+    fields.estimatedCostCurrency = text(item.estimatedCostCurrency)?.toUpperCase() ?? (item.estimatedCostCurrency === undefined ? undefined : null);
+    fields.needsBooking = item.needsBooking;
+  }
+  if (item.kind === 'place') {
+    fields.estimatedCost = item.estimatedCost;
+    fields.estimatedCostCurrency = text(item.estimatedCostCurrency)?.toUpperCase() ?? (item.estimatedCostCurrency === undefined ? undefined : null);
+  }
+  if (item.kind === 'checklist') {
+    fields.entries = item.entries === undefined ? undefined : (item.entries ?? []).map((entry) => entry.trim()).filter(Boolean);
+  }
+  return fields;
+};
+
+/** Every item of a revision, in day order, with its day number and lineage key. */
+export const proposedItems = (revision: Pick<ItineraryDraftRevision, 'payload' | 'lineage'>, calendar: TripCalendar): ProposedItem[] => {
+  const out: ProposedItem[] = [];
+  const push = (item: WbItem, day: number | null, position: number) => out.push({
+    ref: item.ref,
+    lineageKey: revision.lineage[item.ref] ?? null,
+    wbTarget: item.wbTarget ?? null,
+    kind: item.kind,
+    fields: proposedFields(item, day, position),
+  });
+  for (const day of revision.payload.days) {
+    const dayNumber = dayNumberOf(day, calendar);
+    day.items.forEach((item, index) => push(item, dayNumber, index));
+  }
+  (revision.payload.unscheduled ?? []).forEach((item, index) => push(item, null, index));
+  return out;
+};
+
+const same = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if ((a === null || a === undefined) && (b === null || b === undefined)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-9;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((value, i) => same(value, b[i]));
+  return false;
+};
+
+const targetTypeFor = (kind: WbItem['kind']): WbTarget['type'] => (kind === 'activity' ? 'activity' : 'itinerary_detail');
+
+const opId = (draftId: string, content: unknown): string => `op_${canonicalOperationHash({ draftId, content }).slice(0, 24)}`;
+
+const finish = (draftId: string, op: Omit<DraftOperation, 'id'>): DraftOperation => ({ id: opId(draftId, op), ...op });
+
+export interface DiffInput {
+  draftId: string;
+  revision: Pick<ItineraryDraftRevision, 'revision' | 'payload' | 'lineage' | 'baseSnapshot'>;
+  live: LiveProjection;
+  calendar: TripCalendar;
+  lineageTargets: LineageTargets;
+}
+
+export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTargets }: DiffInput): DraftDiff => {
+  const liveByKey = new Map(live.items.map((item) => [targetKey(item.target), item]));
+  const baseByKey = new Map((revision.baseSnapshot?.items ?? []).map((item) => [targetKey(item.target), item]));
+  const operations: DraftOperation[] = [];
+  const matchedTargets = new Set<string>();
+
+  for (const proposed of proposedItems(revision, calendar)) {
+    const fromLineage = proposed.lineageKey ? lineageTargets.get(proposed.lineageKey) ?? null : null;
+    const target = proposed.wbTarget ?? fromLineage;
+    const common = {
+      ref: proposed.ref,
+      itemKind: proposed.kind,
+      title: proposed.fields.title ?? '',
+      day: proposed.fields.day ?? null,
+      moved: false,
+      requiresHuman: false,
+      possibleDuplicateOf: null,
+    };
+
+    if (!target) {
+      operations.push(finish(draftId, { ...common, kind: 'add', target: null, selectable: true, changes: addChanges(proposed.fields), possibleDuplicateOf: duplicateHint(proposed, live.items, matchedTargets) }));
+      continue;
+    }
+    const key = targetKey(target);
+    matchedTargets.add(key);
+    const current = liveByKey.get(key);
+    if (!current) {
+      const reason = proposed.wbTarget && !baseByKey.has(key) && !fromLineage ? 'UNKNOWN_TARGET' : 'DELETED_IN_LIVE';
+      operations.push(finish(draftId, { ...common, kind: 'conflict', target, selectable: false, changes: [], conflict: { reason } }));
+      continue;
+    }
+    if (target.type !== targetTypeFor(proposed.kind) || current.fields.kind !== proposed.kind) {
+      operations.push(finish(draftId, { ...common, kind: 'conflict', target, selectable: false, changes: [], conflict: { reason: 'KIND_MISMATCH' } }));
+      continue;
+    }
+    // An item this draft added has no base: treat the draft's own value as the base, so later
+    // human edits to it win until a newer revision changes that field again.
+    const base = baseByKey.get(key)?.fields ?? null;
+    const clean: DraftFieldChange[] = [];
+    const contested: DraftFieldChange[] = [];
+    for (const field of DIFF_FIELDS) {
+      const to = proposed.fields[field];
+      if (to === undefined) continue;
+      if (field === 'needsBooking' && current.fields.needsBooking === null) continue; // status outside Proposed/Needs Booking
+      const from = current.fields[field];
+      if (same(to, from)) continue;
+      const baseValue = base ? base[field] : to;
+      if (same(to, baseValue)) continue;
+      if (same(from, baseValue)) clean.push({ field, from, to });
+      else contested.push({ field, from, to, base: baseValue });
+    }
+    if (!clean.length && !contested.length) continue;
+    const changed = [...clean, ...contested];
+    if (current.protected) {
+      operations.push(finish(draftId, {
+        ...common, kind: 'conflict', target, selectable: false, changes: changed,
+        conflict: { reason: 'PROTECTED', fields: changed.map((c) => c.field as keyof DraftItemFields) },
+      }));
+      continue;
+    }
+    if (clean.length) {
+      operations.push(finish(draftId, { ...common, kind: 'update', target, selectable: true, changes: clean, moved: clean.some((c) => c.field === 'day') }));
+    }
+    if (contested.length) {
+      operations.push(finish(draftId, {
+        ...common, kind: 'conflict', target, selectable: true, changes: contested, moved: contested.some((c) => c.field === 'day'),
+        conflict: { reason: 'CONCURRENT_EDIT', fields: contested.map((c) => c.field as keyof DraftItemFields) },
+      }));
+    }
+  }
+
+  for (const removal of revision.payload.removals ?? []) {
+    const key = targetKey(removal.wbTarget);
+    const current = liveByKey.get(key);
+    if (!current) continue; // already gone
+    const common = {
+      ref: null, target: removal.wbTarget, itemKind: current.fields.kind, title: current.fields.title, day: current.fields.day,
+      moved: false, requiresHuman: true, possibleDuplicateOf: null,
+      changes: [{ field: 'title' as const, from: current.fields.title, to: null }],
+    };
+    operations.push(current.protected
+      ? finish(draftId, { ...common, kind: 'conflict', selectable: false, conflict: { reason: 'PROTECTED' } })
+      : finish(draftId, { ...common, kind: 'remove', selectable: true }));
+  }
+
+  const baseThemes = revision.baseSnapshot?.dayThemes ?? {};
+  for (const day of revision.payload.days) {
+    if (day.theme === undefined) continue;
+    const dayNumber = dayNumberOf(day, calendar);
+    if (dayNumber == null) continue;
+    const to = text(day.theme) ?? null;
+    const from = live.dayThemes[String(dayNumber)] ?? null;
+    const base = baseThemes[String(dayNumber)] ?? null;
+    const op = threeWay('set_theme', 'theme', to, from, base, { day: dayNumber, title: `Day ${dayNumber} theme` });
+    if (op) operations.push(finish(draftId, op));
+  }
+  if (revision.payload.tripGuideMarkdown !== undefined) {
+    const to = text(revision.payload.tripGuideMarkdown) ?? null;
+    const op = threeWay('set_guide', 'guide', to, live.guideMarkdown, revision.baseSnapshot?.guideMarkdown ?? null, { day: null, title: 'Trip guide' });
+    if (op) operations.push(finish(draftId, op));
+  }
+
+  const summary = { added: 0, updated: 0, moved: 0, removed: 0, conflicts: 0, other: 0 };
+  for (const op of operations) {
+    if (op.kind === 'add') summary.added += 1;
+    else if (op.kind === 'update') { summary.updated += 1; if (op.moved) summary.moved += 1; }
+    else if (op.kind === 'remove') summary.removed += 1;
+    else if (op.kind === 'conflict') summary.conflicts += 1;
+    else summary.other += 1;
+  }
+  return { draftId, revision: revision.revision, planningRevision: live.planningRevision, operations, summary };
+};
+
+const threeWay = (
+  kind: 'set_theme' | 'set_guide', field: 'theme' | 'guide', to: string | null, from: string | null, base: string | null,
+  meta: { day: number | null; title: string }
+): Omit<DraftOperation, 'id'> | null => {
+  if (same(to, from) || same(to, base)) return null;
+  const common = { ref: null, target: null, itemKind: null, moved: false, requiresHuman: false, possibleDuplicateOf: null, ...meta };
+  if (same(from, base)) return { ...common, kind, selectable: true, changes: [{ field, from, to }] };
+  return { ...common, kind: 'conflict', selectable: true, changes: [{ field, from, to, base }], conflict: { reason: 'CONCURRENT_EDIT' } };
+};
+
+const addChanges = (fields: ProposedFields): DraftFieldChange[] => {
+  const empty = emptyFields(fields.kind ?? 'note');
+  const changes: DraftFieldChange[] = [];
+  for (const field of [...DIFF_FIELDS, 'position'] as Array<keyof DraftItemFields>) {
+    const to = fields[field];
+    if (to === undefined || to === null) continue;
+    if (field !== 'day' && field !== 'position' && same(to, empty[field])) continue;
+    changes.push({ field, from: null, to });
+  }
+  return changes;
+};
+
+const duplicateHint = (proposed: ProposedItem, liveItems: LiveItem[], taken: Set<string>): WbTarget | null => {
+  const name = normalizeName(proposed.fields.title);
+  if (!name) return null;
+  const match = liveItems.find((item) => !taken.has(targetKey(item.target))
+    && item.fields.day === (proposed.fields.day ?? null)
+    && normalizeName(item.fields.title) === name);
+  return match?.target ?? null;
+};
+
+/** The full field set an add operation creates (fields it does not mention take their empty value). */
+export const fieldsForAdd = (op: DraftOperation): DraftItemFields => {
+  const fields = { ...emptyFields(op.itemKind ?? 'note') } as Record<string, unknown>;
+  for (const change of op.changes) fields[change.field] = change.to;
+  return fields as unknown as DraftItemFields;
+};

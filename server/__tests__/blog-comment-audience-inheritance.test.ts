@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag, writeBlogPrivacyChoice } from '../src/db';
 import { followTripAs, setStoredVisibility, insertPublicEpoch, insertPublicAlias, revokeEpochs } from './providerRows';
-import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser } from './helpers';
+import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser, futureDateString } from './helpers';
 
 // Phase 4 of docs/trip-blog-social-implementation-plan.md — "audience inheritance: a private
 // comment stays private after publication; a public comment disappears on revoke; public counters
@@ -21,7 +21,7 @@ describe('comment audience is frozen at creation, not re-derived from current pu
   let followerToken = '';
   let followerId = '';
   let tripId = '';
-  const dayDate = '2027-02-10';
+  const dayDate = futureDateString();
   let dayId = '';
   const usernameSlug = 'audience-owner';
   const tripSlug = 'audience-trip';

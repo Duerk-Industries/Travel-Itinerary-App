@@ -1,4 +1,5 @@
 import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
+import { consumeReturnTo, initialDraftReviewLink, parsePublicBlogPath, type DraftReviewLink } from './utils/appRoutes';
 import ScreenCacheStatus from './cache/ScreenCacheStatus';
 import { screenFetch as fetch } from './cache/screenFetch';
 import { ScreenCacheProvider } from './cache/ScreenCacheProvider';
@@ -314,14 +315,6 @@ const idleRefreshMultiplier = 5;
 // pathname-based routing anywhere else (everything else is state-driven, always at `/`), so
 // there's nothing else a two-segment path could collide with. Web only — a public link is a
 // browser-shareable artifact, not something native deep-linking needs to solve today.
-const PUBLIC_BLOG_SLUG = /^[a-z0-9][a-z0-9-]*$/i;
-const parsePublicBlogPath = (pathname: string): { username: string; tripSlug: string } | null => {
-  const parts = pathname.split('/').filter(Boolean);
-  if (parts.length !== 2) return null;
-  const [username, tripSlug] = parts;
-  if (!PUBLIC_BLOG_SLUG.test(username) || !PUBLIC_BLOG_SLUG.test(tripSlug)) return null;
-  return { username, tripSlug };
-};
 const idleThresholdMs = 2 * 60 * 1000;
 const sessionKey = 'stp.session';
 const sessionDurationMs = 12 * 60 * 60 * 1000;
@@ -632,6 +625,14 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [showTripGroupDropdown, setShowTripGroupDropdown] = useState(false);
   const [tripDropdownOpenId, setTripDropdownOpenId] = useState<string | null>(null);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
+  // A draft review link (/app/trips/{tripId}/drafts/{draftId}) opened directly or remembered across a
+  // sign-in; it is opened on the trip overview once there is a session.
+  const [pendingDraftLink, setPendingDraftLink] = useState<DraftReviewLink | null>(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? initialDraftReviewLink(window.location.pathname, window.location.search)
+      : null
+  );
+  const [openDraftLink, setOpenDraftLink] = useState<DraftReviewLink | null>(null);
   // Set when the traveler taps the evening trip reminder notification — tells TripBlogTab to open
   // the add-photos flow once it's mounted and ready. See tripReminderNotifications.ts.
   const [autoOpenAddPhotos, setAutoOpenAddPhotos] = useState(false);
@@ -747,6 +748,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [featureDayPlanCsvExport, setFeatureDayPlanCsvExport] = useState(false);
   const [featureAiItineraryGeneration, setFeatureAiItineraryGeneration] = useState(false);
   const [featureActivityRecap, setFeatureActivityRecap] = useState(false);
+  const [featureItineraryDrafts, setFeatureItineraryDrafts] = useState(false);
   // Master Premium switch. Defaults on so a slow first fetch does not hide Premium UI; the server enforces regardless.
   const [featurePremium, setFeaturePremium] = useState(true);
   useEffect(() => {
@@ -775,6 +777,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           setFeatureDayPlanCsvImport(Boolean(data.featureDayPlanCsvImport));
           setFeatureDayPlanCsvExport(Boolean(data.featureDayPlanCsvExport));
           setFeatureActivityRecap(Boolean(data.featureActivityRecap));
+          setFeatureItineraryDrafts(Boolean(data.featureItineraryDrafts));
           setFeatureAiItineraryGeneration(Boolean(data.featureAiItineraryGeneration));
           setFeaturePremium(data.featurePremium !== false);
         }
@@ -2705,6 +2708,19 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
   }, [offlineReadOnly, userToken]);
 
+  useEffect(() => {
+    if (!userToken || !pendingDraftLink) return;
+    setActiveTripId(pendingDraftLink.tripId);
+    setActivePage('overview');
+    setOpenDraftLink(pendingDraftLink);
+    setPendingDraftLink(null);
+    consumeReturnTo(); // forget the copy kept for the sign-in round trip
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
+      // Leave the deep link so a reload does not reopen the review.
+      window.history.replaceState(null, '', '/');
+    }
+  }, [pendingDraftLink, userToken]);
+
   useEffect(
     // Any request the server refuses for a missing date of birth opens the prompt right away,
     // even if it lands before the status check below has answered.
@@ -3584,6 +3600,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
               {!offlineReadOnly && <NotificationInbox backendUrl={backendUrl} token={userToken} openNotificationId={pendingNotificationId} onOpenHandled={() => setPendingNotificationId(null)} onOpen={target => {
                 if (target.tripId) setActiveTripId(target.tripId);
                 if (target.openChat && target.tripId) setChatNotificationRequest({ tripId: target.tripId, key: Date.now() });
+                if (target.draftId && target.tripId) setOpenDraftLink({ tripId: target.tripId, draftId: target.draftId, revision: null });
                 requestPageChange(target.page);
               }} />}
 
@@ -4360,6 +4377,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   featureItineraryReactions={featureItineraryReactions}
                   featureItineraryItemKinds={featureItineraryItemKinds}
                   featureItineraryDocumentImport={featureItineraryDocumentImport}
+                  featureItineraryDrafts={featureItineraryDrafts && !offlineReadOnly}
+                  currentUserId={userId ?? null}
+                  openDraftLink={openDraftLink && openDraftLink.tripId === (activeTripForHome ?? activeTrip)?.id ? openDraftLink : null}
+                  onOpenDraftLinkHandled={() => setOpenDraftLink(null)}
                   cachedItinerary={offlineReadOnly ? offlineItineraries[(activeTripForHome ?? activeTrip)?.id ?? activeTripId ?? ''] ?? null : undefined}
                   onItineraryCacheChange={cacheItineraryForOfflineUse}
                 />

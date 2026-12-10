@@ -414,6 +414,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Itinerary drafts: server-only (Admin SDK). Clients go through /api/trips/:id/itinerary-drafts.
+    match /itinerary_drafts/{id} { allow read, write: if false; }
+    match /itinerary_draft_revisions/{id} { allow read, write: if false; }
+    match /itinerary_draft_bases/{id} { allow read, write: if false; }
+    match /itinerary_draft_applications/{id} { allow read, write: if false; }
+    match /itinerary_draft_lineage/{id} { allow read, write: if false; }
+    match /itinerary_draft_feedback/{id} { allow read, write: if false; }
+    match /domain_event_outbox/{id} { allow read, write: if false; }
+
     match /{document=**} {
       allow read, write: if false;
     }

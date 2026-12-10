@@ -289,6 +289,7 @@ router.get('/features', async (_req, res) => {
     activityRecap,
     aiItineraryGeneration,
     premiumEnabled,
+    itineraryDrafts,
   ] = await Promise.all([
     getFeatureFlag('feature_grid_editing'),
     getFeatureFlag('feature_grid_editing_clipboard'),
@@ -313,6 +314,8 @@ router.get('/features', async (_req, res) => {
     isFeatureEnabled('activity_recap'),
     getFeatureFlag('ai_itinerary_generation').then((flag) => flag?.enabled ?? true),
     isPremiumEnabled(),
+    // Fail-closed flag (FAIL_CLOSED_FLAGS): a missing row hides the draft review UI.
+    isFeatureEnabled('itinerary_drafts'),
   ]);
   res.json({
     usernameLoginEnabled: getAuthFlag('usernameLoginEnabled'),
@@ -342,6 +345,7 @@ router.get('/features', async (_req, res) => {
     featureAiItineraryGeneration: aiItineraryGeneration === true,
     // Master Premium switch: popup, trials, upgrade prompts and every Premium-only parsing option.
     featurePremium: premiumEnabled === true,
+    featureItineraryDrafts: itineraryDrafts === true,
   });
 });
 

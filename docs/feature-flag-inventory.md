@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (130 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (131 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -16,7 +16,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (130 in total), generate
 - [Imports and ingestion](#imports-and-ingestion) (9)
 - [Notifications](#notifications) (5)
 - [Trip blog](#trip-blog) (39)
-- [Itinerary generation](#itinerary-generation) (19)
+- [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
 - [Core and other](#core-and-other) (27)
@@ -126,6 +126,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (130 in total), generate
 | `itinerary_corpus_authoring` | on | **off** |  | Enable draft block authoring and external verification workers |
 | `itinerary_corpus_promotion` | on | **off** |  | Enable human-reviewed immutable release promotion |
 | `itinerary_day_variants` | on | **off** |  | Enable mutually exclusive whole-day road-trip variants |
+| `itinerary_drafts` | off | **off** |  | Owner: planning. Model and generator itineraries land as private drafts that people review, partially apply and undo (MCP/A2A plan Phase 1). Off = today's generate-and-write behavior. Missing row = off. |
 | `itinerary_live_route_conditions` | on | **off** |  | Enable optional capped Google Routes refinement for road-trip legs |
 | `itinerary_live_weather_variants` | on | **off** |  | Enable optional capped near-departure weather selection for road-trip variants |
 | `itinerary_practical_notes` | on | **off** |  | Enable country/region-scoped PracticalNote selection and rendering |

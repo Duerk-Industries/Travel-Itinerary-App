@@ -1,4 +1,5 @@
 import { Router, type Response } from 'express';
+import { isActivityType } from '../utils/activityTypes';
 import bodyParser from 'body-parser';
 import { authenticate } from '../auth';
 import {
@@ -33,28 +34,9 @@ import { PlanningError } from '../services/planningOperations';
 import { findNearbyPlaces } from '../services/nearbyPlacesService';
 import { notify } from '../services/notificationService';
 
-const ACTIVITY_TYPES: ActivityType[] = [
-  'Class',
-  'Concert/Show',
-  'Day Trip',
-  'Event',
-  'Food & Drink',
-  'Fun & Games',
-  'Hike',
-  'Nightlife',
-  'Other',
-  'Open Access',
-  'Outdoor Activity',
-  'Reservation',
-  'Shopping',
-  'Sights & Landmarks',
-  'Spa/Wellness',
-  'Ticketed Attraction',
-  'Tour',
-];
 const normalizeActivityType = (value: unknown): ActivityType | null => {
   const str = typeof value === 'string' ? value.trim() : '';
-  return (ACTIVITY_TYPES as string[]).includes(str) ? (str as ActivityType) : null;
+  return isActivityType(str) ? str : null;
 };
 
 // Activities API: CRUD for activities scoped to the authenticated user / their group trips.

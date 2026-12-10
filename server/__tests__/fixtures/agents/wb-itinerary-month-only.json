@@ -1,0 +1,29 @@
+{
+  "trip": { "id": "trip_month", "startDate": "2027-06-01", "endDate": "2027-06-04", "startMonth": 6, "startYear": 2027, "durationDays": 4, "currency": "USD" },
+  "note": "startDate is the nextMonthStart placeholder; the model sees dayNumber only and never the placeholder date.",
+  "payload": {
+    "schema": "wb-itinerary/v1",
+    "tripId": "trip_month",
+    "basedOnRevision": null,
+    "basePlanningRevision": "pr_0",
+    "summary": "Four flexible days",
+    "days": [
+      { "dayNumber": 1, "date": null, "items": [ { "ref": "itm_a", "wbTarget": null, "kind": "activity", "title": "Harbor walk", "activityType": "Open Access", "durationMinutes": 90 } ] },
+      { "dayNumber": 4, "items": [ { "ref": "itm_b", "wbTarget": null, "kind": "note", "title": "Pack", "notes": "Check out by 11." } ] }
+    ],
+    "unscheduled": [],
+    "assumptions": [],
+    "openQuestions": []
+  },
+  "expectedLive": {
+    "activities": [ { "ref": "itm_a", "name": "Harbor walk", "date": "2027-06-01", "duration": "1h 30m", "status": "Proposed", "cost": 0 } ],
+    "itineraryDetails": [ { "ref": "itm_b", "kind": "note", "day": 4, "activity": "Pack", "noteBody": "Check out by 11." } ]
+  },
+  "expectedProjection": {
+    "days": [ { "dayNumber": 1, "date": null }, { "dayNumber": 4, "date": null } ]
+  },
+  "invalid": [
+    { "why": "dayNumber beyond durationDays", "patch": { "days": [ { "dayNumber": 5, "items": [] } ] } },
+    { "why": "concrete date on a month-only trip", "patch": { "days": [ { "dayNumber": 1, "date": "2027-06-01", "items": [] } ] } }
+  ]
+}
