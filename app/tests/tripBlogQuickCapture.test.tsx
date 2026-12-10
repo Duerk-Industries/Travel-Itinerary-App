@@ -39,6 +39,27 @@ describe('TripBlogTab quick photo capture', () => {
     <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={false} {...props} />
   );
 
+  it('loads the next page automatically near the bottom and stops when no days remain', async () => {
+    const days = Array.from({ length: 7 }, (_, index) => ({ ...blogBody.days[0],
+      id: `day-${index}`, localDate: `2026-09-0${index + 1}`,
+    }));
+    const fetcher = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
+      return jsonResponse({ ...blogBody, days: url.includes('cursor=') ? [] : days });
+    });
+    global.fetch = fetcher;
+    const view = renderTab();
+    await view.findByText('Load more days');
+    const scroll = () => fireEvent.scroll(view.getByTestId('blog-scroll'), { nativeEvent: {
+      layoutMeasurement: { height: 600 }, contentOffset: { y: 1200 }, contentSize: { height: 1900 },
+    } });
+    scroll(); scroll();
+    await waitFor(() => expect(view.queryByText('Load more days')).toBeNull());
+    scroll();
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes('cursor='))).toHaveLength(1);
+  });
+
   it('shows the camera quick-capture button outside edit mode, and hides it in edit mode', async () => {
     (global as any).fetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

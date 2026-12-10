@@ -1073,9 +1073,14 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     void loadCapabilities();
   }, [activeTripId]);
 
-  const loadMore = () => {
-    if (cursor && !loading) {
-      void load(cursor);
+  const pageRequest = useRef(false);
+  const automaticPage = useRef<string | null>(null);
+  const loadMore = (automatic = false) => {
+    const pageKey = `${blogReadScope}:${cursor}`;
+    if (cursor && !loading && !pageRequest.current && (!automatic || automaticPage.current !== pageKey)) {
+      pageRequest.current = true;
+      automaticPage.current = pageKey;
+      void load(cursor).finally(() => { pageRequest.current = false; });
     }
   };
 
@@ -1363,6 +1368,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       ) : null}
       <ScrollView
         ref={scrollRef}
+        testID="blog-scroll"
+        scrollEventThrottle={100}
+        onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
+          if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 300) loadMore(true);
+        }}
         style={themeStyle('tabs_tripBlog_6', {  }, (theme ?? _styleTheme))}
         contentContainerStyle={[themeStyle('tabs_tripBlog_7', {  }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
         keyboardShouldPersistTaps="handled"
@@ -2090,7 +2100,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         {cursor ? (
           <TouchableOpacity
             style={[styles.button, themeStyle('tabs_tripBlog_127', {  }, (theme ?? _styleTheme))]}
-            onPress={loadMore}
+            onPress={() => loadMore()}
             disabled={loading}
           >
             <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_128', {  }, (theme ?? _styleTheme))]}>
