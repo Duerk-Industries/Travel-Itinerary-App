@@ -2,14 +2,14 @@
 title: Privacy Notice
 version: 3.2
 effective: December 10, 2026
-changes: Itinerary drafts. A generated or imported itinerary can be saved as a draft to review before it changes a trip. We describe what a draft holds, who can see it, how long it is kept, and what happens to it when you export your data or delete your account.
+changes: Itinerary drafts and connected assistants. A generated or imported itinerary can be saved as a draft to review before it changes a trip, and you can let an outside AI assistant read trips you choose. We describe what a draft holds, who can see it, how long it is kept, and what happens to it when you export your data or delete your account.
 ---
 
 # Privacy Notice
 
 **WanderBunnies** — Version 3.2, effective December 10, 2026.
 
-> **What changed in this version:** a generated or imported itinerary can be saved as a draft that you review before it changes your trip. Sections 2, 5, 8, 10 and 11 describe what a draft holds, who sees it, how long we keep it, and how export and deletion treat it. Version 3.1 (October 9, 2026) added reactions on public blogs without an account.
+> **What changed in this version:** a generated or imported itinerary can be saved as a draft that you review before it changes your trip, and you can connect an outside AI assistant (such as Claude, ChatGPT or Gemini) so it can read trips you choose. Sections 2, 5, 8, 10 and 11 describe what a draft holds, who sees it, what a connected assistant receives, how long we keep it, and how export and deletion treat them. Version 3.1 (October 9, 2026) added reactions on public blogs without an account.
 
 This Privacy Notice explains how **Tristan Duerk**, an individual trading as WanderBunnies ("WanderBunnies," "we," "us," or "our"), processes personal data when you use our web, mobile, and related services (the "Service").
 
@@ -34,6 +34,7 @@ For privacy requests, please identify yourself, describe the request, and provid
 | Profile and preference data | First and last name, home address, preferred airport, optional age and gender, travel preferences (such as pace, comfort level and interests), temperature, appearance and map preferences, family or fellow-traveler relationships, and related contact details. | Information you enter or authorize another group member to share. All optional profile fields are optional. |
 | Trip and collaboration data | Destinations, dates, flights, lodging, activities, transportation, itineraries, notes, packing lists, expenses, payments recorded in a shared ledger, comments, chat, reactions, presence, invitations, and follow codes. | Information you create, upload, receive through collaboration, or import. |
 | Itinerary drafts | A proposed itinerary (days, activities, places, notes, checklists, estimated prices, assumptions and questions), its earlier revisions, who created, shared, edited or applied it, and the reactions, comments and answers people add while reviewing it. A record of each applied change, including what the trip held before, so it can be undone. | When the itinerary generator saves a result, when you import an itinerary as a draft, or when you or another trip member review, edit or apply a draft. |
+| Connected assistants | Which assistant you connected (the name it gave itself, which we cannot verify), the scopes and trips you allowed, when you connected it and when it last read your data, and security records of its sign-ins (the grant and client identifiers, never its tokens). | When you approve an assistant's request in WanderBunnies. |
 | Public blog reactions | The emoji you choose, the public blog day, note, photo, or video you react to, a random identifier stored in your browser for that blog, and the time of the reaction. Your IP address is used to rate-limit reaction requests. The identifier is not an account or advertising identifier. | Only when you react on a public blog. It lets you change or remove that browser's reaction on a return visit. |
 | Imported and uploaded content | Documents, PDFs, images and videos you choose to upload or share into the app, emails, email headers and bodies, attachments, extracted travel details, filenames, source metadata, and review history. | Manual uploads, the photo picker, sharing from another app, forwarded email, and optional Gmail import. We only access photos or videos you select or share; we do not use your camera or browse your photo library. |
 | Gmail and Google data | Read-only inbox messages and attachments within the authorized scope, the connected Google account address, OAuth tokens, token status, and import history. | Only after you authorize Gmail access and while the connection remains enabled. |
@@ -107,6 +108,8 @@ WanderBunnies is collaborative. When you join a group, invite someone, follow a 
 
 An itinerary draft is private to the person who created it until they share it. A shared draft, its revisions and the reactions, comments and answers on it are visible to the trip's travelers, who are notified when it is shared or changed. Followers of a trip never see drafts. Sharing cannot be undone, but the author or the group owner can discard a shared draft.
 
+If you connect an outside AI assistant, that assistant's provider receives what the assistant reads: for the trips you chose, the trip's dates and destinations, the number of travelers, interests your group shares (without saying who holds them), fixed bookings (without confirmation codes, passenger names or booking notes), the itinerary including its item notes, and costs only if you allowed them. It never receives other travelers' emails, last names, dates of birth, passport details or booking confirmation codes. Text that you or your travelers wrote in a trip is passed along as written. What the provider does with it is governed by that provider's terms and privacy notice, not this one. The assistant cannot change your trips. You can disconnect it at any time in Account → Privacy, which stops it on its next request.
+
 ### Service providers
 
 We may disclose data to service providers acting under contract, including:
@@ -138,6 +141,7 @@ We keep information only as long as necessary for the purposes above, to provide
 | Trip and shared content | Until you or an authorized group member deletes it, the account is deleted, or retention is necessary for a legal or shared-collaboration purpose. Shared content may be retained in de-identified or group-scoped form where needed to preserve another member's trip. |
 | Public blog reactions | Until you remove the reaction from the same browser or the associated blog day, post, or trip is deleted. Clearing browser storage removes your ability to identify and remove that reaction from the page; contact us for help with a privacy request. |
 | Itinerary drafts | Until the draft is discarded or replaced, the trip is deleted, or the account is deleted (see section 11). Discarded and replaced drafts are deleted 90 days later. We keep the 50 most recent revisions of a draft, plus any earlier revision that an applied change or a comment refers to. The record needed to undo an applied change is kept with the draft; undo is offered for 30 days. Internal records used to send draft notifications are deleted 30 days after they are sent. |
+| Connected assistants | Until you disconnect the assistant or delete your account. Short-lived sign-in records (authorization codes, access and refresh tokens) are deleted when they expire or when you disconnect. |
 | Uploads, imported documents, parsed items, and Gmail data | Until the item is deleted, Gmail is disconnected, the account is deleted, or a shorter feature-specific period ends, subject to legal and security exceptions. |
 | OAuth tokens | Until disconnect, expiry, account deletion, or revocation, whichever occurs first. |
 | Optional product analytics events | 90 days, then deleted. Summaries linked to your account: up to 13 months. Only collected if you opt in. |
@@ -165,6 +169,8 @@ Depending on where you live and subject to legal exceptions, you have the follow
 Deletion may not remove information that another user lawfully contributed to a shared trip or information we must retain by law; when you delete your account we tell you what is retained and why.
 
 When you delete your account, your private itinerary drafts are deleted. Drafts you shared stay with the trip so the other travelers keep their plans, but your name is removed from them and from your reactions, comments and answers. The text of those comments and answers stays with the draft; contact us if you want it removed.
+
+When you delete your account, every connected assistant is disconnected and its tokens are revoked, and the record of what you allowed is deleted. Your data export lists the assistants you connected.
 
 Submit other requests to [support@wander-bunnies.com](mailto:support@wander-bunnies.com). We respond within one month under the GDPR and UK GDPR (extendable by up to two further months for complex requests, in which case we will tell you), or within 45 days under California and similar US state laws (extendable once by 45 days with notice). You may complain to the data-protection authority in your country of residence, place of work, or the alleged infringement.
 

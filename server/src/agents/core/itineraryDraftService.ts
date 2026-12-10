@@ -725,3 +725,24 @@ export const listRevisions = async (actor: DraftActor, tripId: string, draftId: 
 };
 
 export { targetKey };
+
+/**
+ * A traveler left or was removed from a group (implementation plan 2.12): their private drafts on
+ * that group's trips are discarded, since only they could see them and they can no longer reach
+ * the trip. Shared drafts stay with the group.
+ */
+export const discardPrivateDraftsForRemovedTraveler = async (userId: string, groupId: string): Promise<number> => {
+  const drafts = await store().listDraftsByAuthor(userId);
+  let discarded = 0;
+  for (const draft of drafts) {
+    if (draft.groupId !== groupId || draft.visibility !== 'private' || draft.status === 'discarded') continue;
+    await runTx(async (tx) => {
+      const current = await tx.getDraft(draft.id);
+      if (!current || current.visibility !== 'private' || current.status === 'discarded') return;
+      await tx.putDraft({ ...current, status: 'discarded', updatedAt: nowIso() });
+      await tx.audit({ actorUserId: userId, action: 'ITINERARY_DRAFT_DISCARDED', afterState: { tripId: current.tripId, draftId: current.id, reason: 'traveler_removed' } });
+    });
+    discarded += 1;
+  }
+  return discarded;
+};

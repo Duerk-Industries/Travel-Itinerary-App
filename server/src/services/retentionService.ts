@@ -67,6 +67,19 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     logError('[retention] privacy retention failed', err);
   }
 
+  // OAuth records of outside assistants (codes, tokens, sessions, interactions) are useless once
+  // expired; oidc-provider already ignores them, this keeps the table small.
+  let oauthRecordsPruned = 0;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { agentAuthStore } = require('../db') as typeof import('../db');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { EXPIRING_OAUTH_MODELS } = require('../agents/store/agentAuthStoreTypes') as typeof import('../agents/store/agentAuthStoreTypes');
+    oauthRecordsPruned = await agentAuthStore().pruneExpiredOAuthRecords(EXPIRING_OAUTH_MODELS, now.toISOString(), 5000);
+  } catch (err) {
+    logError('[retention] oauth record sweep failed', err);
+  }
+
   // Persist an audit entry for every tick so admins can see the scheduler
   // running (including no-op ticks — they confirm the sweep is alive and
   // cut off at the expected window).
@@ -81,6 +94,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
         retentionDays: days,
         deadLetterPayloadsDeleted,
         normalizedTextTombstoned,
+        oauthRecordsPruned,
         privacy: privacy ?? null,
       },
       reason: null,

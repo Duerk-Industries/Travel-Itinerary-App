@@ -120,6 +120,20 @@ registerErasureStep({
   },
 });
 registerErasureStep({
+  // Outside assistants: tokens are revoked first, so none outlives the account, then the grants go.
+  name: 'agent_grants',
+  scopes: ['account'],
+  run: async (userId) => {
+    // Lazy for the same import-cycle reason as push_tokens above.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { revokeAllAgentGrantsForUser } = require('../agents/auth/agentGrantService') as typeof import('../agents/auth/agentGrantService');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { agentAuthStore } = require('../db') as typeof import('../db');
+    await revokeAllAgentGrantsForUser(userId, 'account_deleted');
+    return { affected: await agentAuthStore().deleteAgentGrantsForUser(userId), note: 'Connected assistants disconnected and their tokens revoked; grant records deleted.' };
+  },
+});
+registerErasureStep({
   name: 'ai_captures',
   scopes: ['analytics', 'account'],
   run: async () => ({

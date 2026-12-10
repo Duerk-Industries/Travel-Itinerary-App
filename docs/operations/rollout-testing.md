@@ -76,6 +76,10 @@ A release that only changes a flag still needs testing. Turning on a feature tha
 
    Every check starts pending, so the first `check` fails by design. See the [evidence runbook](gap-closing-evidence.md) for what each check needs.
 
+### Outside assistants (MCP) in test
+
+With `agent_mcp_server` on in the test environment, run the [client matrix](../agents.md#compatibility-results) **through the public Hosting URL**, not the Cloud Run URL: (1) MCP Inspector, (2) Claude (Desktop and claude.ai), (3) ChatGPT, (4) Gemini. For each: connect, approve one trip, call `list_trips` and `get_trip_context`, confirm an unselected trip is refused, disconnect from Account → Privacy and confirm the next call fails. Then confirm `curl -i https://<site>/mcp` answers `401` with a `WWW-Authenticate` header and `https://<site>/.well-known/oauth-protected-resource/mcp` returns JSON, and that none of `/mcp`, `/a2a`, `/.well-known/*` returns HTML. Record the results in the compatibility table.
+
 ## 5. Promote and verify production
 
 Proceed only when required checks pass, or a named owner explicitly records an accepted exception and its reason. Do not treat missing evidence as a pass.

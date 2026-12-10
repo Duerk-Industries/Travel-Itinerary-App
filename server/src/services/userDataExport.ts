@@ -103,8 +103,16 @@ export interface UserDataExport {
     drafts: Array<{ id: string; tripId: string; title: string; visibility: string; status: string; createdAt: string; latestRevision: number; content: unknown }>;
     feedback: Array<{ draftId: string; revision: number; kind: string; itemRef: string | null; questionId: string | null; value: string; createdAt: string }>;
   };
+  /** Outside assistants the user connected: what they were allowed, never a credential. */
+  connectedAssistants: Array<{ id: string; clientName: string | null; clientId: string; scopes: string[]; allTrips: boolean; tripIds: string[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; revokedReason: string | null }>;
   analytics: Record<string, unknown>;
 }
+
+const exportConnectedAssistants = async (userId: string): Promise<UserDataExport['connectedAssistants']> => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { listAgentGrantSummaries } = require('../agents/auth/agentGrantService') as typeof import('../agents/auth/agentGrantService');
+  return listAgentGrantSummaries(userId);
+};
 
 const exportItineraryDrafts = async (userId: string): Promise<UserDataExport['itineraryDrafts']> => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -165,6 +173,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
   ]);
 
   const itineraryDrafts = await exportItineraryDrafts(userId).catch(() => ({ drafts: [], feedback: [] }));
+  const connectedAssistants = await exportConnectedAssistants(userId).catch(() => []);
   const subjects = await listAnalyticsSubjectsForUser(userId).catch(() => [] as string[]);
   const productEvents = await listAnalyticsEventsForSubjects(subjects).catch(() => []);
   const analytics: Record<string, unknown> = {
@@ -242,6 +251,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
     })),
     diagnostics: { itineraryGenerations },
     itineraryDrafts,
+    connectedAssistants,
     analytics,
   };
 };

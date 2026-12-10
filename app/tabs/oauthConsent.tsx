@@ -1,0 +1,270 @@
+// Consent for outside assistants (Claude, ChatGPT, Gemini, ...) and the Connected apps list.
+// Server: server/src/routes/agentRoutes.ts (/api/agents). The assistant's sign-in request lands here
+// as /oauth/consent?interaction=<id>; approving or declining sends the browser back to the
+// authorization server, which returns the person to the assistant.
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import IconText from '../components/IconText';
+
+type Headers = Record<string, string>;
+
+export type ConsentDetails = {
+  interaction: string;
+  client: { id: string; name: string | null; verified: false; clientUriHost: string | null; redirectHost: string | null; metadataDocumentHost: string | null };
+  scopes: Array<{ scope: string; description: string }>;
+  trips: Array<{ id: string; name: string; startDate: string | null; endDate: string | null }>;
+};
+
+export type ConnectedApp = {
+  id: string;
+  clientName: string | null;
+  clientId: string;
+  scopes: string[];
+  allTrips: boolean;
+  trips: Array<{ id: string; name: string | null }>;
+  tripIds: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+export class AgentApiError extends Error {
+  constructor(public status: number, public code: string | null, message: string) {
+    super(message);
+  }
+}
+
+const call = async <T,>(backendUrl: string, headers: Headers, path: string, init?: { method?: string; body?: unknown }): Promise<T> => {
+  const response = await fetch(`${backendUrl}/api/agents${path}`, {
+    method: init?.method ?? 'GET',
+    headers: { ...headers, ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  });
+  if (response.status === 204) return undefined as T;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new AgentApiError(response.status, data?.code ?? null, data?.error ?? 'Something went wrong.');
+  return data as T;
+};
+
+export const fetchConsentDetails = (backendUrl: string, headers: Headers, interaction: string) =>
+  call<ConsentDetails>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}`);
+export const approveConsent = (backendUrl: string, headers: Headers, interaction: string, selection: { tripIds: string[]; allTrips: boolean }) =>
+  call<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/approve`, { method: 'POST', body: selection });
+export const denyConsent = (backendUrl: string, headers: Headers, interaction: string) =>
+  call<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/deny`, { method: 'POST', body: {} });
+export const fetchConnectedApps = async (backendUrl: string, headers: Headers): Promise<ConnectedApp[] | null> => {
+  try {
+    return (await call<{ grants: ConnectedApp[] }>(backendUrl, headers, '/grants')).grants;
+  } catch (error) {
+    if (error instanceof AgentApiError && [402, 404].includes(error.status)) return null; // feature off or not in the plan
+    throw error;
+  }
+};
+export const revokeConnectedApp = (backendUrl: string, headers: Headers, grantId: string) =>
+  call<void>(backendUrl, headers, `/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' });
+
+/** Only the authorization server may be navigated to: its URL comes back from our own API. */
+const goTo = (url: string) => {
+  if (typeof window !== 'undefined') window.location.assign(url);
+};
+
+type ConsentProps = {
+  backendUrl: string;
+  headers: Headers;
+  interaction: string;
+  styles: any;
+  /** Called when the person leaves without answering, so the app can return to normal. */
+  onCancel: () => void;
+  /** Called once the person answered, just before leaving for the authorization server. */
+  onDecided?: () => void;
+  navigate?: (url: string) => void;
+};
+
+export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, interaction, styles, onCancel, onDecided, navigate = goTo }) => {
+  const [details, setDetails] = useState<ConsentDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [allTrips, setAllTrips] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    fetchConsentDetails(backendUrl, headers, interaction)
+      .then((data) => { if (live) setDetails(data); })
+      .catch((err: Error) => { if (live) setError(err.message); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backendUrl, interaction]);
+
+  const toggle = (id: string) => setSelected((current) => (current.includes(id) ? current.filter((value) => value !== id) : [...current, id]));
+
+  const decide = useCallback(async (approve: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = approve
+        ? await approveConsent(backendUrl, headers, interaction, { tripIds: allTrips ? [] : selected, allTrips })
+        : await denyConsent(backendUrl, headers, interaction);
+      onDecided?.();
+      navigate(result.redirectTo);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }, [allTrips, backendUrl, headers, interaction, navigate, onDecided, selected]);
+
+  if (error && !details) {
+    return (
+      <View style={styles.card} testID="oauth-consent-error">
+        <Text style={styles.sectionTitle}>This request can't be completed</Text>
+        <Text style={styles.errorText}>{error}</Text>
+        <TouchableOpacity style={styles.button} onPress={onCancel} accessibilityRole="button" testID="oauth-consent-close">
+          <Text style={styles.buttonText}>Back to WanderBunnies</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+  if (!details) {
+    return (
+      <View style={styles.card} testID="oauth-consent-loading">
+        <ActivityIndicator />
+      </View>
+    );
+  }
+
+  const name = details.client.name ?? 'An assistant';
+  const canApprove = !busy && (allTrips || selected.length > 0);
+  return (
+    <View style={styles.card} testID="oauth-consent">
+      <Text style={styles.sectionTitle}>{`Connect ${name} to WanderBunnies?`}</Text>
+      <Text style={styles.warningText} testID="oauth-consent-unverified">
+        {`Unverified: this name was supplied by the app itself. It will send you back to ${details.client.redirectHost ?? 'its own site'}${details.client.metadataDocumentHost ? ` and identifies itself with ${details.client.metadataDocumentHost}` : ''}. Only continue if you started this from an assistant you trust.`}
+      </Text>
+
+      <Text style={styles.helperText}>It will be able to:</Text>
+      {details.scopes.map((scope) => (
+        <Text key={scope.scope} style={styles.cellText} testID={`oauth-consent-scope-${scope.scope}`}>{`• ${scope.description}`}</Text>
+      ))}
+      <Text style={styles.helperText}>It cannot change your trips, see booking confirmation codes, passport details or other people's emails. You can disconnect it at any time in Account → Privacy.</Text>
+
+      <Text style={styles.sectionTitle}>Which trips can it use?</Text>
+      {details.trips.length === 0 ? <Text style={styles.helperText}>You are not a traveler on any trip yet.</Text> : null}
+      {details.trips.map((trip) => {
+        const on = allTrips || selected.includes(trip.id);
+        return (
+          <TouchableOpacity
+            key={trip.id}
+            style={styles.row}
+            disabled={allTrips || busy}
+            onPress={() => toggle(trip.id)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: on, disabled: allTrips || busy }}
+            testID={`oauth-consent-trip-${trip.id}`}
+          >
+            <IconText>{on ? '☑' : '☐'}</IconText>
+            <Text style={styles.cellText}>{`${trip.name}${trip.startDate ? ` · ${trip.startDate}` : ''}`}</Text>
+          </TouchableOpacity>
+        );
+      })}
+
+      <TouchableOpacity
+        style={styles.row}
+        disabled={busy}
+        onPress={() => setAllTrips((value) => !value)}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: allTrips, disabled: busy }}
+        testID="oauth-consent-all-trips"
+      >
+        <IconText>{allTrips ? '☑' : '☐'}</IconText>
+        <Text style={styles.cellText}>All my trips, including ones I create later</Text>
+      </TouchableOpacity>
+      {allTrips ? (
+        <Text style={styles.warningText} testID="oauth-consent-all-trips-warning">This includes every trip you travel on now and in the future, until you disconnect it.</Text>
+      ) : null}
+
+      {error ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
+      <View style={styles.row}>
+        <TouchableOpacity
+          style={[styles.button, !canApprove ? styles.buttonDisabled : null]}
+          disabled={!canApprove}
+          onPress={() => decide(true)}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canApprove }}
+          testID="oauth-consent-approve"
+        >
+          <Text style={styles.buttonText}>{busy ? 'Working…' : 'Allow'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.button, styles.dangerButton]}
+          disabled={busy}
+          onPress={() => decide(false)}
+          accessibilityRole="button"
+          testID="oauth-consent-deny"
+        >
+          <Text style={styles.dangerButtonText}>Don't allow</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+};
+
+type ConnectedAppsProps = { backendUrl: string; headers: Headers; styles: any };
+
+const describeUse = (iso: string | null): string => (iso ? `last used ${iso.slice(0, 10)}` : 'not used yet');
+
+/** Account → Privacy: assistants the person connected, with Disconnect. Renders nothing while the feature is off. */
+export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl, headers, styles }) => {
+  const [apps, setApps] = useState<ConnectedApp[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetchConnectedApps(backendUrl, headers)
+      .then((data) => { if (live) setApps(data); })
+      .catch(() => { if (live) setApps(null); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backendUrl]);
+
+  const disconnect = async (app: ConnectedApp) => {
+    setBusyId(app.id);
+    setError(null);
+    try {
+      await revokeConnectedApp(backendUrl, headers, app.id);
+      setApps((current) => (current ? current.filter((item) => item.id !== app.id) : current));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (apps === null) return null;
+  return (
+    <View style={styles.card} testID="connected-apps">
+      <Text style={styles.sectionTitle}>Connected apps and agents</Text>
+      <Text style={styles.helperText}>Assistants you let read your trips. Disconnecting stops them immediately.</Text>
+      {apps.length === 0 ? <Text style={styles.helperText} testID="connected-apps-empty">Nothing is connected.</Text> : null}
+      {apps.map((app) => (
+        <View key={app.id} style={styles.row} testID={`connected-app-${app.id}`}>
+          <View>
+            <Text style={styles.cellText}>{app.clientName ?? 'Unnamed app'}</Text>
+            <Text style={styles.helperText}>
+              {`${app.allTrips ? 'All trips' : `${app.trips.length} trip${app.trips.length === 1 ? '' : 's'}`} · ${describeUse(app.lastUsedAt)}`}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.button, styles.dangerButton]}
+            disabled={busyId === app.id}
+            onPress={() => disconnect(app)}
+            accessibilityRole="button"
+            testID={`connected-app-revoke-${app.id}`}
+          >
+            <Text style={styles.dangerButtonText}>{busyId === app.id ? 'Disconnecting…' : 'Disconnect'}</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
+      {error ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
+    </View>
+  );
+};

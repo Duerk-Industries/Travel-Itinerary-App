@@ -1,3 +1,4 @@
+import { ConnectedAppsSection } from './oauthConsent';
 import { areScreenReadsPaused } from '../cache/screenSession';
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { themeStyle, getAppTheme } from '../theme/theme';
@@ -418,6 +419,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
         styles={styles}
       /> : null}
       {page === 'account-privacy' ? <View style={styles.card}><BlogPublicDefaultToggle backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
+      {page === 'account-privacy' ? <ConnectedAppsSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-privacy' && privacy ? <AccountPrivacySettings privacy={privacy} backendUrl={backendUrl} token={userToken} theme={theme} /> : null}
       {!isSubPage && premiumEnabled ? <PremiumSubscriptionPanel
         backendUrl={backendUrl}

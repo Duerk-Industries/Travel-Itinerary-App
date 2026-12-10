@@ -95,6 +95,11 @@ export const firebaseAgentAuthStore: AgentAuthStore = {
     const snap = await ref.get();
     if (snap.exists) await ref.update({ lastUsedAt: at });
   },
+  async deleteAgentGrantsForUser(userId) {
+    const snap = await grants().where('userId', '==', userId).get();
+    await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
+    return snap.size;
+  },
   async removeTripFromUserGrants(userId, tripId) {
     let changed = 0;
     const snap = await grants().where('userId', '==', userId).get();

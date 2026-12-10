@@ -1,5 +1,6 @@
 import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
-import { consumeReturnTo, initialDraftReviewLink, parsePublicBlogPath, type DraftReviewLink } from './utils/appRoutes';
+import { consumeReturnTo, initialConsentLink, initialDraftReviewLink, parsePublicBlogPath, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
+import { OAuthConsentTab } from './tabs/oauthConsent';
 import ScreenCacheStatus from './cache/ScreenCacheStatus';
 import { screenFetch as fetch } from './cache/screenFetch';
 import { ScreenCacheProvider } from './cache/ScreenCacheProvider';
@@ -633,6 +634,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       : null
   );
   const [openDraftLink, setOpenDraftLink] = useState<DraftReviewLink | null>(null);
+  // An outside assistant's sign-in request (/oauth/consent?interaction=...), kept across a sign-in.
+  const [pendingConsent, setPendingConsent] = useState<ConsentLink | null>(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? initialConsentLink(window.location.pathname, window.location.search)
+      : null
+  );
   // Set when the traveler taps the evening trip reminder notification — tells TripBlogTab to open
   // the add-photos flow once it's mounted and ready. See tripReminderNotifications.ts.
   const [autoOpenAddPhotos, setAutoOpenAddPhotos] = useState(false);
@@ -2708,6 +2715,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
   }, [offlineReadOnly, userToken]);
 
+  // Someone sent here by an assistant must sign in first; show the sign-in form straight away.
+  useEffect(() => {
+    if (pendingConsent && !userToken) setShowAuthForm(true);
+  }, [pendingConsent, userToken]);
+
   useEffect(() => {
     if (!userToken || !pendingDraftLink) return;
     setActiveTripId(pendingDraftLink.tripId);
@@ -3660,7 +3672,21 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         canAddExpenses={Boolean(userId) && !offlineMode && !isFollowingMode}
       />
       {offlineSaveError && <Text accessibilityRole="alert">{offlineSaveError}</Text>}
-      {userToken ? (
+      {userToken && pendingConsent ? (
+        <View style={styles.contentViewport}>
+          <OAuthConsentTab
+            backendUrl={backendUrl}
+            headers={headers}
+            interaction={pendingConsent.interaction}
+            styles={styles}
+            onCancel={() => {
+              setPendingConsent(null);
+              consumeReturnTo();
+              if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState(null, '', '/');
+            }}
+          />
+        </View>
+      ) : userToken ? (
         <View style={styles.contentViewport}>
           {activePage === 'home'
             ? renderBoundedPage(

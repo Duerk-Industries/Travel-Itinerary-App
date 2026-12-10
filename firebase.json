@@ -62,6 +62,34 @@
         } 
       },
       {
+        "source": "/mcp",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
+        "source": "/a2a",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-protected-resource/**",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
+        "source": "/.well-known/oauth-authorization-server/**",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
         "source": "/socket.io/**",
         "run": {
           "serviceId": "travel-itinerary-app",

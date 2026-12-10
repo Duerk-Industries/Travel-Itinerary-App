@@ -119,3 +119,34 @@ describe('initialDraftReviewLink', () => {
     expect(initialDraftReviewLink('/', '', 1000 + 16 * 60 * 1000, storage)).toBeNull();
   });
 });
+
+describe('consent links', () => {
+  const memory = () => { const data = new Map<string, string>(); return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } }; };
+  const { parseConsentPath, initialConsentLink, initialDraftReviewLink, rememberReturnTo } = require('../utils/appRoutes');
+
+  it('parses only a well-formed interaction id on /oauth/consent', () => {
+    expect(parseConsentPath('/oauth/consent', '?interaction=abcDEF_123-xyz')).toEqual({ interaction: 'abcDEF_123-xyz' });
+    expect(parseConsentPath('/oauth/consent/', '?interaction=abcDEF_123-xyz')).toEqual({ interaction: 'abcDEF_123-xyz' });
+    expect(parseConsentPath('/oauth/consent', '?interaction=short')).toBeNull();
+    expect(parseConsentPath('/oauth/consent', '?interaction=has space here')).toBeNull();
+    expect(parseConsentPath('/oauth/consent', '')).toBeNull();
+    expect(parseConsentPath('/oauth/auth', '?interaction=abcDEF_123-xyz')).toBeNull();
+  });
+
+  it('remembers a direct visit for a sign-in round trip and uses it once', () => {
+    const storage = memory();
+    expect(initialConsentLink('/oauth/consent', '?interaction=abcDEF_123-xyz', 1000, storage)).toEqual({ interaction: 'abcDEF_123-xyz' });
+    expect(initialConsentLink('/', '', 2000, storage)).toEqual({ interaction: 'abcDEF_123-xyz' });
+    expect(initialConsentLink('/', '', 3000, storage)).toBeNull();
+  });
+
+  it('does not consume a remembered draft link, and the draft reader does not consume a consent link', () => {
+    const storage = memory();
+    rememberReturnTo('/app/trips/t1/drafts/d1', 1000, storage);
+    expect(initialConsentLink('/', '', 1500, storage)).toBeNull();
+    expect(initialDraftReviewLink('/', '', 2000, storage)).toEqual({ tripId: 't1', draftId: 'd1', revision: null });
+    rememberReturnTo('/oauth/consent?interaction=abcDEF_123-xyz', 3000, storage);
+    expect(initialDraftReviewLink('/', '', 3500, storage)).toBeNull();
+    expect(initialConsentLink('/', '', 4000, storage)).toEqual({ interaction: 'abcDEF_123-xyz' });
+  });
+});

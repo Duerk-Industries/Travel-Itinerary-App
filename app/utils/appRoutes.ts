@@ -103,6 +103,53 @@ export const consumeReturnTo = (now = Date.now(), storage: StorageLike | null = 
   }
 };
 
+/** Reads the remembered path without forgetting it. Null when absent, expired or not allowed. */
+export const peekReturnTo = (now = Date.now(), storage: StorageLike | null = defaultStorage()): string | null => {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(RETURN_TO_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { path?: unknown; savedAt?: unknown };
+    if (typeof parsed.path !== 'string' || typeof parsed.savedAt !== 'number') return null;
+    if (now - parsed.savedAt > RETURN_TO_TTL_MS || now < parsed.savedAt) return null;
+    return isAllowedReturnTo(parsed.path) ? parsed.path : null;
+  } catch {
+    return null;
+  }
+};
+
+export type ConsentLink = { interaction: string };
+
+/** `/oauth/consent?interaction={uid}` — where an outside assistant's sign-in request asks for approval. */
+export const parseConsentPath = (pathname: string, search = ''): ConsentLink | null => {
+  if (pathname.replace(/\/+$/, '') !== '/oauth/consent') return null;
+  const interaction = new URLSearchParams(search).get('interaction');
+  return interaction && /^[A-Za-z0-9_-]{10,64}$/.test(interaction) ? { interaction } : null;
+};
+
+/**
+ * The consent request to show once signed in: the page's own, or one remembered before a sign-in
+ * that left the page. Only consumes a remembered path that is a consent link.
+ */
+export const initialConsentLink = (
+  pathname: string,
+  search: string,
+  now = Date.now(),
+  storage: StorageLike | null = defaultStorage(),
+): ConsentLink | null => {
+  const direct = parseConsentPath(pathname, search);
+  if (direct) {
+    rememberReturnTo(`${pathname}${search}`, now, storage);
+    return direct;
+  }
+  const saved = peekReturnTo(now, storage);
+  if (!saved) return null;
+  const url = new URL(saved, 'https://placeholder.invalid');
+  const link = parseConsentPath(url.pathname, url.search);
+  if (link) consumeReturnTo(now, storage);
+  return link;
+};
+
 /**
  * The draft review link to open once signed in: the page's own path when it is one, otherwise a
  * link remembered before a sign-in that left the page. A direct link is remembered too, because
@@ -119,8 +166,10 @@ export const initialDraftReviewLink = (
     rememberReturnTo(`${pathname}${search}`, now, storage);
     return direct;
   }
-  const saved = consumeReturnTo(now, storage);
+  const saved = peekReturnTo(now, storage);
   if (!saved) return null;
   const url = new URL(saved, 'https://placeholder.invalid');
-  return parseDraftReviewPath(url.pathname, url.search);
+  const link = parseDraftReviewPath(url.pathname, url.search);
+  if (link) consumeReturnTo(now, storage); // leave a remembered consent request for its own reader
+  return link;
 };

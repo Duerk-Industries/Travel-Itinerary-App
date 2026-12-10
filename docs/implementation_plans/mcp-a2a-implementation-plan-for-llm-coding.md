@@ -219,6 +219,27 @@ Phase 1 departs from the tasks above in these places. Later phases should build 
 
 **Exit criteria:** Claude (Desktop and claude.ai), ChatGPT and Gemini (through DCR) connect and read a trip on staging. No protocol URL returns SPA HTML. The adversarial auth suite passes on `test:firestore`. A security review of 2.6–2.8 is completed and recorded.
 
+### Phase 2 as built (2026-12-10)
+
+Phase 2 departs from the tasks above in these places. Guide: [docs/agents.md](../agents.md).
+
+- **Prerequisites done first.** Node 22.12+ (Dockerfile `node:22-bookworm-slim`, every workflow, `engines`), and Jest 30 (`~30.5.2` in the root, app, server and plaid packages). Under Jest 30 a failing `expect(element).toBeNull()` takes about 6 s to format and starves RNTL `waitFor`, so 29 `waitFor(... toBeNull())` calls in `app/tests` became `.not.toBeOnTheScreen()`.
+- **2.3 issuer origin.** Firebase Hosting forwards only the `__session` cookie to Cloud Run, but `oidc-provider` needs its own interaction and resume cookies. `AGENT_ISSUER_URL` therefore must be an origin served by Cloud Run directly (run.app or an API custom domain), with a path (`/oauth`). `/mcp` and the metadata documents stay on the Hosting origin, and `firebase.json` (plus both deploy scripts, which generate the Hosting config) rewrites `/mcp`, `/a2a` and `/.well-known/oauth-protected-resource/**` and `/.well-known/oauth-authorization-server/**`, but **not** `/oauth/**`, so `/oauth/consent` is the SPA's page.
+- **2.6 persistence.** Two stores, not the five named collections: `oauth_records` (one row or document per oidc-provider model record, id SHA-256 hashed, with grant and uid hashes for family revocation and session lookup, and a compare-and-swap `consumed_at`) and `agent_grants`. Firestore uses a collection per model (`oauth_<model>`) plus `agent_grants`; all are denied to clients in `firestore.rules`. The one composite index is `agent_grants (userId, createdAt desc)`.
+- **2.7.** Every authorization request asks for consent again (a custom interaction policy), so a person is never connected silently. Access tokens are opaque and bound to the MCP resource; refresh never widens scope or resource. A concurrent second use of a refresh token or code surfaces as `invalid_grant`, and a refresh reuse revokes the grant and writes `AGENT_REFRESH_REUSE_DETECTED`. Only `trips:read` and `costs:read` are advertised; later scopes join `ACTIVE_AGENT_SCOPES` with their tools.
+- **2.9 consent binding.** There is no CSRF token. Approval requires the signed-in session JWT in an `Authorization` header (not a cookie), and resuming at the issuer requires a one-time approval code (hash stored in the interaction result) **and** the resume cookie of the browser that started the request.
+- **2.11.** Connected apps sits under Account → Privacy and hides itself when `/api/agents/grants` answers 404 or 402, so no flag needed plumbing through the profile response.
+- **2.12.** Member removal goes through `removeGroupMemberWithCleanup` (`server/src/agents/core/travelerRemoval.ts`) from both removal routes: the person's grants lose the group's trips and their private drafts there are discarded. Access is also re-checked on every call, so this is cleanup. Erasure has an `agent_grants` step that revokes tokens and deletes the rows (Firestore has no cascade). The export gains `connectedAssistants`.
+- **2.13.** Audit actions `AGENT_GRANT_CREATED`, `AGENT_GRANT_REVOKED`, `AGENT_REFRESH_REUSE_DETECTED`. The grant `revokedReason` also allows `client` and `replaced`.
+- **2.14.** The DTO reads both camelCase and snake_case keys: stored lodging, transfer and rental rows mix both across adapters, and the `Lodging` interface still declares snake_case. Traveler first names are supported by the service but not requested by any tool.
+- **2.15.** The factory builds a fresh `McpServer` per request bound to the authenticated grant (`createMcpHandler(..., { legacy: 'stateless', responseMode: 'json' })`). Auth uses `authenticateAgent`, not the SDK's `requireBearerAuth`.
+- **Not done here.**
+  - The client matrix (Claude, ChatGPT, Gemini, MCP Inspector) needs real accounts and a staging deployment; the table in `docs/agents.md` is empty.
+  - The security review of 2.6–2.8 is not recorded (table in `docs/agents.md`).
+  - Real-Postgres runs; pg-mem and the Firestore emulator pass.
+  - No browser-driven e2e of the consent screen (component tests only).
+  - An Authorization Server Metadata alias for clients that look at the OIDC `openid-configuration` path is served by `oidc-provider` itself under `<issuer>/.well-known/openid-configuration`.
+
 ---
 
 ## Phase 3 — MCP writes and the refinement loop (spec §7.1 write tools, §7.2 prompts, §7.3, §12.2)

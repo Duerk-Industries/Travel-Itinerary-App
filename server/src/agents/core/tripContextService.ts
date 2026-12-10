@@ -85,6 +85,8 @@ const money = (value: unknown): number => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
+/** The converted amount when there is one, otherwise the amount as recorded. */
+const firstMoney = (...values: unknown[]): number => values.map(money).find((n) => n > 0) ?? 0;
 
 const transferAnchor = (flight: Flight): TripAnchor => ({
   kind: 'transfer',
@@ -92,9 +94,18 @@ const transferAnchor = (flight: Flight): TripAnchor => ({
   status: String(flight.status),
   fixed: isFixed(flight.status),
   carrier: text(flight.carrier, 80),
-  departure: { date: day(flight.departureDate), time: time(flight.departureTime), place: text(flight.departureLocation, 200), code: code(flight.departureAirportCode) },
-  arrival: { date: day(flight.arrivalDate ?? flight.departureDate), time: time(flight.arrivalTime), place: text(flight.arrivalLocation, 200), code: code(flight.arrivalAirportCode) },
+  departure: { date: day(flight.departureDate), time: time(flight.departureTime), place: text(pick(flight, 'departureLocation', 'departure_location'), 200), code: code(pick(flight, 'departureAirportCode', 'departure_airport_code')) },
+  arrival: { date: day(flight.arrivalDate ?? flight.departureDate), time: time(flight.arrivalTime), place: text(pick(flight, 'arrivalLocation', 'arrival_location'), 200), code: code(pick(flight, 'arrivalAirportCode', 'arrival_airport_code')) },
 });
+
+// Stored rows mix camelCase and snake_case keys depending on the adapter, and the Lodging
+// interface still declares snake_case. Read whichever is present so a field is never silently missing.
+const pick = (record: object, ...keys: string[]): unknown => {
+  const row = record as Record<string, unknown>;
+  for (const key of keys) if (row[key] !== undefined && row[key] !== null) return row[key];
+  return undefined;
+};
+const lodgingField = (lodging: Lodging, camel: string, snake: string): unknown => pick(lodging, camel, snake);
 
 const lodgingAnchor = (lodging: Lodging): TripAnchor => ({
   kind: 'lodging',
@@ -102,16 +113,16 @@ const lodgingAnchor = (lodging: Lodging): TripAnchor => ({
   fixed: isFixed(lodging.status),
   name: text(lodging.name, 200) ?? 'Lodging',
   address: text(lodging.address, 300),
-  checkIn: day(lodging.check_in_date),
-  checkOut: day(lodging.check_out_date),
+  checkIn: day(lodgingField(lodging, 'checkInDate', 'check_in_date')),
+  checkOut: day(lodgingField(lodging, 'checkOutDate', 'check_out_date')),
 });
 
 const rentalAnchor = (rental: CarRental): TripAnchor => ({
   kind: 'car_rental',
   status: String(rental.status),
   fixed: isFixed(rental.status),
-  pickup: { date: day(rental.pickupDate), time: null, place: text(rental.pickupLocation, 200), code: null },
-  dropoff: { date: day(rental.dropoffDate), time: null, place: text(rental.dropoffLocation, 200), code: null },
+  pickup: { date: day(pick(rental, 'pickupDate', 'pickup_date')), time: null, place: text(pick(rental, 'pickupLocation', 'pickup_location'), 200), code: null },
+  dropoff: { date: day(pick(rental, 'dropoffDate', 'dropoff_date')), time: null, place: text(pick(rental, 'dropoffLocation', 'dropoff_location'), 200), code: null },
 });
 
 const withoutEstimates = (item: WbItem): WbItem => {
@@ -207,9 +218,9 @@ export const buildTripContext = async (userId: string, tripId: string, options: 
     ...(options.includeCosts ? {
       costs: {
         currency: trip.currency ?? null,
-        lodgingTotal: lodgings.reduce((sum, l) => sum + money(l.amountInTripCurrency ?? l.total_cost), 0),
-        transferTotal: flights.reduce((sum, f) => sum + money(f.amountInTripCurrency ?? f.cost), 0),
-        carRentalTotal: rentals.reduce((sum, r) => sum + money((r as CarRental & { amountInTripCurrency?: number }).amountInTripCurrency ?? r.cost), 0),
+        lodgingTotal: lodgings.reduce((sum, l) => sum + firstMoney(l.amountInTripCurrency, lodgingField(l, 'totalCost', 'total_cost')), 0),
+        transferTotal: flights.reduce((sum, f) => sum + firstMoney(f.amountInTripCurrency, f.cost), 0),
+        carRentalTotal: rentals.reduce((sum, r) => sum + firstMoney((r as CarRental & { amountInTripCurrency?: number }).amountInTripCurrency, r.cost), 0),
         note: 'Totals of recorded bookings in the trip currency where converted. Itinerary estimatedCost values are estimates, not expenses.',
       },
     } : {}),

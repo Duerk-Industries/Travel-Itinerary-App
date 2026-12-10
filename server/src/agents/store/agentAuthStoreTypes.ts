@@ -62,6 +62,8 @@ export interface AgentAuthStore {
   /** Marks a grant revoked if it is not already. Returns the grant as stored after the change. */
   revokeAgentGrant(id: string, at: string, reason: NonNullable<AgentGrant['revokedReason']>): Promise<AgentGrant | null>;
   touchAgentGrant(id: string, at: string): Promise<void>;
+  /** Deletes every grant row of a person (account erasure; Firestore has no cascade). */
+  deleteAgentGrantsForUser(userId: string): Promise<number>;
   /** Removes one trip from every grant of a person (they left or were removed from it). */
   removeTripFromUserGrants(userId: string, tripId: string): Promise<number>;
 }

@@ -1,4 +1,6 @@
 console.log('Backend starting... WanderBunnies v1.0.0');
+import agentRoutes from './routes/agentRoutes';
+import { mountAgentEndpoints } from './agents/mount';
 import itineraryDraftRoutes, { ITINERARY_DRAFT_BODY_LIMIT } from './routes/itineraryDraftRoutes';
 import path from 'path';
 import fs from 'fs';
@@ -108,6 +110,10 @@ app.set('trust proxy', 1);
 
 app.use('/api/ingestion/webhooks', ingestionWebhookRoutes);
 app.use('/api/billing/webhooks', express.raw({ type: 'application/json' }), stripeWebhookRoutes);
+
+// Outside-assistant protocols (OAuth server, MCP): own CORS, body limits and logging, so they go
+// ahead of the global cors() and express.json() below.
+mountAgentEndpoints(app);
 
 const isRunningLocally = isLocalEnv();
 const webUrl = getBackendUrl('https://wander-bunnies.com') || 'https://wander-bunnies.com';
@@ -485,6 +491,7 @@ app.use('/api/transfers', trackItemSaved('transfer'), confirmEditedItem('transfe
 app.use('/api/flights', trackItemSaved('transfer'), confirmEditedItem('transfer'), transferRoutes);
 app.use('/api/groups', groupsRouter);
 app.use('/api/trips/:id/itinerary-drafts', itineraryDraftRoutes);
+app.use('/api/agents', agentRoutes);
 app.use('/api/trips', tripRoutes);
 app.use('/api/trip-templates', tripTemplateRoutes);
 app.use('/api/template-images', templateImageRoutes);

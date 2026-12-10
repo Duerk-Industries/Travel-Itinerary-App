@@ -48,7 +48,7 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     for (const model of models) {
       if (deleted >= limit) break;
       const { rows } = await postgres.queryBlog(
-        'SELECT id_hash FROM oauth_records WHERE model = $1 AND expires_at IS NOT NULL AND expires_at < $2 LIMIT $3',
+        'SELECT id_hash FROM oauth_records WHERE model = $1 AND expires_at < $2::timestamptz LIMIT $3',
         [model, before, limit - deleted],
       );
       for (const row of rows) {
@@ -88,6 +88,10 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     const current = await this.getAgentGrant(id);
     if (!current) return;
     await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1', [id, JSON.stringify({ ...current, lastUsedAt: at })]);
+  },
+  async deleteAgentGrantsForUser(userId) {
+    const { rowCount } = await postgres.queryBlog('DELETE FROM agent_grants WHERE user_id = $1', [userId]);
+    return rowCount ?? 0;
   },
   async removeTripFromUserGrants(userId, tripId) {
     let changed = 0;
