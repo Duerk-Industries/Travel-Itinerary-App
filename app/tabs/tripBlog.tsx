@@ -40,7 +40,7 @@ import BlogCommentThread from '../components/BlogCommentThread';
 import BlogRichTextEditor from '../components/BlogRichTextEditor';
 import BlogMediaMetadataEditor from '../components/BlogMediaMetadataEditor';
 import AutoGrowTextInput from '../components/AutoGrowTextInput';
-import BlogDayStarterCard from '../components/BlogDayStarterCard';
+import ConfirmDialog from '../components/ConfirmDialog';
 import DayMediaGallery from '../components/DayMediaGallery';
 import DayMediaLightbox from '../components/DayMediaLightbox';
 import TripRecapCards from '../components/TripRecapCards';
@@ -80,15 +80,6 @@ export { BlogMediaPreview, resolveMediaAspectRatio, isVideoMimeType, guessMimeTy
 const isRichTextEmpty = (html) => !String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
 const isUnavailableVoiceNote = (item) =>
   (item?.mediaKind === 'audio' || item?.kindKey === 'media.audio') && (item.state !== 'ready' || !item.primaryUrl);
-
-const WRITING_PROMPTS = [
-  'What surprised you today?', 'Best thing you ate', 'A moment worth remembering',
-  'What made everyone laugh?', 'One thing you learned', 'The view you did not expect',
-];
-const promptsForDay = (dayDate) => {
-  const start = [...String(dayDate)].reduce((sum, char) => sum + char.charCodeAt(0), 0) % WRITING_PROMPTS.length;
-  return [0, 1, 2].map((offset) => WRITING_PROMPTS[(start + offset) % WRITING_PROMPTS.length]);
-};
 
 const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
@@ -237,7 +228,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     Boolean(capabilities.trip_blog_search) ||
     Boolean(capabilities.trip_blog_places && !readOnly) ||
     Boolean(capabilities.trip_blog_spend_summary && !readOnly);
-  const visibleDays = useMemo(() => (blog?.days || []).map((day) => {
+  // Days that haven't happened yet stay hidden, except the next one, so the traveler can get it
+  // ready. A future day that already has posts always shows.
+  const nextFutureDay = useMemo(() => (blog?.days || []).map((day) => day.localDate)
+    .filter((date) => date > currentDay).sort()[0] ?? null, [blog?.days, currentDay]);
+  const visibleDays = useMemo(() => (blog?.days || []).filter((day) =>
+    day.localDate <= currentDay || day.localDate === nextFutureDay || (day.items || []).length > 0,
+  ).map((day) => {
     if (editMode) return day;
     const readableItems = (day.items || []).filter((item) => {
       if (publicPreview && item.audience && item.audience !== 'public') return false;
@@ -248,7 +245,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       ? { ...item, assets: (item.assets || []).filter((asset) => !isUnavailableVoiceNote(asset)) }
       : item);
     return { ...day, items: readableItems, activities: publicPreview ? [] : day.activities };
-  }).filter((day) => editMode || (day.items || []).length > 0), [blog?.days, publicPreview, editMode]);
+  }).filter((day) => editMode || (day.items || []).length > 0), [blog?.days, publicPreview, editMode, currentDay, nextFutureDay]);
 
   useEffect(() => { setVoiceUploadFailures({}); }, [activeTripId]);
   const mediaForDay = (day) => (day.items || []).flatMap((item) => {
@@ -326,53 +323,38 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // 204 (dismissed, or the day already has text) is stored as `null` so we don't ask again, and
   // any failure just leaves the day without a card. Keyed by localDate:
   //   undefined = not asked yet · null = nothing to offer · { draft, sources } = a suggestion.
-  const [dayStarters, setDayStarters] = useState({});
+  // The Day Starter is a draft of the day built from the itinerary. It used to load for every empty
+  // day in edit mode, one card per day, which crowded the blog; now it is fetched only when the
+  // traveler asks for it from the note editor, and fills that editor instead of posting directly.
   const [dayStarterBusy, setDayStarterBusy] = useState(null);
-  const loadedStarterDays = useRef(new Set());
-  useEffect(() => { loadedStarterDays.current.clear(); setDayStarters({}); }, [activeTripId]);
-  useEffect(() => {
-    if (publicPreview || readOnly || !editMode || !capabilities.trip_blog_day_starter) return;
-    for (const day of visibleDays) {
-      if ((day.items || []).length > 0) continue;
-      if (loadedStarterDays.current.has(day.localDate)) continue;
-      loadedStarterDays.current.add(day.localDate);
-      fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${day.localDate}/starter`, { headers })
-        .then((response) => {
-          if (response.status === 204) { setDayStarters((current) => ({ ...current, [day.localDate]: null })); return null; }
-          return response.ok ? response.json() : null;
-        })
-        .then((data) => { if (data?.draft) setDayStarters((current) => ({ ...current, [day.localDate]: { draft: data.draft, sources: data.sources || [] } })); })
-        .catch(() => { loadedStarterDays.current.delete(day.localDate); });
-    }
-  }, [visibleDays, publicPreview, readOnly, editMode, capabilities.trip_blog_day_starter, backendUrl, activeTripId, headers]);
-
-  const acceptDayStarter = async (dayDate) => {
+  const [dayStarterNotice, setDayStarterNotice] = useState(null);
+  // The note editor reads its content only when it opens, so filling it (a draft, a writing prompt)
+  // reopens it with the new text.
+  const [composerRevision, setComposerRevision] = useState(0);
+  const fillComposer = (html) => { setNewBody(html); setComposerRevision((revision) => revision + 1); };
+  const draftFromItinerary = async (dayDate) => {
     setDayStarterBusy(dayDate);
+    setDayStarterNotice(null);
     try {
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter/accept`, { method: 'POST', headers });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        alertMessage('Trip blog', data.error || 'Could not use that draft. Please try again.');
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter`, { headers });
+      const data = response.ok && response.status !== 204 ? await response.json().catch(() => null) : null;
+      if (!data?.draft) {
+        setDayStarterNotice({ dayDate, message: 'Nothing in the itinerary to draft from for this day.' });
         return;
       }
-      setDayStarters((current) => ({ ...current, [dayDate]: null }));
-      await load();
+      const paragraphs = String(data.draft).split(/\n+/).map((line) => line.trim()).filter(Boolean)
+        .map((line) => `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`);
+      fillComposer(paragraphs.join(''));
     } catch {
-      alertMessage('Trip blog', 'Could not use that draft. Please try again.');
+      setDayStarterNotice({ dayDate, message: 'Could not build a draft. Please try again.' });
     } finally {
       setDayStarterBusy(null);
     }
   };
 
-  const dismissDayStarter = async (dayDate) => {
-    // Hide immediately; the POST just makes the suppression permanent (FR-A1.3).
-    setDayStarters((current) => ({ ...current, [dayDate]: null }));
-    try {
-      await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter/dismiss`, { method: 'POST', headers });
-    } catch {
-      // A failed dismiss is not worth surfacing — the card is already gone for this session.
-    }
-  };
+  // Deleting a post or a photo asks first: one tap used to remove it with no way back.
+  const [pendingRemoval, setPendingRemoval] = useState(null);
+  const [removalError, setRemovalError] = useState(null);
 
   // Phase 1 masthead stat row (redesign proposal — "a real masthead... a small stat row").
   // Day/photo/contributor counts come straight from what's already loaded; distance is
@@ -1276,7 +1258,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to remove blog item');
       await load();
-    } catch (error) { alertMessage('Trip blog', error.message || 'Unable to remove blog item'); }
+      return true;
+    } catch (error) { setRemovalError(error.message || 'Unable to remove blog item'); return false; }
     finally { setDeleting(false); }
   };
 
@@ -1307,10 +1290,23 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/media/${assetId}`, { method: 'DELETE', headers });
       if (!response.ok && response.status !== 404) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to remove photo');
       await load();
-    } catch (error) { alertMessage('Trip blog', error.message || 'Unable to remove photo'); }
+      return true;
+    } catch (error) { setRemovalError(error.message || 'Unable to remove photo'); return false; }
     finally { setDeleting(false); }
   };
   const removeMediaItem = (item) => (item.isGalleryMember ? removeGalleryAsset(item.assetId) : deleteItem(item));
+  const requestRemoval = (item) => { setRemovalError(null); setPendingRemoval(item); };
+  const confirmRemoval = async () => {
+    if (!pendingRemoval || deleting) return;
+    if (await removeMediaItem(pendingRemoval)) setPendingRemoval(null);
+  };
+  const removalKind = (item) => {
+    if (!item) return 'post';
+    if (item.mediaKind === 'audio' || item.kindKey === 'media.audio') return 'voice note';
+    if (item.mediaKind === 'video' || item.kindKey === 'media.video') return 'video';
+    if (item.mediaKind === 'photo' || item.kindKey === 'media.photo' || item.isGalleryMember) return 'photo';
+    return 'post';
+  };
 
   if (!activeTripId) return <View style={themeStyle('tabs_tripBlog_1', {  }, (theme ?? _styleTheme))}><Text style={styles.sectionTitle}>Select a trip to write its blog.</Text></View>;
   // Only take over the whole tab with a spinner on the very first load (no data yet). Every
@@ -1804,7 +1800,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                           <TouchableOpacity accessibilityLabel="Move entry down" disabled={reorderBusy || (day.items || [])[(day.items || []).length - 1]?.id === item.id} onPress={() => moveItem(day, item, 1)} style={themeStyle('tabs_tripBlog_94', {  }, (theme ?? _styleTheme))}><IconText style={themeStyle('tabs_tripBlog_95', { textColor: textColor }, (theme ?? _styleTheme))}>↓</IconText></TouchableOpacity>
                         </>
                       ) : null}
-                      <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => deleteItem(item)}><Text style={styles.buttonText}>{deleting ? 'Removing…' : 'Remove'}</Text></TouchableOpacity>
+                      <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)} testID={`blog-item-delete-${item.id}`}><Text style={styles.buttonText}>Delete</Text></TouchableOpacity>
                     </View>
                     {itemConflicts[item.id] ? (
                       <BlogConflictBanner
@@ -1866,7 +1862,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         onOpenLightbox={() => setLightboxDay(day.localDate)}
                         canRemove={canEdit}
                         removing={deleting}
-                        onRemove={(item) => removeMediaItem(item)}
+                        onRemove={(item) => requestRemoval(item)}
                         textColor={textColor}
                         mutedColor={mutedColor}
                         borderColor={borderColor}
@@ -1889,8 +1885,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                       <IconText style={themeStyle('tabs_tripBlog_100', { textColor: textColor }, (theme ?? _styleTheme))}>{item.kindKey === 'media.video' ? '🎬 Video' : '📷 Photo'} — {item.state === 'ready' ? 'processed, no preview available' : (item.state || 'processing')}</IconText>
                       {item.caption ? <Text style={themeStyle('tabs_tripBlog_101', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.caption}</Text> : null}
                       {canEdit ? (
-                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_102', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => removeMediaItem(item)}>
-                          <Text style={styles.buttonText}>{deleting ? 'Removing…' : 'Remove'}</Text>
+                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_102', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)}>
+                          <Text style={styles.buttonText}>Remove</Text>
                         </TouchableOpacity>
                       ) : null}
                     </View>
@@ -1909,8 +1905,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         </Text>
                       )}
                       {canEdit ? (
-                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_108', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => removeMediaItem(item)}>
-                          <Text style={styles.buttonText}>{deleting ? 'Removing…' : 'Remove'}</Text>
+                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_108', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)}>
+                          <Text style={styles.buttonText}>Remove</Text>
                         </TouchableOpacity>
                       ) : null}
                     </View>
@@ -1927,7 +1923,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     backgroundColor={inputColor}
                     canRemove={canEdit}
                     removing={deleting}
-                    onRemove={(item) => removeMediaItem(item)}
+                    onRemove={(item) => requestRemoval(item)}
                     canEngage={canEngage}
                     canReact={canReact}
                     getEngagementSummary={(assetId) => engagement.getSummary('asset', assetId)}
@@ -2002,17 +1998,17 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             ) : null}
             {canEdit && addingDay === day.localDate ? (
               <View style={themeStyle('tabs_tripBlog_115', {  }, (theme ?? _styleTheme))}>
-                {capabilities.trip_blog_authoring_assist ? (
-                  <View testID={`blog-writing-prompts-${day.localDate}`} style={themeStyle('tabs_tripBlog_116', {  }, (theme ?? _styleTheme))}>
-                    {promptsForDay(day.localDate).map((prompt) => (
-                      <TouchableOpacity key={prompt} accessibilityRole="button" onPress={() => setNewBody(`<p><strong>${prompt}</strong></p><p></p>`)} style={themeStyle('tabs_tripBlog_117', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                        <Text style={themeStyle('tabs_tripBlog_118', { textColor: textColor }, (theme ?? _styleTheme))}>{prompt}</Text>
-                      </TouchableOpacity>
-                    ))}
+                {capabilities.trip_blog_day_starter ? (
+                  <View style={themeStyle('tabs_tripBlog_starterRow', {  }, (theme ?? _styleTheme))}>
+                    <TouchableOpacity testID={`blog-draft-from-itinerary-${day.localDate}`} accessibilityRole="button" disabled={dayStarterBusy === day.localDate}
+                      onPress={() => draftFromItinerary(day.localDate)}>
+                      <Text style={styles.linkText}>{dayStarterBusy === day.localDate ? 'Drafting…' : 'Draft from itinerary'}</Text>
+                    </TouchableOpacity>
+                    {dayStarterNotice?.dayDate === day.localDate ? <Text style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{dayStarterNotice.message}</Text> : null}
                   </View>
                 ) : null}
                 <BlogRichTextEditor
-                  key={`new-${day.localDate}`}
+                  key={`new-${day.localDate}-${composerRevision}`}
                   testID={`blog-new-note-editor-${day.localDate}`}
                   value={newBody}
                   onChangeHTML={setNewBody}
@@ -2035,36 +2031,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               </View>
             ) : null}
             {canEdit && (day.items || []).length === 0 && addingDay !== day.localDate ? (
-              <View>
-                {dayStarters[day.localDate]?.draft ? (
-                  <BlogDayStarterCard
-                    testID={`blog-day-starter-${day.localDate}`}
-                    draft={dayStarters[day.localDate].draft}
-                    busy={dayStarterBusy === day.localDate}
-                    onUse={() => acceptDayStarter(day.localDate)}
-                    onDismiss={() => dismissDayStarter(day.localDate)}
-                    displayFont={displayFont}
-                    textColor={textColor}
-                    mutedColor={mutedColor}
-                    borderColor={borderColor}
-                    backgroundColor={inputColor}
-                    accentColor={theme?.colors?.link ?? themeStyle('tabs_tripBlog_198', {  }, (theme ?? _styleTheme))}
-                    styles={styles}
-                  />
-                ) : null}
-                <Text style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
-                  {dayStarters[day.localDate]?.draft ? 'Or start from scratch — click “+ Add note”.' : 'No notes yet. Click “+ Add note” to start this day.'}
-                </Text>
-                {capabilities.trip_blog_authoring_assist ? (
-                  <View style={themeStyle('tabs_tripBlog_124', {  }, (theme ?? _styleTheme))}>
-                    {promptsForDay(day.localDate).map((prompt) => (
-                      <TouchableOpacity key={prompt} onPress={() => { setAddingDay(day.localDate); setNewBody(`<p><strong>${prompt}</strong></p><p></p>`); }} style={themeStyle('tabs_tripBlog_125', { borderColor: borderColor }, (theme ?? _styleTheme))}>
-                        <Text style={themeStyle('tabs_tripBlog_126', { textColor: textColor }, (theme ?? _styleTheme))}>{prompt}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                ) : null}
-              </View>
+              <Text testID={`blog-day-empty-${day.localDate}`} style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No posts yet for this day.</Text>
             ) : null}
           </View>
           );
@@ -2315,6 +2282,19 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           </View>
         </View>
       </Modal>
+      <ConfirmDialog
+        visible={Boolean(pendingRemoval)}
+        title={`Delete this ${removalKind(pendingRemoval)}?`}
+        message={removalKind(pendingRemoval) === 'post' ? 'The post is removed from the trip blog for everyone.' : `The ${removalKind(pendingRemoval)} is removed from the trip blog for everyone.`}
+        confirmLabel="Delete"
+        busy={deleting}
+        busyLabel="Deleting…"
+        errorMessage={removalError}
+        onConfirm={() => { void confirmRemoval(); }}
+        onCancel={() => { if (!deleting) setPendingRemoval(null); }}
+        styles={styles}
+        testID="blog-delete-confirm"
+      />
     </View>
   );
 };
