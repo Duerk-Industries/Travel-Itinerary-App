@@ -79,6 +79,15 @@ WanderBunnies is also an A2A 1.0 agent (JSON-RPC binding), behind the `agent_a2a
 - **Retention.** Tasks expire 30 days after they last changed (retention job) and are deleted with the trip or the account. Table/collection `a2a_tasks` (migration `20261214_a2a_tasks.sql`, Firestore index `grantId, updatedAt desc`).
 - **Not built.** Streaming, push-notification callbacks, the authenticated extended card and a REST binding. Cancelling cannot undo anything already committed: drafts stay.
 
+## Starting from the app
+
+People do not have to know the connector address or what to ask. Both screens hide themselves when `agent_mcp_server` is off or not in the person's plan.
+
+- **Profile, Privacy page, Your AI assistant** (`AssistantSetupSection`): pick Claude, ChatGPT, Gemini or another assistant. The choice is saved on the person's account (`users.preferred_assistant`, migration `20261215_user_preferred_assistant.sql`; Firestore `preferredAssistant`) and shows the connector address with a Copy button and the steps for that assistant. It is a preference only: it grants nothing, and connecting still goes through the consent page.
+- **Trip overview, Ask your AI assistant** (`AskAssistantPanel`, shown beside the drafts panel when `itinerary_drafts` is on and the trip is editable): a starter prompt that names the trip and asks for a draft, with Copy and Open buttons. Open pre-fills the prompt for assistants that accept it (Claude and ChatGPT, through a `q` parameter) and otherwise says to paste it. A person with no assistant chosen sees the setup steps first. What the assistant writes arrives as a private draft in the drafts panel below.
+- The assistant list, steps, notes and open links come from the server (`server/src/agents/assistants.ts`, `GET /api/agents/assistants`, `PUT /api/agents/assistants/preferred`), so a vendor's menu change is a server edit. Check them against each vendor's current settings when you run the three-client matrix. Open links must be https; the app refuses others.
+- Not the on-device guide assistant (`AssistantChat`), which answers how-to questions about the app.
+
 ## Connect a client
 
 Use the public MCP URL `https://wander-bunnies.com/mcp`. The client discovers the rest from `/.well-known/oauth-protected-resource/mcp`.
@@ -101,7 +110,7 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Tests
 
-`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`.
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. `assistantSetup.test.ts` (the setup endpoints and the saved choice). App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`, `assistantSetup.test.tsx`.
 
 ## Security review
 
@@ -116,7 +125,7 @@ The plan requires a recorded review of the persistence, authorization server and
 | A2A endpoint and task store | `server/src/agents/a2a/`, `core/agentOperations.ts`, `store/*AgentAuthStore.ts` (tasks), migration `20261214_a2a_tasks.sql` | | | **Pending** |
 | Delegated apply and sharing | `server/src/agents/mcp/tools/delegation.ts`, `core/agentDelegationService.ts`, `core/agentShareService.ts`, `routes/agentRoutes.ts` | | | **Pending** |
 
-Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
+Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; an A2A follow-up on a waiting task builds on the revision that task last returned, so it can replace the draft the task made but never a revision people have edited since; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
 
 ## Compatibility results
 

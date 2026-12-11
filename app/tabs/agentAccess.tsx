@@ -1,9 +1,11 @@
 // The group owner's side of outside assistants (Phase 4): reviewing what an assistant asked to
 // share, and deciding whether assistants may apply changes to a trip. Server: /api/agents.
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, Text, TouchableOpacity, View } from 'react-native';
 import IconText from '../components/IconText';
-import { agentApi } from './oauthConsent';
+import { copyToClipboard } from '../utils/clipboard';
+import { assistantOpenUrl, buildAssistantPrompt, type AssistantOption, type PromptTrip } from '../utils/connectedAssistantPrompt';
+import { AgentApiError, agentApi } from './oauthConsent';
 
 type Headers = Record<string, string>;
 
@@ -213,6 +215,151 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
       ) : null}
       {error ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
       <TouchableOpacity style={styles.button} onPress={onClose} accessibilityRole="button" testID="trip-assistants-close"><Text style={styles.buttonText}>Done</Text></TouchableOpacity>
+    </View>
+  );
+};
+
+// --- Assistant setup: choosing an assistant, connecting it, and asking it about a trip ---
+
+type AssistantsData = { connectorUrl: string; assistants: AssistantOption[]; preferred: string | null };
+
+export const fetchAssistants = async (backendUrl: string, headers: Headers): Promise<AssistantsData | null> => {
+  try {
+    return await agentApi<AssistantsData>(backendUrl, headers, '/assistants');
+  } catch (error) {
+    if (error instanceof AgentApiError && [402, 404].includes(error.status)) return null; // feature off or not in the plan
+    throw error;
+  }
+};
+export const savePreferredAssistant = (backendUrl: string, headers: Headers, assistantId: string | null) =>
+  agentApi<{ preferred: string | null }>(backendUrl, headers, '/assistants/preferred', { method: 'PUT', body: { assistantId } });
+
+/** Loads the assistant list once; null while loading or when the feature is not available to this person. */
+const useAssistants = (backendUrl: string, headers: Headers) => {
+  const [data, setData] = useState<AssistantsData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchAssistants(backendUrl, headers)
+      .then((value) => { if (live) setData(value); })
+      .catch((err: Error) => { if (live) setError(err.message); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backendUrl]);
+  const choose = async (assistantId: string | null) => {
+    const previous = data;
+    if (previous) setData({ ...previous, preferred: assistantId });
+    setError(null);
+    try { await savePreferredAssistant(backendUrl, headers, assistantId); } catch (err) {
+      if (previous) setData(previous);
+      setError((err as Error).message);
+    }
+  };
+  return { data, error, choose };
+};
+
+const openLink = (url: string) => { void Linking.openURL(url).catch(() => undefined); };
+
+type SetupProps = { backendUrl: string; headers: Headers; styles: any };
+
+/** Picks the assistant, shows the address to paste into it, and the steps for adding it. */
+const AssistantSetupBody: React.FC<{ data: AssistantsData; choose: (id: string | null) => void; styles: any; idPrefix: string }> = ({ data, choose, styles, idPrefix }) => {
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
+  const selected = data.assistants.find((assistant) => assistant.id === data.preferred) ?? null;
+  const copy = async () => setCopied((await copyToClipboard(data.connectorUrl)) === 'copied' ? 'copied' : 'failed');
+  return (
+    <View>
+      <Text style={styles.helperText}>Pick the assistant you use. WanderBunnies shows you how to connect it and what to ask.</Text>
+      <View style={styles.row}>
+        {data.assistants.map((assistant) => (
+          <TouchableOpacity
+            key={assistant.id}
+            style={assistant.id === data.preferred ? styles.button : undefined}
+            onPress={() => choose(assistant.id === data.preferred ? null : assistant.id)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: assistant.id === data.preferred }}
+            testID={`${idPrefix}-choice-${assistant.id}`}
+          >
+            <Text style={assistant.id === data.preferred ? styles.buttonText : (styles.linkText ?? styles.buttonText)}>{assistant.name}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {selected ? (
+        <View testID={`${idPrefix}-steps`}>
+          <Text style={styles.helperText}>{selected.summary}</Text>
+          <Text style={styles.modalLabel}>Connector address</Text>
+          <Text style={styles.cellText} selectable testID={`${idPrefix}-address`}>{data.connectorUrl}</Text>
+          <TouchableOpacity onPress={copy} accessibilityRole="button" testID={`${idPrefix}-copy-address`}>
+            <Text style={styles.linkText ?? styles.buttonText}>{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed: select the address above' : 'Copy address'}</Text>
+          </TouchableOpacity>
+          {selected.steps.map((step, index) => <Text key={`${selected.id}-${index}`} style={styles.helperText}>{`${index + 1}. ${step}`}</Text>)}
+          {selected.note ? <Text style={styles.helperText} testID={`${idPrefix}-note`}>{selected.note}</Text> : null}
+          <Text style={styles.helperText}>You choose which trips the assistant can see, and you can disconnect it any time under Connected apps and agents.</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+};
+
+/** Profile setting: which assistant you use, and how to connect it. Hidden when assistants are not available to this person. */
+export const AssistantSetupSection: React.FC<SetupProps> = ({ backendUrl, headers, styles }) => {
+  const { data, error, choose } = useAssistants(backendUrl, headers);
+  if (!data) return error ? <Text style={styles.helperText} testID="assistant-setup-error">{error}</Text> : null;
+  return (
+    <View style={styles.card} testID="assistant-setup">
+      <Text style={styles.sectionTitle}>Your AI assistant</Text>
+      <AssistantSetupBody data={data} choose={choose} styles={styles} idPrefix="assistant-setup" />
+      {error ? <Text style={styles.helperText} testID="assistant-setup-error">{error}</Text> : null}
+    </View>
+  );
+};
+
+type AskProps = SetupProps & { trip: PromptTrip; readOnly?: boolean };
+
+/** On a trip: ask your assistant to plan it. Results arrive as drafts in the drafts panel; nothing changes until you apply. */
+export const AskAssistantPanel: React.FC<AskProps> = ({ backendUrl, headers, styles, trip, readOnly }) => {
+  const { data, error, choose } = useAssistants(backendUrl, headers);
+  const [changing, setChanging] = useState(false);
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
+  if (readOnly || !data) return null;
+  const assistant = data.assistants.find((item) => item.id === data.preferred) ?? null;
+  const prompt = buildAssistantPrompt(trip);
+  const openUrl = assistant ? assistantOpenUrl(assistant, prompt) : null;
+  const copyPrompt = async () => setCopied((await copyToClipboard(prompt)) === 'copied' ? 'copied' : 'failed');
+  return (
+    <View style={styles.card} testID="ask-assistant">
+      <Text style={styles.sectionTitle}>{assistant ? `Ask ${assistant.name} about this trip` : 'Ask your AI assistant'}</Text>
+      <Text style={styles.helperText}>Your assistant reads this trip and saves suggestions as a private draft. Nothing changes until you review the draft and choose what to apply.</Text>
+      {assistant && !changing ? (
+        <View>
+          <Text style={styles.helperText} testID="ask-assistant-prompt">{prompt}</Text>
+          <View style={styles.row}>
+            <TouchableOpacity style={styles.button} onPress={copyPrompt} accessibilityRole="button" testID="ask-assistant-copy">
+              <Text style={styles.buttonText}>{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy prompt'}</Text>
+            </TouchableOpacity>
+            {openUrl ? (
+              <TouchableOpacity style={styles.button} onPress={() => openLink(openUrl)} accessibilityRole="link" testID="ask-assistant-open">
+                <Text style={styles.buttonText}>{`Open ${assistant.name}`}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {openUrl && !assistant.promptParam ? <Text style={styles.helperText}>{`${assistant.name} cannot be pre-filled: open it, then paste the prompt.`}</Text> : null}
+          <Text style={styles.helperText}>First time? Connect it once, then come back here.</Text>
+          <TouchableOpacity onPress={() => setChanging(true)} accessibilityRole="button" testID="ask-assistant-setup-open">
+            <Text style={styles.linkText ?? styles.buttonText}>Connection steps or change assistant</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View>
+          <AssistantSetupBody data={data} choose={(id) => { setChanging(true); choose(id); }} styles={styles} idPrefix="ask-assistant" />
+          {assistant ? (
+            <TouchableOpacity onPress={() => setChanging(false)} accessibilityRole="button" testID="ask-assistant-setup-close">
+              <Text style={styles.linkText ?? styles.buttonText}>Done</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      )}
+      {error ? <Text style={styles.helperText} testID="ask-assistant-error">{error}</Text> : null}
     </View>
   );
 };

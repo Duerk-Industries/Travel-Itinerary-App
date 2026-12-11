@@ -1974,6 +1974,17 @@ export const setUserBlogDefaultPublic = async (userId: string, value: boolean): 
   await getDb().collection('users').doc(userId).set({ blogDefaultPublic: value }, { merge: true });
 };
 
+/** The assistant id this user picked in their profile, or null. */
+export const getUserPreferredAssistant = async (userId: string): Promise<string | null> => {
+  const doc = await getDb().collection('users').doc(userId).get();
+  const value = (doc.data() as any)?.preferredAssistant;
+  return typeof value === 'string' ? value : null;
+};
+
+export const setUserPreferredAssistant = async (userId: string, assistantId: string | null): Promise<void> => {
+  await getDb().collection('users').doc(userId).set({ preferredAssistant: assistantId }, { merge: true });
+};
+
 /** Records a declared date of birth once; an already-declared value is never overwritten. */
 export const setUserDateOfBirth = async (userId: string, dateOfBirth: string): Promise<void> => {
   const db = getDb();

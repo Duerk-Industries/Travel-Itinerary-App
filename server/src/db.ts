@@ -122,6 +122,10 @@ export const getUserBlogDefaultPublic = async (...args: Parameters<ReturnType<ty
   adapter().getUserBlogDefaultPublic(...args);
 export const setUserBlogDefaultPublic = async (...args: Parameters<ReturnType<typeof adapter>['setUserBlogDefaultPublic']>) =>
   adapter().setUserBlogDefaultPublic(...args);
+export const getUserPreferredAssistant = async (...args: Parameters<ReturnType<typeof adapter>['getUserPreferredAssistant']>) =>
+  adapter().getUserPreferredAssistant(...args);
+export const setUserPreferredAssistant = async (...args: Parameters<ReturnType<typeof adapter>['setUserPreferredAssistant']>) =>
+  adapter().setUserPreferredAssistant(...args);
 export const hasUserDateOfBirth = async (...args: Parameters<ReturnType<typeof adapter>['hasUserDateOfBirth']>) =>
   adapter().hasUserDateOfBirth(...args);
 export const setUserDateOfBirth = async (...args: Parameters<ReturnType<typeof adapter>['setUserDateOfBirth']>) =>

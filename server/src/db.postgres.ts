@@ -2758,6 +2758,18 @@ export const setUserBlogDefaultPublic = async (userId: string, value: boolean): 
   await p.query(`UPDATE users SET blog_default_public = $2 WHERE id = $1`, [userId, value]);
 };
 
+/** The assistant id this user picked in their profile, or null. */
+export const getUserPreferredAssistant = async (userId: string): Promise<string | null> => {
+  const p = getPool();
+  const { rows } = await p.query<{ value: string | null }>(`SELECT preferred_assistant AS value FROM users WHERE id = $1 LIMIT 1`, [userId]);
+  return rows[0]?.value ?? null;
+};
+
+export const setUserPreferredAssistant = async (userId: string, assistantId: string | null): Promise<void> => {
+  const p = getPool();
+  await p.query(`UPDATE users SET preferred_assistant = $2 WHERE id = $1`, [userId, assistantId]);
+};
+
 /** Records a declared date of birth once; an already-declared value is never overwritten. */
 export const setUserDateOfBirth = async (userId: string, dateOfBirth: string): Promise<void> => {
   const p = getPool();

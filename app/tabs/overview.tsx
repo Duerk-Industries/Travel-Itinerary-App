@@ -120,6 +120,7 @@ import NoteInputDialog, { type NoteSubmit } from '../components/NoteInputDialog'
 import ChecklistInputDialog, { type ChecklistSubmit } from '../components/ChecklistInputDialog';
 import ItineraryDocumentImport, { canShowItineraryDocumentImport } from '../components/ItineraryDocumentImport';
 import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
+import { AskAssistantPanel } from './agentAccess';
 // AsyncStorage is loaded lazily (see getAsyncStorage below) so the day-card
 // cache import doesn't add @react-native-async-storage/async-storage to the
 // module-evaluation graph of every tab that ends up importing this file.
@@ -2813,6 +2814,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   ));
 
   const renderDraftsPanel = () => (featureItineraryDrafts && trip?.id ? (
+    <>
+    <AskAssistantPanel
+      backendUrl={backendUrl}
+      headers={headers}
+      styles={styles}
+      readOnly={readOnly}
+      trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
+    />
     <ItineraryDraftsPanel
       backendUrl={backendUrl}
       headers={headers}
@@ -2826,6 +2835,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         void Promise.resolve(onTourDataChanged());
       }}
     />
+    </>
   ) : null);
 
   const renderDocumentImporter = () => trip?.id ? (

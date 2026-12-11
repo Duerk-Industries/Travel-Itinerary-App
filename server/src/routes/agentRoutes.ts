@@ -13,6 +13,7 @@ import { listAgentGrantSummaries, revokeAgentGrant } from '../agents/auth/agentG
 import { approveConnection, getDirectApplyOverview, revokeConnection, setDirectApplyEnabled } from '../agents/core/agentDelegationService';
 import { approveShareRequest, listShareRequestsFor, loadShareRequestFor, rejectShareRequest, shareRequestDto } from '../agents/core/agentShareService';
 import { PlanningError } from '../services/planningOperations';
+import { ASSISTANTS, connectorUrl, isAssistantId } from '../agents/assistants';
 
 const router = Router();
 router.use(authenticate);
@@ -56,6 +57,27 @@ router.post('/consent/:uid/approve', async (req, res) => {
 
 router.post('/consent/:uid/deny', async (req, res) => {
   try { res.json(await denyConsent(req.params.uid)); } catch (error) { fail(res, error); }
+});
+
+// --- Setup help: which assistants can connect, where to paste the address, and the person's choice ---
+
+router.get('/assistants', async (req, res) => {
+  try {
+    const stored = await db.getUserPreferredAssistant(userOf(req).userId);
+    res.json({ connectorUrl: connectorUrl(), assistants: ASSISTANTS, preferred: isAssistantId(stored) ? stored : null });
+  } catch (error) { fail(res, error); }
+});
+
+router.put('/assistants/preferred', async (req, res) => {
+  const parsed = z.strictObject({ assistantId: z.string().max(40).nullable() }).safeParse(req.body ?? {});
+  if (!parsed.success || (parsed.data.assistantId !== null && !isAssistantId(parsed.data.assistantId))) {
+    res.status(400).json({ error: 'Choose one of the listed assistants.', code: 'INVALID_INPUT' });
+    return;
+  }
+  try {
+    await db.setUserPreferredAssistant(userOf(req).userId, parsed.data.assistantId);
+    res.json({ preferred: parsed.data.assistantId });
+  } catch (error) { fail(res, error); }
 });
 
 router.get('/grants', async (req, res) => {
