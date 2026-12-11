@@ -8,6 +8,8 @@ import type {
   LiveItem,
   LiveProjection,
   WbItem,
+  WbLocation,
+  WbPlaceDetails,
   WbTarget,
 } from '../../types';
 import { dayNumberOf, type TripCalendar } from './itinerarySchema';
@@ -57,6 +59,60 @@ export const locationText = (location: { name?: string | null; address?: string 
   return parts.length ? [...new Set(parts)].join(', ') : null;
 };
 
+const formatRating = (value: number): string =>
+  (Number.isInteger(value) ? value.toFixed(1) : String(Math.round(value * 10) / 10));
+
+const formatReviewCount = (value: number): string => Math.round(value).toLocaleString('en-US');
+
+/**
+ * Formats any filled-in structured place details and Google Maps URL into notes.
+ * Unfilled/null fields are omitted completely; if nothing is filled in, `rawNotes` is returned as-is
+ * (`undefined` stays `undefined`, `null` stays `null`).
+ */
+export const formatNotesWithPlaceInfo = (
+  rawNotes: string | null | undefined,
+  location: WbLocation | null | undefined,
+  details: WbPlaceDetails | null | undefined,
+): string | null | undefined => {
+  const base = text(rawNotes);
+  const lines: string[] = [];
+  const pushIfMissing = (label: string, rawValue: string | null | undefined): void => {
+    const val = text(rawValue);
+    if (!val) return;
+    if (base && base.includes(val)) return;
+    lines.push(`${label}: ${val}`);
+  };
+
+  const hasRating = typeof details?.rating === 'number' && Number.isFinite(details.rating);
+  const hasReviewCount = typeof details?.reviewCount === 'number' && Number.isFinite(details.reviewCount);
+  const ratingText = hasRating
+    ? `${formatRating(details!.rating!)}★${hasReviewCount ? ` (${formatReviewCount(details!.reviewCount!)} reviews)` : ''}`
+    : (hasReviewCount ? `${formatReviewCount(details!.reviewCount!)} reviews` : null);
+  const priceText = text(details?.priceTier);
+  if (ratingText && priceText) {
+    const summary = `${ratingText} · ${priceText}`;
+    if (!base || !base.includes(summary)) lines.push(`Rating: ${summary}`);
+  } else if (ratingText) {
+    if (!base || !base.includes(ratingText)) lines.push(`${hasRating ? 'Rating' : 'Reviews'}: ${ratingText}`);
+  } else if (priceText) {
+    if (!base || !base.includes(`Price tier: ${priceText}`)) lines.push(`Price tier: ${priceText}`);
+  }
+
+  pushIfMissing('Hours', details?.openingHours);
+  pushIfMissing('Neighborhood', details?.neighborhood);
+  pushIfMissing('Transit', details?.transit);
+  pushIfMissing('Highlights', details?.highlights);
+  pushIfMissing('Booking tips', details?.bookingTips);
+  pushIfMissing('Accessibility', details?.accessibility);
+  pushIfMissing('Phone', details?.phone);
+  pushIfMissing('Website', details?.websiteUrl);
+  pushIfMissing('Saved list', details?.savedList);
+  pushIfMissing('Google Maps', location?.mapsUrl);
+
+  if (!lines.length) return base;
+  return base ? `${base}\n${lines.join('\n')}` : lines.join('\n');
+};
+
 /** The fields one draft item proposes. Keys whose value is undefined mean "no change". */
 export const proposedFields = (item: WbItem, day: number | null, position: number): ProposedFields => {
   const fields: ProposedFields = {
@@ -73,11 +129,13 @@ export const proposedFields = (item: WbItem, day: number | null, position: numbe
     fields.locationText = locationText(item.location);
     fields.lat = item.location === undefined ? undefined : item.location?.lat ?? null;
     fields.lng = item.location === undefined ? undefined : item.location?.lng ?? null;
+    fields.notes = formatNotesWithPlaceInfo(item.notes, item.location, item.placeDetails);
     fields.estimatedCost = item.estimatedCost;
     fields.estimatedCostCurrency = text(item.estimatedCostCurrency)?.toUpperCase() ?? (item.estimatedCostCurrency === undefined ? undefined : null);
     fields.needsBooking = item.needsBooking;
   }
   if (item.kind === 'place') {
+    fields.notes = formatNotesWithPlaceInfo(item.notes, item.location, item.placeDetails);
     fields.estimatedCost = item.estimatedCost;
     fields.estimatedCostCurrency = text(item.estimatedCostCurrency)?.toUpperCase() ?? (item.estimatedCostCurrency === undefined ? undefined : null);
   }

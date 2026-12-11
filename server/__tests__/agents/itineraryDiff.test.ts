@@ -171,4 +171,47 @@ describe('diffAgainstLive', () => {
     const zero = proposedFields(louvreItem({ estimatedCost: 0 }) as never, 1, 0);
     expect(zero.estimatedCost).toBe(0);
   });
+
+  it('appends location.mapsUrl into notes cleanly without duplicating it', () => {
+    const mapsUrl = 'https://maps.app.goo.gl/louvre123';
+    expect(proposedFields(louvreItem({ location: { name: 'Louvre', mapsUrl } }) as never, 1, 0).notes)
+      .toBe(`Google Maps: ${mapsUrl}`);
+    expect(proposedFields(louvreItem({ notes: 'Open 9-18', location: { name: 'Louvre', mapsUrl } }) as never, 1, 0).notes)
+      .toBe(`Open 9-18\nGoogle Maps: ${mapsUrl}`);
+    expect(proposedFields(louvreItem({ notes: `See ${mapsUrl}`, location: { name: 'Louvre', mapsUrl } }) as never, 1, 0).notes)
+      .toBe(`See ${mapsUrl}`);
+    expect(proposedFields(louvreItem({ location: { name: 'Louvre' } }) as never, 1, 0).notes).toBeUndefined();
+  });
+
+  it('formats only filled-in placeDetails into notes and omits every unfilled field', () => {
+    const partial = proposedFields(louvreItem({
+      notes: 'Try the hot chocolate.',
+      location: { name: 'Cafe de Flore', mapsUrl: 'https://maps.app.goo.gl/flore' },
+      placeDetails: {
+        openingHours: '07:30-01:30 daily',
+        neighborhood: 'Saint-Germain-des-Prés',
+        rating: 4.3,
+        reviewCount: 15200,
+        priceTier: '$$$',
+        transit: null,
+        phone: '   ',
+        websiteUrl: undefined,
+      },
+    }) as never, 1, 0).notes;
+    expect(partial).toBe([
+      'Try the hot chocolate.',
+      'Rating: 4.3★ (15,200 reviews) · $$$',
+      'Hours: 07:30-01:30 daily',
+      'Neighborhood: Saint-Germain-des-Prés',
+      'Google Maps: https://maps.app.goo.gl/flore',
+    ].join('\n'));
+    expect(partial).not.toMatch(/Transit|Phone|Website|Highlights|Booking tips|Accessibility|Saved list/);
+
+    // Empty or all-null placeDetails leaves notes untouched (undefined stays undefined).
+    expect(proposedFields(louvreItem({ placeDetails: { transit: null, phone: '' } }) as never, 1, 0).notes).toBeUndefined();
+
+    // Price tier alone uses a clean label without rating.
+    expect(proposedFields(louvreItem({ placeDetails: { priceTier: 'Free', savedList: 'Must See' } }) as never, 1, 0).notes)
+      .toBe('Price tier: Free\nSaved list: Must See');
+  });
 });

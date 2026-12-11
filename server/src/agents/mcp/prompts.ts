@@ -44,6 +44,18 @@ export const registerPrompts = (server: McpServer, auth: AgentAuth): void => {
     }, ({ tripId: id }) => text(
       `Work out the free time on trip ${id} around its fixed bookings (transfers, lodging, car rentals and protected itinerary items) using get_trip_context. Leave realistic time for getting to and from the airport and checking in. Then save a draft with propose_itinerary that only uses the free time.`,
     ));
+
+    server.registerPrompt('save_places', {
+      title: 'Save places to a trip draft',
+      description: 'Save places or spots from Google Maps, saved lists, or recommendations into a private draft.',
+      argsSchema: z.object({
+        tripId,
+        places: z.string().max(2000).optional().describe('Optional list or description of places to save.'),
+        day: z.string().max(40).optional().describe('Optional date (YYYY-MM-DD), day number, or "unscheduled" (default).'),
+      }),
+    }, ({ tripId: id, places, day }) => text(
+      `Save the requested places into a private draft on trip ${id} using save_places_to_draft.${day ? ` Target day: ${day}.` : ' Leave them unscheduled unless the traveler named a day.'}${places ? `\nPlaces to save: ${places}` : ''}\nFor each spot, include any free information you already know from Google Maps or search: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, optional placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and any extra notes. Omit fields you do not know rather than guessing or writing "N/A".`,
+    ));
   }
 
   if (auth.scopes.includes('itinerary:draft') && auth.scopes.includes('feedback:read')) {

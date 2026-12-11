@@ -3,6 +3,7 @@ import path from 'path';
 import {
   ITINERARY_LIMITS,
   dayNumberOf,
+  isGoogleMapsUrl,
   isIsoDate,
   itineraryJsonSchema,
   patchRequestSchema,
@@ -210,6 +211,95 @@ describe('duration text', () => {
     expect(parseDurationMinutes('90')).toBe(90);
     expect(parseDurationMinutes('a while')).toBeNull();
     expect(parseDurationMinutes('48h')).toBeNull();
+  });
+});
+
+describe('location.mapsUrl validation', () => {
+  it.each([
+    'https://maps.app.goo.gl/abc123XYZ',
+    'https://goo.gl/maps/abc123XYZ',
+    'https://www.google.com/maps/place/Louvre+Museum/@48.8606,2.3376,17z',
+    'https://google.co.uk/maps/search/?api=1&query=Louvre',
+    'https://maps.google.com/?q=48.8606,2.3376',
+    'https://maps.google.co.jp/?q=Senso-ji',
+  ])('accepts valid Google Maps URL %s', (mapsUrl) => {
+    expect(isGoogleMapsUrl(mapsUrl)).toBe(true);
+    const payload = {
+      schema: 'wb-itinerary/v1',
+      tripId: 't1',
+      basedOnRevision: null,
+      days: [{ date: '2027-04-12', items: [item('m1', { kind: 'activity', location: { name: 'Spot', mapsUrl } })] }],
+    };
+    expect(validateItineraryPayload(payload, { id: 't1', startDate: '2027-04-12', endDate: '2027-04-14' }).ok).toBe(true);
+  });
+
+  it.each([
+    'http://maps.google.com/?q=Louvre',
+    'javascript:alert(1)',
+    'https://evil.example.com/maps/place/Louvre',
+    'https://www.google.com/search?q=Louvre',
+    'https://goo.gl/not-maps',
+    'https://user:pass@maps.google.com/?q=Louvre',
+    `https://maps.app.goo.gl/${'a'.repeat(1100)}`,
+  ])('rejects disallowed URL %s', (mapsUrl) => {
+    expect(isGoogleMapsUrl(mapsUrl)).toBe(false);
+    const payload = {
+      schema: 'wb-itinerary/v1',
+      tripId: 't1',
+      basedOnRevision: null,
+      days: [{ date: '2027-04-12', items: [item('m1', { kind: 'activity', location: { name: 'Spot', mapsUrl } })] }],
+    };
+    expect(validateItineraryPayload(payload, { id: 't1', startDate: '2027-04-12', endDate: '2027-04-14' }).ok).toBe(false);
+  });
+});
+
+describe('placeDetails validation', () => {
+  it('accepts omitted, partial, or full optional placeDetails', () => {
+    const trip = { id: 't1', startDate: '2027-04-12', endDate: '2027-04-14' };
+    const minimal = {
+      schema: 'wb-itinerary/v1', tripId: 't1', basedOnRevision: null,
+      days: [{ date: '2027-04-12', items: [item('p1', { kind: 'activity', placeDetails: {} })] }],
+    };
+    const full = {
+      schema: 'wb-itinerary/v1', tripId: 't1', basedOnRevision: null,
+      days: [{ date: '2027-04-12', items: [item('p2', {
+        kind: 'activity',
+        placeDetails: {
+          openingHours: '09:00-18:00; closed Tuesdays',
+          neighborhood: 'Saint-Germain-des-Prés',
+          transit: '2 min from Mabillon metro',
+          rating: 4.6,
+          reviewCount: 12400,
+          priceTier: '$$',
+          highlights: 'Iconic terrace seating; best before 09:00',
+          bookingTips: 'Walk-ins only for terrace',
+          websiteUrl: 'https://cafedeflore.fr/',
+          phone: '+33 1 45 48 55 26',
+          accessibility: 'Step-free patio',
+          savedList: 'Paris Coffee',
+        },
+      })] }],
+    };
+    expect(validateItineraryPayload(minimal, trip).ok).toBe(true);
+    expect(validateItineraryPayload(full, trip).ok).toBe(true);
+  });
+
+  it.each([
+    { rating: 5.5 },
+    { rating: -1 },
+    { reviewCount: -5 },
+    { reviewCount: 12.5 },
+    { priceTier: 'expensive' },
+    { websiteUrl: 'http://cafedeflore.fr' },
+    { websiteUrl: 'javascript:alert(1)' },
+    { unknownField: 'nope' },
+  ])('rejects invalid placeDetails %j', (placeDetails) => {
+    const trip = { id: 't1', startDate: '2027-04-12', endDate: '2027-04-14' };
+    const payload = {
+      schema: 'wb-itinerary/v1', tripId: 't1', basedOnRevision: null,
+      days: [{ date: '2027-04-12', items: [item('p1', { kind: 'activity', placeDetails })] }],
+    };
+    expect(validateItineraryPayload(payload, trip).ok).toBe(false);
   });
 });
 

@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { PlanningError } from '../../services/planningOperations';
 import { ACTIVITY_TYPES } from '../../utils/activityTypes';
-import { WB_ITINERARY_SCHEMA, type WbDay, type WbItinerary } from '../../types';
+import { PRICE_TIERS, WB_ITINERARY_SCHEMA, type WbDay, type WbItinerary } from '../../types';
 
 export const ITINERARY_LIMITS = {
   maxDays: 60,
@@ -22,6 +22,9 @@ export const ITINERARY_LIMITS = {
   maxOpenQuestions: 20,
   maxRemovals: 100,
   maxPatchOperations: 100,
+  maxSavePlaces: 20,
+  maxMapsUrlBytes: 1024,
+  maxPlaceDetailBytes: 512,
   maxCost: 10_000_000,
 } as const;
 
@@ -57,11 +60,70 @@ export const wbTargetSchema = z.strictObject({
   id: z.string().min(1).max(128),
 });
 
-const locationSchema = z.strictObject({
+const GOOGLE_MAPS_SUBDOMAIN = /^maps\.google\.[a-z]{2,3}(?:\.[a-z]{2})?$/;
+const GOOGLE_APEX_DOMAIN = /^(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?$/;
+
+/**
+ * True only for https Google Maps URLs (never fetched server-side; stored as a traveler link).
+ * Accepts maps.app.goo.gl, goo.gl/maps, maps.google.<tld>, and google.<tld>/maps.
+ */
+export const isGoogleMapsUrl = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed || utf8Bytes(trimmed) > ITINERARY_LIMITS.maxMapsUrlBytes) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'maps.app.goo.gl') return true;
+  if (host === 'goo.gl') return parsed.pathname === '/maps' || parsed.pathname.startsWith('/maps/');
+  if (GOOGLE_MAPS_SUBDOMAIN.test(host)) return true;
+  if (GOOGLE_APEX_DOMAIN.test(host)) return parsed.pathname === '/maps' || parsed.pathname.startsWith('/maps/');
+  return false;
+};
+
+const googleMapsUrl = z.string().refine(isGoogleMapsUrl, { message: 'must be an https Google Maps URL' });
+
+/** True only for https URLs without credentials (never fetched server-side; stored as a traveler link). */
+export const isHttpsUrl = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed || utf8Bytes(trimmed) > ITINERARY_LIMITS.maxMapsUrlBytes) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' && !parsed.username && !parsed.password && Boolean(parsed.hostname);
+};
+
+const httpsUrl = z.string().refine(isHttpsUrl, { message: 'must be an https URL' });
+const placeDetailText = boundedText(ITINERARY_LIMITS.maxPlaceDetailBytes);
+
+export const locationSchema = z.strictObject({
   name: text.nullish(),
   address: text.nullish(),
   lat: z.number().finite().min(-90).max(90).nullish(),
   lng: z.number().finite().min(-180).max(180).nullish(),
+  mapsUrl: googleMapsUrl.nullish(),
+});
+
+export const placeDetailsSchema = z.strictObject({
+  openingHours: placeDetailText.nullish(),
+  neighborhood: placeDetailText.nullish(),
+  transit: placeDetailText.nullish(),
+  rating: z.number().finite().min(0).max(5).nullish(),
+  reviewCount: z.number().int().min(0).max(100_000_000).nullish(),
+  priceTier: z.enum(PRICE_TIERS).nullish(),
+  highlights: placeDetailText.nullish(),
+  bookingTips: placeDetailText.nullish(),
+  websiteUrl: httpsUrl.nullish(),
+  phone: boundedText(64).nullish(),
+  accessibility: placeDetailText.nullish(),
+  savedList: placeDetailText.nullish(),
 });
 
 const itemBase = {
@@ -78,6 +140,7 @@ export const activityItemSchema = z.strictObject({
   activityType: z.enum(ACTIVITY_TYPES).nullish(),
   durationMinutes: z.number().int().min(0).max(24 * 60).nullish(),
   location: locationSchema.nullish(),
+  placeDetails: placeDetailsSchema.nullish(),
   estimatedCost: cost.nullish(),
   estimatedCostCurrency: currency.nullish(),
   needsBooking: z.boolean().nullish(),
@@ -87,6 +150,7 @@ const placeItemSchema = z.strictObject({
   ...itemBase,
   kind: z.literal('place'),
   location: locationSchema.nullish(),
+  placeDetails: placeDetailsSchema.nullish(),
   estimatedCost: cost.nullish(),
   estimatedCostCurrency: currency.nullish(),
 });
@@ -131,11 +195,24 @@ void assignable;
 // Patch operations for revise_itinerary (§7.1). Pure shape only; applying them is Phase 3.
 // ---------------------------------------------------------------------------
 
-const dayRef = z.union([
+export const dayRef = z.union([
   z.strictObject({ dayNumber: z.number().int().min(1).max(ITINERARY_LIMITS.maxDays) }),
   z.strictObject({ date: isoDate }),
   z.literal('unscheduled'),
 ]);
+
+export const savePlaceItemSchema = z.strictObject({
+  title,
+  activityType: z.enum(ACTIVITY_TYPES).nullish(),
+  time: time.nullish(),
+  durationMinutes: z.number().int().min(0).max(24 * 60).nullish(),
+  location: locationSchema.nullish(),
+  placeDetails: placeDetailsSchema.nullish(),
+  notes: text.nullish(),
+  estimatedCost: cost.nullish(),
+  estimatedCostCurrency: currency.nullish(),
+  needsBooking: z.boolean().nullish(),
+});
 
 export const patchOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('add_item'), day: dayRef, item: itemSchema, position: z.number().int().min(0).max(ITINERARY_LIMITS.maxItemsPerDay).optional() }),

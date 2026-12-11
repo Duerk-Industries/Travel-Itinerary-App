@@ -6,9 +6,9 @@ import * as db from '../../db';
 import { logError } from '../../logger';
 import { assertCanUseFeature } from '../../services/entitlementService';
 import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../services/httpRateLimitService';
-import { canonicalOperationHash } from '../../services/planningOperations';
+import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
 import { restoreRedactedEstimates } from '../../routes/itineraryDraftDtos';
-import type { ItineraryDraft, WbItinerary } from '../../types';
+import { WB_ITINERARY_SCHEMA, type ActivityType, type ItineraryDraft, type WbActivityItem, type WbItinerary, type WbLocation, type WbPlaceDetails } from '../../types';
 import { getAgentConfig } from '../config';
 import { applicationIdForHash } from '../store/draftStoreTypes';
 import type { AgentAuth } from '../auth/authenticateAgent';
@@ -19,7 +19,8 @@ import { kickDraftOutbox } from './draftOutboxDispatcher';
 import { draftReviewPath } from './draftLinks';
 import { pruneRevisionsAfterWrite } from './draftRevisionPruning';
 import { addRevision, createDraft, previewDraft, type DraftActor } from './itineraryDraftService';
-import { assertItineraryPayloadSize } from './itinerarySchema';
+import { applyPatchOperations, type PatchOperation } from './itineraryPatch';
+import { addDaysIso, assertItineraryPayloadSize, tripCalendar } from './itinerarySchema';
 import { buildTripContext } from './tripContextService';
 
 export const REVISIONS_PER_TRIP_PER_HOUR = 20;
@@ -131,6 +132,170 @@ export const proposeItineraryOp = async (auth: AgentAuth, channel: AgentChannel,
   const { draft, revision, replayed } = await createDraft(actor, args.tripId, { payload, title: args.title, source: draftSource(auth, channel), draftId, operationHash });
   finishWrite(auth, args.tripId, draft.id, revision.revision, 'propose');
   return writeResult(actor, args.tripId, draft, draft.latestRevision, Boolean(replayed));
+};
+
+export interface SavePlaceInput {
+  title: string;
+  activityType?: ActivityType | null;
+  time?: string | null;
+  durationMinutes?: number | null;
+  location?: WbLocation | null;
+  placeDetails?: WbPlaceDetails | null;
+  notes?: string | null;
+  estimatedCost?: number | null;
+  estimatedCostCurrency?: string | null;
+  needsBooking?: boolean | null;
+}
+
+export type SavePlacesDayRef = { dayNumber: number } | { date: string } | 'unscheduled';
+
+export interface SavePlacesArgs {
+  tripId: string;
+  operationKey: string;
+  draftId?: string;
+  title?: string;
+  day?: SavePlacesDayRef;
+  places: SavePlaceInput[];
+}
+
+const payloadHasRefPrefix = (payload: WbItinerary, prefix: string): boolean =>
+  payload.days.some((day) => day.items.some((item) => item.ref.startsWith(prefix)))
+  || (payload.unscheduled ?? []).some((item) => item.ref.startsWith(prefix));
+
+const resolveTargetDay = (
+  day: SavePlacesDayRef,
+  calendar: ReturnType<typeof tripCalendar>,
+): SavePlacesDayRef => {
+  if (day === 'unscheduled' || 'date' in day) return day;
+  if (calendar.mode === 'dated' && calendar.startDate && day.dayNumber >= 1 && day.dayNumber <= calendar.durationDays) {
+    return { date: addDaysIso(calendar.startDate, day.dayNumber - 1) };
+  }
+  return day;
+};
+
+/**
+ * Appends 1–20 discovered places (for example from Google Maps or Search) to a private draft.
+ * Targets `args.draftId` when provided, otherwise this connection's latest open draft on the trip,
+ * or creates a new private draft automatically. Always idempotent on `operationKey`.
+ */
+export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel, args: SavePlacesArgs) => {
+  await requireDraftAccess(auth, args.tripId, ['itinerary:draft']);
+  const actor = draftActor(auth);
+  const allowEstimates = await mayReadCosts(auth);
+  const requestedDay: SavePlacesDayRef = args.day ?? 'unscheduled';
+
+  const refPrefix = `plc_${canonicalOperationHash({ savePlacesKey: auth.grantId, tripId: args.tripId, operationKey: args.operationKey }).slice(0, 12)}_`;
+  const items: WbActivityItem[] = args.places.map((place, index) => {
+    const item: WbActivityItem = {
+      kind: 'activity',
+      ref: `${refPrefix}${index + 1}`,
+      title: place.title,
+      activityType: place.activityType ?? 'Other',
+      time: requestedDay === 'unscheduled' ? null : (place.time ?? null),
+    };
+    if (place.durationMinutes !== undefined) item.durationMinutes = place.durationMinutes;
+    if (place.location !== undefined) item.location = place.location;
+    if (place.placeDetails !== undefined) item.placeDetails = place.placeDetails;
+    if (place.notes !== undefined) item.notes = place.notes;
+    if (place.needsBooking !== undefined) item.needsBooking = place.needsBooking;
+    if (allowEstimates) {
+      if (place.estimatedCost !== undefined) item.estimatedCost = place.estimatedCost;
+      if (place.estimatedCostCurrency !== undefined) item.estimatedCostCurrency = place.estimatedCostCurrency;
+    }
+    return item;
+  });
+  const addedRefs = items.map((item) => item.ref);
+  const operationHash = canonicalOperationHash({
+    savePlaces: args.operationKey,
+    tripId: args.tripId,
+    draftId: args.draftId ?? null,
+    day: requestedDay,
+    items,
+  });
+
+  const checkExistingDraftReplay = async (draft: ItineraryDraft): Promise<number | null> => {
+    const revisions = await db.itineraryDraftStore().listItineraryDraftRevisions(draft.id, 25);
+    const replay = revisions.find((rev) => rev.operationHash === operationHash && rev.author.userId === auth.userId);
+    if (replay) return replay.revision;
+    if (revisions.some((rev) => payloadHasRefPrefix(rev.payload, refPrefix))) {
+      throw new PlanningError('IDEMPOTENCY_CONFLICT', 409, 'This operation key was already used for a different request.');
+    }
+    return null;
+  };
+
+  const appendToDraft = async (draftId: string) => {
+    const current = await previewDraft(actor, args.tripId, draftId, null);
+    requireOwnDraft(auth, current.draft);
+    const replayedRevision = await checkExistingDraftReplay(current.draft);
+    if (replayedRevision !== null) {
+      return { ...(await writeResult(actor, args.tripId, current.draft, replayedRevision, true)), addedRefs };
+    }
+    await rateLimited(auth, args.tripId);
+    const trip = await db.getTripById(args.tripId);
+    if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
+    const calendar = tripCalendar(trip);
+    const resolvedDay = resolveTargetDay(requestedDay, calendar);
+    const ops: PatchOperation[] = items.map((item) => ({ op: 'add_item', day: resolvedDay, item }));
+    const next = applyPatchOperations(current.revision.payload, ops, { calendar, allowEstimates });
+    next.basedOnRevision = current.draft.latestRevision;
+    assertItineraryPayloadSize(next);
+    const { draft, revision, replayed } = await addRevision(actor, args.tripId, draftId, next, { operationHash });
+    finishWrite(auth, args.tripId, draft.id, revision.revision, 'save_places');
+    return { ...(await writeResult(actor, args.tripId, draft, revision.revision, Boolean(replayed))), addedRefs };
+  };
+
+  if (args.draftId) {
+    return appendToDraft(args.draftId);
+  }
+
+  const newDraftId = applicationIdForHash(canonicalOperationHash({ savePlacesDraft: auth.grantId, tripId: args.tripId, operationKey: args.operationKey }));
+  const existingByKey = await db.itineraryDraftStore().getItineraryDraft(newDraftId);
+  if (existingByKey) {
+    const first = existingByKey.tripId === args.tripId && existingByKey.createdBy === auth.userId
+      ? await db.itineraryDraftStore().getItineraryDraftRevision(existingByKey.id, 1)
+      : null;
+    if (!first || (first.operationHash && first.operationHash !== operationHash)) {
+      throw new PlanningError('IDEMPOTENCY_CONFLICT', 409, 'This operation key was already used for a different request.');
+    }
+    return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
+  }
+
+  const { drafts } = await db.itineraryDraftStore().listItineraryDraftsForTrip(args.tripId, auth.userId, { limit: 25 });
+  const target = drafts.find((draft) =>
+    (draft.status === 'open' || draft.status === 'partially_applied')
+    && draft.createdBy === auth.userId
+    && draft.source.grantId === auth.grantId,
+  ) ?? null;
+  if (target) {
+    return appendToDraft(target.id);
+  }
+
+  await rateLimited(auth, args.tripId);
+  const trip = await db.getTripById(args.tripId);
+  if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
+  const calendar = tripCalendar(trip);
+  const resolvedDay = resolveTargetDay(requestedDay, calendar);
+  const draftTitle = args.title?.trim() || 'Saved places';
+  const basePayload: WbItinerary = {
+    schema: WB_ITINERARY_SCHEMA,
+    tripId: args.tripId,
+    basedOnRevision: null,
+    summary: draftTitle,
+    days: [],
+    unscheduled: [],
+  };
+  const ops: PatchOperation[] = items.map((item) => ({ op: 'add_item', day: resolvedDay, item }));
+  const payload = applyPatchOperations(basePayload, ops, { calendar, allowEstimates });
+  assertItineraryPayloadSize(payload);
+  const { draft, revision, replayed } = await createDraft(actor, args.tripId, {
+    payload,
+    title: draftTitle,
+    source: draftSource(auth, channel),
+    draftId: newDraftId,
+    operationHash,
+  });
+  finishWrite(auth, args.tripId, draft.id, revision.revision, 'save_places');
+  return { ...(await writeResult(actor, args.tripId, draft, revision.revision, Boolean(replayed))), addedRefs };
 };
 
 export const getFeedbackOp = async (auth: AgentAuth, args: { tripId: string; draftId: string; cursor?: { sequence?: number; revision?: number } }) => {

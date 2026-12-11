@@ -1588,6 +1588,30 @@ export interface WbLocation {
   address?: string | null;
   lat?: number | null;
   lng?: number | null;
+  /** Optional https Google Maps link for the spot; stored in notes on apply and never fetched server-side. */
+  mapsUrl?: string | null;
+}
+
+export const PRICE_TIERS = ['Free', '$', '$$', '$$$', '$$$$'] as const;
+export type PriceTier = (typeof PRICE_TIERS)[number];
+
+/**
+ * Optional free place metadata (e.g., from Google Maps / Search). Every field is optional;
+ * only filled-in fields are formatted into notes on diff/apply, and URLs are never fetched server-side.
+ */
+export interface WbPlaceDetails {
+  openingHours?: string | null;
+  neighborhood?: string | null;
+  transit?: string | null;
+  rating?: number | null;
+  reviewCount?: number | null;
+  priceTier?: PriceTier | null;
+  highlights?: string | null;
+  bookingTips?: string | null;
+  websiteUrl?: string | null;
+  phone?: string | null;
+  accessibility?: string | null;
+  savedList?: string | null;
 }
 
 /**
@@ -1608,6 +1632,7 @@ export interface WbActivityItem extends WbItemBase {
   activityType?: ActivityType | null;
   durationMinutes?: number | null;
   location?: WbLocation | null;
+  placeDetails?: WbPlaceDetails | null;
   estimatedCost?: number | null;
   estimatedCostCurrency?: string | null;
   needsBooking?: boolean | null;
@@ -1616,6 +1641,7 @@ export interface WbActivityItem extends WbItemBase {
 export interface WbPlaceItem extends WbItemBase {
   kind: 'place';
   location?: WbLocation | null;
+  placeDetails?: WbPlaceDetails | null;
   estimatedCost?: number | null;
   estimatedCostCurrency?: string | null;
 }

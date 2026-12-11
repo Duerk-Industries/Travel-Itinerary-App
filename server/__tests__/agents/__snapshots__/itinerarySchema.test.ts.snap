@@ -166,6 +166,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                                 },
                               ],
                             },
+                            "mapsUrl": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
                             "name": {
                               "type": [
                                 "string",
@@ -190,6 +196,114 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "type": [
                         "string",
                         "null",
+                      ],
+                    },
+                    "placeDetails": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accessibility": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "bookingTips": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "highlights": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "neighborhood": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "openingHours": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "phone": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "priceTier": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "Free",
+                                    "$",
+                                    "$$",
+                                    "$$$",
+                                    "$$$$",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "rating": {
+                              "anyOf": [
+                                {
+                                  "maximum": 5,
+                                  "minimum": 0,
+                                  "type": "number",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "reviewCount": {
+                              "anyOf": [
+                                {
+                                  "maximum": 100000000,
+                                  "minimum": 0,
+                                  "type": "integer",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "savedList": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "transit": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "websiteUrl": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
                       ],
                     },
                     "ref": {
@@ -314,6 +428,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                                 },
                               ],
                             },
+                            "mapsUrl": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
                             "name": {
                               "type": [
                                 "string",
@@ -332,6 +452,114 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "type": [
                         "string",
                         "null",
+                      ],
+                    },
+                    "placeDetails": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accessibility": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "bookingTips": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "highlights": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "neighborhood": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "openingHours": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "phone": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "priceTier": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "Free",
+                                    "$",
+                                    "$$",
+                                    "$$$",
+                                    "$$$$",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "rating": {
+                              "anyOf": [
+                                {
+                                  "maximum": 5,
+                                  "minimum": 0,
+                                  "type": "number",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "reviewCount": {
+                              "anyOf": [
+                                {
+                                  "maximum": 100000000,
+                                  "minimum": 0,
+                                  "type": "integer",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "savedList": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "transit": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "websiteUrl": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
                       ],
                     },
                     "ref": {
@@ -757,6 +985,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       },
                     ],
                   },
+                  "mapsUrl": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
                   "name": {
                     "type": [
                       "string",
@@ -781,6 +1015,114 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
             "type": [
               "string",
               "null",
+            ],
+          },
+          "placeDetails": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "accessibility": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "bookingTips": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "highlights": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "neighborhood": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "openingHours": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "phone": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "priceTier": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "Free",
+                          "$",
+                          "$$",
+                          "$$$",
+                          "$$$$",
+                        ],
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "rating": {
+                    "anyOf": [
+                      {
+                        "maximum": 5,
+                        "minimum": 0,
+                        "type": "number",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "reviewCount": {
+                    "anyOf": [
+                      {
+                        "maximum": 100000000,
+                        "minimum": 0,
+                        "type": "integer",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "savedList": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "transit": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "websiteUrl": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                },
+                "type": "object",
+              },
+              {
+                "type": "null",
+              },
             ],
           },
           "ref": {

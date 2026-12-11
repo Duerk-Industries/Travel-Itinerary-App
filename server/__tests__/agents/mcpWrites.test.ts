@@ -66,9 +66,9 @@ describe('MCP write tools', () => {
     await readOnly.close();
 
     const writer = await connect(owner, [tripId]);
-    expect(await toolNames(writer)).toEqual(expect.arrayContaining(['propose_itinerary', 'revise_itinerary', 'fork_itinerary_draft', 'share_draft_with_group', 'get_feedback']));
+    expect(await toolNames(writer)).toEqual(expect.arrayContaining(['propose_itinerary', 'save_places_to_draft', 'revise_itinerary', 'fork_itinerary_draft', 'share_draft_with_group', 'get_feedback']));
     expect(await toolNames(writer)).not.toContain('create_trip');
-    expect((await writer.listPrompts()).prompts.map((p) => p.name).sort()).toEqual(['fit_around_bookings', 'incorporate_group_feedback', 'plan_trip', 'refine_day']);
+    expect((await writer.listPrompts()).prompts.map((p) => p.name).sort()).toEqual(['fit_around_bookings', 'incorporate_group_feedback', 'plan_trip', 'refine_day', 'save_places']);
     // Descriptions are static text: no trip content ever appears in them.
     const text = JSON.stringify((await writer.listTools()).tools) + JSON.stringify((await writer.listPrompts()).prompts);
     expect(text).not.toContain('Writes trip');
@@ -296,6 +296,123 @@ describe('MCP write tools', () => {
     const read = await callTool(noCosts, 'get_itinerary', { tripId: trip, draftId: made.body.draftId });
     expect(JSON.stringify(read.body)).not.toContain('estimatedCost');
     await noCosts.close();
+  });
+
+  it('saves discovered places to a private draft, appends subsequent saves, replays safely, and preserves mapsUrl on apply', async () => {
+    const trip = await newTrip('Maps spots trip');
+    const writer = await connectAssistant(h, owner.token, { scope: 'trips:read itinerary:draft', tripIds: [trip] }).then((c) => mcpClient(h, c.accessToken));
+    const mapsUrl = 'https://maps.app.goo.gl/cafeflore123';
+    const firstKey = key();
+    const firstReq = {
+      tripId: trip,
+      operationKey: firstKey,
+      places: [{
+        title: 'Cafe de Flore',
+        activityType: 'Food & Drink',
+        durationMinutes: 60,
+        needsBooking: false,
+        estimatedCost: 40,
+        estimatedCostCurrency: 'EUR',
+        location: {
+          name: 'Cafe de Flore',
+          address: '172 Bd Saint-Germain, 75006 Paris, France',
+          lat: 48.854,
+          lng: 2.3325,
+          mapsUrl,
+        },
+        placeDetails: {
+          openingHours: '07:30-01:30 daily',
+          neighborhood: 'Saint-Germain-des-Prés',
+          rating: 4.3,
+          reviewCount: 15200,
+          priceTier: '$$$',
+          highlights: 'Iconic terrace seating',
+          savedList: 'Paris Coffee',
+          phone: null,
+        },
+        notes: 'Great for morning espresso.',
+      }],
+    };
+    const first = await callTool(writer, 'save_places_to_draft', firstReq);
+    expect(first.isError).toBe(false);
+    expect(first.body.revision).toBe(1);
+    expect(first.body.visibility).toBe('private');
+    expect(first.body.replayed).toBe(false);
+    expect(first.body.addedRefs).toHaveLength(1);
+    // Live trip untouched before apply.
+    expect((await db.listActivities(owner.userId, trip)).length).toBe(0);
+
+    // Same operationKey + same request replays cleanly.
+    const replay = await callTool(writer, 'save_places_to_draft', firstReq);
+    expect(replay.isError).toBe(false);
+    expect(replay.body.draftId).toBe(first.body.draftId);
+    expect(replay.body.revision).toBe(1);
+    expect(replay.body.replayed).toBe(true);
+
+    // Same operationKey + different payload is an IDEMPOTENCY_CONFLICT.
+    const conflict = await callTool(writer, 'save_places_to_draft', {
+      tripId: trip,
+      operationKey: firstKey,
+      places: [{ title: 'Different Cafe' }],
+    });
+    expect(conflict.isError).toBe(true);
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+
+    // Second save without draftId appends to the same open draft and can target a specific dayNumber on a dated trip.
+    const secondKey = key();
+    const second = await callTool(writer, 'save_places_to_draft', {
+      tripId: trip,
+      operationKey: secondKey,
+      day: { dayNumber: 1 },
+      places: [{ title: 'Musée d\'Orsay', activityType: 'Ticketed Attraction', time: '10:00', durationMinutes: 150, needsBooking: true }],
+    });
+    expect(second.isError).toBe(false);
+    expect(second.body.draftId).toBe(first.body.draftId);
+    expect(second.body.revision).toBe(2);
+    expect(second.body.replayed).toBe(false);
+
+    // Replay of the append call also works cleanly.
+    const secondReplay = await callTool(writer, 'save_places_to_draft', {
+      tripId: trip,
+      operationKey: secondKey,
+      day: { dayNumber: 1 },
+      places: [{ title: 'Musée d\'Orsay', activityType: 'Ticketed Attraction', time: '10:00', durationMinutes: 150, needsBooking: true }],
+    });
+    expect(secondReplay.isError).toBe(false);
+    expect(secondReplay.body.revision).toBe(2);
+    expect(secondReplay.body.replayed).toBe(true);
+
+    // Without costs:read, estimates were stripped.
+    const preview = await (await fetch(`${h.origin}/api/trips/${trip}/itinerary-drafts/${first.body.draftId}`, { headers: { authorization: `Bearer ${owner.token}` } })).json();
+    expect(JSON.stringify(preview.revision.payload)).not.toContain('estimatedCost');
+
+    // Applying persists coordinates and the Google Maps link into notes.
+    const addIds = preview.diff.operations.filter((op: any) => op.kind === 'add').map((op: any) => op.id);
+    const applied = await post(owner.token, `/api/trips/${trip}/itinerary-drafts/${first.body.draftId}/apply`, { revision: 2, operationIds: addIds, operationKey: key() });
+    expect(applied.status).toBe(200);
+    const saved = (await db.listActivities(owner.userId, trip)).find((a: any) => a.name === 'Cafe de Flore') as any;
+    expect(saved).toBeTruthy();
+    expect(saved.lat).toBeCloseTo(48.854, 4);
+    expect(saved.lng).toBeCloseTo(2.3325, 4);
+    expect(saved.coordinateSource).toBe('agent');
+    expect(saved.notes).toContain('Great for morning espresso.');
+    expect(saved.notes).toContain('Rating: 4.3★ (15,200 reviews) · $$$');
+    expect(saved.notes).toContain('Hours: 07:30-01:30 daily');
+    expect(saved.notes).toContain('Neighborhood: Saint-Germain-des-Prés');
+    expect(saved.notes).toContain('Highlights: Iconic terrace seating');
+    expect(saved.notes).toContain('Saved list: Paris Coffee');
+    expect(saved.notes).toContain(`Google Maps: ${mapsUrl}`);
+    // Unfilled optional fields are never rendered in notes.
+    expect(saved.notes).not.toMatch(/Phone:|Transit:|Website:|Accessibility:|Booking tips:/);
+
+    // Disallowed non-Google URLs are rejected.
+    const badUrl = await callTool(writer, 'save_places_to_draft', {
+      tripId: trip,
+      operationKey: key(),
+      places: [{ title: 'Bad Spot', location: { name: 'Bad', mapsUrl: 'https://evil.example.com/maps' } }],
+    });
+    expect(badUrl.isError).toBe(true);
+    await writer.close();
   });
 
   it('limits draft changes to 20 an hour per trip', async () => {

@@ -1,5 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import * as db from '../../src/db';
+import { getAgentConfig, resetAgentConfigForTesting } from '../../src/agents/config';
+import { resetOidcProviderForTesting } from '../../src/agents/auth/provider';
 import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
 import { futureDateString, futureDateStringPlusDays, makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
 import { addTripMember, followTripAs } from '../providerRows';
@@ -218,6 +220,85 @@ describe('agent OAuth and MCP authentication', () => {
     expect(after.isError).toBe(true);
     expect(JSON.parse(after.content[0].text).error.code).toBe('TRIP_NOT_FOUND');
     await client.close();
+  });
+
+  it('supports pre-registered static OAuth clients via AGENT_STATIC_CLIENTS_JSON', async () => {
+    const prev = process.env.AGENT_STATIC_CLIENTS_JSON;
+    const redirectUri = 'https://connected.example.com/oauth/callback';
+    const clientSecret = 'super-secret-google-connected-app-key-12345';
+    try {
+      process.env.AGENT_STATIC_CLIENTS_JSON = JSON.stringify([{
+        client_id: 'google-connected-app-test',
+        client_secret: clientSecret,
+        client_name: 'Gemini Connected App',
+        client_uri: 'https://gemini.google.com',
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: 'client_secret_basic',
+      }]);
+      resetAgentConfigForTesting();
+      resetOidcProviderForTesting();
+
+      const { verifier, challenge } = pkce();
+      const authUrl = new URL(`${h.issuer}/auth`);
+      authUrl.searchParams.set('client_id', 'google-connected-app-test');
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('scope', 'openid trips:read');
+      authUrl.searchParams.set('code_challenge', challenge);
+      authUrl.searchParams.set('code_challenge_method', 'S256');
+      authUrl.searchParams.set('resource', h.mcpUrl);
+
+      const start = await fetch(authUrl, { redirect: 'manual' });
+      expect(start.status).toBe(303);
+      const cookies = (start.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ');
+      const uid = new URL(start.headers.get('location')!).searchParams.get('interaction')!;
+
+      const details = await (await api(owner.token, `/api/agents/consent/${uid}`)).json();
+      expect(details.client.name).toBe('Gemini Connected App');
+      expect(details.client.clientUriHost).toBe('gemini.google.com');
+
+      const approved = await (await api(owner.token, `/api/agents/consent/${uid}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ tripIds: [tripId], allTrips: false }),
+      })).json();
+      const resumed = await fetch(approved.redirectTo, { redirect: 'manual', headers: { cookie: cookies } });
+      expect(resumed.status).toBe(303);
+      const code = new URL(resumed.headers.get('location')!).searchParams.get('code')!;
+
+      // Wrong secret must fail.
+      const wrongAuth = Buffer.from('google-connected-app-test:wrong-secret').toString('base64');
+      const badToken = await fetch(`${h.issuer}/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${wrongAuth}` },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: h.mcpUrl }),
+      });
+      expect(badToken.status).toBe(401);
+
+      // Correct client_secret_basic + PKCE succeeds and can call /mcp.
+      const basicAuth = Buffer.from(`google-connected-app-test:${clientSecret}`).toString('base64');
+      const tokenRes = await fetch(`${h.issuer}/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${basicAuth}` },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: h.mcpUrl }),
+      });
+      expect(tokenRes.status).toBe(200);
+      const tokens = await tokenRes.json();
+      expect((await rpc(tokens.access_token)).status).toBe(200);
+
+      // Malformed or insecure static client config is rejected.
+      process.env.AGENT_STATIC_CLIENTS_JSON = JSON.stringify([{
+        client_id: 'missing-secret',
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: 'client_secret_basic',
+      }]);
+      resetAgentConfigForTesting();
+      expect(() => getAgentConfig()).toThrow(/requires client_secret/i);
+    } finally {
+      if (prev === undefined) delete process.env.AGENT_STATIC_CLIENTS_JSON;
+      else process.env.AGENT_STATIC_CLIENTS_JSON = prev;
+      resetAgentConfigForTesting();
+      resetOidcProviderForTesting();
+    }
   });
 
   it('applies the per-grant rate limit', async () => {

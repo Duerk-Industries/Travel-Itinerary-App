@@ -255,6 +255,18 @@ export const describeChange = (change: DraftChange): string => {
   return `${FIELD_LABELS.get(change.field) ?? change.field}: ${show(change.from)} → ${show(change.to)}`;
 };
 
+/** Filled-in location and notes for a new (`add`) draft operation; omits blank/unfilled fields. */
+export const addedItemDetails = (op: DraftOperation): { location: string | null; notes: string | null } => {
+  if (op.kind !== 'add') return { location: null, notes: null };
+  const valueOf = (field: string): string | null => {
+    const raw = op.changes.find((c) => c.field === field)?.to;
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    return trimmed ? trimmed : null;
+  };
+  return { location: valueOf('locationText'), notes: valueOf('notes') };
+};
+
 /** Applies a title/notes edit to one item of a payload, as the next revision's content. */
 export const editItemInPayload = (payload: WbPayload, ref: string, patch: { title?: string; notes?: string | null }, latestRevision: number): WbPayload => {
   const edit = (item: WbItem): WbItem => (item.ref === ref ? { ...item, ...patch } : item);

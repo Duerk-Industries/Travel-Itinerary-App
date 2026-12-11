@@ -94,4 +94,37 @@ describe('ItineraryDraftReview', () => {
       expect(JSON.parse(String(post![1]!.body))).toEqual({ revision: 1, kind: 'answer', questionId: 'q1', value: 'Yes, a lot' });
     });
   });
+
+  it('shows filled-in place location and notes on new items and hides them when empty', async () => {
+    const withDetails: DraftView = {
+      ...view,
+      diff: {
+        ...view.diff,
+        summary: { added: 2, updated: 0, moved: 0, removed: 0, conflicts: 0, other: 0 },
+        operations: [
+          {
+            id: 'op-rich', kind: 'add', ref: 'louvre', target: null, itemKind: 'activity', title: 'Cafe de Flore', day: null,
+            moved: false, requiresHuman: false, selectable: true, conflict: null, possibleDuplicateOf: null,
+            changes: [
+              { field: 'locationText', from: null, to: '172 Bd Saint-Germain, Paris' },
+              { field: 'notes', from: null, to: 'Rating: 4.3★ (15,200 reviews) · $$$\nHours: 07:30-01:30 daily' },
+            ],
+          },
+          {
+            id: 'op-bare', kind: 'add', ref: 'dinner', target: null, itemKind: 'activity', title: 'Simple Walk', day: null,
+            moved: false, requiresHuman: false, selectable: true, conflict: null, possibleDuplicateOf: null,
+            changes: [{ field: 'title', from: null, to: 'Simple Walk' }],
+          },
+        ],
+      },
+    };
+    const fetcher = jest.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith('/feedback') ? response(200, { feedback: [] }) : response(200, withDetails));
+    const screen = render(<ItineraryDraftReview api={{ backendUrl: 'https://api.test', headers: {}, fetcher }} tripId="trip-1" draftId="draft-1" currentUserId="user-1" onClose={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('draft-op-location-op-rich')).toBeTruthy());
+    expect(screen.getByTestId('draft-op-location-op-rich').props.children).toBe('172 Bd Saint-Germain, Paris');
+    expect(screen.getByTestId('draft-op-notes-op-rich').props.children).toContain('Hours: 07:30-01:30 daily');
+    expect(screen.queryByTestId('draft-op-location-op-bare')).toBeNull();
+    expect(screen.queryByTestId('draft-op-notes-op-bare')).toBeNull();
+  });
 });

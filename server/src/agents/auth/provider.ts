@@ -87,6 +87,7 @@ const buildConfiguration = (oidc: OidcModule): Configuration => {
   const cookieOptions = { httpOnly: true, sameSite: 'lax' as const, secure: secureCookies, overwrite: true };
   return {
     adapter: WanderBunniesOidcAdapter as unknown as Configuration['adapter'],
+    ...(config.staticClients.length ? { clients: config.staticClients as unknown as Configuration['clients'] } : {}),
     jwks: signingJwks() as Configuration['jwks'],
     enabledJWA: { idTokenSigningAlgValues: ['EdDSA'] } as Configuration['enabledJWA'],
     findAccount: async (_ctx, sub) => {

@@ -17,11 +17,11 @@ import { draftReviewPath } from '../../core/draftLinks';
 import { pruneRevisionsAfterWrite } from '../../core/draftRevisionPruning';
 import { addRevision, forkDraft, previewDraft, shareDraft, type DraftActor } from '../../core/itineraryDraftService';
 import {
-  REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, rateLimited, requireOwnDraft, writeResult,
-  type ProposeArgs,
+  REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, rateLimited, requireOwnDraft, savePlacesToDraftOp, writeResult,
+  type ProposeArgs, type SavePlacesArgs,
 } from '../../core/agentOperations';
 import { applyPatchOperations, type PatchOperation } from '../../core/itineraryPatch';
-import { assertItineraryPayloadSize, itinerarySchema, patchOperationSchema, ITINERARY_LIMITS, tripCalendar } from '../../core/itinerarySchema';
+import { assertItineraryPayloadSize, dayRef, itinerarySchema, patchOperationSchema, savePlaceItemSchema, ITINERARY_LIMITS, tripCalendar } from '../../core/itinerarySchema';
 import { AgentToolError, jsonResult, mayReadCosts, requireScope, requireTripAccess, toolErrorResult } from '../access';
 
 export { REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, rateLimited, requireOwnDraft };
@@ -62,6 +62,26 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
     }, async (args: ProposeArgs) => {
       try {
         return jsonResult(await proposeItineraryOp(auth, 'mcp', args));
+      } catch (error) {
+        return toolErrorResult(error);
+      }
+    });
+
+    server.registerTool('save_places_to_draft', {
+      title: 'Save places to a draft',
+      description: 'Saves 1 to 20 discovered places or spots (for example from Google Maps, saved lists, or search results) into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Defaults to unscheduled unless you pass a day.',
+      inputSchema: z.object({
+        tripId: id,
+        operationKey,
+        draftId: id.optional().describe('Optional draftId to append to (must belong to this connection). Omit to append to your latest open draft on this trip or create a new one.'),
+        title: z.string().min(1).max(200).optional().describe('Optional title used only if this call creates a new draft (defaults to "Saved places").'),
+        day: dayRef.optional().describe('Where to place the spots: "unscheduled" (default), { "date": "YYYY-MM-DD" }, or { "dayNumber": 1 }.'),
+        places: z.array(savePlaceItemSchema).min(1).max(ITINERARY_LIMITS.maxSavePlaces),
+      }).strict(),
+      annotations: WRITE,
+    }, async (args: SavePlacesArgs) => {
+      try {
+        return jsonResult(await savePlacesToDraftOp(auth, 'mcp', args));
       } catch (error) {
         return toolErrorResult(error);
       }

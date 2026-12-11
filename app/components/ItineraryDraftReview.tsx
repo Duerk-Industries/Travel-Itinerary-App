@@ -4,6 +4,7 @@ import IconText from './IconText';
 import { useAppTheme } from '../theme/ThemeContext';
 import { themeStyle } from '../theme/theme';
 import {
+  addedItemDetails,
   applyDraftOperations,
   CONFLICT_LABELS,
   defaultSelection,
@@ -217,6 +218,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
             {group.operations.map((op) => {
               const item = op.ref ? refs.get(op.ref) : undefined;
               const estimate = item ? formatEstimate(item.estimatedCost, item.estimatedCostCurrency) : null;
+              const addedDetails = addedItemDetails(op);
               const checked = selected.has(op.id);
               const reactions = feedback.filter((f) => f.kind === 'reaction' && f.itemRef === op.ref);
               return (
@@ -235,6 +237,8 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                         <Text style={s.badge}>{OPERATION_LABELS[op.kind]}</Text> {op.title}
                         {estimate ? <Text style={s.estimate} testID={`draft-op-estimate-${op.id}`}>  {estimate}</Text> : null}
                       </Text>
+                      {addedDetails.location ? <Text style={s.muted} testID={`draft-op-location-${op.id}`}>{addedDetails.location}</Text> : null}
+                      {addedDetails.notes ? <Text style={s.change} testID={`draft-op-notes-${op.id}`}>{addedDetails.notes}</Text> : null}
                       {op.conflict ? (
                         <Text style={s.conflict} testID={`draft-op-conflict-${op.id}`}>
                           {CONFLICT_LABELS[op.conflict.reason]}{op.conflict.reason === 'CONCURRENT_EDIT' ? ' — tick to use the draft value, leave it to keep the trip value' : ''}
