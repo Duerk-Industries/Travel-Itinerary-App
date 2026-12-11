@@ -6,6 +6,7 @@ import * as db from '../../../db';
 import { getAttractionShortlistForDestinations } from '../../../services/attractionsCatalogService';
 import { buildTripContext, loadLiveItinerary, redactItinerary } from '../../core/tripContextService';
 import { previewDraft, listDrafts } from '../../core/itineraryDraftService';
+import { getTripContextOp } from '../../core/agentOperations';
 import type { AgentAuth } from '../../auth/authenticateAgent';
 import { grantAllowsTrip, jsonResult, mayReadCosts, requireScope, requireTripAccess, toolErrorResult } from '../access';
 
@@ -53,8 +54,7 @@ export const registerReadTools = (server: McpServer, auth: AgentAuth): void => {
     inputSchema: z.object({ tripId }).strict(),
     annotations: READ_ONLY,
   }, guarded(auth, async ({ tripId: id }: { tripId: string }) => {
-    await requireTripAccess(auth, id);
-    return buildTripContext(auth.userId, id, { includeCosts: await mayReadCosts(auth), includeTravelerNames: false });
+    return getTripContextOp(auth, { tripId: id });
   }));
 
   server.registerTool('get_itinerary', {

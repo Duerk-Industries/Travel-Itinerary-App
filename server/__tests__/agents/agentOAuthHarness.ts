@@ -9,7 +9,7 @@ export const freePort = (): Promise<number> => new Promise((resolve, reject) => 
   probe.on('error', reject);
 });
 
-export interface Harness { origin: string; mcpUrl: string; issuer: string; app: any; server: http.Server; close: () => Promise<void> }
+export interface Harness { origin: string; mcpUrl: string; a2aUrl: string; issuer: string; app: any; server: http.Server; close: () => Promise<void> }
 
 /** Sets the environment for a given port, loads the app fresh and starts listening. */
 export const startAgentServer = async (): Promise<Harness> => {
@@ -31,7 +31,7 @@ export const startAgentServer = async (): Promise<Harness> => {
   const app = require('../../src/app').app;
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
-  return { origin, mcpUrl: `${origin}/mcp`, issuer: `${origin}/oauth`, app, server, close: () => new Promise((resolve) => server.close(() => resolve())) };
+  return { origin, mcpUrl: `${origin}/mcp`, a2aUrl: `${origin}/a2a`, issuer: `${origin}/oauth`, app, server, close: () => new Promise((resolve) => server.close(() => resolve())) };
 };
 
 class Jar {
@@ -57,7 +57,7 @@ export interface Connected { clientId: string; accessToken: string; refreshToken
 
 /** Registers a client, runs authorize, consent (as the signed-in person) and the token exchange. */
 export const connectAssistant = async (h: Harness, sessionToken: string, options: {
-  scope?: string; tripIds?: string[]; allTrips?: boolean; clientName?: string; deny?: boolean; redirectUri?: string;
+  scope?: string; tripIds?: string[]; allTrips?: boolean; clientName?: string; deny?: boolean; redirectUri?: string; resource?: string;
 } = {}): Promise<Connected & { redirectedTo?: string; tokenResponse?: any }> => {
   const redirectUri = options.redirectUri ?? 'http://127.0.0.1:9/callback';
   const scope = options.scope ?? 'trips:read';
@@ -69,7 +69,7 @@ export const connectAssistant = async (h: Harness, sessionToken: string, options
   const clientId = (await reg.json()).client_id as string;
   const { verifier, challenge } = pkce();
   const jar = new Jar();
-  const authUrl = `${h.issuer}/auth?${new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: redirectUri, scope: `${scope} offline_access`, code_challenge: challenge, code_challenge_method: 'S256', resource: h.mcpUrl, state: 'st-1' })}`;
+  const authUrl = `${h.issuer}/auth?${new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: redirectUri, scope: `${scope} offline_access`, code_challenge: challenge, code_challenge_method: 'S256', resource: options.resource ?? h.mcpUrl, state: 'st-1' })}`;
   const authRes = await fetch(authUrl, { redirect: 'manual' });
   jar.absorb(authRes);
   const consentLocation = authRes.headers.get('location') ?? '';
@@ -89,7 +89,7 @@ export const connectAssistant = async (h: Harness, sessionToken: string, options
   if (!code) throw new Error(`no code in ${location}`);
   const tokens = await fetch(`${h.issuer}/token`, {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: clientId, code_verifier: verifier, resource: h.mcpUrl }),
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: clientId, code_verifier: verifier, resource: options.resource ?? h.mcpUrl }),
   });
   const tokenResponse = await tokens.json();
   if (tokens.status !== 200) throw new Error(`token failed ${tokens.status} ${JSON.stringify(tokenResponse)}`);

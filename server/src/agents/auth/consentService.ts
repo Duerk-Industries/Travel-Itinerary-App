@@ -135,7 +135,10 @@ export const approveConsent = async (
   const scopes = requestedScopes(interaction);
   const grant = new provider.Grant({ accountId: userId, clientId });
   grant.addOIDCScope('openid');
-  grant.addResourceScope(config.mcpResource, scopes.join(' '));
+  // The grant is for the one resource the client asked for: tokens for /mcp and /a2a are not interchangeable.
+  const asked = ([] as unknown[]).concat(interaction.params.resource ?? []).map(String);
+  const resource = asked.includes(config.a2aResource) && !asked.includes(config.mcpResource) ? config.a2aResource : config.mcpResource;
+  grant.addResourceScope(resource, scopes.join(' '));
   const grantId = await grant.save();
 
   const metadata = client.metadata() as Record<string, unknown>;
@@ -144,7 +147,7 @@ export const approveConsent = async (
     userId,
     clientId,
     clientName: typeof metadata.client_name === 'string' ? metadata.client_name.slice(0, 100) : null,
-    resource: config.mcpResource,
+    resource,
     scopes,
     tripIds: selection.allTrips ? [] : tripIds,
     allTrips: selection.allTrips,

@@ -100,6 +100,14 @@ export const issuerPath = (): string => new URL(getAgentConfig().issuer).pathnam
 /** Path part of the MCP resource, where the MCP endpoint is mounted (normally /mcp). */
 export const mcpPath = (): string => new URL(getAgentConfig().mcpResource).pathname || '/mcp';
 
+/** Path part of the A2A resource, where the A2A endpoint is mounted (normally /a2a). */
+export const a2aPath = (): string => new URL(getAgentConfig().a2aResource).pathname || '/a2a';
+
+export const a2aProtectedResourceMetadataPath = (): string => `/.well-known/oauth-protected-resource${a2aPath()}`;
+
+export const a2aProtectedResourceMetadataUrl = (): string =>
+  `${new URL(getAgentConfig().a2aResource).origin}${a2aProtectedResourceMetadataPath()}`;
+
 /** Path of the RFC 9728 metadata document for the MCP resource. */
 export const mcpProtectedResourceMetadataPath = (): string => `/.well-known/oauth-protected-resource${mcpPath()}`;
 

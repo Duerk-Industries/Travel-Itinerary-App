@@ -41,7 +41,7 @@ export interface AgentGrant {
   revokedReason: 'user' | 'client' | 'replaced' | 'account_deleted' | 'refresh_reuse' | 'admin' | null;
 }
 
-export interface AgentAuthStore extends AgentDelegationStore {
+export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {
   // --- oidc-provider records (ids hashed by the caller) ---
   upsertOAuthRecord(model: OAuthModel, idHash: string, payload: Record<string, unknown>, expiresAt: string | null, index: OAuthRecordIndex): Promise<void>;
   findOAuthRecord(model: OAuthModel, idHash: string): Promise<OAuthRecord | null>;
@@ -126,6 +126,37 @@ export interface AgentShareRequest {
   decidedAt: string | null;
   /** What happened on approval. Never holds a follow code. */
   receipt: { kind: 'follow_link'; revealed: true } | { kind: 'invites'; results: Array<{ email: string; role: string; inviteId: string | null; error: string | null }> } | null;
+}
+
+/** One A2A task. `task` is the SDK's Task object (artifacts, history, status); the other fields are what authorization and cleanup need. */
+export interface A2aTaskRecord {
+  id: string;
+  userId: string;
+  grantId: string;
+  tripId: string;
+  contextId: string;
+  /** The task state's name, e.g. TASK_STATE_COMPLETED. */
+  state: string;
+  skill: string | null;
+  /** The client's message id: the receipt that makes a repeated message safe. */
+  messageId: string | null;
+  task: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+}
+
+export interface A2aTaskStore {
+  /** Creates or replaces the task. */
+  putA2aTask(record: A2aTaskRecord): Promise<void>;
+  getA2aTask(id: string): Promise<A2aTaskRecord | null>;
+  /** The grant's own tasks, newest change first. `before` is an updatedAt cursor; `contextId` narrows to one context. */
+  listA2aTasks(grantId: string, options: { contextId?: string; before?: string; limit: number }): Promise<A2aTaskRecord[]>;
+  /** Tasks of any grant in this context: a context must never be shared across grants or trips. */
+  listA2aTasksByContext(contextId: string, limit: number): Promise<A2aTaskRecord[]>;
+  /** Deletes tasks whose expiry has passed. Returns how many. */
+  pruneA2aTasks(now: string, limit: number): Promise<number>;
+  deleteA2aTasksForUser(userId: string): Promise<number>;
 }
 
 export interface AgentDelegationStore {

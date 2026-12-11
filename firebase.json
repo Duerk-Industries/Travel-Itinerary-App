@@ -76,6 +76,20 @@
         }
       },
       {
+        "source": "/a2a/**",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
+        "source": "/.well-known/agent-card.json",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
         "source": "/.well-known/oauth-protected-resource/**",
         "run": {
           "serviceId": "travel-itinerary-app",

@@ -1,5 +1,5 @@
 import { getDb } from '../../db.firebase';
-import type { AgentAuthStore, AgentGrant, AgentShareRequest, DirectApplyApproval, OAuthRecord, TripAgentSettings } from './agentAuthStoreTypes';
+import type { A2aTaskRecord, AgentAuthStore, AgentGrant, AgentShareRequest, DirectApplyApproval, OAuthRecord, TripAgentSettings } from './agentAuthStoreTypes';
 
 // One collection per oidc-provider model (Phase 0 record §0.3), so every query is single-field and
 // needs no composite index. Document id = hashed model id.
@@ -8,6 +8,7 @@ export const AGENT_GRANTS_COLLECTION = 'agent_grants';
 export const AGENT_TRIP_SETTINGS_COLLECTION = 'agent_trip_settings';
 export const AGENT_APPROVALS_COLLECTION = 'agent_direct_apply_approvals';
 export const AGENT_SHARE_REQUESTS_COLLECTION = 'agent_share_requests';
+export const A2A_TASKS_COLLECTION = 'a2a_tasks';
 
 const col = (model: string) => getDb().collection(oauthCollection(model));
 const grants = () => getDb().collection(AGENT_GRANTS_COLLECTION);
@@ -18,9 +19,51 @@ const toRecord = (data: StoredRecord): OAuthRecord => ({ payload: data.payload, 
 const settingsCol = () => getDb().collection(AGENT_TRIP_SETTINGS_COLLECTION);
 const approvalsCol = () => getDb().collection(AGENT_APPROVALS_COLLECTION);
 const sharesCol = () => getDb().collection(AGENT_SHARE_REQUESTS_COLLECTION);
+const tasksCol = () => getDb().collection(A2A_TASKS_COLLECTION);
+type TaskDoc = Omit<A2aTaskRecord, 'task'> & { task: string };
+const fromTaskDoc = (doc: TaskDoc): A2aTaskRecord => ({ ...doc, task: JSON.parse(doc.task) as Record<string, unknown> });
 const approvalId = (tripId: string, grantId: string): string => `${tripId}_${grantId}`;
 
 export const firebaseAgentAuthStore: AgentAuthStore = {
+  async putA2aTask(record) {
+    // The task is stored as a JSON string: the SDK's objects hold nested arrays and undefined fields Firestore refuses.
+    await tasksCol().doc(record.id).set({ ...record, task: JSON.stringify(record.task) });
+  },
+  async getA2aTask(id) {
+    const snap = await tasksCol().doc(id).get();
+    return snap.exists ? fromTaskDoc(snap.data() as TaskDoc) : null;
+  },
+  async listA2aTasks(grantId, options) {
+    if (options.contextId) {
+      // Equality only: no composite index. Sorted here; a context holds few tasks.
+      const snap = await tasksCol().where('grantId', '==', grantId).where('contextId', '==', options.contextId).limit(200).get();
+      return snap.docs.map((doc) => fromTaskDoc(doc.data() as TaskDoc))
+        .filter((record) => !options.before || record.updatedAt < options.before)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, options.limit);
+    }
+    let query = tasksCol().where('grantId', '==', grantId).orderBy('updatedAt', 'desc');
+    if (options.before) query = query.where('updatedAt', '<', options.before);
+    const snap = await query.limit(options.limit).get();
+    return snap.docs.map((doc) => fromTaskDoc(doc.data() as TaskDoc));
+  },
+  async listA2aTasksByContext(contextId, limit) {
+    const snap = await tasksCol().where('contextId', '==', contextId).limit(limit).get();
+    return snap.docs.map((doc) => fromTaskDoc(doc.data() as TaskDoc));
+  },
+  async pruneA2aTasks(now, limit) {
+    const snap = await tasksCol().where('expiresAt', '<', now).limit(limit).get();
+    const batch = getDb().batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    if (snap.size) await batch.commit();
+    return snap.size;
+  },
+  async deleteA2aTasksForUser(userId) {
+    const snap = await tasksCol().where('userId', '==', userId).get();
+    const batch = getDb().batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    if (snap.size) await batch.commit();
+    return snap.size;
+  },
   async getTripAgentSettings(tripId) {
     const snap = await settingsCol().doc(tripId).get();
     return snap.exists ? (snap.data() as TripAgentSettings) : null;

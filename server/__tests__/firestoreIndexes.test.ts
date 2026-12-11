@@ -14,6 +14,7 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   { collection: 'itinerary_draft_feedback', fields: ['draftId', 'sequence'], query: 'listItineraryDraftFeedback: draftId, sequence > n' },
   { collection: 'agent_grants', fields: ['userId', 'createdAt'], query: 'firebaseAgentAuthStore.listAgentGrantsForUser: userId, orderBy createdAt desc' },
   { collection: 'agent_share_requests', fields: ['tripId', 'createdAt'], query: 'firebaseAgentAuthStore.listShareRequestsForTrip: tripId, orderBy createdAt desc' },
+  { collection: 'a2a_tasks', fields: ['grantId', 'updatedAt'], query: 'firebaseAgentAuthStore.listA2aTasks: grantId, orderBy updatedAt desc' },
   { collection: 'domain_event_outbox', fields: ['pending', 'dispatchedAt'], query: 'pruneDomainEvents: pending == false, dispatchedAt < cutoff' },
   { collection: 'domain_event_outbox', fields: ['pending', 'nextAttemptAt'], query: 'claimDomainEvents: pending == true, nextAttemptAt <= now' },
   { collection: 'notification_work', fields: ['completed', 'dueAt'], query: 'claimNotificationWork: completed == false, dueAt <= now, orderBy dueAt' },

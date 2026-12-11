@@ -76,12 +76,13 @@ const renderError: Configuration['renderError'] = async (ctx, out) => {
 
 const buildConfiguration = (oidc: OidcModule): Configuration => {
   const config = getAgentConfig();
-  const resourceServer = {
+  // One authorization server, two protected resources. A token is bound to the one it was issued for.
+  const resourceServer = (audience: string) => ({
     scope: ACTIVE_AGENT_SCOPES.join(' '),
-    audience: config.mcpResource,
+    audience,
     accessTokenTTL: ACCESS_TOKEN_TTL_SECONDS,
     accessTokenFormat: 'opaque' as const,
-  };
+  });
   const secureCookies = config.issuer.startsWith('https:');
   const cookieOptions = { httpOnly: true, sameSite: 'lax' as const, secure: secureCookies, overwrite: true };
   return {
@@ -126,8 +127,8 @@ const buildConfiguration = (oidc: OidcModule): Configuration => {
         defaultResource: async () => config.mcpResource,
         useGrantedResource: async () => true,
         getResourceServerInfo: async (_ctx, resourceIndicator) => {
-          if (resourceIndicator !== config.mcpResource) throw new oidc.errors.InvalidTarget('unknown resource');
-          return resourceServer;
+          if (resourceIndicator !== config.mcpResource && resourceIndicator !== config.a2aResource) throw new oidc.errors.InvalidTarget('unknown resource');
+          return resourceServer(resourceIndicator);
         },
       },
       clientIdMetadataDocument: {

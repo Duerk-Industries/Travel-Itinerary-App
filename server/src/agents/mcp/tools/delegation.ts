@@ -8,14 +8,12 @@ import { logError } from '../../../logger';
 import { assertCanUseFeature } from '../../../services/entitlementService';
 import { canonicalOperationHash } from '../../../services/planningOperations';
 import type { AgentAuth } from '../../auth/authenticateAgent';
-import { getAgentConfig } from '../../config';
 import { applicationIdForHash } from '../../store/draftStoreTypes';
 import { checkDirectApply } from '../../core/agentDelegationService';
-import { shareReviewUrlPath, stageShareRequest } from '../../core/agentShareService';
 import { kickDraftOutbox } from '../../core/draftOutboxDispatcher';
 import { applyDraft, listApplications, previewDraft, type DraftActor } from '../../core/itineraryDraftService';
 import { AgentToolError, jsonResult, requireScope, requireTripAccess, toolErrorResult } from '../access';
-import { draftUrl, rateLimited, requireOwnDraft } from './drafts';
+import { draftUrl, rateLimited, requireOwnDraft, shareItineraryOp } from '../../core/agentOperations';
 
 const id = z.string().min(1).max(100);
 const operationKey = z.string().min(8).max(100).describe('A unique id you make up for this call. Sending it again returns the first result.');
@@ -107,18 +105,7 @@ export const registerDelegationTools = (server: McpServer, auth: AgentAuth): voi
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, async (args: { tripId: string; mode: 'follow_link' | 'invites'; recipients?: Array<{ email: string; role: 'member' | 'follower' }> }) => {
       try {
-        requireScope(auth, 'share:manage');
-        await requireTripAccess(auth, args.tripId);
-        await rateLimited(auth, args.tripId);
-        const { request, created } = await stageShareRequest({ userId: auth.userId, grantId: auth.grantId, clientId: auth.clientId, clientName: auth.clientName }, args.tripId, args);
-        return jsonResult({
-          notice: 'Nothing has been shared or sent. The group owner must approve this request in WanderBunnies before anything happens. Give them the link.',
-          requestId: request.id,
-          status: request.status,
-          alreadyRequested: !created,
-          expiresAt: request.expiresAt,
-          reviewUrl: new URL(shareReviewUrlPath(request.tripId, request.id), getAgentConfig().webOrigin).toString(),
-        });
+        return jsonResult(await shareItineraryOp(auth, args));
       } catch (error) {
         return toolErrorResult(error);
       }

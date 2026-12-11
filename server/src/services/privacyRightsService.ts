@@ -130,8 +130,8 @@ registerErasureStep({
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { agentAuthStore } = require('../db') as typeof import('../db');
     await revokeAllAgentGrantsForUser(userId, 'account_deleted');
-    const shareRequests = await agentAuthStore().deleteShareRequestsForUser(userId);
-    return { affected: (await agentAuthStore().deleteAgentGrantsForUser(userId)) + shareRequests, note: 'Connected assistants disconnected and their tokens revoked; grant records and share requests deleted.' };
+    const shareRequests = (await agentAuthStore().deleteShareRequestsForUser(userId)) + (await agentAuthStore().deleteA2aTasksForUser(userId));
+    return { affected: (await agentAuthStore().deleteAgentGrantsForUser(userId)) + shareRequests, note: 'Connected assistants disconnected and their tokens revoked; grant records, share requests and A2A tasks deleted.' };
   },
 });
 registerErasureStep({

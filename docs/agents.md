@@ -65,6 +65,20 @@ Read tools: `list_trips`, `get_trip_context(tripId)`, `get_itinerary(tripId, dra
 - **REST** (session token, used by the app): `GET|PUT /api/agents/trips/:tripId/direct-apply`, `POST|DELETE /api/agents/trips/:tripId/direct-apply/connections/:grantId`, `GET /api/agents/trips/:tripId/share-requests`, `GET /api/agents/share-requests/:id`, `POST /api/agents/share-requests/:id/approve|reject`.
 - **Audit:** `AGENT_DRAFT_APPLIED`, `AGENT_DIRECT_APPLY_CHANGED`, `AGENT_SHARE_REQUESTED`, `AGENT_SHARE_DECIDED` (ids only). Data: tables/collections `agent_trip_settings`, `agent_direct_apply_approvals`, `agent_share_requests` (migration `20261213_agent_delegation.sql`).
 
+### A2A (Phase 5)
+
+WanderBunnies is also an A2A 1.0 agent (JSON-RPC binding), behind the `agent_a2a_server` flag and the same OAuth server as MCP. A2A is a second door onto the same operations, not a second set of rules: each skill calls the same `agents/core/agentOperations.ts` functions the MCP tools call, so scopes, features, trip access and rate limits are identical.
+
+- **Discovery.** `GET /.well-known/agent-card.json` (public, no user data; no streaming, no push, no extended card), `GET /.well-known/oauth-protected-resource/a2a` and the itinerary JSON Schema at `/a2a/schemas/itinerary-v1.json`. A client sends `A2A-Version: 1.0` on every call; a call without it is refused (the SDK's 0.3 compatibility is off).
+- **Authentication.** The same authorization server. A client asks for `resource=<A2A_RESOURCE_URL>`; a token and its grant are bound to that one resource, so an MCP token is refused at `/a2a` and an A2A token at `/mcp`. Both flags (`agent_mcp_server`, `agent_a2a_server`) must be on.
+- **Methods.** `SendMessage`, `GetTask`, `ListTasks`, `CancelTask`. Streaming and subscriptions answer `-32004`. The message carries one data part `{"skill": …, "tripId": …, …}` and optionally a text part.
+- **Skills.** `trip-context` (= `get_trip_context`), `itinerary-intake` (= `propose_itinerary`; completes with `{draftId, revision, diffSummary, conflicts, reviewUrl}`, or `input-required` when there are conflicts the sender can resolve, and a follow-up on the same task continues the same draft), `itinerary-feedback` (= `get_feedback`), `share-itinerary` (= `share_itinerary`: a request the owner approves in the app; nothing is sent).
+- **Tasks.** One task is one request: the skill runs inside it and the finished task is stored before the caller gets the answer. There is no background worker and no in-process job map, so any instance can serve `GetTask`. A repeated `messageId` repeats the skill, whose own repeat safety returns the same draft or request (`replayed: true`). A request refused up front (unknown skill, bad input, scope missing, trip not in the grant or not accessible, context used elsewhere) gets a plain reply message and **no task is kept**.
+- **Authorization on every operation.** A task belongs to one grant and one trip. `GetTask`, `ListTasks`, `CancelTask` and a follow-up message check the grant and the person's current membership of the trip again; another connection of the same person, or the same person after removal, gets "task not found". A `contextId` is bound to one trip and one grant for life. A task never moves to another trip.
+- **Costs at read time.** Stored artifacts are filtered against the grant's **current** rights each time they are read: if `costs:read` or the cost-tracking plan is gone, cost fields disappear from tasks already stored.
+- **Retention.** Tasks expire 30 days after they last changed (retention job) and are deleted with the trip or the account. Table/collection `a2a_tasks` (migration `20261214_a2a_tasks.sql`, Firestore index `grantId, updatedAt desc`).
+- **Not built.** Streaming, push-notification callbacks, the authenticated extended card and a REST binding. Cancelling cannot undo anything already committed: drafts stay.
+
 ## Connect a client
 
 Use the public MCP URL `https://wander-bunnies.com/mcp`. The client discovers the rest from `/.well-known/oauth-protected-resource/mcp`.
@@ -87,7 +101,7 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Tests
 
-`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary) and `shareRequests.test.ts` (nothing sent before owner approval). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`.
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`.
 
 ## Security review
 
@@ -99,6 +113,7 @@ The plan requires a recorded review of the persistence, authorization server and
 | Authorization server and consent | `server/src/agents/auth/provider.ts`, `consentService.ts`, `oidcAdapter.ts`, `server/src/agents/mount.ts` | | | **Pending** |
 | Bearer authentication | `server/src/agents/auth/authenticateAgent.ts`, `server/src/agents/mcp/` | | | **Pending** |
 | Write tools and trip creation | `server/src/agents/mcp/tools/drafts.ts`, `trips.ts`, `server/src/agents/core/agentTripService.ts`, `itineraryPatch.ts` | | | **Pending** |
+| A2A endpoint and task store | `server/src/agents/a2a/`, `core/agentOperations.ts`, `store/*AgentAuthStore.ts` (tasks), migration `20261214_a2a_tasks.sql` | | | **Pending** |
 | Delegated apply and sharing | `server/src/agents/mcp/tools/delegation.ts`, `core/agentDelegationService.ts`, `core/agentShareService.ts`, `routes/agentRoutes.ts` | | | **Pending** |
 
 Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.

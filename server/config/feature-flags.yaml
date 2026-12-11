@@ -431,7 +431,7 @@ flags:
 
   agent_a2a_server:
     enabled: false
-    description: "Owner: planning. The A2A endpoint at /a2a and its Agent Card (MCP/A2A plan Phase 5; not built yet, the endpoint answers 404). Missing row = off."
+    description: "Owner: planning. The A2A 1.0 endpoint at /a2a, its Agent Card at /.well-known/agent-card.json and the published itinerary schema (MCP/A2A plan Phase 5). Needs agent_mcp_server too, because both share one OAuth server. All of it answers 404 while this is off. Missing row = off."
 
   agent_direct_apply:
     enabled: false

@@ -51,7 +51,7 @@ const handler = () => {
   return nodeHandler;
 };
 
-const rateLimit = async (req: Request, res: Response, next: express.NextFunction) => {
+export const agentCallRateLimit = async (req: Request, res: Response, next: express.NextFunction) => {
   const auth = getAgentAuth(res);
   try {
     await reserveRequestRateLimits({ name: 'mcp-grant', identities: [auth.grantId], limit: callsPerMinute(), windowMs: 60_000 });
@@ -72,7 +72,7 @@ const rateLimit = async (req: Request, res: Response, next: express.NextFunction
 export const mcpRouter = (): express.Router => {
   const router = express.Router();
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  router.post('/', express.json({ limit: MCP_BODY_LIMIT, type: ['application/json', 'application/*+json'] }), authenticateAgent, rateLimit, (req, res) => {
+  router.post('/', express.json({ limit: MCP_BODY_LIMIT, type: ['application/json', 'application/*+json'] }), authenticateAgent, agentCallRateLimit, (req, res) => {
     const auth = getAgentAuth(res);
     (req as Request & { auth?: unknown }).auth = { token: 'redacted', clientId: auth.clientId, scopes: auth.scopes, resource: new URL(getAgentConfig().mcpResource), extra: { agentAuth: auth } };
     void handler()(req as never, res as never, req.body);

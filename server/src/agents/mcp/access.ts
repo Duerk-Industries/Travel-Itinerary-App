@@ -40,8 +40,8 @@ export const requireTripAccess = async (auth: AgentAuth, tripId: string): Promis
 export const mayReadCosts = async (auth: AgentAuth): Promise<boolean> =>
   auth.scopes.includes('costs:read') && (await canUseFeature(auth.userId, 'cost_tracking', auth.role).catch(() => false));
 
-/** Maps any error to the tool-error shape: a stable `code`, a message and what to do next. */
-export const toolErrorResult = (error: unknown) => {
+/** Maps any error to a stable `code`, a message and what to do next. Shared by MCP tools and A2A skills. */
+export const describeToolError = (error: unknown): { code: string; message: string; guidance?: string } => {
   let code = 'INTERNAL_ERROR';
   let message = 'Something went wrong. Try again later.';
   let guidance: string | undefined;
@@ -55,8 +55,14 @@ export const toolErrorResult = (error: unknown) => {
   else if (error instanceof PastTripDateError) { code = 'PAST_TRIP_DATE'; message = error.message; guidance = 'Use dates that are not in the past.'; }
   else if (error instanceof EntitlementError) { code = error.code || 'ENTITLEMENT'; message = error.message; guidance = 'The traveler can check their plan in WanderBunnies.'; }
   else if (error && typeof error === 'object' && (error as { name?: string }).name === 'ZodError') { code = 'INVALID_INPUT'; message = 'The input did not match the tool schema.'; }
-  return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify({ error: { code, message, ...(guidance ? { guidance } : {}) } }) }] };
+  return { code, message, ...(guidance ? { guidance } : {}) };
 };
+
+/** The MCP tool-error shape. */
+export const toolErrorResult = (error: unknown) => ({
+  isError: true as const,
+  content: [{ type: 'text' as const, text: JSON.stringify({ error: describeToolError(error) }) }],
+});
 
 export const jsonResult = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value) }],

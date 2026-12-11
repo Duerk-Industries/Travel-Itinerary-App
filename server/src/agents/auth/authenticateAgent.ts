@@ -15,7 +15,7 @@ import { assertCanUseFeature } from '../../services/entitlementService';
 import { isAgeGateEnforced, isAgeVerificationRequired } from '../../services/ageVerificationService';
 import type { UserRole } from '../../types';
 import type { AgentScope } from '../store/agentAuthStoreTypes';
-import { getAgentConfig, mcpProtectedResourceMetadataUrl } from '../config';
+import { a2aProtectedResourceMetadataUrl, getAgentConfig, mcpProtectedResourceMetadataUrl } from '../config';
 import { getOidcProvider } from './provider';
 import { parseScopeString } from './scopes';
 
@@ -43,8 +43,9 @@ export const sendAgentChallenge = (
   error?: 'invalid_token' | 'insufficient_scope' | 'invalid_request',
   description?: string,
   scope?: string,
+  metadataUrl: string = mcpProtectedResourceMetadataUrl(),
 ): void => {
-  const parts = [`resource_metadata="${quote(mcpProtectedResourceMetadataUrl())}"`];
+  const parts = [`resource_metadata="${quote(metadataUrl)}"`];
   if (error) parts.unshift(`error="${error}"`);
   if (description) parts.push(`error_description="${quote(description)}"`);
   if (scope) parts.push(`scope="${quote(scope)}"`);
@@ -67,34 +68,47 @@ export const getAgentAuth = (res: Response): AgentAuth => {
   return auth;
 };
 
-export const authenticateAgent = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+/** Which protected resource an endpoint serves: tokens are bound to exactly one. */
+export interface AgentResource {
+  /** The canonical resource URL the token's audience and the grant must match. */
+  resource: () => string;
+  metadataUrl: () => string;
+  /** Feature keys the person's plan must allow, besides the agent_mcp_server flag that gates the OAuth server. */
+  features: string[];
+}
+
+export const MCP_RESOURCE: AgentResource = { resource: () => getAgentConfig().mcpResource, metadataUrl: mcpProtectedResourceMetadataUrl, features: [AGENT_FEATURE_FLAG] };
+export const A2A_RESOURCE: AgentResource = { resource: () => getAgentConfig().a2aResource, metadataUrl: a2aProtectedResourceMetadataUrl, features: [AGENT_FEATURE_FLAG, 'agent_a2a_server'] };
+
+export const authenticateAgentFor = (target: AgentResource) => async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  const challenge = (status: 401 | 403, error?: 'invalid_token' | 'insufficient_scope' | 'invalid_request', description?: string) =>
+    sendAgentChallenge(res, status, error, description, undefined, target.metadataUrl());
   try {
     const token = bearerToken(req);
-    if (token === null) return sendAgentChallenge(res, 401);
-    if (!token || looksLikeJwt(token)) return sendAgentChallenge(res, 401, 'invalid_token', 'Use an access token issued for this server.');
+    if (token === null) return challenge(401);
+    if (!token || looksLikeJwt(token)) return challenge(401, 'invalid_token', 'Use an access token issued for this server.');
 
     const provider = getOidcProvider();
     const accessToken = await provider.AccessToken.find(token);
     if (!accessToken || !accessToken.accountId || !accessToken.grantId) {
-      return sendAgentChallenge(res, 401, 'invalid_token', 'The access token is invalid or expired.');
+      return challenge(401, 'invalid_token', 'The access token is invalid or expired.');
     }
-    const config = getAgentConfig();
     const audience = accessToken.aud;
     const audiences = Array.isArray(audience) ? audience : [audience];
-    if (!audiences.includes(config.mcpResource)) {
-      return sendAgentChallenge(res, 401, 'invalid_token', 'The access token was issued for another resource.');
+    if (!audiences.includes(target.resource())) {
+      return challenge(401, 'invalid_token', 'The access token was issued for another resource.');
     }
 
     const [oidcGrant, grant] = await Promise.all([
       provider.Grant.find(accessToken.grantId),
       db.agentAuthStore().getAgentGrant(accessToken.grantId),
     ]);
-    if (!oidcGrant || !grant || grant.revokedAt || grant.userId !== accessToken.accountId || grant.resource !== config.mcpResource) {
-      return sendAgentChallenge(res, 401, 'invalid_token', 'Access was revoked. Connect the assistant again.');
+    if (!oidcGrant || !grant || grant.revokedAt || grant.userId !== accessToken.accountId || grant.resource !== target.resource()) {
+      return challenge(401, 'invalid_token', 'Access was revoked. Connect the assistant again.');
     }
 
     const user = await db.getUserById(grant.userId);
-    if (!user) return sendAgentChallenge(res, 401, 'invalid_token', 'The account no longer exists.');
+    if (!user) return challenge(401, 'invalid_token', 'The account no longer exists.');
 
     if (await db.isPasswordSetupRequired(user.id)) {
       res.status(403).json({ error: 'Finish setting up your WanderBunnies password before connecting assistants.', code: 'PASSWORD_SETUP_REQUIRED' });
@@ -106,7 +120,7 @@ export const authenticateAgent = async (req: Request, res: Response, next: NextF
     }
 
     try {
-      await assertCanUseFeature(user.id, AGENT_FEATURE_FLAG, user.role);
+      for (const feature of target.features) await assertCanUseFeature(user.id, feature, user.role);
     } catch (error) {
       if (error instanceof EntitlementError && error.code === 'FEATURE_DISABLED') {
         res.status(404).json({ error: 'Not found' });
@@ -147,3 +161,6 @@ export const authenticateAgent = async (req: Request, res: Response, next: NextF
     res.status(500).json({ error: 'Authentication failed' });
   }
 };
+
+/** Bearer authentication for /mcp. */
+export const authenticateAgent = authenticateAgentFor(MCP_RESOURCE);

@@ -3,7 +3,10 @@
 //   /.well-known/oauth-protected-resource<mcpPath>        RFC 9728 metadata
 //   <issuerPath>/*                                        the OAuth server (register, authorize, token, revoke)
 //   <mcpPath>                                             the MCP endpoint
-//   /a2a                                                  404 until Phase 5
+//   /.well-known/oauth-protected-resource<a2aPath>        RFC 9728 metadata for the A2A resource
+//   /.well-known/agent-card.json                          the A2A Agent Card (flag agent_a2a_server)
+//   <a2aPath>                                             the A2A JSON-RPC endpoint (flag agent_a2a_server)
+//   <a2aPath>/schemas/itinerary-v1.json                   the itinerary format, public
 //
 // Call before the global cors() and express.json(): these endpoints have their own origin policy,
 // body limits and logging, and never share the app's session CORS rules. URLs come from config,
@@ -14,12 +17,16 @@ import { logInfo, logError } from '../logger';
 import { generateRequestId, runWithRequestContext } from '../requestContext';
 import { isFeatureEnabled } from '../services/entitlementService';
 import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../services/httpRateLimitService';
-import { getAgentConfig, issuerPath, mcpPath, mcpProtectedResourceMetadataPath } from './config';
+import { a2aPath, a2aProtectedResourceMetadataPath, getAgentConfig, issuerPath, mcpPath, mcpProtectedResourceMetadataPath } from './config';
 import { AGENT_FEATURE_FLAG } from './auth/authenticateAgent';
 import { checkResumeApproval } from './auth/consentService';
 import { getOidcProvider } from './auth/provider';
 import { ACTIVE_AGENT_SCOPES } from './auth/scopes';
 import { mcpRouter } from './mcp/server';
+import { itineraryJsonSchema } from './core/itinerarySchema';
+import { a2aRouter, agentCardRoute } from './a2a/server';
+
+export const A2A_FEATURE_FLAG = 'agent_a2a_server';
 
 const noStore: RequestHandler = (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); };
 
@@ -32,8 +39,8 @@ const logging: RequestHandler = (req, res, next) => {
   runWithRequestContext({ requestId, method: req.method, path: `${req.baseUrl}${req.path}` }, () => next());
 };
 
-const flagGate: RequestHandler = (_req, res, next) => {
-  isFeatureEnabled(AGENT_FEATURE_FLAG).then((enabled) => {
+const flagGateFor = (flags: string[]): RequestHandler => (_req, res, next) => {
+  Promise.all(flags.map((flag) => isFeatureEnabled(flag))).then((all) => all.every(Boolean)).then((enabled) => {
     if (enabled) return next();
     res.status(404).json({ error: 'Not found' });
   }).catch((err) => { logError('[agents] flag check failed', err); res.status(404).json({ error: 'Not found' }); });
@@ -44,7 +51,7 @@ const agentCors = (): RequestHandler => {
   return cors({
     origin: (origin, callback) => callback(null, !origin || origins.includes(origin)),
     methods: ['GET', 'POST', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type', 'Accept', 'MCP-Protocol-Version', 'Mcp-Session-Id'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Accept', 'MCP-Protocol-Version', 'Mcp-Session-Id', 'A2A-Version', 'A2A-Extensions'],
     exposedHeaders: ['WWW-Authenticate', 'Retry-After'],
     maxAge: 600,
   });
@@ -78,6 +85,9 @@ export const protectedResourceMetadata = () => {
 export const mountAgentEndpoints = (app: express.Express): void => {
   const config = getAgentConfig();
   const base = issuerPath();
+  const flagGate = flagGateFor([AGENT_FEATURE_FLAG]);
+  // A2A also needs the OAuth server it shares with MCP.
+  const a2aGate = flagGateFor([AGENT_FEATURE_FLAG, A2A_FEATURE_FLAG]);
   const common = [logging, noStore, flagGate];
 
   // --- discovery ---
@@ -116,7 +126,16 @@ export const mountAgentEndpoints = (app: express.Express): void => {
   app.options(mcpPath(), ...common, agentCors());
   app.use(mcpPath(), ...common, agentCors(), mcpRouter());
 
-  // --- A2A: not served until Phase 5 ---
-  app.use('/a2a', (_req, res) => { res.status(404).json({ error: 'Not found' }); });
-  void config;
+  // --- A2A ---
+  app.get(a2aProtectedResourceMetadataPath(), logging, noStore, a2aGate, agentCors(), (_req, res) => {
+    res.json({ ...protectedResourceMetadata(), resource: getAgentConfig().a2aResource, resource_name: 'WanderBunnies trip planning (A2A)' });
+  });
+  // The Agent Card and the itinerary schema hold no user data, so they are public and cacheable.
+  app.use('/.well-known/agent-card.json', logging, a2aGate, agentCors(), agentCardRoute);
+  app.get(`${a2aPath()}/schemas/itinerary-v1.json`, logging, a2aGate, agentCors(), (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json(itineraryJsonSchema());
+  });
+  app.options(a2aPath(), logging, noStore, a2aGate, agentCors());
+  app.use(a2aPath(), logging, noStore, a2aGate, agentCors(), a2aRouter());
 };

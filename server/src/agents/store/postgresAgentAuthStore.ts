@@ -1,5 +1,5 @@
 import * as postgres from '../../db.postgres';
-import type { AgentAuthStore, AgentGrant, AgentShareRequest, DirectApplyApproval, OAuthRecord, TripAgentSettings } from './agentAuthStoreTypes';
+import type { A2aTaskRecord, AgentAuthStore, AgentGrant, AgentShareRequest, DirectApplyApproval, OAuthRecord, TripAgentSettings } from './agentAuthStoreTypes';
 
 const parse = <T>(value: unknown): T => (typeof value === 'string' ? JSON.parse(value) : value) as T;
 const iso = (value: unknown): string | null => (value == null ? null : value instanceof Date ? value.toISOString() : String(value));
@@ -17,7 +17,48 @@ const toApproval = (row: Record<string, unknown>): DirectApplyApproval => ({
 });
 const toShare = (row: { data: unknown; status: unknown }): AgentShareRequest => ({ ...parse<AgentShareRequest>(row.data), status: String(row.status) as AgentShareRequest['status'] });
 
+const toA2aTask = (row: Record<string, unknown>): A2aTaskRecord => ({
+  id: String(row.id), userId: String(row.user_id), grantId: String(row.grant_id), tripId: String(row.trip_id), contextId: String(row.context_id),
+  state: String(row.state), skill: row.skill == null ? null : String(row.skill), messageId: row.message_id == null ? null : String(row.message_id),
+  task: parse<Record<string, unknown>>(row.data),
+  createdAt: iso(row.created_at) as string, updatedAt: iso(row.updated_at) as string, expiresAt: iso(row.expires_at) as string,
+});
+
 export const postgresAgentAuthStore: AgentAuthStore = {
+  async putA2aTask(record) {
+    await postgres.queryBlog(
+      `INSERT INTO a2a_tasks (id, user_id, grant_id, trip_id, context_id, state, skill, message_id, data, created_at, updated_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, skill = EXCLUDED.skill, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at, expires_at = EXCLUDED.expires_at`,
+      [record.id, record.userId, record.grantId, record.tripId, record.contextId, record.state, record.skill, record.messageId, JSON.stringify(record.task), record.createdAt, record.updatedAt, record.expiresAt],
+    );
+  },
+  async getA2aTask(id) {
+    const { rows } = await postgres.queryBlog('SELECT * FROM a2a_tasks WHERE id = $1', [id]);
+    return rows[0] ? toA2aTask(rows[0]) : null;
+  },
+  async listA2aTasks(grantId, options) {
+    const params: unknown[] = [grantId];
+    let where = 'grant_id = $1';
+    if (options.contextId) { params.push(options.contextId); where += ` AND context_id = $${params.length}`; }
+    if (options.before) { params.push(options.before); where += ` AND updated_at < $${params.length}::timestamptz`; }
+    params.push(options.limit);
+    const { rows } = await postgres.queryBlog(`SELECT * FROM a2a_tasks WHERE ${where} ORDER BY updated_at DESC LIMIT $${params.length}`, params);
+    return rows.map(toA2aTask);
+  },
+  async listA2aTasksByContext(contextId, limit) {
+    const { rows } = await postgres.queryBlog('SELECT * FROM a2a_tasks WHERE context_id = $1 LIMIT $2', [contextId, limit]);
+    return rows.map(toA2aTask);
+  },
+  async pruneA2aTasks(now, limit) {
+    const { rows } = await postgres.queryBlog('SELECT id FROM a2a_tasks WHERE expires_at < $1::timestamptz LIMIT $2', [now, limit]);
+    for (const row of rows) await postgres.queryBlog('DELETE FROM a2a_tasks WHERE id = $1', [row.id]);
+    return rows.length;
+  },
+  async deleteA2aTasksForUser(userId) {
+    const { rowCount } = await postgres.queryBlog('DELETE FROM a2a_tasks WHERE user_id = $1', [userId]);
+    return rowCount ?? 0;
+  },
   async getTripAgentSettings(tripId) {
     const { rows } = await postgres.queryBlog('SELECT trip_id, allow_direct_apply, updated_by, updated_at FROM agent_trip_settings WHERE trip_id = $1', [tripId]);
     const row = rows[0];

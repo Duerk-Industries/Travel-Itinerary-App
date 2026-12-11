@@ -213,6 +213,8 @@ const config = {
       { source: '/api/**', run: { serviceId, region } },
       { source: '/mcp', run: { serviceId, region } },
       { source: '/a2a', run: { serviceId, region } },
+      { source: '/a2a/**', run: { serviceId, region } },
+      { source: '/.well-known/agent-card.json', run: { serviceId, region } },
       { source: '/.well-known/oauth-protected-resource/**', run: { serviceId, region } },
       { source: '/.well-known/oauth-authorization-server/**', run: { serviceId, region } },
       { source: '/socket.io/**', run: { serviceId, region } },

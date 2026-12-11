@@ -287,7 +287,7 @@ export const shareDraft = async (actor: DraftActor, tripId: string, draftId: str
     tripId, actorUserId: actor.userId, type: 'ITINERARY_DRAFT_SHARED', title: 'Itinerary draft shared',
     summary: `"${draft.title}" was shared for review`,
     // The connection is a label the client registered, not a verified claim about the model.
-    metadata: { draftId, ...(draft.source.kind === 'mcp' && draft.source.agentName ? { connection: draft.source.agentName } : {}) },
+    metadata: { draftId, ...((draft.source.kind === 'mcp' || draft.source.kind === 'a2a') && draft.source.agentName ? { connection: draft.source.agentName } : {}) },
   });
   await tx.enqueueEvent(event('itinerary_draft_shared', tripId, actor.userId, `shared:${draftId}`, { draftId, revision: draft.latestRevision }));
   await tx.audit({ actorUserId: actor.userId, action: 'ITINERARY_DRAFT_SHARED', afterState: { tripId, draftId } });
@@ -619,7 +619,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
       tripId, actorUserId: actor.userId, type: 'ITINERARY_ITEM_UPDATED', title: 'Itinerary updated',
       // No draft content here: a private draft's title or items must not reach the group feed.
       summary: `${steps.length} itinerary change${steps.length === 1 ? '' : 's'} applied`,
-      metadata: { applicationId, ...(draft.visibility === 'group' && draft.source.kind === 'mcp' && draft.source.agentName ? { connection: draft.source.agentName } : {}) },
+      metadata: { applicationId, ...(draft.visibility === 'group' && (draft.source.kind === 'mcp' || draft.source.kind === 'a2a') && draft.source.agentName ? { connection: draft.source.agentName } : {}) },
     });
     await tx.enqueueEvent(event('itinerary_draft_applied', tripId, actor.userId, `applied:${applicationId}`, {
       draftId, applicationId, changes: steps.length, visibility: draft.visibility,
