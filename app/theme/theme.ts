@@ -7240,12 +7240,6 @@ const styleFactories = {
   // tabs/tripBlog.tsx
   tabs_tripBlog_115: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 10 }),
   // tabs/tripBlog.tsx
-  tabs_tripBlog_116: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_117: (_theme: AppTheme, { borderColor, inputColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, borderRadius: 16, paddingVertical: 5, paddingHorizontal: 9, backgroundColor: inputColor }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_118: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 12 }),
-  // tabs/tripBlog.tsx
   tabs_tripBlog_119: (_theme: AppTheme, { textColor, borderColor }: ThemeStyleValues): any => ({ color: textColor, borderWidth: 1, borderColor, borderRadius: 6, padding: 8, marginTop: 8 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_120: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', gap: 8, marginTop: 6 }),
@@ -7255,12 +7249,7 @@ const styleFactories = {
   tabs_tripBlog_122: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_123: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_124: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_125: (_theme: AppTheme, { borderColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, borderRadius: 16, paddingVertical: 5, paddingHorizontal: 9 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_126: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 12 }),
+  tabs_tripBlog_starterRow: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginBottom: 8 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_127: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surfaceMuted, marginTop: 12 }),
   // tabs/tripBlog.tsx
