@@ -13,16 +13,16 @@ export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
   'costs:read',
 ];
 
-export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read'];
+export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage'];
 
 /** Plain-language descriptions shown on the consent screen and in Connected apps. */
 export const AGENT_SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {
   'trips:read': 'See the trips you choose: dates, places, bookings without confirmation codes, and the itinerary.',
   'trips:create': 'Create new, empty trips in your groups. Everyone in the group can see a trip it creates, and it is added to this connection automatically.',
   'itinerary:draft': 'Write itinerary drafts that only you can see until you share them. It cannot change your trips: you review and apply drafts yourself.',
-  'itinerary:apply': 'Apply drafts to your trip on your behalf.',
+  'itinerary:apply': 'Apply its own drafts to a trip without asking you, but only on a trip whose group owner turned this on and approved this connection. New items arrive as Proposed or Needs Booking. It can never remove anything.',
   'feedback:read': 'Read what you and your fellow travelers said about drafts you can see.',
-  'share:manage': 'Share its drafts with your fellow travelers.',
+  'share:manage': 'Ask to share a trip (a follow link or email invitations). Nothing is shared until the group owner approves each request in WanderBunnies.',
   'costs:read': 'See booking costs and estimates for those trips.',
 };
 

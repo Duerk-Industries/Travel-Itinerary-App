@@ -1,6 +1,7 @@
 import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
-import { consumeReturnTo, initialConsentLink, initialDraftReviewLink, parsePublicBlogPath, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
+import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
 import { OAuthConsentTab } from './tabs/oauthConsent';
+import { ShareRequestReview, TripAssistantAccess } from './tabs/agentAccess';
 import ScreenCacheStatus from './cache/ScreenCacheStatus';
 import { screenFetch as fetch } from './cache/screenFetch';
 import { ScreenCacheProvider } from './cache/ScreenCacheProvider';
@@ -638,6 +639,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [pendingConsent, setPendingConsent] = useState<ConsentLink | null>(() =>
     Platform.OS === 'web' && typeof window !== 'undefined'
       ? initialConsentLink(window.location.pathname, window.location.search)
+      : null
+  );
+  // Assistant pages: an assistant's share request for the owner to review, and the owner's direct-apply settings.
+  const [pendingAgentPage, setPendingAgentPage] = useState<AgentPageLink | null>(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? initialAgentPageLink(window.location.pathname)
       : null
   );
   // Set when the traveler taps the evening trip reminder notification — tells TripBlogTab to open
@@ -2719,6 +2726,9 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   useEffect(() => {
     if (pendingConsent && !userToken) setShowAuthForm(true);
   }, [pendingConsent, userToken]);
+  useEffect(() => {
+    if (pendingAgentPage && !userToken) setShowAuthForm(true);
+  }, [pendingAgentPage, userToken]);
 
   useEffect(() => {
     if (!userToken || !pendingDraftLink) return;
@@ -3685,6 +3695,21 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
               if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState(null, '', '/');
             }}
           />
+        </View>
+      ) : userToken && pendingAgentPage ? (
+        <View style={styles.contentViewport}>
+          {(() => {
+            const close = () => {
+              setPendingAgentPage(null);
+              consumeReturnTo();
+              if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState(null, '', '/');
+            };
+            return pendingAgentPage.kind === 'share-request' ? (
+              <ShareRequestReview backendUrl={backendUrl} headers={headers} styles={styles} onClose={close} requestId={pendingAgentPage.requestId} />
+            ) : (
+              <TripAssistantAccess backendUrl={backendUrl} headers={headers} styles={styles} onClose={close} tripId={pendingAgentPage.tripId} />
+            );
+          })()}
         </View>
       ) : userToken ? (
         <View style={styles.contentViewport}>

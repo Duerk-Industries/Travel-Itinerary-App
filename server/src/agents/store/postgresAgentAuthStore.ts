@@ -1,5 +1,5 @@
 import * as postgres from '../../db.postgres';
-import type { AgentAuthStore, AgentGrant, OAuthRecord } from './agentAuthStoreTypes';
+import type { AgentAuthStore, AgentGrant, AgentShareRequest, DirectApplyApproval, OAuthRecord, TripAgentSettings } from './agentAuthStoreTypes';
 
 const parse = <T>(value: unknown): T => (typeof value === 'string' ? JSON.parse(value) : value) as T;
 const iso = (value: unknown): string | null => (value == null ? null : value instanceof Date ? value.toISOString() : String(value));
@@ -11,7 +11,79 @@ const toRecord = (row: { payload: unknown; consumed_at: unknown }): OAuthRecord 
 
 const toGrant = (row: { data: unknown; revoked_at: unknown }): AgentGrant => ({ ...parse<AgentGrant>(row.data), revokedAt: iso(row.revoked_at) });
 
+const toApproval = (row: Record<string, unknown>): DirectApplyApproval => ({
+  tripId: String(row.trip_id), grantId: String(row.grant_id), approvedBy: String(row.approved_by),
+  approvedAt: iso(row.approved_at) as string, revokedAt: iso(row.revoked_at),
+});
+const toShare = (row: { data: unknown; status: unknown }): AgentShareRequest => ({ ...parse<AgentShareRequest>(row.data), status: String(row.status) as AgentShareRequest['status'] });
+
 export const postgresAgentAuthStore: AgentAuthStore = {
+  async getTripAgentSettings(tripId) {
+    const { rows } = await postgres.queryBlog('SELECT trip_id, allow_direct_apply, updated_by, updated_at FROM agent_trip_settings WHERE trip_id = $1', [tripId]);
+    const row = rows[0];
+    return row ? { tripId: String(row.trip_id), allowDirectApply: Boolean(row.allow_direct_apply), updatedBy: row.updated_by ? String(row.updated_by) : null, updatedAt: iso(row.updated_at) as string } : null;
+  },
+  async setTripAgentSettings(settings: TripAgentSettings) {
+    await postgres.queryBlog(
+      `INSERT INTO agent_trip_settings (trip_id, allow_direct_apply, updated_by, updated_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (trip_id) DO UPDATE SET allow_direct_apply = EXCLUDED.allow_direct_apply, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+      [settings.tripId, settings.allowDirectApply, settings.updatedBy, settings.updatedAt],
+    );
+  },
+  async putDirectApplyApproval(approval) {
+    await postgres.queryBlog(
+      `INSERT INTO agent_direct_apply_approvals (trip_id, grant_id, approved_by, approved_at, revoked_at) VALUES ($1, $2, $3, $4, NULL)
+       ON CONFLICT (trip_id, grant_id) DO UPDATE SET approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, revoked_at = NULL`,
+      [approval.tripId, approval.grantId, approval.approvedBy, approval.approvedAt],
+    );
+  },
+  async getDirectApplyApproval(tripId, grantId) {
+    const { rows } = await postgres.queryBlog('SELECT * FROM agent_direct_apply_approvals WHERE trip_id = $1 AND grant_id = $2', [tripId, grantId]);
+    return rows[0] ? toApproval(rows[0]) : null;
+  },
+  async listDirectApplyApprovals(tripId) {
+    const { rows } = await postgres.queryBlog('SELECT * FROM agent_direct_apply_approvals WHERE trip_id = $1', [tripId]);
+    return rows.map(toApproval);
+  },
+  async revokeDirectApplyApproval(tripId, grantId, at) {
+    const { rowCount } = await postgres.queryBlog('UPDATE agent_direct_apply_approvals SET revoked_at = $3 WHERE trip_id = $1 AND grant_id = $2 AND revoked_at IS NULL', [tripId, grantId, at]);
+    return (rowCount ?? 0) > 0;
+  },
+  async createShareRequest(request) {
+    await postgres.queryBlog(
+      'INSERT INTO agent_share_requests (id, trip_id, requested_by, request_hash, status, created_at, expires_at, data) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [request.id, request.tripId, request.requestedBy, request.requestHash, request.status, request.createdAt, request.expiresAt, JSON.stringify(request)],
+    );
+  },
+  async getShareRequest(id) {
+    const { rows } = await postgres.queryBlog('SELECT data, status FROM agent_share_requests WHERE id = $1', [id]);
+    return rows[0] ? toShare(rows[0]) : null;
+  },
+  async findOpenShareRequest(tripId, requestHash, now) {
+    const { rows } = await postgres.queryBlog("SELECT data, status FROM agent_share_requests WHERE trip_id = $1 AND request_hash = $2 AND status = 'pending' AND expires_at > $3::timestamptz ORDER BY created_at DESC LIMIT 1", [tripId, requestHash, now]);
+    return rows[0] ? toShare(rows[0]) : null;
+  },
+  async listShareRequestsForTrip(tripId, limit) {
+    const { rows } = await postgres.queryBlog('SELECT data, status FROM agent_share_requests WHERE trip_id = $1 ORDER BY created_at DESC LIMIT $2', [tripId, limit]);
+    return rows.map(toShare);
+  },
+  async updateShareRequestIf(id, expected, patch) {
+    const current = await this.getShareRequest(id);
+    if (!current || !expected.includes(current.status)) return null;
+    const next = { ...current, ...patch };
+    const marks = expected.map((_, i) => `$${i + 4}`).join(', ');
+    const { rowCount } = await postgres.queryBlog(`UPDATE agent_share_requests SET status = $2, data = $3 WHERE id = $1 AND status IN (${marks})`, [id, next.status, JSON.stringify(next), ...expected]);
+    return (rowCount ?? 0) > 0 ? next : null;
+  },
+  async pruneShareRequests(before, limit) {
+    const { rows } = await postgres.queryBlog('SELECT id FROM agent_share_requests WHERE created_at < $1::timestamptz LIMIT $2', [before, limit]);
+    for (const row of rows) await postgres.queryBlog('DELETE FROM agent_share_requests WHERE id = $1', [row.id]);
+    return rows.length;
+  },
+  async deleteShareRequestsForUser(userId) {
+    const { rowCount } = await postgres.queryBlog('DELETE FROM agent_share_requests WHERE requested_by = $1', [userId]);
+    return rowCount ?? 0;
+  },
   async upsertOAuthRecord(model, idHash, payload, expiresAt, index) {
     await postgres.queryBlog(
       `INSERT INTO oauth_records (model, id_hash, payload, grant_id, uid_hash, expires_at, consumed_at)

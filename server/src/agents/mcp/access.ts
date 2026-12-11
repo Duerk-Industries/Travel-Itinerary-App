@@ -46,7 +46,12 @@ export const toolErrorResult = (error: unknown) => {
   let message = 'Something went wrong. Try again later.';
   let guidance: string | undefined;
   if (error instanceof AgentToolError) ({ code, message, guidance } = error);
-  else if (error instanceof PlanningError) { code = error.code; message = error.message; }
+  else if (error instanceof PlanningError) {
+    code = error.code; message = error.message;
+    // A schema failure says where, so the model can fix it.
+    const issues = (error as { issues?: Array<{ path?: unknown; message?: string }> }).issues;
+    if (Array.isArray(issues) && issues.length) guidance = `Fix and send again: ${issues.slice(0, 10).map((i) => `${String(i.path ?? '')}: ${i.message ?? ''}`).join('; ')}`;
+  }
   else if (error instanceof PastTripDateError) { code = 'PAST_TRIP_DATE'; message = error.message; guidance = 'Use dates that are not in the past.'; }
   else if (error instanceof EntitlementError) { code = error.code || 'ENTITLEMENT'; message = error.message; guidance = 'The traveler can check their plan in WanderBunnies.'; }
   else if (error && typeof error === 'object' && (error as { name?: string }).name === 'ZodError') { code = 'INVALID_INPUT'; message = 'The input did not match the tool schema.'; }

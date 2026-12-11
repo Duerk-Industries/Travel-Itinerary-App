@@ -3,7 +3,7 @@
 // as /oauth/consent?interaction=<id>; approving or declining sends the browser back to the
 // authorization server, which returns the person to the assistant.
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Text, TouchableOpacity, View, Platform } from 'react-native';
 import IconText from '../components/IconText';
 
 type Headers = Record<string, string>;
@@ -33,7 +33,7 @@ export class AgentApiError extends Error {
   }
 }
 
-const call = async <T,>(backendUrl: string, headers: Headers, path: string, init?: { method?: string; body?: unknown }): Promise<T> => {
+export const agentApi = async <T,>(backendUrl: string, headers: Headers, path: string, init?: { method?: string; body?: unknown }): Promise<T> => {
   const response = await fetch(`${backendUrl}/api/agents${path}`, {
     method: init?.method ?? 'GET',
     headers: { ...headers, ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
@@ -46,21 +46,21 @@ const call = async <T,>(backendUrl: string, headers: Headers, path: string, init
 };
 
 export const fetchConsentDetails = (backendUrl: string, headers: Headers, interaction: string) =>
-  call<ConsentDetails>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}`);
+  agentApi<ConsentDetails>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}`);
 export const approveConsent = (backendUrl: string, headers: Headers, interaction: string, selection: { tripIds: string[]; allTrips: boolean }) =>
-  call<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/approve`, { method: 'POST', body: selection });
+  agentApi<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/approve`, { method: 'POST', body: selection });
 export const denyConsent = (backendUrl: string, headers: Headers, interaction: string) =>
-  call<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/deny`, { method: 'POST', body: {} });
+  agentApi<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/deny`, { method: 'POST', body: {} });
 export const fetchConnectedApps = async (backendUrl: string, headers: Headers): Promise<ConnectedApp[] | null> => {
   try {
-    return (await call<{ grants: ConnectedApp[] }>(backendUrl, headers, '/grants')).grants;
+    return (await agentApi<{ grants: ConnectedApp[] }>(backendUrl, headers, '/grants')).grants;
   } catch (error) {
     if (error instanceof AgentApiError && [402, 404].includes(error.status)) return null; // feature off or not in the plan
     throw error;
   }
 };
 export const revokeConnectedApp = (backendUrl: string, headers: Headers, grantId: string) =>
-  call<void>(backendUrl, headers, `/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' });
+  agentApi<void>(backendUrl, headers, `/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' });
 
 /** Only the authorization server may be navigated to: its URL comes back from our own API. */
 const goTo = (url: string) => {
@@ -252,6 +252,18 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
             <Text style={styles.helperText}>
               {`${app.allTrips ? 'All trips' : `${app.trips.length} trip${app.trips.length === 1 ? '' : 's'}`} · ${describeUse(app.lastUsedAt)}`}
             </Text>
+            {app.scopes.includes('itinerary:apply') && Platform.OS === 'web'
+              ? app.trips.map((trip) => (
+                  <TouchableOpacity
+                    key={trip.id}
+                    onPress={() => window.location.assign(`/app/trips/${encodeURIComponent(trip.id)}/assistants`)}
+                    accessibilityRole="link"
+                    testID={`connected-app-direct-apply-${app.id}-${trip.id}`}
+                  >
+                    <Text style={styles.helperText}>{`Direct-apply settings: ${trip.name ?? 'trip'}`}</Text>
+                  </TouchableOpacity>
+                ))
+              : null}
           </View>
           <TouchableOpacity
             style={[styles.button, styles.dangerButton]}

@@ -5,6 +5,7 @@ import { triggerBlogSyncForTrip } from '../../blog/triggerSync';
 import { logError, logInfo } from '../../logger';
 import { notify } from '../../services/notificationService';
 import { getIo } from '../../socket';
+import { travelerName } from './agentDelegationService';
 import type { DomainEvent, ItineraryDraft, NotificationCategory } from '../../types';
 import { draftReviewPath } from './draftLinks';
 
@@ -37,7 +38,7 @@ interface Message {
   payload: Record<string, unknown>;
 }
 
-const messageFor = (event: DomainEvent, draft: ItineraryDraft | null): Message | null => {
+const messageFor = (event: DomainEvent, draft: ItineraryDraft | null, actorName: string): Message | null => {
   const draftId = String(event.payload.draftId ?? '');
   switch (event.kind) {
     case 'itinerary_draft_shared':
@@ -57,7 +58,9 @@ const messageFor = (event: DomainEvent, draft: ItineraryDraft | null): Message |
       const changes = Number(event.payload.changes) || 0;
       // No draft content: the draft may be private to its author.
       return {
-        category: 'itinerary_draft_applied', title: 'Itinerary updated', body: `${changes} change${changes === 1 ? ' was' : 's were'} applied to the trip itinerary.`,
+        category: 'itinerary_draft_applied', title: 'Itinerary updated', body: typeof event.payload.viaConnection === 'string'
+          ? `${changes} change${changes === 1 ? ' was' : 's were'} applied to the trip itinerary by ${event.payload.viaConnection} for ${actorName}.`
+          : `${changes} change${changes === 1 ? ' was' : 's were'} applied to the trip itinerary.`,
         deepLink: `/app/trips/${encodeURIComponent(event.tripId)}`, payload: { tripId: event.tripId },
       };
     }
@@ -70,7 +73,8 @@ const messageFor = (event: DomainEvent, draft: ItineraryDraft | null): Message |
 export const deliverDraftEvent = async (event: DomainEvent): Promise<void> => {
   const draftId = typeof event.payload.draftId === 'string' ? event.payload.draftId : null;
   const draft = draftId ? await db.itineraryDraftStore().getItineraryDraft(draftId) : null;
-  const message = messageFor(event, draft);
+  const actorName = typeof event.payload.viaConnection === 'string' && event.actorUserId ? await db.getTripById(event.tripId).then((trip) => (trip ? travelerName(trip.groupId, event.actorUserId as string) : 'a traveler')).catch(() => 'a traveler') : '';
+  const message = messageFor(event, draft, actorName);
   if (message) {
     const canary = event.actorUserId ? await db.isInternalCanaryAccount(event.actorUserId).catch(() => false) : false;
     if (canary) {

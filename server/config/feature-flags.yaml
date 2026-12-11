@@ -435,7 +435,7 @@ flags:
 
   agent_direct_apply:
     enabled: false
-    description: "Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval (MCP/A2A plan Phase 4; not built yet). Missing row = off."
+    description: "Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval, per trip and per connection (MCP/A2A plan Phase 4). Share requests need the owner's in-app approval whatever this says. Missing row = off."
 
   agent_a2a_planners:
     enabled: false

@@ -238,3 +238,9 @@ export const abandonRecapSnapshot = async (tripId: string, contentRevision: numb
       .map(d => firestore().collection('blog_recap_snapshots').doc(d._id).set({ state: 'pending', leaseExpiresAt: '2000-01-01T00:00:00.000Z', leaseOwner: 'dead-worker' }, { merge: true })));
   } else await sql("UPDATE blog_recap_snapshots SET state = 'pending', lease_expires_at = '2000-01-01', lease_owner = 'dead-worker' WHERE trip_id = $1 AND content_revision = $2", [tripId, contentRevision]);
 };
+
+/** Hands a group to another member (the account-deletion flow does this; tests need it directly). */
+export const setGroupOwner = async (groupId: string, userId: string): Promise<void> => {
+  if (isFirebase()) await firestore().collection('groups').doc(groupId).update({ ownerId: userId });
+  else await sql('UPDATE groups SET owner_id = $2 WHERE id = $1', [groupId, userId]);
+};

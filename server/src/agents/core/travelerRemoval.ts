@@ -11,7 +11,11 @@ export const handleTravelerRemoved = async (userId: string, groupId: string): Pr
   for (const grant of grants) {
     for (const tripId of grant.tripIds) {
       if (!checked.has(tripId)) checked.set(tripId, await db.getTripGroupId(tripId).catch(() => null));
-      if (checked.get(tripId) === groupId) await db.agentAuthStore().removeTripFromUserGrants(userId, tripId);
+      if (checked.get(tripId) === groupId) {
+        await db.agentAuthStore().removeTripFromUserGrants(userId, tripId);
+        // The owner's approval of this person's connection on that trip goes with them.
+        await db.agentAuthStore().revokeDirectApplyApproval(tripId, grant.id, new Date().toISOString());
+      }
     }
   }
   await discardPrivateDraftsForRemovedTraveler(userId, groupId);

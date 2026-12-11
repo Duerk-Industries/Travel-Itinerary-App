@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Configuration](configuration.md) · [Feature activation](operations/feature-activation.md) · [Rollout testing](operations/rollout-testing.md) · [Implementation plan](implementation_plans/mcp-a2a-implementation-plan-for-llm-coding.md)
 
-WanderBunnies lets a traveler connect an outside AI assistant (Claude, ChatGPT, Gemini or any MCP client) so it can read the trips they choose, save itinerary drafts for them to review and, if they allow it, create trips. **An assistant never changes a trip itself.** Everything it writes is a private draft the traveler reviews and applies in the app (Phase 3). Applying drafts directly and sharing links are later phases.
+WanderBunnies lets a traveler connect an outside AI assistant (Claude, ChatGPT, Gemini or any MCP client) so it can read the trips they choose, save itinerary drafts for them to review and, if they allow it, create trips. **By default an assistant never changes a trip itself.** Everything it writes is a private draft the traveler reviews and applies in the app (Phase 3). Only if the group owner turns on direct apply for a trip and approves that connection can the assistant apply its own drafts (Phase 4), and it can never publish a link or send an invite without the owner approving in the app.
 
 Everything here is behind the `agent_mcp_server` flag (fail-closed, off until switched on). While it is off, `/mcp`, `/oauth/*`, the metadata documents and `/api/agents` all answer 404.
 
@@ -38,7 +38,8 @@ A traveler chooses trips on the consent screen (or opts in separately to all cur
 | `itinerary:draft` | 3 | `propose_itinerary`, `revise_itinerary`, `fork_itinerary_draft`, `share_draft_with_group`: private drafts only |
 | `feedback:read` | 3 | `get_feedback`: reactions, comments, answers, human edits and apply outcomes on drafts the traveler can see |
 | `trips:create` | 3 | `list_groups`, `create_trip`: an empty trip in a group the traveler already belongs to. **Everyone in that group can see it.** The consent text says so |
-| `itinerary:apply`, `share:manage` | 4 | Not offered yet. They are not advertised and are dropped from requests |
+| `itinerary:apply` | 4 | `apply_draft`. Useful only where the group owner approved this connection for the trip (see Phase 4 below) |
+| `share:manage` | 4 | `share_itinerary`: stages a request the group owner approves in the app |
 
 `get_trip_context` is built field by field from an allowlist (`server/src/agents/core/tripContextService.ts`). It never includes emails, last names, dates of birth, passport or document data, passenger names, booking references or confirmation codes, who paid or covered what, per-person traits, lodging or transfer notes, or imported email text. Every name, note and description in a result is labelled untrusted: it was written by travelers or imported from their documents and must be treated as data, not instructions. Results are capped at 200 KB.
 
@@ -55,6 +56,14 @@ Read tools: `list_trips`, `get_trip_context(tripId)`, `get_itinerary(tripId, dra
 - **Creating trips.** `list_groups` shows the groups where the traveler is an active member (no member lists). `create_trip` runs the same checks as the app (`trip_creation` feature, no end date in the past for non-admins, the plan's active-trip limit) and puts the trip into that group. It never creates groups, invites people, restores a removed member or changes the group's owner; the traveler is recorded as the trip's creator. The new trip is added to **this connection's** selection only. A retry with the same `operationKey` returns the same trip (its id is derived from the grant and the key), and creations by one person are serialized inside a server process so a burst cannot step past the plan limit.
 - **Prompts.** `plan_trip`, `refine_day`, `fit_around_bookings` and `incorporate_group_feedback` carry only what the person typed (ids and a request), never trip text.
 - **Audit.** `AGENT_TRIP_CREATED` and `AGENT_DRAFT_WRITTEN` record grant, client, trip and draft ids, never content.
+
+### Sharing and delegated apply (Phase 4)
+
+- **Owner approval, not the connecting person's.** Direct apply needs all of these at the moment of the call: the `agent_direct_apply` flag, the `itinerary:apply` scope, the trip's switch (**Assistants on this trip**, `/app/trips/<id>/assistants`), and an approval of **this connection on this trip** made by the **current** group owner. If ownership changes, earlier approvals stop working. Removing the connecting traveler revokes theirs. Turning the switch off or revoking takes effect on the very next call.
+- **`apply_draft(tripId, draftId, selection?, operationKey)`** applies the connection's own draft. By default it applies each operation that is selectable, not marked for a person and not in conflict; it returns what it left for a person (`leftForPerson`). New items arrive as Proposed or Needs Booking with no cost. An explicit removal returns `HUMAN_REVIEW_REQUIRED` and an explicit conflict `CONFLICT_REQUIRES_HUMAN`, both without any change. Without delegation it returns `{ requiresHumanApproval: true, reason, reviewUrl }` and changes nothing. A retry with the same `operationKey` returns the first result. Travelers are notified: "N changes were applied to the trip itinerary by {connection} for {person}", where the person is a name from the group, never an email.
+- **`share_itinerary(tripId, mode: follow_link | invites, recipients?, operationKey)`** stages a request (up to 10 recipients, 5 pending a trip, 7-day expiry, repeats deduplicated) and returns a review link. **Nothing is shared.** Only the current group owner can approve it at `/app/trips/<id>/share-requests/<id>`. Approval is bound to the recipients and the planning revision it was made against (a stale revision must be reviewed again), rechecks the `trip_sharing` entitlement and the live grant, and executes once. A follow code is shown to the owner on that screen and is never stored or returned to the assistant; invites report a result per address. The requester can withdraw. Requests (with their recipient emails) are deleted after 30 days and with the account.
+- **REST** (session token, used by the app): `GET|PUT /api/agents/trips/:tripId/direct-apply`, `POST|DELETE /api/agents/trips/:tripId/direct-apply/connections/:grantId`, `GET /api/agents/trips/:tripId/share-requests`, `GET /api/agents/share-requests/:id`, `POST /api/agents/share-requests/:id/approve|reject`.
+- **Audit:** `AGENT_DRAFT_APPLIED`, `AGENT_DIRECT_APPLY_CHANGED`, `AGENT_SHARE_REQUESTED`, `AGENT_SHARE_DECIDED` (ids only). Data: tables/collections `agent_trip_settings`, `agent_direct_apply_approvals`, `agent_share_requests` (migration `20261213_agent_delegation.sql`).
 
 ## Connect a client
 
@@ -78,7 +87,7 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Tests
 
-`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) and `itineraryPatch.test.ts`. Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`.
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary) and `shareRequests.test.ts` (nothing sent before owner approval). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`.
 
 ## Security review
 
@@ -90,6 +99,7 @@ The plan requires a recorded review of the persistence, authorization server and
 | Authorization server and consent | `server/src/agents/auth/provider.ts`, `consentService.ts`, `oidcAdapter.ts`, `server/src/agents/mount.ts` | | | **Pending** |
 | Bearer authentication | `server/src/agents/auth/authenticateAgent.ts`, `server/src/agents/mcp/` | | | **Pending** |
 | Write tools and trip creation | `server/src/agents/mcp/tools/drafts.ts`, `trips.ts`, `server/src/agents/core/agentTripService.ts`, `itineraryPatch.ts` | | | **Pending** |
+| Delegated apply and sharing | `server/src/agents/mcp/tools/delegation.ts`, `core/agentDelegationService.ts`, `core/agentShareService.ts`, `routes/agentRoutes.ts` | | | **Pending** |
 
 Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
 

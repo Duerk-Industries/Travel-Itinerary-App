@@ -425,6 +425,9 @@ service cloud.firestore {
 
     // Outside-assistant OAuth: server-only. oidc-provider records live in oauth_<model> collections.
     match /agent_grants/{id} { allow read, write: if false; }
+    match /agent_trip_settings/{id} { allow read, write: if false; }
+    match /agent_direct_apply_approvals/{id} { allow read, write: if false; }
+    match /agent_share_requests/{id} { allow read, write: if false; }
     match /oauth_session/{id} { allow read, write: if false; }
     match /oauth_interaction/{id} { allow read, write: if false; }
     match /oauth_authorizationcode/{id} { allow read, write: if false; }

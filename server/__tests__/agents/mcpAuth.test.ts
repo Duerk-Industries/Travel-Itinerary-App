@@ -45,7 +45,7 @@ describe('agent OAuth and MCP authentication', () => {
     const prm = await (await fetch(`${h.origin}/.well-known/oauth-protected-resource/mcp`)).json();
     expect(prm.resource).toBe(h.mcpUrl);
     expect(prm.authorization_servers).toEqual([h.issuer]);
-    expect(prm.scopes_supported).toEqual(['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read']);
+    expect(prm.scopes_supported).toEqual(['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage']);
     const as = await (await fetch(`${h.origin}/.well-known/oauth-authorization-server/oauth`)).json();
     expect(as.issuer).toBe(h.issuer);
     expect(as.code_challenge_methods_supported).toEqual(['S256']);

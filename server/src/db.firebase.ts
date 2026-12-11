@@ -2778,6 +2778,9 @@ const deleteAllTripArtifacts = async (tripId: string): Promise<void> => {
   await deleteQueryBatch(db.collection('item_votes').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('item_ratings').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('trip_activity').where('tripId', '==', tripId));
+  await deleteQueryBatch(db.collection('agent_share_requests').where('tripId', '==', tripId));
+  await deleteQueryBatch(db.collection('agent_direct_apply_approvals').where('tripId', '==', tripId));
+  await db.collection('agent_trip_settings').doc(tripId).delete();
   await deleteQueryBatch(db.collection('trip_comments').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('trip_followers').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('follow_codes').where('tripId', '==', tripId));

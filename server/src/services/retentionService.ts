@@ -76,6 +76,8 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { EXPIRING_OAUTH_MODELS } = require('../agents/store/agentAuthStoreTypes') as typeof import('../agents/store/agentAuthStoreTypes');
     oauthRecordsPruned = await agentAuthStore().pruneExpiredOAuthRecords(EXPIRING_OAUTH_MODELS, now.toISOString(), 5000);
+    // Share requests hold third parties' email addresses: keep them 30 days, whatever their outcome.
+    await agentAuthStore().pruneShareRequests(new Date(now.getTime() - 30 * 86_400_000).toISOString(), 1000);
   } catch (err) {
     logError('[retention] oauth record sweep failed', err);
   }

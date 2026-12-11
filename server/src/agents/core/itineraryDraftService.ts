@@ -623,6 +623,8 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     });
     await tx.enqueueEvent(event('itinerary_draft_applied', tripId, actor.userId, `applied:${applicationId}`, {
       draftId, applicationId, changes: steps.length, visibility: draft.visibility,
+      // An assistant applied this on the person's behalf: the notification names both. The name is the client's own label.
+      ...(actor.kind === 'agent' ? { viaConnection: draft.source.agentName ?? 'an assistant' } : {}),
     }));
     return { application, draft: updated, replayed: false, remaining };
   });

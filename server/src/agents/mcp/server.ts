@@ -12,6 +12,7 @@ import { reserveRequestRateLimits, HttpRateLimitExceededError } from '../../serv
 import { getAgentConfig } from '../config';
 import { registerResources } from './resources';
 import { registerPrompts } from './prompts';
+import { registerDelegationTools } from './tools/delegation';
 import { registerDraftTools } from './tools/drafts';
 import { registerReadTools } from './tools/read';
 import { registerTripTools } from './tools/trips';
@@ -35,6 +36,7 @@ export const buildMcpServer = (auth: AgentAuth): McpServer => {
   registerReadTools(server, auth);
   if (auth.scopes.includes('trips:create')) registerTripTools(server, auth);
   registerDraftTools(server, auth);
+  registerDelegationTools(server, auth);
   registerPrompts(server, auth);
   registerResources(server, auth);
   return server;

@@ -285,6 +285,15 @@ Built and tested on pg-mem and the Firestore emulator (`mcpWrites`, `createTripV
 
 **Exit criteria:** no link is published or invite sent without in-app owner approval. Delegated apply cannot bypass live conflicts, grant ownership, protected items or the removal rule.
 
+### Phase 4 as built (2026-12-13)
+
+Built and tested on pg-mem and the Firestore emulator (`directApply`, `shareRequests`, `firestoreIndexes`) plus app tests (`agentAccess`, `appRoutes`, `oauthConsent`). Not done: a real-Postgres run, a browser check of the two new screens, the security review, and the three-client run.
+
+- `itinerary:apply` and `share:manage` are now active scopes (all seven).
+- **Deviations.** The per-trip setting is its own record (`agent_trip_settings`), not a field on the trip or group. The delegation recheck runs immediately before `applyDraft`, not inside its transaction, so a revocation racing the very call can lose by milliseconds. Approvals for an all-trips grant are not revoked on a traveler's removal; live membership is checked on every call instead. A share request's approval claims it with a compare-and-swap (`pending → executing → executed`) and a retry returns the stored receipt.
+- Review screens: `/app/trips/<id>/share-requests/<id>` and `/app/trips/<id>/assistants` (`app/tabs/agentAccess.tsx`); Account → Privacy → Connected apps links to the second for apps holding `itinerary:apply` (web).
+- New audit actions `AGENT_DRAFT_APPLIED`, `AGENT_DIRECT_APPLY_CHANGED`, `AGENT_SHARE_REQUESTED`, `AGENT_SHARE_DECIDED`; retention prunes share requests after 30 days.
+
 ---
 
 ## Phase 5 — A2A server (spec §8.1; flag `agent_a2a_server`; ⛔ Phase 0 gates 0.1, 0.2)

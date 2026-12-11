@@ -41,7 +41,7 @@ export interface AgentGrant {
   revokedReason: 'user' | 'client' | 'replaced' | 'account_deleted' | 'refresh_reuse' | 'admin' | null;
 }
 
-export interface AgentAuthStore {
+export interface AgentAuthStore extends AgentDelegationStore {
   // --- oidc-provider records (ids hashed by the caller) ---
   upsertOAuthRecord(model: OAuthModel, idHash: string, payload: Record<string, unknown>, expiresAt: string | null, index: OAuthRecordIndex): Promise<void>;
   findOAuthRecord(model: OAuthModel, idHash: string): Promise<OAuthRecord | null>;
@@ -75,3 +75,77 @@ export const EXPIRING_OAUTH_MODELS = ['Session', 'Interaction', 'AuthorizationCo
 
 /** Models deleted when a grant is revoked (the token family). */
 export const GRANT_BOUND_OAUTH_MODELS = ['AuthorizationCode', 'AccessToken', 'RefreshToken', 'Grant'];
+
+// ---------------------------------------------------------------------------
+// Delegation (implementation plan Phase 4): direct apply and share requests.
+// ---------------------------------------------------------------------------
+
+/** The group owner's per-trip switch. Off unless a row says otherwise. */
+export interface TripAgentSettings {
+  tripId: string;
+  allowDirectApply: boolean;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+/** The group owner's approval of one connection on one trip. Counts only while `approvedBy` is still the group owner. */
+export interface DirectApplyApproval {
+  tripId: string;
+  grantId: string;
+  approvedBy: string;
+  approvedAt: string;
+  revokedAt: string | null;
+}
+
+export type ShareRequestStatus = 'pending' | 'executing' | 'executed' | 'rejected' | 'expired';
+
+export interface ShareRecipient {
+  email: string;
+  role: 'member' | 'follower';
+}
+
+export interface AgentShareRequest {
+  id: string;
+  tripId: string;
+  groupId: string;
+  grantId: string;
+  clientId: string;
+  /** The label the client registered: not a verified identity. */
+  clientName: string | null;
+  requestedBy: string;
+  mode: 'follow_link' | 'invites';
+  recipients: ShareRecipient[];
+  /** The live planning revision when staged. Approval fails if the trip moved on. */
+  planningRevision: string;
+  /** Hash of trip, mode and recipients: the same ask staged twice is one request. */
+  requestHash: string;
+  status: ShareRequestStatus;
+  createdAt: string;
+  expiresAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  /** What happened on approval. Never holds a follow code. */
+  receipt: { kind: 'follow_link'; revealed: true } | { kind: 'invites'; results: Array<{ email: string; role: string; inviteId: string | null; error: string | null }> } | null;
+}
+
+export interface AgentDelegationStore {
+  getTripAgentSettings(tripId: string): Promise<TripAgentSettings | null>;
+  setTripAgentSettings(settings: TripAgentSettings): Promise<void>;
+
+  /** Creates or re-activates the approval (unique per trip and grant). */
+  putDirectApplyApproval(approval: DirectApplyApproval): Promise<void>;
+  getDirectApplyApproval(tripId: string, grantId: string): Promise<DirectApplyApproval | null>;
+  listDirectApplyApprovals(tripId: string): Promise<DirectApplyApproval[]>;
+  revokeDirectApplyApproval(tripId: string, grantId: string, at: string): Promise<boolean>;
+
+  createShareRequest(request: AgentShareRequest): Promise<void>;
+  getShareRequest(id: string): Promise<AgentShareRequest | null>;
+  /** A pending request with this hash that has not expired. */
+  findOpenShareRequest(tripId: string, requestHash: string, now: string): Promise<AgentShareRequest | null>;
+  listShareRequestsForTrip(tripId: string, limit: number): Promise<AgentShareRequest[]>;
+  /** Applies `patch` only if the request is still in one of `expected` statuses. Returns the stored request, or null when it was not. */
+  updateShareRequestIf(id: string, expected: ShareRequestStatus[], patch: Partial<AgentShareRequest>): Promise<AgentShareRequest | null>;
+  /** Deletes requests (any status) created before `before`. Returns how many. */
+  pruneShareRequests(before: string, limit: number): Promise<number>;
+  deleteShareRequestsForUser(userId: string): Promise<number>;
+}

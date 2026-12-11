@@ -150,3 +150,30 @@ describe('consent links', () => {
     expect(initialConsentLink('/', '', 4000, storage)).toEqual({ interaction: 'abcDEF_123-xyz' });
   });
 });
+
+describe('assistant page links', () => {
+  const { parseAgentPagePath, initialAgentPageLink, initialDraftReviewLink: draftLink } = require('../utils/appRoutes');
+  const memory = () => { const data = new Map<string, string>(); return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } }; };
+  const trip = '11111111-1111-4111-8111-111111111111';
+  const req = 'abcdef12-3456-4789-8abc-def012345678';
+
+  it('parses share-request and assistants paths only', () => {
+    expect(parseAgentPagePath(`/app/trips/${trip}/share-requests/${req}`)).toEqual({ kind: 'share-request', tripId: trip, requestId: req });
+    expect(parseAgentPagePath(`/app/trips/${trip}/assistants/`)).toEqual({ kind: 'trip-assistants', tripId: trip });
+    expect(parseAgentPagePath(`/app/trips/${trip}/share-requests`)).toBeNull();
+    expect(parseAgentPagePath(`/app/trips/${trip}/drafts/${req}`)).toBeNull();
+    expect(parseAgentPagePath('/app/trips/x/assistants')).toBeNull();
+    expect(parseAgentPagePath(`/other/trips/${trip}/assistants`)).toBeNull();
+  });
+
+  it('remembers a direct link across a sign-in once, and leaves draft links alone', () => {
+    const storage = memory();
+    expect(initialAgentPageLink(`/app/trips/${trip}/assistants`, 1000, storage)).toEqual({ kind: 'trip-assistants', tripId: trip });
+    expect(initialAgentPageLink('/', 2000, storage)).toEqual({ kind: 'trip-assistants', tripId: trip });
+    expect(initialAgentPageLink('/', 3000, storage)).toBeNull();
+    const other = memory();
+    draftLink(`/app/trips/${trip}/drafts/${req}`, '', 1000, other);
+    expect(initialAgentPageLink('/', 2000, other)).toBeNull();
+    expect(draftLink('/', '', 3000, other)).toEqual({ tripId: trip, draftId: req, revision: null });
+  });
+});

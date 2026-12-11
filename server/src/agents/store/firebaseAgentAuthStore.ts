@@ -1,10 +1,13 @@
 import { getDb } from '../../db.firebase';
-import type { AgentAuthStore, AgentGrant, OAuthRecord } from './agentAuthStoreTypes';
+import type { AgentAuthStore, AgentGrant, AgentShareRequest, DirectApplyApproval, OAuthRecord, TripAgentSettings } from './agentAuthStoreTypes';
 
 // One collection per oidc-provider model (Phase 0 record §0.3), so every query is single-field and
 // needs no composite index. Document id = hashed model id.
 export const oauthCollection = (model: string): string => `oauth_${model.toLowerCase()}`;
 export const AGENT_GRANTS_COLLECTION = 'agent_grants';
+export const AGENT_TRIP_SETTINGS_COLLECTION = 'agent_trip_settings';
+export const AGENT_APPROVALS_COLLECTION = 'agent_direct_apply_approvals';
+export const AGENT_SHARE_REQUESTS_COLLECTION = 'agent_share_requests';
 
 const col = (model: string) => getDb().collection(oauthCollection(model));
 const grants = () => getDb().collection(AGENT_GRANTS_COLLECTION);
@@ -12,7 +15,81 @@ const grants = () => getDb().collection(AGENT_GRANTS_COLLECTION);
 type StoredRecord = { payload: Record<string, unknown>; grantHash: string | null; uidHash: string | null; expiresAt: string | null; consumedAt: string | null };
 const toRecord = (data: StoredRecord): OAuthRecord => ({ payload: data.payload, consumedAt: data.consumedAt ?? null });
 
+const settingsCol = () => getDb().collection(AGENT_TRIP_SETTINGS_COLLECTION);
+const approvalsCol = () => getDb().collection(AGENT_APPROVALS_COLLECTION);
+const sharesCol = () => getDb().collection(AGENT_SHARE_REQUESTS_COLLECTION);
+const approvalId = (tripId: string, grantId: string): string => `${tripId}_${grantId}`;
+
 export const firebaseAgentAuthStore: AgentAuthStore = {
+  async getTripAgentSettings(tripId) {
+    const snap = await settingsCol().doc(tripId).get();
+    return snap.exists ? (snap.data() as TripAgentSettings) : null;
+  },
+  async setTripAgentSettings(settings) {
+    await settingsCol().doc(settings.tripId).set(settings);
+  },
+  async putDirectApplyApproval(approval: DirectApplyApproval) {
+    await approvalsCol().doc(approvalId(approval.tripId, approval.grantId)).set({ ...approval, revokedAt: null });
+  },
+  async getDirectApplyApproval(tripId, grantId) {
+    const snap = await approvalsCol().doc(approvalId(tripId, grantId)).get();
+    return snap.exists ? (snap.data() as DirectApplyApproval) : null;
+  },
+  async listDirectApplyApprovals(tripId) {
+    const snap = await approvalsCol().where('tripId', '==', tripId).get();
+    return snap.docs.map((doc) => doc.data() as DirectApplyApproval);
+  },
+  async revokeDirectApplyApproval(tripId, grantId, at) {
+    const ref = approvalsCol().doc(approvalId(tripId, grantId));
+    return getDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists || (snap.data() as DirectApplyApproval).revokedAt) return false;
+      tx.update(ref, { revokedAt: at });
+      return true;
+    });
+  },
+  async createShareRequest(request) {
+    await sharesCol().doc(request.id).create(request);
+  },
+  async getShareRequest(id) {
+    const snap = await sharesCol().doc(id).get();
+    return snap.exists ? (snap.data() as AgentShareRequest) : null;
+  },
+  async findOpenShareRequest(tripId, requestHash, now) {
+    const snap = await sharesCol().where('tripId', '==', tripId).where('requestHash', '==', requestHash).get();
+    const open = snap.docs.map((doc) => doc.data() as AgentShareRequest).filter((r) => r.status === 'pending' && r.expiresAt > now);
+    return open.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  },
+  async listShareRequestsForTrip(tripId, limit) {
+    const snap = await sharesCol().where('tripId', '==', tripId).orderBy('createdAt', 'desc').limit(limit).get();
+    return snap.docs.map((doc) => doc.data() as AgentShareRequest);
+  },
+  async updateShareRequestIf(id, expected, patch) {
+    const ref = sharesCol().doc(id);
+    return getDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const current = snap.data() as AgentShareRequest;
+      if (!expected.includes(current.status)) return null;
+      const next = { ...current, ...patch };
+      tx.set(ref, next);
+      return next;
+    });
+  },
+  async pruneShareRequests(before, limit) {
+    const snap = await sharesCol().where('createdAt', '<', before).limit(limit).get();
+    const batch = getDb().batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    if (snap.size) await batch.commit();
+    return snap.size;
+  },
+  async deleteShareRequestsForUser(userId) {
+    const snap = await sharesCol().where('requestedBy', '==', userId).get();
+    const batch = getDb().batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    if (snap.size) await batch.commit();
+    return snap.size;
+  },
   async upsertOAuthRecord(model, idHash, payload, expiresAt, index) {
     const ref = col(model).doc(idHash);
     await getDb().runTransaction(async (tx) => {

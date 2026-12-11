@@ -173,3 +173,46 @@ export const initialDraftReviewLink = (
   if (link) consumeReturnTo(now, storage); // leave a remembered consent request for its own reader
   return link;
 };
+
+export type AgentPageLink =
+  | { kind: 'share-request'; tripId: string; requestId: string }
+  | { kind: 'trip-assistants'; tripId: string };
+
+const ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+/**
+ * `/app/trips/{tripId}/share-requests/{requestId}` (an assistant asked to share a trip: the group
+ * owner reviews it) and `/app/trips/{tripId}/assistants` (the owner's direct-apply settings).
+ */
+export const parseAgentPagePath = (pathname: string): AgentPageLink | null => {
+  const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+  if (parts[0] !== 'app' || parts[1] !== 'trips' || !parts[2]) return null;
+  let tripId: string;
+  try { tripId = decodeURIComponent(parts[2]); } catch { return null; }
+  if (!ID.test(tripId)) return null;
+  if (parts.length === 4 && parts[3] === 'assistants') return { kind: 'trip-assistants', tripId };
+  if (parts.length === 5 && parts[3] === 'share-requests') {
+    let requestId: string;
+    try { requestId = decodeURIComponent(parts[4]); } catch { return null; }
+    return ID.test(requestId) ? { kind: 'share-request', tripId, requestId } : null;
+  }
+  return null;
+};
+
+/** The assistant page to show once signed in: the page's own, or one remembered across a sign-in that left the page. */
+export const initialAgentPageLink = (
+  pathname: string,
+  now = Date.now(),
+  storage: StorageLike | null = defaultStorage(),
+): AgentPageLink | null => {
+  const direct = parseAgentPagePath(pathname);
+  if (direct) {
+    rememberReturnTo(pathname, now, storage);
+    return direct;
+  }
+  const saved = peekReturnTo(now, storage);
+  if (!saved) return null;
+  const link = parseAgentPagePath(new URL(saved, 'https://placeholder.invalid').pathname);
+  if (link) consumeReturnTo(now, storage);
+  return link;
+};

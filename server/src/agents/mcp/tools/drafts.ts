@@ -43,17 +43,17 @@ const stripEstimates = (payload: WbItinerary): WbItinerary => {
   return copy;
 };
 
-const draftUrl = (tripId: string, draftId: string, revision?: number): string =>
+export const draftUrl = (tripId: string, draftId: string, revision?: number): string =>
   new URL(draftReviewPath({ tripId, draftId, revision: revision ?? null }), getAgentConfig().webOrigin).toString();
 
 /** The caller's own grant wrote this draft. Another grant (even the same person's) forks it instead. */
-const requireOwnDraft = (auth: AgentAuth, draft: ItineraryDraft): void => {
+export const requireOwnDraft = (auth: AgentAuth, draft: ItineraryDraft): void => {
   if (draft.createdBy !== auth.userId || !draft.source.grantId || draft.source.grantId !== auth.grantId) {
     throw new AgentToolError('DRAFT_NOT_YOURS', 'This connection can only revise drafts it created.', 'Call fork_itinerary_draft to make your own private copy, then revise that.');
   }
 };
 
-const rateLimited = async (auth: AgentAuth, tripId: string): Promise<void> => {
+export const rateLimited = async (auth: AgentAuth, tripId: string): Promise<void> => {
   try {
     await reserveRequestRateLimits({ name: 'agent-draft-trip', identities: [`${auth.userId}:${tripId}`], limit: REVISIONS_PER_TRIP_PER_HOUR, windowMs: 3_600_000 });
     await reserveRequestRateLimits({ name: 'agent-draft-user', identities: [auth.userId], limit: REVISIONS_PER_USER_PER_DAY, windowMs: 86_400_000 });
