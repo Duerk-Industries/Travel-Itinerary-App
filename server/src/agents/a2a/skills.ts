@@ -16,7 +16,7 @@ export interface SkillContext {
   /** Free text sent beside the data, used only as a draft title. */
   summary: string | null;
   /** From the earlier task when this message continues one that asked for input. */
-  previous: { draftId?: string } | null;
+  previous: { draftId?: string; revision?: number } | null;
 }
 
 export interface SkillOutcome {
@@ -60,17 +60,23 @@ const itineraryIntake: Skill = {
   input: z.object({ skill: z.literal('itinerary-intake'), tripId: id, itinerary: itinerarySchema, draftId: id.optional(), title: z.string().min(1).max(200).optional() }).strict(),
   run: async (input: { tripId: string; itinerary: never; draftId?: string; title?: string }, ctx) => {
     const draftId = input.draftId ?? ctx.previous?.draftId;
+    // A follow-up on a waiting task replaces the draft that task made: it builds on the revision the task last returned
+    // unless the agent says otherwise. People's later edits still end in REVISION_CONFLICT.
+    const sent = input.itinerary as { basedOnRevision?: number | null };
+    const itinerary = (draftId && !input.draftId && sent.basedOnRevision == null && ctx.previous?.revision
+      ? { ...sent, basedOnRevision: ctx.previous.revision }
+      : input.itinerary) as never;
     const result = await proposeItineraryOp(ctx.auth, 'a2a', {
       tripId: input.tripId,
       operationKey: `a2a:${ctx.messageId}`.slice(0, 100),
-      itinerary: input.itinerary,
+      itinerary,
       ...(draftId ? { draftId } : {}),
       ...((input.title ?? ctx.summary) ? { title: (input.title ?? ctx.summary ?? '').slice(0, 200) } : {}),
     });
     const conflicts = result.conflicts.length;
     return {
       result: result as unknown as Record<string, unknown>,
-      taskMetadata: { draftId: result.draftId },
+      taskMetadata: { draftId: result.draftId, revision: result.revision },
       ...(conflicts ? { needsInput: `${conflicts} change${conflicts === 1 ? '' : 's'} conflict with what travelers edited or booked. Send a corrected itinerary on this task, or leave them for the traveler at ${result.reviewUrl}.` } : {}),
     };
   },

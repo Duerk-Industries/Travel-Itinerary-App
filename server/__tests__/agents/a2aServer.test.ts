@@ -118,6 +118,30 @@ describe('A2A server', () => {
     expect(artifactData(second.body.result.task).costs).toBeUndefined();
   });
 
+  it('asks for input on a conflicting draft and accepts a corrected itinerary on the same task', async () => {
+    const { accessToken } = await connect(member, [tripId]);
+    const bad = itinerary(tripId);
+    const first = bad.days[0].items[0];
+    first.wbTarget = { type: 'activity', id: 'no-such-activity' }; // points at nothing in the live trip
+    const asked = (await send(accessToken, { skill: 'itinerary-intake', tripId, itinerary: bad })).body.result.task;
+    expect(asked.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
+    expect(asked.status.message.parts[0].text).toContain('conflict');
+    const draft = artifactData(asked);
+    expect(draft.conflicts.length).toBeGreaterThan(0);
+    // A new task is not needed: the corrected itinerary goes on the waiting task and replaces the same draft.
+    const fixed = (await send(accessToken, { skill: 'itinerary-intake', tripId, itinerary: itinerary(tripId) }, { taskId: asked.id, contextId: asked.contextId })).body.result.task;
+    expect(fixed.id).toBe(asked.id);
+    expect(fixed.status.state).toBe('TASK_STATE_COMPLETED');
+    const done = fixed.artifacts.map((a: any) => a.parts[0].data).filter((d: any) => d.draftId).pop();
+    expect(done.draftId).toBe(draft.draftId);
+    expect(done.revision).toBeGreaterThan(draft.revision);
+    expect(done.conflicts).toEqual([]);
+    // Another traveler's connection cannot add to that task.
+    const other = await connect(member, [tripId]);
+    const stolen = await send(other.accessToken, { skill: 'itinerary-intake', tripId, itinerary: itinerary(tripId) }, { taskId: asked.id, contextId: asked.contextId });
+    expect(stolen.body.result?.task?.id).not.toBe(asked.id);
+  });
+
   it('saves a private draft from itinerary-intake, once per message', async () => {
     const { accessToken } = await connect(member, [tripId]);
     const messageId = id();

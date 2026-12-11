@@ -85,7 +85,9 @@ export class WanderBunniesExecutor implements AgentExecutor {
         auth,
         messageId: message.messageId,
         summary: text,
-        previous: typeof ctx.task?.metadata?.draftId === 'string' ? { draftId: ctx.task.metadata.draftId } : null,
+        previous: typeof ctx.task?.metadata?.draftId === 'string'
+          ? { draftId: ctx.task.metadata.draftId, ...(typeof ctx.task.metadata.revision === 'number' ? { revision: ctx.task.metadata.revision } : {}) }
+          : null,
       });
       const artifact = {
         artifactId: `${skill.id}-${message.messageId}`.slice(0, 200),
