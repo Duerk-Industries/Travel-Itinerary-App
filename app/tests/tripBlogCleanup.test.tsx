@@ -111,6 +111,16 @@ describe('Trip blog cleanup', () => {
     expect(await view.findByText('Nothing in the itinerary to draft from for this day.')).toBeTruthy();
   });
 
+  it('marks a day that has posts but falls outside the trip dates', async () => {
+    const view = render(
+      <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={false}
+        trips={[{ id: tripId, name: 'Rio', startDate: '2026-09-02', endDate: '2026-09-03' }]} tripEndDate="2026-09-03" />,
+    );
+    fireEvent.press(await view.findByText('Edit blog'));
+    expect(await view.findByTestId('blog-day-outside-trip-2026-09-01')).toBeTruthy();
+    expect(view.queryByTestId('blog-day-outside-trip-2026-09-02')).toBeNull();
+  });
+
   it('asks before deleting a post, and Cancel keeps it', async () => {
     const view = renderTab();
     fireEvent.press(await view.findByText('Edit blog'));

@@ -85,6 +85,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
   const finalTripDay = String(tripEndDate ?? trips.find((trip) => trip.id === activeTripId)?.endDate ?? '').slice(0, 10);
   const canReliveTrip = /^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && currentDay > finalTripDay;
+  // The server removes blog days that fall outside the trip's dates, except days that still have
+  // posts. Those stay, marked, so changing the dates never deletes anything a traveler wrote.
+  const firstTripDay = String(trips.find((trip) => trip.id === activeTripId)?.startDate ?? '').slice(0, 10);
+  const isOutsideTripDates = (localDate) =>
+    (/^\d{4}-\d{2}-\d{2}$/.test(firstTripDay) && localDate < firstTripDay) || (/^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && localDate > finalTripDay);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const updateDay = () => {
@@ -1591,6 +1596,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     style={[styles.sectionTitle, themeStyle('tabs_tripBlog_59', { textColor: textColor }, (theme ?? _styleTheme))]}
                   />
                   <Text style={themeStyle('tabs_tripBlog_60', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{formatDateLong(day.localDate)}</Text>
+                  {isOutsideTripDates(day.localDate) ? (
+                    <Text testID={`blog-day-outside-trip-${day.localDate}`} style={themeStyle('tabs_tripBlog_60', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
+                      Outside the trip dates. This day is removed from the blog once its posts are deleted.
+                    </Text>
+                  ) : null}
                   <TextInput
                     testID={`blog-day-summary-input-${day.localDate}`}
                     value={daySummary}
