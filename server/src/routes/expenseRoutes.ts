@@ -12,6 +12,7 @@ import { readDto } from '../utils/dtoParse';
 import { createExpenseDto, listExpensesQueryDto, updateExpenseDto } from './expenseDtos';
 import { parseReceiptImage } from '../services/receiptExpenseParser';
 import { logError } from '../logger';
+import { looksLikeImage, ALLOWED_IMAGE_MIME_TYPES as allowedReceiptMimeTypes } from '../utils/imageUpload';
 
 const router = Router();
 router.use(bodyParser.json());
@@ -35,14 +36,6 @@ const allowedCategories = new Set([
   'Car Rentals',
 ]);
 
-const allowedReceiptMimeTypes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
-
-// The declared type is client-supplied, so the first bytes must agree with it before anything is stored.
-const looksLikeImage = (bytes: Buffer, mimeType: string): boolean => {
-  if (mimeType === 'image/png') return bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  if (mimeType === 'image/webp') return bytes.length > 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
-  return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-};
 
 // Offline clients send a random per-operation id so a retry after a timeout returns the original
 // expense instead of creating a second one. The id is scoped to the authenticated user.

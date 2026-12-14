@@ -14232,6 +14232,42 @@ export const deleteLegacyBlogMapArtifact = async (row:import('./types').LegacyBl
   return result.rows.length === 1;
 };
 
+// --- Activity photo overrides ----------------------------------------------------------------
+// A traveler's own photo for an activity, or the choice to show none, in place of the picture
+// found by name. Callers check trip membership first; these read and write the rows only.
+export type ActivityPhotoOverride = { activityId: string; tripId: string; objectKey: string | null; contentType: string | null; hidden: boolean };
+
+export const getActivityPhotoOverrides = async (activityIds: string[]): Promise<Record<string, ActivityPhotoOverride>> => {
+  const ids = Array.from(new Set(activityIds.map(String).filter(Boolean)));
+  if (!ids.length) return {};
+  const placeholders = ids.map((_, i) => `$${i + 1}`).join(',');
+  const { rows } = await getPool().query(
+    `SELECT activity_id::text AS "activityId", trip_id::text AS "tripId", object_key AS "objectKey", content_type AS "contentType", hidden
+     FROM activity_photo_overrides WHERE activity_id::text IN (${placeholders})`,
+    ids
+  );
+  return Object.fromEntries(rows.map((row: any) => [String(row.activityId), {
+    activityId: String(row.activityId), tripId: String(row.tripId), objectKey: row.objectKey ?? null, contentType: row.contentType ?? null, hidden: Boolean(row.hidden),
+  }]));
+};
+
+export const setActivityPhotoOverride = async (override: ActivityPhotoOverride & { updatedBy: string }): Promise<void> => {
+  const p = getPool();
+  const updated = await p.query(
+    `UPDATE activity_photo_overrides SET object_key = $2, content_type = $3, hidden = $4, updated_by = $5, updated_at = NOW() WHERE activity_id = $1`,
+    [override.activityId, override.objectKey, override.contentType, override.hidden, override.updatedBy]
+  );
+  if (updated.rowCount) return;
+  await p.query(
+    `INSERT INTO activity_photo_overrides (activity_id, trip_id, object_key, content_type, hidden, updated_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [override.activityId, override.tripId, override.objectKey, override.contentType, override.hidden, override.updatedBy]
+  );
+};
+
+export const clearActivityPhotoOverride = async (activityId: string): Promise<void> => {
+  await getPool().query(`DELETE FROM activity_photo_overrides WHERE activity_id = $1`, [activityId]);
+};
+
 // --- Expense receipt images ------------------------------------------------------------------
 // The image bytes are in object storage; expense_receipts records where. Every read is scoped to
 // the caller's trip membership, the same rule listExpenses uses.

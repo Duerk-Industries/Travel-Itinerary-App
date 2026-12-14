@@ -489,6 +489,12 @@ export const deleteExpenseForSource = async (...args: Parameters<ReturnType<type
   adapter().deleteExpenseForSource(...args);
 export const getExpenseTripForUser = async (...args: Parameters<ReturnType<typeof adapter>['getExpenseTripForUser']>) =>
   adapter().getExpenseTripForUser(...args);
+export const getActivityPhotoOverrides = async (...args: Parameters<ReturnType<typeof adapter>['getActivityPhotoOverrides']>) =>
+  adapter().getActivityPhotoOverrides(...args);
+export const setActivityPhotoOverride = async (...args: Parameters<ReturnType<typeof adapter>['setActivityPhotoOverride']>) =>
+  adapter().setActivityPhotoOverride(...args);
+export const clearActivityPhotoOverride = async (...args: Parameters<ReturnType<typeof adapter>['clearActivityPhotoOverride']>) =>
+  adapter().clearActivityPhotoOverride(...args);
 export const getExpenseReceipt = async (...args: Parameters<ReturnType<typeof adapter>['getExpenseReceipt']>) =>
   adapter().getExpenseReceipt(...args);
 export const setExpenseReceipt = async (...args: Parameters<ReturnType<typeof adapter>['setExpenseReceipt']>) =>

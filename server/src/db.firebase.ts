@@ -10116,6 +10116,40 @@ export const deleteLegacyBlogMapArtifact = async (row:import('./types').LegacyBl
   return db.runTransaction(async tx => {const doc=await tx.get(ref);if(!doc.exists || doc.data()?.gcsPath !== row.path) return false;tx.delete(ref);return true;});
 };
 
+// --- Activity photo overrides ----------------------------------------------------------------
+// Mirrors the Postgres activity_photo_overrides table: one document per activity, keyed by its id.
+export type ActivityPhotoOverride = { activityId: string; tripId: string; objectKey: string | null; contentType: string | null; hidden: boolean };
+
+export const getActivityPhotoOverrides = async (activityIds: string[]): Promise<Record<string, ActivityPhotoOverride>> => {
+  const ids = Array.from(new Set(activityIds.map(String).filter(Boolean)));
+  if (!ids.length) return {};
+  const db = getDb();
+  const docs = await db.getAll(...ids.map((id) => db.collection('activity_photo_overrides').doc(id)));
+  const result: Record<string, ActivityPhotoOverride> = {};
+  for (const doc of docs) {
+    if (!doc.exists) continue;
+    const data = doc.data() as any;
+    result[doc.id] = { activityId: doc.id, tripId: String(data.tripId), objectKey: data.objectKey ?? null, contentType: data.contentType ?? null, hidden: Boolean(data.hidden) };
+  }
+  return result;
+};
+
+export const setActivityPhotoOverride = async (override: ActivityPhotoOverride & { updatedBy: string }): Promise<void> => {
+  await getDb().collection('activity_photo_overrides').doc(override.activityId).set({
+    activityId: override.activityId,
+    tripId: override.tripId,
+    objectKey: override.objectKey,
+    contentType: override.contentType,
+    hidden: override.hidden,
+    updatedBy: override.updatedBy,
+    updatedAt: nowIso(),
+  });
+};
+
+export const clearActivityPhotoOverride = async (activityId: string): Promise<void> => {
+  await getDb().collection('activity_photo_overrides').doc(activityId).delete();
+};
+
 // --- Expense receipt images ------------------------------------------------------------------
 // Mirrors the Postgres expense_receipts table: one document per expense, keyed by the expense id.
 export type ExpenseReceiptRecord = { expenseId: string; tripId: string; objectKey: string; contentType: string };

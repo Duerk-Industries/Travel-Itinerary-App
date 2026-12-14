@@ -3557,6 +3557,7 @@ const styleFactories = {
   // components/StarRating.tsx
   components_StarRating_3: (_theme: AppTheme, { size, fraction }: ThemeStyleValues): any => ({ width: size * fraction, height: size }),
   // components/ActivityPhoto.tsx
+  components_EditableActivityPhoto_actions: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 4 }),
   components_ActivityPhoto_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6, alignSelf: 'flex-start' }),
   components_ActivityPhoto_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: 128, height: 96, borderRadius: 8, backgroundColor: _theme.colors.surfaceMuted }),
   components_ActivityPhoto_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ fontSize: 10, marginTop: 2, color: _theme.colors.textMuted }),
