@@ -13,7 +13,9 @@ describe('public blog viewer context', () => {
   const owner = user('Owner');
   const follower = user('Follower');
   const stranger = user('Stranger');
-  const dayDate = '2026-12-02';
+  // Relative to today: a fixed date eventually falls in the past, and trips can't be created
+  // with an end date that has already passed.
+  const dayDate = (() => { const date = new Date(); date.setUTCDate(date.getUTCDate() + 30); return date.toISOString().slice(0, 10); })();
   const slugs = { username: 'public-viewer-owner', trip: 'public-viewer-trip' };
   const viewerUrl = `/public/blog/${slugs.username}/${slugs.trip}/viewer`;
 

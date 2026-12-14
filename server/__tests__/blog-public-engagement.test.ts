@@ -20,7 +20,9 @@ describe('public blog engagement endpoint', () => {
   let followerToken = '';
   let followerId = '';
   let tripId = '';
-  const dayDate = '2026-12-01';
+  // Relative to today: a fixed date eventually falls in the past, and trips can't be created
+  // with an end date that has already passed.
+  const dayDate = (() => { const date = new Date(); date.setUTCDate(date.getUTCDate() + 30); return date.toISOString().slice(0, 10); })();
   let publicItemId = '';
   let travelersOnlyItemId = '';
   let usernameSlug = '';
