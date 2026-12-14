@@ -75,11 +75,26 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
     db.collection('blog_media_assets').where('tripId', '==', String(aliasData.tripId)).get(),
   ]);
   const mediaByItem = new Map<string, any>(mediaSnap.docs.map((doc) => [String((doc.data() as any).blogItemId), { ...doc.data(), assetId: doc.id }]));
+  // A gallery post holds several photos; mediaByItem above keeps only one per item, so galleries are grouped here.
+  const galleryAssets = new Map<string, any[]>();
+  mediaSnap.docs.forEach((doc) => {
+    const asset = { ...(doc.data() as any), assetId: doc.id };
+    if (asset.parentKindKey !== 'core.gallery' || asset.state !== 'ready' || asset.moderationState === 'blocked') return;
+    galleryAssets.set(String(asset.blogItemId), [...(galleryAssets.get(String(asset.blogItemId)) ?? []), asset]);
+  });
+  const publicAsset = (media: any) => ({ assetId: media.assetId, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null });
   const itemsByDay = new Map<string, any[]>();
   itemsSnap.docs.forEach((doc) => {
     const item = doc.data() as any;
     if (item.deletedAt != null || item.audience !== 'public') return;
     const base = { id: doc.id, kindKey: item.kindKey, schemaVersion: Number(item.schemaVersion ?? 1), audience: item.audience, sortKey: item.sortKey };
+    if (item.kindKey === 'core.gallery') {
+      const assets = (galleryAssets.get(doc.id) ?? []).sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0)).map(publicAsset);
+      if (!assets.length) return;
+      const key = String(item.blogDayId ?? '');
+      itemsByDay.set(key, [...(itemsByDay.get(key) ?? []), { ...base, caption: item.caption ?? null, assets }]);
+      return;
+    }
     const isMedia = String(item.kindKey ?? '').startsWith('media.');
     const media = isMedia ? mediaByItem.get(doc.id) : null;
     if (isMedia && media?.state !== 'ready') return;

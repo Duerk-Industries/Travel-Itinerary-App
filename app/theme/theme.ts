@@ -4220,7 +4220,6 @@ const styleFactories = {
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_4: (_theme: AppTheme, { bodyFont }: ThemeStyleValues): any => ({ fontFamily: bodyFont, fontSize: 13, color: _theme.colors.text, marginLeft: 4 }),
   // components/PublicTripBlogPage.tsx
-  components_PublicTripBlogPage_5: (_theme: AppTheme, { cursor }: ThemeStyleValues): any => ({ cursor }),
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 8, paddingTop: 16, borderTopWidth: 1, borderTopColor: _theme.colors.border }),
   // components/PublicTripBlogPage.tsx
@@ -4294,7 +4293,23 @@ const styleFactories = {
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_41: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.surface }),
   // components/PublicTripBlogPage.tsx
-  components_PublicTripBlogPage_42: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 16 / 7, backgroundColor: _theme.colors.accentSurface }),
+  components_PublicTripBlogPage_42: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 16 / 7, maxHeight: 460, backgroundColor: _theme.colors.accentSurface }),
+  // Public blog page layout (components/PublicTripBlogPage.tsx)
+  publicBlogScrollContent: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexGrow: 1 }),
+  publicBlogPreviewBody: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  publicBlogTopBar: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: _theme.colors.border, backgroundColor: _theme.colors.surface }),
+  publicBlogBrand: (_theme: AppTheme, { displayFont }: ThemeStyleValues): any => ({ fontFamily: displayFont, fontSize: 18, fontWeight: '600', color: _theme.colors.linkText }),
+  publicBlogTopBarLabel: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', color: _theme.colors.textMuted }),
+  publicBlogMeta: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, letterSpacing: 0.3, color: _theme.colors.textMuted, marginBottom: 24 }),
+  publicBlogDaySummary: (_theme: AppTheme, { displayFontItalic }: ThemeStyleValues): any => ({ fontFamily: displayFontItalic, fontStyle: displayFontItalic ? 'normal' : 'italic', fontSize: 18, lineHeight: 27, color: _theme.colors.text, marginBottom: 20 }),
+  publicBlogGalleryGrid: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 8 }),
+  publicBlogPhotoFull: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 3 / 2, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted }),
+  publicBlogPhotoHalf: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '49%', aspectRatio: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted }),
+  publicBlogPhotoImage: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', height: '100%' }),
+  publicBlogVoiceLabel: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', color: _theme.colors.textMuted, marginBottom: 6 }),
+  publicBlogDayNav: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8, marginBottom: 8 }),
+  publicBlogDayChip: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 }),
+  publicBlogDayChipText: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, fontWeight: '600', color: _theme.colors.text }),
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_43: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: '100%', height: '100%' }),
   // components/PublicTripBlogPage.tsx

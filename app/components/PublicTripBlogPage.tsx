@@ -14,8 +14,9 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // link is a browser-shareable artifact, not something native deep-linking needs to solve today.
 import BlogMap from './BlogMap';
 import type { BlogMapDay } from '../../server/src/services/blogMapService';
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import BlogRichTextView from './BlogRichTextView';
 import Constants from 'expo-constants';
 import { useFonts, Fraunces_400Regular, Fraunces_500Medium, Fraunces_600SemiBold, Fraunces_600SemiBold_Italic } from '@expo-google-fonts/fraunces';
 import { resolveBackendUrl } from '../utils/backendUrl';
@@ -36,6 +37,8 @@ type PublicBlogItem = {
   altText?: string | null;
   primaryUrl?: string | null;
   thumbnailUrl?: string | null;
+  /** A gallery post (kindKey core.gallery) holds its photos here. */
+  assets?: PublicBlogItem[];
 };
 
 type PublicBlogDay = {
@@ -50,6 +53,7 @@ type PublicBlogPayload = {
   subtitle: string | null;
   introduction: string | null;
   days: PublicBlogDay[];
+  tripPhotos?: PublicBlogItem[];
 };
 
 /**
@@ -217,7 +221,7 @@ const DayEngagementFooter: React.FC<{
     setLoading(true);
     setFailed(false);
     try {
-      const query = engagementQuery({ dayDate: localDate, limit: String(COMMENT_PAGE), ...(cursor ? themeStyle('components_PublicTripBlogPage_5', { cursor: cursor }, _styleTheme) : {}) });
+      const query = engagementQuery({ dayDate: localDate, limit: String(COMMENT_PAGE), ...(cursor ? { cursor } : {}) });
       const response = await fetch(`${backendUrl}/public/blog/${encodeURIComponent(username)}/${encodeURIComponent(tripSlug)}/engagement?${query}`);
       if (!response.ok) { setFailed(true); return; }
       const payload = await response.json();
@@ -335,6 +339,10 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const [mapDays, setMapDays] = useState<BlogMapDay[]>([]);
   const [viewer, setViewer] = useState<PublicViewer | null>(null);
   const [documentRefreshVersion, setDocumentRefreshVersion] = useState(0);
+  // Where each day starts in the scrolled page, for the "Day 1 · Day 2" links.
+  const scrollRef = useRef<ScrollView | null>(null);
+  const dayOffsets = useRef<Record<string, number>>({});
+  const contentTop = useRef(0);
   useBlogMediaUrlRefresh(state.blog, () => setDocumentRefreshVersion((version) => version + 1));
 
   const backendUrl = useMemo(() => resolveBackendUrl({
@@ -568,6 +576,29 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const dayHasContent = (day: PublicBlogDay) => Boolean(day.headline || day.summary || day.items.length > 0);
   const daysWithContent = blog.days.filter(dayHasContent);
   const daySegments = buildDaySegments(blog.days, dayHasContent);
+  // "Day 3" counts from the trip's first day, so a gap of empty days keeps the numbering true.
+  // Counted by calendar date, not list position, so a day missing from the document can't shift it.
+  const dateIndex = (localDate: string) => Math.round(Date.parse(`${localDate}T00:00:00Z`) / 86400000);
+  const dayNumber = (localDate: string) => dateIndex(localDate) - dateIndex(blog.days[0].localDate) + 1;
+  const mediaOf = (item: PublicBlogItem): PublicBlogItem[] => (item.kindKey === 'core.gallery' ? item.assets ?? [] : [item]);
+  const photoCount = blog.days.flatMap((day) => day.items.flatMap(mediaOf)).filter((item) => item.mediaKind === 'photo' && item.primaryUrl).length;
+  const tripPhotos = (blog.tripPhotos ?? []).filter((photo) => photo.primaryUrl && photo !== coverPhoto);
+  const firstDate = blog.days[0]?.localDate;
+  const lastDate = blog.days[blog.days.length - 1]?.localDate;
+  const metaLine = [
+    firstDate && lastDate ? (firstDate === lastDate ? formatDateLong(firstDate) : `${formatDateLong(firstDate)} – ${formatDateLong(lastDate)}`) : null,
+    firstDate && lastDate ? (() => { const count = dayNumber(lastDate); return `${count} ${count === 1 ? 'day' : 'days'}`; })() : null,
+    photoCount ? `${photoCount} ${photoCount === 1 ? 'photo' : 'photos'}` : null,
+  ].filter(Boolean).join('  ·  ');
+
+  const openFullSize = (url?: string | null) => {
+    if (url && Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
+  };
+  const jumpToDay = (localDate: string) => {
+    const y = dayOffsets.current[localDate];
+    if (typeof y === 'number') scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  };
+
   const renderPostReactions = (item: PublicBlogItem) => {
     const kind = item.kindKey === 'core.text' ? 'item' : item.assetId ? 'asset' : null;
     const targetId = kind === 'item' ? item.id : item.assetId;
@@ -584,95 +615,148 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       </View>
     );
   };
-  const renderDay = (day: PublicBlogDay) => (
-    <View key={day.localDate} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}>
-      <Text style={themeStyle('components_PublicTripBlogPage_30', {  }, _styleTheme)}>
-        {formatDateLong(day.localDate)}
-      </Text>
-      {day.headline ? (
-        <Text style={themeStyle('components_PublicTripBlogPage_31', { displayFont: displayFont, day: day }, _styleTheme)}>{day.headline}</Text>
-      ) : null}
-      {mapDays.find(d => d.dayDate === day.localDate)?.mapPoints ? <BlogMap testID={`public-map-${day.localDate}`} map={mapDays.find(d => d.dayDate === day.localDate)!.mapPoints} /> : null}
-                  {day.summary ? (
-        <Text style={themeStyle('components_PublicTripBlogPage_32', {  }, _styleTheme)}>{day.summary}</Text>
-      ) : null}
-      {day.items.map((item) => {
-        if (item.kindKey === 'core.text') {
-          const text = stripHtml(item.body || '');
-          if (!text) return null;
-          return (
-            <View key={item.id} style={themeStyle('components_PublicTripBlogPage_33', {  }, _styleTheme)}>
-              <Text style={themeStyle('components_PublicTripBlogPage_34', {  }, _styleTheme)}>{text}</Text>
-              {renderPostReactions(item)}
-            </View>
-          );
-        }
-        if (item.mediaKind === 'photo' && item.primaryUrl) {
-          return (
-            <View key={item.id} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
-              <Image
-                source={{ uri: item.primaryUrl }}
-                accessibilityLabel={item.altText || item.caption || 'Trip photo'}
-                style={themeStyle('components_PublicTripBlogPage_36', {  }, _styleTheme)}
-                resizeMode="cover"
-              />
-              {item.caption ? (
-                <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text>
-              ) : null}
-              {renderPostReactions(item)}
-            </View>
-          );
-        }
-        if (item.mediaKind === 'video' && item.primaryUrl && Platform.OS === 'web') {
-          return (
-            <View key={item.id} style={themeStyle('components_PublicTripBlogPage_38', {  }, _styleTheme)}>
-              {React.createElement('video', {
-                src: item.primaryUrl,
-                controls: true,
-                style: themeStyle('components_PublicTripBlogPage_39', {  }, _styleTheme),
-              })}
-              {item.caption ? (
-                <Text style={themeStyle('components_PublicTripBlogPage_40', {  }, _styleTheme)}>{item.caption}</Text>
-              ) : null}
-              {renderPostReactions(item)}
-            </View>
-          );
-        }
-        return null;
-      })}
-      <DayEngagementFooter
-        data={engagementAvailable ? (engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 }) : undefined}
-        bodyFont={bodyDisplayFont}
-        backendUrl={backendUrl}
-        username={username}
-        tripSlug={tripSlug}
-        localDate={day.localDate}
-        selectedReaction={selectedReactions[day.localDate] ?? null}
-        onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)}
-        reacting={reactingTarget === day.localDate}
-        reactionError={reactionError[day.localDate] ?? null}
-        reactionsEnabled={reactionsEnabled}
-        access={commentAccessFor(day.localDate)}
-      />
-    </View>
-  );
 
+  const renderPhoto = (photo: PublicBlogItem, tileStyle: any, testID: string) => (
+    <Pressable key={photo.assetId ?? photo.id} onPress={() => openFullSize(photo.primaryUrl)} accessibilityRole="imagebutton"
+      accessibilityLabel={photo.altText || photo.caption || 'Trip photo'} testID={testID} style={tileStyle}>
+      <Image source={{ uri: photo.thumbnailUrl && tileStyle !== fullTile ? photo.thumbnailUrl : photo.primaryUrl! }}
+        accessibilityIgnoresInvertColors style={themeStyle('publicBlogPhotoImage', {}, _styleTheme)} resizeMode="cover" />
+    </Pressable>
+  );
+  const fullTile = themeStyle('publicBlogPhotoFull', {}, _styleTheme);
+  const halfTile = themeStyle('publicBlogPhotoHalf', {}, _styleTheme);
+
+  // Several photos read as a grid: two across, with the first one wide when the count is odd.
+  const renderGallery = (item: PublicBlogItem) => {
+    const photos = (item.assets ?? []).filter((asset) => asset.mediaKind === 'photo' && asset.primaryUrl);
+    const others = (item.assets ?? []).filter((asset) => asset.mediaKind !== 'photo');
+    if (!photos.length && !others.length) return null;
+    return (
+      <View key={item.id} testID={`public-blog-gallery-${item.id}`} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
+        <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)}>
+          {photos.map((photo, index) => renderPhoto(photo, photos.length === 1 || (photos.length % 2 === 1 && index === 0) ? fullTile : halfTile, `public-blog-photo-${photo.assetId}`))}
+        </View>
+        {others.map((asset) => renderMedia({ ...asset, id: asset.assetId ?? item.id, kindKey: `media.${asset.mediaKind}` } as PublicBlogItem))}
+        {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text> : null}
+      </View>
+    );
+  };
+
+  const renderMedia = (item: PublicBlogItem) => {
+    if (item.mediaKind === 'photo' && item.primaryUrl) {
+      return (
+        <View key={item.id} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
+          {renderPhoto(item, fullTile, `public-blog-photo-${item.assetId ?? item.id}`)}
+          {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text> : null}
+          {renderPostReactions(item)}
+        </View>
+      );
+    }
+    if ((item.mediaKind === 'video' || item.mediaKind === 'audio') && item.primaryUrl && Platform.OS === 'web') {
+      return (
+        <View key={item.id} testID={`public-blog-${item.mediaKind}-${item.assetId ?? item.id}`} style={themeStyle('components_PublicTripBlogPage_38', {  }, _styleTheme)}>
+          {item.mediaKind === 'audio' ? <Text style={themeStyle('publicBlogVoiceLabel', {}, _styleTheme)}>Voice note</Text> : null}
+          {React.createElement(item.mediaKind, {
+            src: item.primaryUrl,
+            controls: true,
+            preload: 'metadata',
+            style: item.mediaKind === 'video' ? themeStyle('components_PublicTripBlogPage_39', {  }, _styleTheme) : { width: '100%' },
+          })}
+          {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_40', {  }, _styleTheme)}>{item.caption}</Text> : null}
+          {renderPostReactions(item)}
+        </View>
+      );
+    }
+    return null;
+  };
+
+  const renderDay = (day: PublicBlogDay) => {
+    const map = mapDays.find((d) => d.dayDate === day.localDate)?.mapPoints;
+    return (
+      <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
+        onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current; }}>
+        <Text style={themeStyle('components_PublicTripBlogPage_30', {  }, _styleTheme)}>
+          {`Day ${dayNumber(day.localDate)}  ·  ${formatDateLong(day.localDate)}`}
+        </Text>
+        {day.headline ? (
+          <Text accessibilityRole="header" style={themeStyle('components_PublicTripBlogPage_31', { displayFont: displayFont, day: day }, _styleTheme)}>{day.headline}</Text>
+        ) : null}
+        {day.summary ? (
+          <Text style={themeStyle('publicBlogDaySummary', { displayFontItalic: displayFontItalic }, _styleTheme)}>{day.summary}</Text>
+        ) : null}
+        {map ? <BlogMap testID={`public-map-${day.localDate}`} map={map} /> : null}
+        {day.items.map((item) => {
+          if (item.kindKey === 'core.text') {
+            if (!stripHtml(item.body || '')) return null;
+            return (
+              <View key={item.id} testID={`public-blog-note-${item.id}`} style={themeStyle('components_PublicTripBlogPage_33', {  }, _styleTheme)}>
+                <BlogRichTextView html={item.body || ''} />
+                {renderPostReactions(item)}
+              </View>
+            );
+          }
+          if (item.kindKey === 'core.gallery') return renderGallery(item);
+          return renderMedia(item);
+        })}
+        <DayEngagementFooter
+          data={engagementAvailable ? (engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 }) : undefined}
+          bodyFont={bodyDisplayFont}
+          backendUrl={backendUrl}
+          username={username}
+          tripSlug={tripSlug}
+          localDate={day.localDate}
+          selectedReaction={selectedReactions[day.localDate] ?? null}
+          onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)}
+          reacting={reactingTarget === day.localDate}
+          reactionError={reactionError[day.localDate] ?? null}
+          reactionsEnabled={reactionsEnabled}
+          access={commentAccessFor(day.localDate)}
+        />
+      </View>
+    );
+  };
+
+  // The whole page scrolls: on the web the app's root is fixed to the window with body scrolling turned
+  // off, so without this nothing below the first screen could be reached.
   return (
-    <View style={themeStyle('components_PublicTripBlogPage_41', {  }, _styleTheme)}>
+    <ScrollView ref={scrollRef} testID="public-blog-scroll" style={themeStyle('components_PublicTripBlogPage_41', {  }, _styleTheme)}
+      contentContainerStyle={themeStyle('publicBlogScrollContent', {}, _styleTheme)}>
+      <View style={themeStyle('publicBlogTopBar', {}, _styleTheme)}>
+        <Text style={themeStyle('publicBlogBrand', { displayFont: displayFont }, _styleTheme)}>WanderBunnies</Text>
+        <Text style={themeStyle('publicBlogTopBarLabel', {}, _styleTheme)}>Trip blog</Text>
+      </View>
       {coverPhoto ? (
         <View style={themeStyle('components_PublicTripBlogPage_42', {  }, _styleTheme)}>
           <Image source={{ uri: coverPhoto.primaryUrl! }} accessibilityLabel={coverPhoto.altText || coverPhoto.caption || ''} style={themeStyle('components_PublicTripBlogPage_43', {  }, _styleTheme)} resizeMode="cover" />
         </View>
       ) : null}
-      <View style={themeStyle('components_PublicTripBlogPage_44', { coverPhoto: coverPhoto }, _styleTheme)}>
-        <Text style={themeStyle('components_PublicTripBlogPage_45', { displayFont: displayFont, blog: blog }, _styleTheme)}>
+      <View style={themeStyle('components_PublicTripBlogPage_44', { coverPhoto: coverPhoto }, _styleTheme)}
+        onLayout={(event) => { contentTop.current = event.nativeEvent.layout.y; }}>
+        <Text accessibilityRole="header" style={themeStyle('components_PublicTripBlogPage_45', { displayFont: displayFont, blog: blog }, _styleTheme)}>
           {blog.title || 'A trip'}
         </Text>
         {blog.subtitle ? (
           <Text style={themeStyle('components_PublicTripBlogPage_46', { displayFontItalic: displayFontItalic }, _styleTheme)}>{blog.subtitle}</Text>
         ) : null}
+        {metaLine ? <Text testID="public-blog-meta" style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{metaLine}</Text> : null}
         {blog.introduction ? (
           <Text style={themeStyle('components_PublicTripBlogPage_47', { bodyDisplayFont: bodyDisplayFont }, _styleTheme)}>{blog.introduction}</Text>
+        ) : null}
+        {tripPhotos.length ? (
+          <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)} testID="public-blog-trip-photos">
+            {tripPhotos.slice(0, 6).map((photo, index) => renderPhoto(photo, tripPhotos.length === 1 ? fullTile : halfTile, `public-blog-trip-photo-${index}`))}
+          </View>
+        ) : null}
+
+        {daysWithContent.length > 1 ? (
+          <View testID="public-blog-day-nav" style={themeStyle('publicBlogDayNav', {}, _styleTheme)}>
+            {daysWithContent.map((day) => (
+              <Pressable key={day.localDate} accessibilityRole="link" accessibilityLabel={`Go to day ${dayNumber(day.localDate)}`}
+                onPress={() => jumpToDay(day.localDate)} testID={`public-blog-day-link-${day.localDate}`} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{`Day ${dayNumber(day.localDate)}`}</Text>
+              </Pressable>
+            ))}
+          </View>
         ) : null}
 
         {daySegments.map((segment) => segment.kind === 'gap' ? (
@@ -692,7 +776,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           <Text style={themeStyle('components_PublicTripBlogPage_54', {  }, _styleTheme)}>Told with WanderBunnies</Text>
         </View>
       </View>
-    </View>
+    </ScrollView>
   );
 };
 

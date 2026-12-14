@@ -1,5 +1,7 @@
 import React from 'react';
-import { Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Text, TouchableOpacity, View } from 'react-native';
+import { themeStyle } from '../theme/theme';
+import { useAppTheme } from '../theme/ThemeContext';
 
 type Props = {
   visible: boolean;
@@ -20,7 +22,9 @@ const PublicPage = (props: { preview: { tripId: string; headers: Record<string, 
  * It is the same renderer the public sees; the only differences are where the document comes from
  * and that nothing in it records a reaction.
  */
-const BlogPublicPreview: React.FC<Props> = ({ visible, tripId, headers, onClose, styles }) => (
+const BlogPublicPreview: React.FC<Props> = ({ visible, tripId, headers, onClose, styles }) => {
+  const theme = useAppTheme();
+  return (
   <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
     <View testID="blog-public-preview">
       <Text testID="blog-public-preview-banner" style={styles.sectionTitle}>Preview: this is how the public will see your blog. Only travelers on this trip can see this preview.</Text>
@@ -28,10 +32,12 @@ const BlogPublicPreview: React.FC<Props> = ({ visible, tripId, headers, onClose,
         <Text style={styles.buttonText}>Close preview</Text>
       </TouchableOpacity>
     </View>
-    <ScrollView>
+    {/* The page scrolls itself; this only gives it the rest of the screen below the banner. */}
+    <View style={themeStyle('publicBlogPreviewBody', {}, theme)}>
       {visible ? <PublicPage preview={{ tripId, headers }} /> : null}
-    </ScrollView>
+    </View>
   </Modal>
-);
+  );
+};
 
 export default BlogPublicPreview;

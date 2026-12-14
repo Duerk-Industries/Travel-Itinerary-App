@@ -33,7 +33,9 @@ router.use('/:username/:tripSlug', async (req, res, next) => {
 // output afterward — the public page has no business exposing who a photo's uploader is, only
 // where to fetch it from.
 const attachPublicMediaUrls = async (days: Array<{ items: any[] }>): Promise<void> => {
-  await Promise.all(days.flatMap((day) => day.items.map(async (item: any) => {
+  // Gallery posts carry their photos in `assets`; those are signed the same way as single media posts.
+  const mediaOf = (day: { items: any[] }) => day.items.flatMap((item: any) => (item.kindKey === 'core.gallery' ? item.assets ?? [] : [item]));
+  await Promise.all(days.flatMap((day) => mediaOf(day).map(async (item: any) => {
     if (!item.mediaKind || !item.uploaderUserId) return;
     const assetId = item.assetId;
     if (item.mediaKind === 'audio') {
@@ -53,7 +55,10 @@ const attachPublicMediaUrls = async (days: Array<{ items: any[] }>): Promise<voi
   })));
   // A legacy audio row may say ready even though no object was ever uploaded or
   // a read URL cannot be signed. It must not become a public post.
-  for (const day of days) day.items = day.items.filter((item: any) => item.mediaKind !== 'audio' || Boolean(item.primaryUrl));
+  for (const day of days) {
+    day.items = day.items.filter((item: any) => item.mediaKind !== 'audio' || Boolean(item.primaryUrl));
+    for (const item of day.items) if (item.kindKey === 'core.gallery') item.assets = (item.assets ?? []).filter((asset: any) => asset.mediaKind !== 'audio' || Boolean(asset.primaryUrl));
+  }
 };
 
 // Phase 4 of docs/trip-blog-social-implementation-plan.md, architecture §5.1/§14.7 — a route
@@ -82,6 +87,7 @@ const publicPostTargets = async (tripId: string, username: string, tripSlug: str
     const blog = await getPublicBlogFirebase(username, tripSlug);
     return (blog?.days ?? []).flatMap((day: any) => day.items ?? []).flatMap((item: any) =>
       item.kindKey === 'core.text' ? [{ targetKind: 'item' as const, targetId: String(item.id) }]
+        : item.kindKey === 'core.gallery' ? (item.assets ?? []).map((asset: any) => ({ targetKind: 'asset' as const, targetId: String(asset.assetId) }))
         : item.assetId && (item.mediaKind === 'photo' || item.mediaKind === 'video')
           ? [{ targetKind: 'asset' as const, targetId: String(item.assetId) }] : []);
   }
@@ -344,26 +350,40 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
   const days = await queryBlog<any>('SELECT id, local_date, headline, summary FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC', [tripId]);
   const items = await queryBlog<any>(
     `SELECT i.id, i.blog_day_id, i.kind_key, i.schema_version, i.audience, i.sort_key, t.body, t.language_tag,
-            a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.object_key, a.uploader_user_id
+            a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.object_key, a.uploader_user_id,
+            p.payload ->> 'caption' AS gallery_caption
      FROM blog_items i
      LEFT JOIN blog_text_contents t ON t.item_id = i.id
+     LEFT JOIN blog_item_payloads p ON p.item_id = i.id
      LEFT JOIN blog_item_assets ia ON ia.item_id = i.id
      LEFT JOIN blog_media_assets a ON a.id = ia.asset_id AND a.state = 'ready' AND a.moderation_state <> 'blocked'
      WHERE i.trip_id = $1 AND i.deleted_at IS NULL AND i.audience = 'public'
-     ORDER BY i.sort_key`,
+     ORDER BY i.sort_key, ia.position`,
     [tripId]
   );
   const byDay = new Map<string, any[]>();
+  const galleries = new Map<string, any>();
   for (const item of items.rows) {
     const list = byDay.get(String(item.blog_day_id)) ?? [];
     const base = { id: item.id, kindKey: item.kind_key, schemaVersion: item.schema_version, audience: item.audience, sortKey: item.sort_key };
+    const asset = item.asset_id ? { assetId: item.asset_id, mediaKind: item.media_kind_key, caption: item.caption, altText: item.alt_text, objectKey: item.object_key, uploaderUserId: item.uploader_user_id } : null;
     if (item.kind_key === 'core.text') {
       list.push({ ...base, body: item.body ?? '', languageTag: item.language_tag ?? null });
-    } else if (item.kind_key.startsWith('media.') && item.asset_id) {
-      list.push({ ...base, assetId: item.asset_id, mediaKind: item.media_kind_key, caption: item.caption, altText: item.alt_text, objectKey: item.object_key, uploaderUserId: item.uploader_user_id });
+    } else if (item.kind_key === 'core.gallery') {
+      // A gallery is one post holding several photos, one row per photo here.
+      let gallery = galleries.get(String(item.id));
+      if (!gallery) {
+        gallery = { ...base, caption: item.gallery_caption ?? null, assets: [] };
+        galleries.set(String(item.id), gallery);
+        list.push(gallery);
+      }
+      if (asset) gallery.assets.push(asset);
+    } else if (item.kind_key.startsWith('media.') && asset) {
+      list.push({ ...base, ...asset });
     }
     byDay.set(String(item.blog_day_id), list);
   }
+  for (const [day, list] of byDay) byDay.set(day, list.filter((entry) => entry.kindKey !== 'core.gallery' || entry.assets.length > 0));
   const responseDays = days.rows.map((d) => ({ localDate: new Date(d.local_date).toISOString().slice(0, 10), headline: d.headline, summary: d.summary, items: byDay.get(String(d.id)) ?? [] }));
   const tripPhotos = (byDay.get('null') ?? []).filter((item) => item.mediaKind === 'photo').reverse();
   await attachPublicMediaUrls([...responseDays, { items: tripPhotos }]);
