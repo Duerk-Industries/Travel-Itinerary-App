@@ -3243,6 +3243,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         bookingTestID={`day-details-getyourguide-${tour.id}`}
                         travelers={showTourNames ? participants : undefined}
                         controls={controls} backendUrl={backendUrl} headers={headers} destination={trip?.destination}
+                        canEditPhoto={!readOnly}
                             onPress={() => {
                               if (featureStandardizedItemDialogs) {
                                 setDetailModal({
