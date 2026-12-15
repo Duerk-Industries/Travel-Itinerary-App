@@ -261,9 +261,22 @@ export const isFeatureEnabled = async (key: string, userId?: string, _role?: str
   return enabled && await isInFeatureCohort(key, userId);
 };
 
+// Raw rows, for callers whose default for a missing row differs from isFeatureEnabled's. Same 60-second lifetime.
+const flagRowCache = new Map<string, { flag: Awaited<ReturnType<typeof getFeatureFlag>>; expiresAt: number }>();
+
+/** A feature flag's row (null when absent), cached like isFeatureEnabled so polled endpoints don't read it each time. */
+export const getCachedFeatureFlag = async (key: string): Promise<Awaited<ReturnType<typeof getFeatureFlag>>> => {
+  const cached = flagRowCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.flag;
+  const flag = await getFeatureFlag(key);
+  flagRowCache.set(key, { flag, expiresAt: Date.now() + FLAG_CACHE_TTL_MS });
+  return flag;
+};
+
 export const clearFeatureFlagCacheForTesting = (): void => {
   if (process.env.NODE_ENV === 'test') {
     flagCache.clear();
+    flagRowCache.clear();
     clearCohortCache();
   }
 };

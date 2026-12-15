@@ -178,6 +178,7 @@ import { installPermissionDeniedInterceptor } from './utils/permissionDeniedInte
 installPermissionDeniedInterceptor();
 import { type AsyncItineraryTracker, useAsyncItineraryPolling } from './hooks/useAsyncItineraryPolling';
 import { useTripsData } from './hooks/useTripsData';
+import { useStableCallback } from './hooks/useStableCallback';
 import { useTripMembers } from './hooks/useTripMembers';
 import { useLayoutBreakpoints } from './hooks/useLayoutBreakpoints';
 import { useRetryableMutation } from './hooks/useRetryableMutation';
@@ -765,9 +766,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [featureItineraryDrafts, setFeatureItineraryDrafts] = useState(false);
   // Master Premium switch. Defaults on so a slow first fetch does not hide Premium UI; the server enforces regardless.
   const [featurePremium, setFeaturePremium] = useState(true);
+  const refreshFeaturesRef = useRef<(() => void) | null>(null);
+  const featuresFetchedAtRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
-    const refreshFeatures = () => fetch(`${backendUrl}/api/auth/features`, { cache: 'no-store' })
+    const refreshFeatures = () => { featuresFetchedAtRef.current = Date.now(); return fetch(`${backendUrl}/api/auth/features`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) {
@@ -796,14 +799,33 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           setFeaturePremium(data.featurePremium !== false);
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined); };
+    const visible = () => AppState.currentState === 'active' &&
+      !(typeof document !== 'undefined' && document.visibilityState === 'hidden');
     void refreshFeatures();
-    const timer = setInterval(() => { void refreshFeatures(); }, 15000);
+    refreshFeaturesRef.current = () => { void refreshFeatures(); };
+    // Admin flag toggles reach the server cache within 60s, so polling faster only adds load;
+    // skip polls while the app is backgrounded or the tab is hidden, and catch up on return.
+    const timer = setInterval(() => { if (visible()) void refreshFeatures(); }, 60_000);
+    const appState = AppState.addEventListener('change', (next: string) => {
+      if (next === 'active' && Date.now() - featuresFetchedAtRef.current > 15_000) void refreshFeatures();
+    });
+    const onVisible = () => {
+      if (visible() && Date.now() - featuresFetchedAtRef.current > 15_000) void refreshFeatures();
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(timer);
+      appState?.remove?.();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+      refreshFeaturesRef.current = null;
       cancelled = true;
     };
-  }, [backendUrl, activePage]);
+  }, [backendUrl]);
+  // Moving between pages still picks up a recent admin toggle, but at most once every 15s.
+  useEffect(() => {
+    if (Date.now() - featuresFetchedAtRef.current > 15_000) refreshFeaturesRef.current?.();
+  }, [activePage]);
   const {
     accountProfile,
     mapApp,
@@ -3316,6 +3338,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     fetchTrips();
     fetchExpenses();
   };
+  // Stable props for the memoized OverviewTab, so unrelated App state changes skip its render.
+  const updateTripCurrencyStable = useStableCallback(updateTripCurrency);
+  const handleOverviewAutoOpenAddHandled = useCallback(() => setPendingItineraryAdd(null), []);
+  const handleOverviewOpenDraftLinkHandled = useCallback(() => setOpenDraftLink(null), []);
+  const refreshGroupMembersForOverview = useCallback(async () => {
+    await fetchGroupMembersForActiveTrip();
+  }, [fetchGroupMembersForActiveTrip]);
 
   const deleteGroupApi = async (groupId: string) => {
     if (!userToken) return;
@@ -3333,6 +3362,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     setSelectedLodging(lodging);
     setShowLodgingDetails(true);
   }, []);
+  // OverviewTab's Lodging is a narrower shape than the lodging tab's record.
+  const openLodgingDetailsFromOverview = useCallback((lodging: unknown) => openLodgingDetails(lodging as Lodging), [openLodgingDetails]);
 
   const deleteLodging = async (lodgingId: string) => {
     if (!activeTripId) return;
@@ -4370,7 +4401,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                 <OverviewTab
                   useBottomAddMenu={showBottomTabs}
                   autoOpenAdd={pendingItineraryAdd}
-                  onAutoOpenAddHandled={() => setPendingItineraryAdd(null)}
+                  onAutoOpenAddHandled={handleOverviewAutoOpenAddHandled}
                   featureDayPlanCsvImport={featureDayPlanCsvImport}
                   featureDayPlanCsvExport={featureDayPlanCsvExport}
                   onOpenShareTrip={activeTrip?.id && !isFollowingMode ? handleOpenShareTrip : undefined}
@@ -4404,13 +4435,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   aiItineraryGenerationAllowed={aiItineraryGenerationAllowed}
                   editSignal={overviewEditSignal}
                   goToDay1Signal={goToDay1Signal}
-                  onUpdateCurrency={updateTripCurrency}
+                  onUpdateCurrency={updateTripCurrencyStable}
                   onOpenAddress={openMaps}
                   onRefreshTrips={fetchTrips}
                   onRefreshGroups={fetchGroups}
-                  onRefreshGroupMembers={async () => {
-                    await fetchGroupMembersForActiveTrip();
-                  }}
+                  onRefreshGroupMembers={refreshGroupMembersForOverview}
                   onFlightDataChanged={handleFlightsDataChanged}
                   onLodgingDataChanged={handleLodgingsDataChanged}
                   onTourDataChanged={handleToursDataChanged}
@@ -4418,7 +4447,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   onAddCarRental={addCarRentalFromOverview}
                   onUpdateCarRental={updateCarRental}
                   openFlightInFlightsTab={openFlightInFlightsTab}
-                  openLodgingDetails={(lodging) => openLodgingDetails(lodging as Lodging)}
+                  openLodgingDetails={openLodgingDetailsFromOverview}
                   theme={theme}
                   userTier={accountProfile.tierKey}
                   documentImportAllowed={parsingAccess?.documentImport === true}
@@ -4431,7 +4460,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   featureItineraryDrafts={featureItineraryDrafts && !offlineReadOnly}
                   currentUserId={userId ?? null}
                   openDraftLink={openDraftLink && openDraftLink.tripId === (activeTripForHome ?? activeTrip)?.id ? openDraftLink : null}
-                  onOpenDraftLinkHandled={() => setOpenDraftLink(null)}
+                  onOpenDraftLinkHandled={handleOverviewOpenDraftLinkHandled}
                   cachedItinerary={offlineReadOnly ? offlineItineraries[(activeTripForHome ?? activeTrip)?.id ?? activeTripId ?? ''] ?? null : undefined}
                   onItineraryCacheChange={cacheItineraryForOfflineUse}
                 />

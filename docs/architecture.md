@@ -32,6 +32,8 @@ Routes authorize account/group/trip access, apply feature and entitlement checks
 3. A Firestore emulator host selects Firebase.
 4. Cloud Run/GCP runtime markers select Firebase; other runtimes default to Postgres.
 
+Some rarely-changing Firestore reads are cached in process: the packing preset catalog, trip templates, the user email search index and display feature flags for 60 seconds, and airport search records for an hour. A write on the same instance clears the matching cache; other instances catch up when it expires.
+
 **Production runs on Firestore** (Cloud Run selects the Firebase adapter). Postgres and pg-mem are used locally and in tests. Every data change must work on Firestore; see [Database variants](../TEST_PLAN.md#database-variants).
 
 `DatabaseAdapter` is derived from the Postgres implementation, excluding internal transaction/query helpers. Firebase must match that public contract. Postgres migrations and Firestore indexes/access backfills are separate operational concerns; a memory test pass does not validate Firestore queries or rules.

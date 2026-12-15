@@ -1,4 +1,4 @@
-import { bindHttpView, isHttpDirty, markHttpDirty, markWriteCancelled, revokeHttpView, writeThatCancelled } from './httpViews';
+import { bindHttpView, copyJson, isHttpDirty, markHttpDirty, markWriteCancelled, revokeHttpView, writeThatCancelled } from './httpViews';
 import { isCancelledError, type Query, type QueryKey } from '@tanstack/react-query';
 import { currentScreenToken, findScreenSession, normalizeEnvironment } from './screenSession';
 import { httpCachePolicy, mutationCategories, validHttpPayload, type HttpCacheCategory } from './httpCachePolicy';
@@ -19,7 +19,7 @@ const asResponse = (data: unknown, stale = false): Response => new Response(JSON
   status: 200, headers: { 'Content-Type': 'application/json', ...(stale ? { 'X-WanderBunnies-Cache': 'stale' } : {}) },
 });
 const cancelled = () => Object.assign(new Error('The request is no longer current.'), { name: 'AbortError' });
-const copy = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const copy = copyJson;
 const DENIED = [401, 402, 403, 404];
 type PendingWrite = { categories: HttpCacheCategory[]; finished: Promise<void> };
 const pendingWrites = new WeakMap<ScreenCache, Set<PendingWrite>>();
@@ -140,7 +140,10 @@ export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetch
         const contentType = response.headers?.get?.('Content-Type') ?? '';
         if (/^(image|audio|video)\/|application\/(octet-stream|pdf)/i.test(contentType)) throw new HttpResult(response);
         let value: unknown;
-        try { value = await response.clone().json(); } catch { throw new HttpResult(response); }
+        // Read the body once: cloning first buffered every payload twice.
+        const text = await response.text();
+        try { value = JSON.parse(text); }
+        catch { throw new HttpResult(new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers })); }
         if (!validHttpPayload(pathname, value)) throw new Error('The server returned an invalid response.');
         return value;
       } finally {

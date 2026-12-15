@@ -8,6 +8,7 @@
 // and entitlement allow it.
 import type { NextFunction, Request, Response } from 'express';
 import * as db from '../../db';
+import { isCanaryRequestUser } from '../../middleware/canarySafeMode';
 import { EntitlementError } from '../../errors';
 import { logError } from '../../logger';
 import { setRequestContextUserId } from '../../requestContext';
@@ -138,7 +139,7 @@ export const authenticateAgentFor = (target: AgentResource) => async (req: Reque
     const scopes = tokenScopes.filter((scope) => grant.scopes.includes(scope));
 
     setRequestContextUserId(user.id);
-    res.locals.canarySafeMode = await db.isInternalCanaryAccount(user.id);
+    res.locals.canarySafeMode = await isCanaryRequestUser(user.id);
     res.locals.agentAuth = {
       userId: user.id,
       role: user.role,

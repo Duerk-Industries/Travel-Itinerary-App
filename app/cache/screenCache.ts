@@ -30,6 +30,10 @@ export class ScreenCache {
   private active = true;
   private erased = false;
   private persistTimer?: ReturnType<typeof setTimeout>;
+  /** Each saved query's JSON, reused until that query's data changes. */
+  private serialized = new Map<string, { stamp: string; json: string }>();
+  /** The snapshot last queued for storage, so an unchanged cache is not rewritten. */
+  private lastWritten?: string;
   private pausedReads = 0;
   get readsPaused(): boolean { return this.pausedReads > 0; }
   pauseReads(): () => void {
@@ -106,22 +110,31 @@ export class ScreenCache {
     const recent = state.queries.map(query => ({ ...query, state: { ...query.state, status: 'success' as const,
       error: null, fetchFailureCount: 0, fetchFailureReason: null, fetchStatus: 'idle' as const,
     } })).sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
-    state.queries = [];
+    const parts: string[] = [];
+    const seen = new Map<string, { stamp: string; json: string }>();
     let remaining = 1_998_000;
     for (const query of recent) {
-      let size: number;
-      try { size = JSON.stringify(query).length; } catch { continue; }
+      // Serialize each query once per data change; a 30s refresh of one list must not
+      // re-stringify every other saved list.
+      const stamp = `${query.state.dataUpdatedAt}|${query.state.dataUpdateCount}|${query.state.isInvalidated}`;
+      let entry = this.serialized.get(query.queryHash);
+      if (entry?.stamp !== stamp) {
+        try { entry = { stamp, json: JSON.stringify(query) }; } catch { continue; }
+      }
+      seen.set(query.queryHash, entry);
+      const size = entry.json.length;
       if (size > remaining) continue; // A large blog must not prevent smaller trip lists being saved.
-      state.queries.push(query); remaining -= size;
-      if (state.queries.length === 40) break;
+      parts.push(entry.json); remaining -= size;
+      if (parts.length === 40) break;
     }
-    let raw: string;
-    try { raw = JSON.stringify({ version: 1, owner: this.key, state }); }
-    catch { return; }
-    if (raw.length > 2_000_000) return;
+    this.serialized = seen;
+    const raw = `{"version":1,"owner":${JSON.stringify(this.key)},"state":{"mutations":[],"queries":[${parts.join(',')}]}}`;
+    if (raw.length > 2_000_000 || raw === this.lastWritten) return;
+    this.lastWritten = raw;
     this.serial = this.serial.catch(() => undefined).then(() => this.erased ? undefined : storage.write(this.key, raw)).catch(() => undefined);
   }
   discardPersisted(): void {
+    this.lastWritten = undefined;
     // Remove the previous disk copy even if a replacement snapshot cannot be serialized.
     this.serial = this.serial.catch(() => undefined).then(() => storage.remove(this.key)).catch(() => undefined);
   }
@@ -134,6 +147,7 @@ export class ScreenCache {
     this.restoration = undefined;
     this.unsubscribe?.();
     this.client.clear();
+    this.serialized.clear();
     // Stay reachable by clearScreenCache until queued writes finish, so logout can still stop them.
     void this.serial.catch(() => undefined).then(() => {
       if (this.active) return; // Restarted (for example by a development double-mount).
@@ -143,6 +157,8 @@ export class ScreenCache {
   }
   async erase(): Promise<void> {
     this.erased = true;
+    this.lastWritten = undefined;
+    this.serialized.clear();
     this.stop();
     await this.serial.catch(() => undefined);
     await storage.remove(this.key);

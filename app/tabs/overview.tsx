@@ -500,7 +500,7 @@ const localTodayIso = (): string => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-export const OverviewTab: React.FC<OverviewTabProps> = ({
+const OverviewTabView: React.FC<OverviewTabProps> = ({
   backendUrl,
   headers,
   jsonHeaders,
@@ -4215,6 +4215,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     </View>
   );
 };
+
+/** Memoized: App.tsx re-renders on many unrelated state changes (polls, presence, chat). */
+export const OverviewTab = React.memo(OverviewTabView);
 
 export default OverviewTab;
 

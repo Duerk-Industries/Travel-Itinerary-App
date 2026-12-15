@@ -30,12 +30,19 @@ const location = async (scope: string) => {
 };
 const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
-/** Must be called within serializeNativeStorage(scope). All operations on the
- * connection use the same SQLCipher key, including schema and queue leases. */
-export const withNativeDatabase = async <T>(scope: string, work: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> => {
-  if (Constants.expoConfig?.extra?.nativeEncryptedStorage === false) {
-    throw new Error('Encrypted native storage is disabled for this build.');
-  }
+type OpenDatabase = { db: SQLite.SQLiteDatabase; key: string };
+/** Open connections, one per scope. Opening runs SQLCipher's deliberately slow key derivation, so a connection
+ * is kept for later calls instead of being opened for every read and write. */
+const connections = new Map<string, Promise<OpenDatabase>>();
+
+/** Close a scope's kept connection, before its files are moved or deleted, or after it failed. */
+const closeNativeDatabase = async (scope: string): Promise<void> => {
+  const connection = connections.get(scope);
+  connections.delete(scope);
+  if (connection) await connection.then(({ db }) => db.closeAsync()).catch(() => undefined);
+};
+
+const openNativeDatabase = async (scope: string): Promise<OpenDatabase> => {
   const { directory, keyId } = await location(scope);
   let key = await SecureStore.getItemAsync(keyId, options);
   const existing = await Files.getInfoAsync(`${directory}/store.db`);
@@ -54,18 +61,66 @@ export const withNativeDatabase = async <T>(scope: string, work: (db: SQLite.SQL
     if (!cipher || !Object.values(cipher).some(value => typeof value === 'string' && value.length > 0)) {
       throw new Error('SQLCipher is unavailable. Install a native build with encrypted storage support.');
     }
-    let version: { user_version: number } | null;
-    try { version = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'); }
-    catch { throw new NativeStorageRecoveryError('unreadable'); }
-    if ((version?.user_version ?? 0) > 1) throw new NativeStorageRecoveryError('version');
+    await checkSchemaVersion(db);
     await db.execAsync('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
     try {
       await db.execAsync('CREATE TABLE IF NOT EXISTS storage (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL); PRAGMA user_version = 1;');
-      const result = await work(db);
       await db.execAsync('COMMIT;');
-      return result;
     } catch (error) { await db.execAsync('ROLLBACK;').catch(() => undefined); throw error; }
-  } finally { await db.closeAsync(); }
+    return { db, key };
+  } catch (error) {
+    await db.closeAsync().catch(() => undefined);
+    throw error;
+  }
+};
+
+const checkSchemaVersion = async (db: SQLite.SQLiteDatabase): Promise<void> => {
+  let version: { user_version: number } | null;
+  try { version = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'); }
+  catch { throw new NativeStorageRecoveryError('unreadable'); }
+  if ((version?.user_version ?? 0) > 1) throw new NativeStorageRecoveryError('version');
+};
+
+/** Must be called within serializeNativeStorage(scope). All operations on the
+ * connection use the same SQLCipher key, including schema and queue leases. */
+export const withNativeDatabase = async <T>(scope: string, work: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> => {
+  if (Constants.expoConfig?.extra?.nativeEncryptedStorage === false) {
+    throw new Error('Encrypted native storage is disabled for this build.');
+  }
+  let connection = connections.get(scope);
+  if (connection) {
+    // A kept connection is used only while its key is still the stored one, so a lost or replaced key fails
+    // closed exactly as a fresh open would.
+    const { keyId } = await location(scope);
+    const [stored, open] = await Promise.all([SecureStore.getItemAsync(keyId, options), connection.catch(() => null)]);
+    if (!open || stored !== open.key) {
+      await closeNativeDatabase(scope);
+      connection = undefined;
+    }
+  }
+  if (!connection) {
+    const opening = openNativeDatabase(scope);
+    connections.set(scope, opening);
+    opening.catch(() => { if (connections.get(scope) === opening) connections.delete(scope); });
+    connection = opening;
+  }
+  const { db } = await connection;
+  try {
+    await checkSchemaVersion(db);
+    await db.execAsync('BEGIN IMMEDIATE;');
+  } catch (error) {
+    await closeNativeDatabase(scope);
+    throw error;
+  }
+  try {
+    const result = await work(db);
+    await db.execAsync('COMMIT;');
+    return result;
+  } catch (error) {
+    // A connection that cannot even roll back is not reused.
+    await db.execAsync('ROLLBACK;').catch(() => closeNativeDatabase(scope));
+    throw error;
+  }
 };
 
 export const readNativeValue = async (db: SQLite.SQLiteDatabase, key = 'value'): Promise<string | null> =>
@@ -78,6 +133,7 @@ export const writeNativeValue = async (db: SQLite.SQLiteDatabase, value: string,
  * journals, before retiring its key. Never used for unsynced financial work. */
 export const quarantineNativeSnapshot = async (scope: string): Promise<void> => {
   if (!scope.startsWith('stp.offline-trip-cache.')) throw new Error('Only trip snapshots can be downloaded again.');
+  await closeNativeDatabase(scope);
   const { directory, keyId } = await location(scope);
   if ((await Files.getInfoAsync(directory)).exists) {
     await Files.moveAsync({ from: directory, to: `${directory}.unreadable-${Crypto.randomUUID()}` });
@@ -88,6 +144,7 @@ export const quarantineNativeSnapshot = async (scope: string): Promise<void> => 
 /** Explicit logout removes snapshot ciphertext and its device key, never queues. */
 export const eraseNativeSnapshot = async (scope: string): Promise<void> => {
   if (!scope.startsWith('stp.offline-trip-cache.')) throw new Error('Only trip snapshots can be erased here.');
+  await closeNativeDatabase(scope);
   const { directory, keyId } = await location(scope);
   if ((await Files.getInfoAsync(`${directory}/store.db`)).exists) {
     await SQLite.deleteDatabaseAsync('store.db', directory);
@@ -98,6 +155,7 @@ export const eraseNativeSnapshot = async (scope: string): Promise<void> => {
 /** Disposable read caches have their own namespace; never erase offline edit queues. */
 export const eraseNativeReadCache = async (scope: string): Promise<void> => {
   if (!scope.startsWith('wb.screen-cache.v1.')) throw new Error('Invalid read cache scope.');
+  await closeNativeDatabase(scope);
   const { directory, keyId } = await location(scope);
   if ((await Files.getInfoAsync(`${directory}/store.db`)).exists) {
     await SQLite.deleteDatabaseAsync('store.db', directory);
@@ -108,6 +166,7 @@ export const eraseNativeReadCache = async (scope: string): Promise<void> => {
 /** Ciphertext only, never a key. Useful for preserving a lost-key queue, but
  * cannot recover its plaintext without the original device key. */
 export const exportNativeCiphertext = async (scope: string): Promise<string | null> => {
+  await closeNativeDatabase(scope);
   const { directory } = await location(scope);
   const files: Record<string, string> = {};
   for (const name of ['store.db', 'store.db-journal', 'store.db-wal', 'store.db-shm']) {

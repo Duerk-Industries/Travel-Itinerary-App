@@ -24,7 +24,7 @@ import { createToken } from '../auth';
 import { logError, logInfo } from '../logger';
 import { sendVerificationEmailBestEffort } from '../mailer';
 import { getAuthFlag } from '../config/authFlags';
-import { ensureAdminBootstrap, getSeededTierForEmail, isFeatureEnabled } from '../services/entitlementService';
+import { ensureAdminBootstrap, getCachedFeatureFlag, getSeededTierForEmail, isFeatureEnabled } from '../services/entitlementService';
 import { isPremiumEnabled } from '../services/premiumOptionsService';
 import { authLoginRateLimit } from '../services/httpRateLimitService';
 import { validateRegistrationAge } from '../services/registrationAgeGate';
@@ -291,12 +291,12 @@ router.get('/features', async (_req, res) => {
     premiumEnabled,
     itineraryDrafts,
   ] = await Promise.all([
-    getFeatureFlag('feature_grid_editing'),
-    getFeatureFlag('feature_grid_editing_clipboard'),
-    getFeatureFlag('feature_standardized_item_dialogs'),
-    getFeatureFlag('feature_tap_to_edit_tables'),
-    getFeatureFlag('feature_cover_photo_fallback_v2'),
-    getFeatureFlag('feature_quick_start_trip_wizard'),
+    getCachedFeatureFlag('feature_grid_editing'),
+    getCachedFeatureFlag('feature_grid_editing_clipboard'),
+    getCachedFeatureFlag('feature_standardized_item_dialogs'),
+    getCachedFeatureFlag('feature_tap_to_edit_tables'),
+    getCachedFeatureFlag('feature_cover_photo_fallback_v2'),
+    getCachedFeatureFlag('feature_quick_start_trip_wizard'),
     isFeatureEnabled('itinerary_reactions'),
     isFeatureEnabled('itinerary_item_kinds'),
     isFeatureEnabled('itinerary_document_import'),
@@ -312,6 +312,7 @@ router.get('/features', async (_req, res) => {
     isFeatureEnabled('day_plan_csv_import'),
     isFeatureEnabled('day_plan_csv_export'),
     isFeatureEnabled('activity_recap'),
+    // Read live: switching AI generation off must take effect at once (the other flags may lag a minute).
     getFeatureFlag('ai_itinerary_generation').then((flag) => flag?.enabled ?? true),
     isPremiumEnabled(),
     // Fail-closed flag (FAIL_CLOSED_FLAGS): a missing row hides the draft review UI.

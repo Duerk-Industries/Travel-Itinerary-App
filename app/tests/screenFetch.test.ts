@@ -294,7 +294,7 @@ describe('screen views and writes', () => {
 
   it('drops a screen once it stops being current, even when another screen keeps the list', async () => {
     const cache = session(); const network = global.fetch as jest.Mock;
-    network.mockResolvedValue(json([{ id: 'x' }]));
+    network.mockImplementation(async () => json([{ id: 'x' }])); // a fresh body per request, like a real fetch
     let first = true; const gone = jest.fn(); const kept = jest.fn();
     await screenFetch(endpoint, { headers: auth, onCached: gone, isCurrent: () => first });
     await screenFetch(endpoint, { headers: auth, onCached: kept, isCurrent: () => true });
@@ -349,7 +349,7 @@ describe('screen views and writes', () => {
 describe('session tokens and server URLs', () => {
   it('keeps the cache across a re-issued token and refreshes with the latest token', async () => {
     const cache = session(); const network = global.fetch as jest.Mock;
-    network.mockResolvedValue(json([{ id: 'x' }]));
+    network.mockImplementation(async () => json([{ id: 'x' }])); // a fresh body per request, like a real fetch
     await screenFetch(endpoint, { headers: auth, onCached: jest.fn(), isCurrent: () => true });
     updateScreenSessionToken(cache, 'session-b');
     // A callback created before the change still carries the old token and still uses the cache.

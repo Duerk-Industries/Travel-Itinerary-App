@@ -1,6 +1,10 @@
 import type { Query, QueryKey } from '@tanstack/react-query';
 import type { ScreenCache } from './screenCache';
 
+/** A deep copy of plain JSON data; structuredClone skips the stringify/parse round trip. */
+export const copyJson = (value: unknown): unknown =>
+  typeof globalThis.structuredClone === 'function' ? globalThis.structuredClone(value) : JSON.parse(JSON.stringify(value));
+
 type View = { apply: (data: unknown) => void; current: () => boolean; unavailable?: () => void; waiting?: boolean };
 /** Distinct URLs with registered views, and views per URL (several screens can show the same list). */
 const MAX_KEYS = 80;
@@ -42,7 +46,7 @@ export const publishHttpView = (cache: ScreenCache, query: Query) => {
   if (!cache.isActive || cache.readsPaused) return;
   for (const view of currentViews(cache, id)) {
     if (view.waiting) continue; // Its own read applies the response.
-    try { view.apply(JSON.parse(JSON.stringify(query.state.data))); } catch { views.get(cache)?.get(id)?.delete(view); }
+    try { view.apply(copyJson(query.state.data)); } catch { views.get(cache)?.get(id)?.delete(view); }
   }
 };
 export const revokeHttpView = (cache: ScreenCache, key: QueryKey, previous: unknown) => {
