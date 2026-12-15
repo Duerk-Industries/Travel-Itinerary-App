@@ -6,6 +6,8 @@ import { Platform } from 'react-native';
 import { render } from '@testing-library/react-native';
 import PackingListMatrix from '../components/PackingListMatrix';
 
+jest.mock('react-native', () => ({ ...jest.requireActual('./__mocks__/react-native'), FlatList: require('./mockFlatList').MockFlatList }));
+
 const colors = {
   border: '#ccd4df',
   text: '#111827',

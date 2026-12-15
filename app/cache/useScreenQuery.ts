@@ -27,7 +27,9 @@ export function useScreenQuery<T>({ queryKey, fetcher, validate, enabled = true,
   const query = useQuery<T, Error>({
     queryKey, enabled: enabled && !paused && writes === 0 && (!scope || scope.ready),
     staleTime: settings.staleTime, refetchOnMount: 'always',
-    refetchInterval: scope && policy === 'trip' ? 60_000 : false,
+    // ScreenCacheProvider already refreshes stale open views every minute, so no interval of its own. Focus
+    // refreshes only stale data, so switching windows does not reload a list that was just loaded.
+    refetchOnWindowFocus: true,
     meta: { persist: Boolean(scope && settings.persist) },
     queryFn: async ({ signal }) => {
       try {

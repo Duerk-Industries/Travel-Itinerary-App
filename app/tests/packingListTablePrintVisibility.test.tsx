@@ -20,7 +20,7 @@ jest.mock('react-native', () => ({
   View: 'View',
   Image: 'Image',
   ImageBackground: 'ImageBackground',
-  FlatList: 'FlatList',
+  FlatList: require('./mockFlatList').MockFlatList,
   SectionList: 'SectionList',
   Switch: 'Switch',
   Modal: 'Modal',

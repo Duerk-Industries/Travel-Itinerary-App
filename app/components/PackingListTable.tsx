@@ -71,9 +71,11 @@ const createDraftItem = (position: number): PackingItem => ({
 
 const isNewPackingItem = (item: PackingItem): boolean => item.id.startsWith('draft-') || item.id.startsWith('preset-');
 
+// One shared collator: localeCompare with options builds a new one on every call, and a sort makes thousands.
+const packingCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 const comparePackingItems = (a: PackingItem, b: PackingItem): number =>
-  a.category.trim().localeCompare(b.category.trim(), undefined, { sensitivity: 'base' })
-  || a.label.trim().localeCompare(b.label.trim(), undefined, { sensitivity: 'base' });
+  packingCollator.compare(a.category.trim(), b.category.trim())
+  || packingCollator.compare(a.label.trim(), b.label.trim());
 
 const escapeHtml = (value: string) =>
   value
@@ -595,7 +597,8 @@ const PackingListTable: React.FC<Props> = ({ backendUrl, headers, tripId, varian
           )}
         </View>
       </View>
-      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).meta, themeStyle('components_PackingListTable_23', { theme: theme }, (theme ?? _styleTheme))]}>{cached.data ? 'Updating...' : 'Loading...'}</Text> : null}
+      {/* Background refreshes of a list already on screen stay silent, so the table does not jump. */}
+      {loading && !cached.data ? <Text style={[localStyles((theme ?? _styleTheme)).meta, themeStyle('components_PackingListTable_23', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text> : null}
       {error ? <View>
         <Text style={[localStyles((theme ?? _styleTheme)).meta, themeStyle('components_PackingListTable_24', { theme: theme }, (theme ?? _styleTheme))]}>{cached.data && cached.error ? `Showing saved list. ${error}` : error}</Text>
         {!editMode ? <Pressable accessibilityRole="button" accessibilityLabel="Retry loading packing list" testID="packing-refresh" onPress={() => void load()}><Text style={localStyles((theme ?? _styleTheme)).buttonText}>Retry</Text></Pressable> : null}

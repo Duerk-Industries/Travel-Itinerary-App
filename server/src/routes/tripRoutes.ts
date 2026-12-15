@@ -69,7 +69,7 @@ import { IngestionError } from '../ingestion/shared/userFailures';
 import { ITINERARY_DOCUMENT_IMPORT_FEATURE_KEY } from '../services/itineraryDocumentImportService';
 import { enqueueAsyncDocumentImportJob, getAsyncDocumentImportJob } from '../services/documentImportAsyncService';
 import { TokenPayload } from '../auth';
-import type { Trip } from '../types';
+import type { PackingListV2Trip, Trip } from '../types';
 import { readDto } from '../utils/dtoParse';
 import {
   bulkDeleteShareInvitesDto,
@@ -432,11 +432,20 @@ router.get('/participants/search', async (req, res) => {
   res.json(results);
 });
 
+/**
+ * The trip screen needs each preset's name only: preset items already appear in the groups, and `items` repeats
+ * the groups. Without them a response is about 90 KB smaller, and the app saves less of it on the device.
+ */
+const tripPackingResponse = (list: PackingListV2Trip) => {
+  const { items: _items, presets, ...rest } = list;
+  return { ...rest, presets: (presets ?? []).map(({ items: _presetItems, ...preset }) => preset) };
+};
+
 router.get('/:id/packing-list', async (req, res) => {
   const userId = (req as any).user.userId as string;
   try {
     if (await isFeatureEnabled('packing_lists_v2')) {
-      res.json(await getPackingListV2(userId, req.params.id));
+      res.json(tripPackingResponse(await getPackingListV2(userId, req.params.id)));
       return;
     }
     const list = await getTripPackingList(userId, req.params.id);
@@ -451,7 +460,7 @@ router.put('/:id/packing-list', async (req, res) => {
   const userId = (req as any).user.userId as string;
   try {
     if (await isFeatureEnabled('packing_lists_v2')) {
-      res.json(await replaceTripPackingListV2(userId, req.params.id, Array.isArray(req.body?.items) ? req.body.items : []));
+      res.json(tripPackingResponse(await replaceTripPackingListV2(userId, req.params.id, Array.isArray(req.body?.items) ? req.body.items : [])));
       return;
     }
     const list = await replaceTripPackingList(userId, req.params.id, Array.isArray(req.body?.items) ? req.body.items : []);
@@ -469,7 +478,7 @@ router.post('/:id/packing-list/presets', async (req, res) => {
       res.status(404).json({ error: 'Packing lists v2 is not enabled' });
       return;
     }
-    res.json(await addTripPackingPresetV2(userId, req.params.id, String(req.body?.presetKey ?? '').trim()));
+    res.json(tripPackingResponse(await addTripPackingPresetV2(userId, req.params.id, String(req.body?.presetKey ?? '').trim())));
   } catch (err) {
     const message = (err as Error).message;
     res.status(/not authorized/i.test(message) ? 403 : 400).json({ error: message });
@@ -483,7 +492,7 @@ router.delete('/:id/packing-list/presets/:presetKey', async (req, res) => {
       res.status(404).json({ error: 'Packing lists v2 is not enabled' });
       return;
     }
-    res.json(await removeTripPackingPresetV2(userId, req.params.id, req.params.presetKey));
+    res.json(tripPackingResponse(await removeTripPackingPresetV2(userId, req.params.id, req.params.presetKey)));
   } catch (err) {
     const message = (err as Error).message;
     res.status(/not authorized/i.test(message) ? 403 : 400).json({ error: message });
@@ -503,7 +512,7 @@ router.patch('/:id/packing-list/sources', async (req, res) => {
       res.status(400).json({ error: 'A packing source kind, key, and enabled value are required' });
       return;
     }
-    res.json(await setTripPackingSourceV2(userId, req.params.id, kind, key, req.body.enabled));
+    res.json(tripPackingResponse(await setTripPackingSourceV2(userId, req.params.id, kind, key, req.body.enabled)));
   } catch (err) {
     const message = (err as Error).message;
     res.status(/not authorized/i.test(message) ? 403 : 400).json({ error: message });
@@ -517,7 +526,7 @@ router.post('/:id/packing-list/items', async (req, res) => {
       res.status(404).json({ error: 'Packing lists v2 is not enabled' });
       return;
     }
-    res.json(await addTripPackingItemV2(userId, req.params.id, req.body ?? {}));
+    res.json(tripPackingResponse(await addTripPackingItemV2(userId, req.params.id, req.body ?? {})));
   } catch (err) {
     const message = (err as Error).message;
     res.status(/not authorized/i.test(message) ? 403 : 400).json({ error: message });
@@ -531,7 +540,7 @@ router.delete('/:id/packing-list/items/:itemId', async (req, res) => {
       res.status(404).json({ error: 'Packing lists v2 is not enabled' });
       return;
     }
-    res.json(await removeTripPackingItemV2(userId, req.params.id, req.params.itemId));
+    res.json(tripPackingResponse(await removeTripPackingItemV2(userId, req.params.id, req.params.itemId)));
   } catch (err) {
     const message = (err as Error).message;
     res.status(/not authorized/i.test(message) ? 403 : 400).json({ error: message });

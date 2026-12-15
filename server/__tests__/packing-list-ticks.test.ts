@@ -79,4 +79,16 @@ describe('packing list checkmarks', () => {
     expect((await find('Brand new beach thing')).packedBy).toContain(travelerId);
     await tick('no-such-item').expect(400);
   });
+
+  it('sends each preset by name only, without the duplicate item list', async () => {
+    const { body } = await request(app)
+      .get(`/api/trips/${tripId}/packing-list`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(body.items).toBeUndefined();
+    expect(body.presets.length).toBeGreaterThan(0);
+    expect(body.presets.every((preset: any) => preset.key && preset.label && preset.items === undefined)).toBe(true);
+    expect(body.groups.flatMap((group: any) => group.items).some((item: any) => item.label === personalItem.label)).toBe(true);
+    expect(body.sources.some((source: any) => source.label === "Tick Owner's list")).toBe(true);
+  });
 });

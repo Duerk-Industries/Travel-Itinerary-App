@@ -3,7 +3,7 @@ import { layoutMetrics, themeStyle } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useCallback, useRef } from 'react';
-import { Dimensions, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { toWebStyle } from '../utils/webStyle';
 
 // Some consumers (including lightweight test doubles) do not expose
@@ -163,8 +163,9 @@ const NativeRow = React.memo(({ item, travelers, onToggle, disabled, colors, the
 /**
  * Native matrix: a single horizontal ScrollView (matching the
  * `HorizontalTableScroll` pattern already used by every other data table in
- * this app, e.g. activities.tsx) wrapping a single vertical ScrollView whose
- * header row is frozen via `stickyHeaderIndices`.
+ * this app, e.g. activities.tsx) wrapping a single vertical FlatList whose
+ * header row is frozen via `stickyHeaderIndices`. The FlatList only mounts the
+ * rows near the screen, so a long list with several travelers opens quickly.
  *
  * This replaces an earlier four-pane implementation that kept the header row
  * and item column frozen by synchronizing four separate ScrollViews'
@@ -181,29 +182,43 @@ const NativeRow = React.memo(({ item, travelers, onToggle, disabled, colors, the
  * scrolling horizontally — a cosmetic loss, but a functionally scrollable
  * list matters more than a frozen column that wasn't reliably reachable.
  */
+const keyOfItem = (item: MatrixItem) => item.id;
+
 const PackingListMatrixNative: React.FC<Props> = ({ items, travelers, onToggle, disabled, colors }) => {
   const _styleTheme = useStyleTheme();
   const toggle = useStableToggle(onToggle);
   const tableWidth = ITEM_WIDTH + travelers.length * TRAVELER_WIDTH;
+  const renderRow = useCallback(({ item }: { item: MatrixItem }) => (
+    <NativeRow item={item} travelers={travelers} onToggle={toggle} disabled={disabled} colors={colors} theme={_styleTheme} />
+  ), [travelers, toggle, disabled, colors, _styleTheme]);
   return (
     <View style={[styles(_styleTheme).root, themeStyle('components_PackingListMatrix_15', { StyleSheet: StyleSheet, colors: colors }, _styleTheme)]}>
       <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator style={styles(_styleTheme).nativeHorizontalScroll}>
         <View style={themeStyle('components_PackingListMatrix_16', { tableWidth: tableWidth }, _styleTheme)}>
-          <ScrollView nestedScrollEnabled showsVerticalScrollIndicator stickyHeaderIndices={[0]} style={styles(_styleTheme).nativeVerticalScroll}>
-            <View style={[styles(_styleTheme).horizontalRow, themeStyle('components_PackingListMatrix_17', { colors: colors }, _styleTheme)]}>
-              <View style={[styles(_styleTheme).itemHeader, themeStyle('components_PackingListMatrix_18', { colors: colors }, _styleTheme)]}>
-                <Text style={[styles(_styleTheme).headerText, themeStyle('components_PackingListMatrix_19', { colors: colors }, _styleTheme)]}>Item</Text>
-              </View>
-              {travelers.map((traveler) => (
-                <View key={traveler.id} style={[styles(_styleTheme).travelerHeader, themeStyle('components_PackingListMatrix_20', { colors: colors }, _styleTheme)]}>
-                  <Text numberOfLines={1} style={[styles(_styleTheme).headerText, themeStyle('components_PackingListMatrix_21', { colors: colors }, _styleTheme)]}>{traveler.displayName || traveler.name}</Text>
+          <FlatList
+            data={items}
+            keyExtractor={keyOfItem}
+            renderItem={renderRow}
+            ListHeaderComponent={(
+              <View style={[styles(_styleTheme).horizontalRow, themeStyle('components_PackingListMatrix_17', { colors: colors }, _styleTheme)]}>
+                <View style={[styles(_styleTheme).itemHeader, themeStyle('components_PackingListMatrix_18', { colors: colors }, _styleTheme)]}>
+                  <Text style={[styles(_styleTheme).headerText, themeStyle('components_PackingListMatrix_19', { colors: colors }, _styleTheme)]}>Item</Text>
                 </View>
-              ))}
-            </View>
-            {items.map((item) => (
-              <NativeRow key={item.id} item={item} travelers={travelers} onToggle={toggle} disabled={disabled} colors={colors} theme={_styleTheme} />
-            ))}
-          </ScrollView>
+                {travelers.map((traveler) => (
+                  <View key={traveler.id} style={[styles(_styleTheme).travelerHeader, themeStyle('components_PackingListMatrix_20', { colors: colors }, _styleTheme)]}>
+                    <Text numberOfLines={1} style={[styles(_styleTheme).headerText, themeStyle('components_PackingListMatrix_21', { colors: colors }, _styleTheme)]}>{traveler.displayName || traveler.name}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+            stickyHeaderIndices={[0]}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            initialNumToRender={24}
+            maxToRenderPerBatch={24}
+            windowSize={7}
+            style={styles(_styleTheme).nativeVerticalScroll}
+          />
         </View>
       </ScrollView>
     </View>
