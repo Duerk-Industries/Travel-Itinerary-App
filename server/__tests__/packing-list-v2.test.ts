@@ -14,6 +14,10 @@ import {
 } from '../src/db';
 import { parsePackingPresetDirectory } from '../src/services/packingListCatalogService';
 import { cleanupTestUsersByEmail, registerAndLoginWebUser, seedTiersForTest } from './helpers';
+import { addTripMemberWithId, isFirebase } from './providerRows';
+
+// The migration and rollback tests exercise Postgres SQL migrations, which Firestore does not have.
+const itPostgres = (name: string, fn: () => Promise<void>) => (isFirebase() ? it.skip : it)(name, fn);
 
 describe('packing lists v2', () => {
   const owner = { email: 'packing-v2-owner@example.com', firstName: 'V2', lastName: 'Owner', password: 'testtest' };
@@ -81,7 +85,8 @@ describe('packing lists v2', () => {
     await replaceUserPackingPreferencesV2(ownerId, ['general', 'hiking'], [{ category: 'Personal', label: 'Personal travel journal' }]);
     const created = await createTripWithGroupAndMembers({ ownerId, tripName: 'V2 trip', members: [] });
     const initial = await getPackingListV2(ownerId, created.trip.id);
-    expect(initial.groups[0].label).toBe('Health & Toiletries');
+    // Groups follow the General preset's own order, whose first section is Documents & Money.
+    expect(initial.groups[0].label).toBe('Documents & Money');
     expect(initial.sources?.some((source) => source.label.toLowerCase().includes('hiking'))).toBe(true);
     expect(initial.sources?.some((source) => source.label.includes('Owner'))).toBe(true);
 
@@ -140,12 +145,7 @@ describe('packing lists v2', () => {
     const tripId = created.trip.id;
 
     // Manually add friend as an active member (bypassing invite for test simplicity)
-    const p = require('../src/db').poolClient();
-    const memberId = require('crypto').randomUUID();
-    await p.query(
-      'INSERT INTO group_members (id, group_id, user_id, added_by) VALUES ($1, $2, $3, $4)',
-      [memberId, created.groupId, friendId, ownerId]
-    );
+    const { memberId } = await addTripMemberWithId(tripId, friendId, ownerId);
 
     // Verify friend's item is present
     const initial = await getPackingListV2(ownerId, tripId);
@@ -179,11 +179,7 @@ describe('packing lists v2', () => {
     });
 
     // Manually add bob as an active member
-    const p = require('../src/db').poolClient();
-    await p.query(
-      'INSERT INTO group_members (id, group_id, user_id, added_by) VALUES ($1, $2, $3, $4)',
-      [require('crypto').randomUUID(), created.groupId, bobLogin.userId, alexLogin.userId]
-    );
+    await addTripMemberWithId(created.trip.id, bobLogin.userId, alexLogin.userId);
 
     const result = await getPackingListV2(alexLogin.userId, created.trip.id);
     const sharedGroup = result.groups.find((g: any) => g.kind === 'multiple_travelers');
@@ -230,7 +226,7 @@ describe('packing lists v2', () => {
     expect(after.groups.some((g: any) => g.items.some((i: any) => i.label === 'Injected by outsider'))).toBe(false);
   });
 
-  it('migration dedup step collapses pre-existing duplicate normalized labels without losing provenance', async () => {
+  itPostgres('migration dedup step collapses pre-existing duplicate normalized labels without losing provenance', async () => {
     const p = poolClient();
     const created = await createTripWithGroupAndMembers({ ownerId, tripName: 'Dedup trip', members: [] });
     const tripId = created.trip.id;
@@ -348,7 +344,7 @@ describe('packing lists v2', () => {
     expect(checks.rows[0]?.packed).toBe(true);
   });
 
-  it('rollback restores rows from the backup tables rather than only dropping them', async () => {
+  itPostgres('rollback restores rows from the backup tables rather than only dropping them', async () => {
     const p = poolClient();
     const created = await createTripWithGroupAndMembers({ ownerId, tripName: 'Rollback restore trip', members: [] });
     const tripId = created.trip.id;

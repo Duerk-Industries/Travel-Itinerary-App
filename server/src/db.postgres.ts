@@ -10009,10 +10009,17 @@ const sourcePriority = (kind: PackingListV2SourceKind, presetKey?: string | null
 
 const rebuildPackingTripV2 = async (client: PoolClient, tripId: string): Promise<void> => {
   const contributionRows = await client.query<any>(
-    `SELECT id, source_kind as "sourceKind", source_user_id as "sourceUserId", source_preset_key as "sourcePresetKey"
+    `SELECT id, source_kind as "sourceKind", source_user_id as "sourceUserId", source_preset_key as "sourcePresetKey",
+            contribution_key as "contributionKey"
      FROM trip_packing_contributions WHERE trip_id = $1 AND removed_at IS NULL`,
     [tripId]
   );
+  // Visit sources highest priority first (General, then Women/Men, trip presets, ...), so item
+  // positions follow the General preset's own order, as on Firestore, rather than whatever
+  // order the rows happen to come back in.
+  contributionRows.rows.sort((a, b) =>
+    sourcePriority(a.sourceKind, a.sourcePresetKey) - sourcePriority(b.sourceKind, b.sourcePresetKey) ||
+    String(a.contributionKey).localeCompare(String(b.contributionKey)));
   const oldItems = await client.query<any>(
     `SELECT id, category, label, normalized_label as "normalizedLabel", position FROM trip_packing_list_items WHERE trip_id = $1`,
     [tripId]
@@ -10185,7 +10192,8 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
   const sourceRows = await p.query<any>(
     `SELECT s.contribution_id as "contributionId", i.id, i.category, i.label, i.position, i.normalized_label as "normalizedLabel"
      FROM trip_packing_item_sources s JOIN trip_packing_list_items i ON i.id = s.trip_item_id
-     JOIN trip_packing_contributions c ON c.id = s.contribution_id AND c.removed_at IS NULL WHERE i.trip_id = $1`,
+     JOIN trip_packing_contributions c ON c.id = s.contribution_id AND c.removed_at IS NULL WHERE i.trip_id = $1
+     ORDER BY i.position`,
     [tripId]
   );
   const contributions = await p.query<any>(`SELECT id, source_kind as "sourceKind", source_user_id as "sourceUserId", source_preset_key as "sourcePresetKey", removed_at as "removedAt" FROM trip_packing_contributions WHERE trip_id = $1`, [tripId]);
@@ -10195,7 +10203,8 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
   const memberByUser = new Map(travelers.filter((member) => member.userId).map((member) => [member.userId as string, member]));
   const inputGroups: any[] = [];
   for (const contribution of activeContributions) {
-    const linked = sourceRows.rows.filter((source) => source.contributionId === contribution.id);
+    // Keep each group in list order; pg-mem does not reliably apply the query's ORDER BY to joins.
+    const linked = sourceRows.rows.filter((source) => source.contributionId === contribution.id).sort((a, b) => a.position - b.position);
     if (!linked.length) continue;
     const preset = contribution.sourcePresetKey ? presetByKey.get(contribution.sourcePresetKey) : null;
     const member = contribution.sourceUserId ? memberByUser.get(contribution.sourceUserId) : null;

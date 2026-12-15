@@ -38,15 +38,20 @@ const rebuildAccess = async (groupId: string, tripId?: string) => {
 };
 
 /** Makes an existing account a full traveler on the trip's group, without the invite flow. */
-export const addTripMember = async (tripId: string, userId: string): Promise<string> => {
+export const addTripMember = async (tripId: string, userId: string): Promise<string> =>
+  (await addTripMemberWithId(tripId, userId)).groupId;
+
+/** As addTripMember, also returning the new membership's id (for the remove-member route). */
+export const addTripMemberWithId = async (tripId: string, userId: string, addedBy = userId): Promise<{ groupId: string; memberId: string }> => {
   const groupId = await groupIdForTrip(tripId);
+  const memberId = randomUUID();
   if (isFirebase()) {
-    await firestore().collection('group_members').doc(randomUUID()).set({ groupId, userId, addedBy: userId, createdAt: new Date().toISOString(), removedAt: null });
+    await firestore().collection('group_members').doc(memberId).set({ groupId, userId, addedBy, createdAt: new Date().toISOString(), removedAt: null });
     await rebuildAccess(groupId, tripId);
   } else {
-    await sql('INSERT INTO group_members (id, group_id, user_id, added_by) VALUES ($1, $2, $3, $3)', [randomUUID(), groupId, userId]);
+    await sql('INSERT INTO group_members (id, group_id, user_id, added_by) VALUES ($1, $2, $3, $4)', [memberId, groupId, userId, addedBy]);
   }
-  return groupId;
+  return { groupId, memberId };
 };
 
 /** Adds guests (travelers without an account) to the trip's group, added by the group's owner. */
