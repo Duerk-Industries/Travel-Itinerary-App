@@ -1280,13 +1280,8 @@ export const setTripPackingItemPacked = async (userId: string, tripId: string, i
     && (member.data() as any).groupId === access.groupId
     && !(member.data() as any).removedAt;
   // Packing Lists v2 derives preset and personal items on demand instead of materializing them
-  // under trip_packing_lists/{tripId}/items. The old legacy-only existence check therefore
-  // rejected every v2 checkbox mutation in Firebase production. Retain the cheap legacy lookup,
-  // then validate a missing item against the same derived view returned by GET /packing-list.
-  const validV2Item = item.exists
-    ? true
-    : (await getPackingListV2(userId, tripId)).items?.some((candidate) => candidate.id === itemId) === true;
-  if (!validV2Item || !validTraveler) {
+  // under trip_packing_lists/{tripId}/items, so look in those sources when the legacy lookup misses.
+  if (!validTraveler || !(item.exists || await isPackingV2SourceItem(tripId, access.groupId, itemId))) {
     throw new Error('Packing item or traveler not found');
   }
   const ref = tripPackingChecksCollection(tripId).doc(`${itemId}_${travelerId}`);
@@ -9336,6 +9331,24 @@ const firebasePackingItem = (data: any, id: string, index = 0): PackingListItem 
   updatedAt: data.updatedAt ?? null,
 });
 
+/**
+ * Checkmarks are stored against item ids, so a rewrite of a list must keep the id of every item that survives it.
+ * Returns a function that hands out the existing document for a label (preferring the same category), once each.
+ */
+const packingItemRefReuser = (docs: any[]) => {
+  const unused = new Set(docs);
+  const labelOf = (data: any) => normalizePackingLabel(String(data.label ?? ''));
+  return {
+    take: (item: { category: string; label: string }): any | null => {
+      const sameLabel = Array.from(unused).filter((doc) => labelOf(doc.data()) === labelOf(item));
+      const match = sameLabel.find((doc) => doc.data().category === item.category) ?? sameLabel[0];
+      if (match) unused.delete(match);
+      return match?.ref ?? null;
+    },
+    leftovers: () => Array.from(unused),
+  };
+};
+
 export const syncPackingPresetCatalogV2 = async (presets: any[]): Promise<PackingPreset[]> => {
   const db = getDb();
   const activeKeys = new Set(presets.map((preset) => preset.key));
@@ -9359,10 +9372,9 @@ export const syncPackingPresetCatalogV2 = async (presets: any[]): Promise<Packin
       updatedAt: nowIso(),
     }, { merge: true });
     const itemCollection = ref.collection('items');
-    const oldItems = await itemCollection.get();
-    oldItems.docs.forEach((doc: any) => batch.delete(doc.ref));
+    const reuse = packingItemRefReuser((await itemCollection.get()).docs);
     for (const item of preset.items) {
-      batch.set(itemCollection.doc(), {
+      batch.set(reuse.take(item) ?? itemCollection.doc(), {
         category: item.category,
         label: item.label,
         normalizedLabel: item.normalizedLabel,
@@ -9371,20 +9383,20 @@ export const syncPackingPresetCatalogV2 = async (presets: any[]): Promise<Packin
         updatedAt: nowIso(),
       });
     }
+    reuse.leftovers().forEach((doc: any) => batch.delete(doc.ref));
   }
   await batch.commit();
+  forgetPackingPresets();
   return listPackingPresetsV2(true);
 };
 
-export const listPackingPresetsV2 = async (includeInactive = false): Promise<PackingPreset[]> => {
+const readPackingPresets = async (): Promise<PackingPreset[]> => {
   const snap = await packingV2PresetCollection().get();
-  const result: PackingPreset[] = [];
-  for (const doc of snap.docs) {
+  const result: PackingPreset[] = await Promise.all(snap.docs.map(async (doc: any) => {
     const data = doc.data() as any;
-    if (!includeInactive && data.isActive === false) continue;
     const itemSnap = await doc.ref.collection('items').get();
     const items = itemSnap.docs.map((itemDoc: any, index: number) => firebasePackingItem(itemDoc.data(), itemDoc.id, index));
-    result.push({
+    return {
       id: doc.id,
       key: String(data.key ?? doc.id),
       label: String(data.label ?? doc.id),
@@ -9394,12 +9406,51 @@ export const listPackingPresetsV2 = async (includeInactive = false): Promise<Pac
       sourceFilename: String(data.sourceFilename ?? `${doc.id}.md`),
       isActive: data.isActive !== false,
       items,
-    });
-  }
+    };
+  }));
   return result.sort((a, b) => {
     const rank = (key: string) => ({ general: 0, women: 1, men: 2 } as Record<string, number>)[key] ?? 3;
     return rank(a.key) - rank(b.key) || a.label.localeCompare(b.label);
   });
+};
+
+// The catalog is ~25 subcollection queries and several hundred documents, and every packing request needs it.
+// Writes on this instance drop the cache; other instances catch up when it expires.
+const PACKING_PRESET_CACHE_MS = 60_000;
+let packingPresetCache: { expiresAt: number; presets: Promise<PackingPreset[]> } | null = null;
+const forgetPackingPresets = (): void => {
+  packingPresetCache = null;
+};
+
+export const listPackingPresetsV2 = async (includeInactive = false): Promise<PackingPreset[]> => {
+  if (!packingPresetCache || packingPresetCache.expiresAt <= Date.now()) {
+    const entry = { expiresAt: Date.now() + PACKING_PRESET_CACHE_MS, presets: readPackingPresets() };
+    entry.presets.catch(() => {
+      if (packingPresetCache === entry) forgetPackingPresets();
+    });
+    packingPresetCache = entry;
+  }
+  const presets = await packingPresetCache.presets;
+  return presets.filter((preset) => includeInactive || preset.isActive);
+};
+
+const isPackingV2SourceItem = async (tripId: string, groupId: string, itemId: string): Promise<boolean> => {
+  const inCatalog = async () => (await listPackingPresetsV2()).some((preset) => preset.items.some((item) => item.id === itemId));
+  if (await inCatalog()) return true;
+  const [tripDoc, members] = await Promise.all([
+    packingV2TripCollection().doc(tripId).get(),
+    getDb().collection('group_members').where('groupId', '==', groupId).where('removedAt', '==', null).get(),
+  ]);
+  const manualItems: any[] = (tripDoc.data() as any)?.manualItems ?? [];
+  if (manualItems.some((item, index) => (item.id ?? `${tripId}-manual-${index}`) === itemId)) return true;
+  const personal = await Promise.all(members.docs
+    .map((member: any) => member.data().userId)
+    .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+    .map((id: string) => userPackingCollection(id).doc(itemId).get()));
+  if (personal.some((doc: any) => doc.exists)) return true;
+  // Another instance may have added the preset item since this one cached the catalog.
+  forgetPackingPresets();
+  return inCatalog();
 };
 
 export const getUserPackingPreferencesV2 = async (userId: string): Promise<PackingPresetPreference> => {
@@ -9429,9 +9480,9 @@ export const replaceUserPackingPreferencesV2 = async (
   const batch = db.batch();
   batch.set(packingV2PreferenceCollection().doc(userId), { userId, presetKeys, updatedAt: nowIso() }, { merge: true });
   const existing = await userPackingCollection(userId).get();
-  existing.docs.forEach((doc: any) => batch.delete(doc.ref));
+  const reuse = packingItemRefReuser(existing.docs);
   for (const item of items) {
-    batch.set(userPackingCollection(userId).doc(), {
+    batch.set(reuse.take(item) ?? userPackingCollection(userId).doc(), {
       category: item.category,
       label: item.label,
       normalizedLabel: normalizePackingLabel(item.label),
@@ -9440,6 +9491,7 @@ export const replaceUserPackingPreferencesV2 = async (
       updatedAt: nowIso(),
     });
   }
+  reuse.leftovers().forEach((doc: any) => batch.delete(doc.ref));
   await batch.commit();
   return { preferences: { userId, presetKeys }, items: await getUserPackingListV2(userId) };
 };
@@ -9470,15 +9522,19 @@ export const reconcileUserPackingListsV2 = async (userId: string): Promise<{ tri
 export const getPackingListV2 = async (userId: string, tripId: string): Promise<PackingListV2Trip> => {
   const access = await ensureUserCanReadTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to view this trip');
-  const travelers = (await listGroupMembers(access.groupId, userId)).filter((member) => !member.removedAt).map((member) => ({
+  const [members, presets, tripDoc, checksSnap] = await Promise.all([
+    listGroupMembers(access.groupId, userId),
+    listPackingPresetsV2(),
+    packingV2TripCollection().doc(tripId).get(),
+    tripPackingChecksCollection(tripId).where('packed', '==', true).get(),
+  ]);
+  const travelers = members.filter((member) => !member.removedAt).map((member) => ({
     id: member.id,
     userId: member.userId ?? null,
     name: [member.firstName, member.lastName].filter(Boolean).join(' ') || member.guestName || member.email || 'Traveler',
     email: member.email ?? null,
   }));
-  const presets = await listPackingPresetsV2();
   const presetByKey = new Map(presets.map((preset) => [preset.key, preset]));
-  const tripDoc = await packingV2TripCollection().doc(tripId).get();
   const tripData = tripDoc.data() as any;
   const tripPresetKeys = Array.isArray(tripData?.presetKeys) ? tripData.presetKeys.filter((key: unknown): key is string => typeof key === 'string') : [];
   const disabledPresetKeys = new Set<string>(Array.isArray(tripData?.disabledPresetKeys) ? tripData.disabledPresetKeys.filter((key: unknown): key is string => typeof key === 'string') : []);
@@ -9486,9 +9542,14 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
   const manualItems = Array.isArray(tripData?.manualItems) ? tripData.manualItems : [];
   const inputGroups: any[] = [];
   const attachedPresetKeys = new Set<string>(tripPresetKeys);
-  for (const member of travelers) {
-    if (!member.userId) continue;
-    const preferences = await getUserPackingPreferencesV2(member.userId);
+  const memberLists = await Promise.all(travelers.filter((member) => member.userId).map(async (member) => {
+    const [preferences, personal] = await Promise.all([
+      getUserPackingPreferencesV2(member.userId as string),
+      getUserPackingListV2(member.userId as string),
+    ]);
+    return { member, userId: member.userId as string, preferences, personal };
+  }));
+  for (const { member, userId: memberUserId, preferences, personal } of memberLists) {
     for (const key of preferences.presetKeys) {
       if (disabledPresetKeys.has(key)) continue;
       const preset = presetByKey.get(key);
@@ -9496,8 +9557,7 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
       attachedPresetKeys.add(key);
       inputGroups.push({ key, label: preset.label, kind: 'preset', order: key === 'general' ? 0 : undefined, ownerMemberId: null, items: preset.items });
     }
-    const personal = await getUserPackingListV2(member.userId);
-    if (!disabledPersonalUserIds.has(member.userId) && personal.length) inputGroups.push({ key: `personal:${member.userId}`, label: `${member.name}'s list`, kind: 'personal', ownerMemberId: member.userId, items: personal.map((item) => ({ ...item, personalOwnerIds: [member.userId] })) });
+    if (!disabledPersonalUserIds.has(memberUserId) && personal.length) inputGroups.push({ key: `personal:${memberUserId}`, label: `${member.name}'s list`, kind: 'personal', ownerMemberId: memberUserId, items: personal.map((item) => ({ ...item, personalOwnerIds: [memberUserId] })) });
   }
   for (const key of tripPresetKeys) {
     if (disabledPresetKeys.has(key)) continue;
@@ -9505,7 +9565,6 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
     if (preset) inputGroups.push({ key, label: preset.label, kind: 'preset', items: preset.items });
   }
   if (manualItems.length) inputGroups.push({ key: 'trip_manual', label: 'Trip additions', kind: 'trip_manual', items: manualItems.map((item: any, index: number) => ({ ...item, id: item.id ?? `${tripId}-manual-${index}`, position: index })) });
-  const checksSnap = await tripPackingChecksCollection(tripId).where('packed', '==', true).get();
   const packedBy = new Map<string, string[]>();
   checksSnap.docs.forEach((doc: any) => {
     const data = doc.data() as any;
@@ -9574,10 +9633,12 @@ export const setTripPackingSourceV2 = async (
 
 export const removePackingPresetV2 = async (presetKey: string): Promise<void> => {
   await packingV2PresetCollection().doc(presetKey).set({ isActive: false, updatedAt: nowIso() }, { merge: true });
+  forgetPackingPresets();
 };
 
 export const reactivatePackingPresetV2 = async (presetKey: string): Promise<void> => {
   await packingV2PresetCollection().doc(presetKey).set({ isActive: true, updatedAt: nowIso() }, { merge: true });
+  forgetPackingPresets();
 };
 
 export const updatePackingPresetV2 = async (presetKey: string, patch: { label?: string; description?: string; items?: Array<{ category: string; label: string }> }): Promise<PackingPreset | null> => {
@@ -9589,20 +9650,22 @@ export const updatePackingPresetV2 = async (presetKey: string, patch: { label?: 
   if (patch.description !== undefined) update.description = patch.description;
   if (patch.items) {
     const batch = getDb().batch();
-    const oldItems = await ref.collection('items').get();
-    oldItems.docs.forEach((item: any) => batch.delete(item.ref));
+    const reuse = packingItemRefReuser((await ref.collection('items').get()).docs);
     const seen = new Set<string>();
     for (const item of patch.items) {
       const normalizedLabel = normalizePackingLabel(item.label);
       if (!item.category.trim() || !normalizedLabel || seen.has(normalizedLabel)) continue;
       seen.add(normalizedLabel);
-      batch.set(ref.collection('items').doc(), { category: item.category.trim(), label: item.label.trim(), normalizedLabel, position: seen.size - 1, updatedAt: nowIso() });
+      const next = { category: item.category.trim(), label: item.label.trim() };
+      batch.set(reuse.take(next) ?? ref.collection('items').doc(), { ...next, normalizedLabel, position: seen.size - 1, updatedAt: nowIso() });
     }
+    reuse.leftovers().forEach((item: any) => batch.delete(item.ref));
     batch.set(ref, update, { merge: true });
     await batch.commit();
   } else {
     await ref.set(update, { merge: true });
   }
+  forgetPackingPresets();
   return (await listPackingPresetsV2(true)).find((preset) => preset.key === presetKey) ?? null;
 };
 

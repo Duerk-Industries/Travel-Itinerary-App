@@ -375,3 +375,14 @@ describe('session tokens and server URLs', () => {
     expect(areScreenReadsPaused('https://test.example', 'session-a')).toBe(false);
   });
 });
+
+it('does not refetch the open packing list after a trip packing write, but does after other packing writes', async () => {
+  const cache = session(); const network = global.fetch as jest.Mock;
+  const invalidate = jest.spyOn(cache.client, 'invalidateQueries');
+  const refetchedPacking = () => invalidate.mock.calls.some(([filters]) => (filters as any)?.queryKey?.[0] === 'packing');
+  network.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(json({ items: [] }));
+  await screenFetch('https://test.example/api/trips/t/packing-list/checks', { method: 'PATCH', headers: auth, body: '{}' });
+  expect(refetchedPacking()).toBe(false);
+  await screenFetch('https://test.example/api/account/packing-list', { method: 'PUT', headers: auth, body: '{}' });
+  expect(refetchedPacking()).toBe(true);
+});

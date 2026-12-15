@@ -78,7 +78,10 @@ const write = async (cache: ScreenCache, pathname: string, input: RequestInfo | 
       cache.persist();
       // Revalidate on next read; do not refresh an open form behind its draft.
       await cache.client.invalidateQueries({ predicate: affected, refetchType: 'none' });
-      if (/packing|members|groups|trip-templates/.test(pathname)) {
+      // A trip packing write returns the list it changed (and a tick returns nothing to change), so refetching
+      // the open list would only rebuild it on the server a second time.
+      const tripPackingWrite = /^\/api\/trips\/[^/]+\/packing-list(\/|$)/.test(pathname);
+      if (!tripPackingWrite && /packing|members|groups|trip-templates/.test(pathname)) {
         void cache.client.invalidateQueries({ queryKey: ['packing'] });
       }
     }

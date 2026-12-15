@@ -5,8 +5,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { shadowStyle } from '../utils/shadowStyle';
 import FeatureCohortEditor from '../components/FeatureCohortEditor';
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
 import Modal from '../components/KeyboardAwareModal';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 
@@ -310,18 +310,23 @@ const FeaturesSection: React.FC<{ backendUrl: string; headers: Record<string, st
   const [flags, setFlags] = useState<FeatureFlag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
-  const [reasonInputs, setReasonInputs] = useState<Record<string, string>>({});
-  const [reasonVisible, setReasonVisible] = useState<Record<string, boolean>>({});
+  const [draft, setDraft] = useState<Record<string, boolean>>({});
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const saveLock = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const data = await apiFetch(backendUrl, headers, '/features');
-      setFlags(data.features ?? []);
-    } catch (e: any) {
-      setError(e.message);
+      const loadedFlags: FeatureFlag[] = data.features ?? [];
+      setFlags([...loadedFlags].sort((a, b) => a.key.localeCompare(b.key)));
+      setDraft(Object.fromEntries(loadedFlags.map((flag) => [flag.key, flag.enabled])));
+      setReason('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Feature flags could not load.');
     } finally {
       setLoading(false);
     }
@@ -329,31 +334,57 @@ const FeaturesSection: React.FC<{ backendUrl: string; headers: Record<string, st
 
   useEffect(() => { load(); }, [load]);
 
-  const toggle = async (flag: FeatureFlag) => {
-    const reason = (reasonInputs[flag.key] ?? '').trim();
-    if (reason.length < 3) {
-      setReasonVisible((v) => ({ ...v, [flag.key]: true }));
+  const changedFlags = flags.filter((flag) => draft[flag.key] !== flag.enabled);
+
+  const apply = async () => {
+    if (saveLock.current || changedFlags.length === 0) return;
+    if (reason.trim().length < 3) {
+      setError('Enter a reason of at least 3 characters before applying changes.');
       return;
     }
-    setPendingKey(flag.key);
+    saveLock.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    const saved = new Map<string, boolean>();
+    const failures: string[] = [];
     try {
-      await apiFetch(backendUrl, headers, `/features/${flag.key}/flag`, {
-        method: 'PATCH',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: !flag.enabled, reason }),
-      });
-      setReasonInputs((r) => ({ ...r, [flag.key]: '' }));
-      setReasonVisible((v) => ({ ...v, [flag.key]: false }));
-      await load();
-    } catch (e: any) {
-      setError(e.message);
+      for (const flag of changedFlags) {
+        try {
+          await apiFetch(backendUrl, headers, `/features/${encodeURIComponent(flag.key)}/flag`, {
+            method: 'PATCH',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: draft[flag.key], reason: reason.trim() }),
+          });
+          saved.set(flag.key, draft[flag.key]);
+        } catch (e) {
+          failures.push(`${flag.key}: ${e instanceof Error ? e.message : 'Could not save.'}`);
+        }
+      }
+      setFlags((current) => current.map((flag) => (
+        saved.has(flag.key) ? { ...flag, enabled: saved.get(flag.key)! } : flag
+      )));
+      if (failures.length > 0) {
+        setError(`Some changes could not be saved. Unsaved changes are still selected. ${failures.join('; ')}`);
+      } else {
+        setReason('');
+        setNotice('Feature flag changes applied.');
+      }
     } finally {
-      setPendingKey(null);
+      saveLock.current = false;
+      setSaving(false);
     }
   };
 
+  const reset = () => {
+    if (saveLock.current) return;
+    setDraft(Object.fromEntries(flags.map((flag) => [flag.key, flag.enabled])));
+    setReason('');
+    setError(null);
+    setNotice(null);
+  };
+
   if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_12', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
-  if (error) return <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_13', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text>;
 
   return (
     <View style={localStyles((theme ?? _styleTheme)).section}>
@@ -366,40 +397,63 @@ const FeaturesSection: React.FC<{ backendUrl: string; headers: Record<string, st
               <Text style={[localStyles((theme ?? _styleTheme)).cardTitle, themeStyle('tabs_AdminTab_16', { theme: theme }, (theme ?? _styleTheme))]}>{flag.key}</Text>
               {flag.description ? <Text style={[localStyles((theme ?? _styleTheme)).cardSub, themeStyle('tabs_AdminTab_17', { theme: theme }, (theme ?? _styleTheme))]}>{flag.description}</Text> : null}
             </View>
-            <View
-              style={[
-                localStyles((theme ?? _styleTheme)).badge,
-                themeStyle('tabs_AdminTab_18', { flag: flag, theme: theme }, (theme ?? _styleTheme)),
-              ]}
-            >
-              <Text style={localStyles((theme ?? _styleTheme)).badgeText}>{flag.enabled ? 'ON' : 'OFF'}</Text>
-            </View>
+            <Switch
+              testID={`feature-flag-toggle-${flag.key}`}
+              accessibilityLabel={`${flag.key} feature flag`}
+              value={draft[flag.key] ?? flag.enabled}
+              disabled={saving}
+              onValueChange={(enabled) => {
+                if (saveLock.current) return;
+                setDraft((current) => ({ ...current, [flag.key]: enabled }));
+                setNotice(null);
+              }}
+            />
           </View>
           {flag.supportsCohort && <FeatureCohortEditor featureKey={flag.key} backendUrl={backendUrl} headers={headers} theme={theme} />}
-          {reasonVisible[flag.key] || true ? (
-            <View style={localStyles((theme ?? _styleTheme)).inlineForm}>
-              <TextInput
-                style={[localStyles((theme ?? _styleTheme)).smallInput, getInputStyle(theme)]}
-                placeholder="Reason (required)"
-                placeholderTextColor={theme.colors.textMuted}
-                value={reasonInputs[flag.key] ?? ''}
-                onChangeText={(t: string) => setReasonInputs((r) => ({ ...r, [flag.key]: t }))}
-              />
-              <TouchableOpacity
-                style={[
-                  localStyles((theme ?? _styleTheme)).smallButton,
-                  themeStyle('tabs_AdminTab_19', { theme: theme }, (theme ?? _styleTheme)),
-                  pendingKey === flag.key && localStyles((theme ?? _styleTheme)).buttonDisabled,
-                ]}
-                disabled={pendingKey === flag.key}
-                onPress={() => toggle(flag)}
-              >
-                <Text style={[localStyles((theme ?? _styleTheme)).smallButtonText, themeStyle('ctaLabel', {}, (theme ?? _styleTheme))]}>{flag.enabled ? 'Disable' : 'Enable'}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
         </View>
       ))}
+      {flags.length > 0 && (
+        <View style={[localStyles(theme).card, getCardStyle(theme)]}>
+          <Text style={localStyles(theme).cardTitle}>Reason for changes (required)</Text>
+          <TextInput
+            testID="feature-flags-reason"
+            accessibilityLabel="Reason for feature flag changes"
+            style={[localStyles(theme).smallInput, getInputStyle(theme)]}
+            placeholder="Enter a reason (at least 3 characters)"
+            placeholderTextColor={theme.colors.textMuted}
+            value={reason}
+            editable={!saving}
+            multiline
+            numberOfLines={3}
+            textAlignVertical="top"
+            onChangeText={setReason}
+          />
+          <View style={[localStyles(theme).inlineForm, localStyles(theme).tierButtons]}>
+            <TouchableOpacity
+              testID="feature-flags-apply"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: saving || changedFlags.length === 0, busy: saving }}
+              style={[localStyles(theme).smallButton, themeStyle('tabs_AdminTab_19', { theme }, theme), (saving || changedFlags.length === 0) && localStyles(theme).buttonDisabled]}
+              disabled={saving || changedFlags.length === 0}
+              onPress={() => void apply()}
+            >
+              <Text style={[localStyles(theme).smallButtonText, themeStyle('ctaLabel', {}, theme)]}>{saving ? 'Applying...' : 'Apply'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID="feature-flags-reset"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: saving }}
+              style={[localStyles(theme).smallButton, saving && localStyles(theme).buttonDisabled]}
+              disabled={saving}
+              onPress={reset}
+            >
+              <Text style={localStyles(theme).smallButtonText}>Reset</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+      {error && <Text accessibilityRole="alert" style={localStyles(theme).errorText}>{error}</Text>}
+      {notice && <Text accessibilityLiveRegion="polite" style={localStyles(theme).cardSub}>{notice}</Text>}
     </View>
   );
 };

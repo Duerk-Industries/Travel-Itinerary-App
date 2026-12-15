@@ -20,10 +20,10 @@
     "@wanderbunnies/plaid-transactions": "file:../packages/plaid-transactions"
   },
   "overrides": {
-    "minimatch": "11.0.1",
+    "minimatch": "11.0.13",
     "brace-expansion": "5.0.12",
     "ts-deepmerge": "8.0.0",
-    "websocket-driver": "0.7.5",
+    "websocket-driver": "0.8.3",
     "@tootallnate/once": "3.0.1",
     "@google-cloud/storage": {
       "uuid": "^11.1.1"
@@ -37,8 +37,8 @@
     "teeny-request": {
       "uuid": "^11.1.1"
     },
-    "protobufjs": "7.6.5",
-    "fast-xml-parser": "5.10.1",
+    "protobufjs": "7.6.6",
+    "fast-xml-parser": "5.12.1",
     "qs": "6.16.2",
     "body-parser": "1.20.9",
     "express": "^4.22.2",
@@ -48,8 +48,9 @@
     "baseline-browser-mapping": "2.11.25",
     "browserslist": "4.29.0",
     "proxy-addr": "^2.0.8",
-    "glob": "14.0.2",
-    "test-exclude": "8.0.0"
+    "glob": "14.0.9",
+    "test-exclude": "8.0.0",
+    "cross-spawn": "^7.1.1"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^5.12.0",
