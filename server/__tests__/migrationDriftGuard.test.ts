@@ -138,7 +138,7 @@ describe('Postgres schema drift guard', () => {
     }
   });
 
-  it('forward-only migrations never contain a DROP statement (rollbacks belong in a companion .rollback.sql)', () => {
+  it('forward-only migrations never contain an unapproved DROP statement (rollbacks belong in a companion .rollback.sql)', () => {
     // server/migrations/runner.ts executes a migration file's raw contents
     // verbatim inside one BEGIN/COMMIT — it does not parse or strip "-- Up"
     // / "-- Down" comment markers. Two migrations (20260216_add_trip_activity
@@ -168,7 +168,13 @@ describe('Postgres schema drift guard', () => {
       const isBlogPublicationRequestedByFkUpgrade = file === '20260901_add_blog_publication_requested_by_nullable.sql'
         && /DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+blog_publication_epochs_requested_by_fkey/i.test(sql)
         && /DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+blog_publication_epochs_requested_by_fk\b/i.test(sql);
-      if (/\bDROP\s+(TABLE|INDEX|COLUMN|CONSTRAINT)\b/i.test(sql) && !isPackingV2LegacyConstraintUpgrade && !isBlogPublicationRequestedByFkUpgrade) {
+      // Expands the feed's allowed types by replacing its CHECK constraint in the
+      // migration transaction. Exempt only this statement, so other DROP operations
+      // in the same file still fail the guard.
+      const sqlToCheck = file === '20261212_trip_activity_draft_types.sql'
+        ? sql.replace(/^ALTER TABLE trip_activity DROP CONSTRAINT IF EXISTS chk_trip_activity_type;[\t ]*\r?$/gm, '')
+        : sql;
+      if (/\bDROP\s+(TABLE|INDEX|COLUMN|CONSTRAINT)\b/i.test(sqlToCheck) && !isPackingV2LegacyConstraintUpgrade && !isBlogPublicationRequestedByFkUpgrade) {
         offenders.push(file);
       }
     }
