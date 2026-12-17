@@ -7,6 +7,8 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { PremiumSubscriptionPanel } from '../components/PremiumSubscriptionPanel';
+import { ThemeProvider } from '../theme/ThemeContext';
+import { getAppTheme } from '../theme/theme';
 import {
   createCheckoutSession,
   createPortalSession,
@@ -79,6 +81,19 @@ const plans = [
 ];
 
 describe('PremiumSubscriptionPanel', () => {
+  it('inherits the app appearance and supports an explicit preference override', () => {
+    const draw = (mode: 'light' | 'dark', preference?: string) => <ThemeProvider theme={getAppTheme(mode, mode)}>
+      <PremiumSubscriptionPanel backendUrl="https://wanderbunnies.test" token="token" billingStatus={baseStatus}
+        plans={plans} onRefresh={jest.fn()} appearancePreference={preference} />
+    </ThemeProvider>;
+    const screen = render(draw('dark'));
+    expect(screen.getByText('Premium').props.style.color).toBe(getAppTheme('dark', 'dark').colors.text);
+    screen.rerender(draw('light'));
+    expect(screen.getByText('Premium').props.style.color).toBe(getAppTheme('light', 'light').colors.text);
+    screen.rerender(draw('dark', 'light'));
+    expect(screen.getByText('Premium').props.style.color).toBe(getAppTheme('light', 'light').colors.text);
+  });
+
   const originalPremiumTrialsFlag = process.env.EXPO_PUBLIC_PREMIUM_TRIALS_ENABLED;
 
   beforeEach(() => {

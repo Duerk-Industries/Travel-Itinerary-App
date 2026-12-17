@@ -13,6 +13,11 @@ Components may combine named styles and pass runtime values to a registered defi
 
 `ThemeProvider` supplies the resolved preference. `useAppTheme()` also supports standalone screens, including the anonymous public blog reader: the stored preference wins over system appearance, and Auto follows the system. `resolveComponentTheme()` fills older partial theme props from the active theme. Memoized component styles include the theme in their dependencies.
 
+Embedded screens and controls, including admin pages, packing lists, and billing panels,
+inherit this provider. Do not independently resolve Auto against the system scheme in
+a child component: that overrides a user's explicit Light or Dark selection. A component's
+explicit theme or appearance prop may override the inherited theme when needed.
+
 Use semantic color pairs:
 
 | Purpose | Background | Text |

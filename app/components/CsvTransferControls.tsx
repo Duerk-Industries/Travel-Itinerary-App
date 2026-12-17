@@ -1,5 +1,5 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
-import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme, type AppTheme } from '../theme/theme';
+import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useMemo, useRef, useState } from 'react';
@@ -55,7 +55,7 @@ const CsvTransferControls: React.FC<Props> = ({ entity, backendUrl, headers, tri
   const showCsvControls = useCsvControlsVisible();
   const canImportCsv = showCsvControls && enabledImport && !readOnly;
   const canExportCsv = showCsvControls && enabledExport;
-  const colors = (theme ?? getAppTheme('light', 'light')).colors;
+  const colors = theme.colors;
   const [reviewRows, setReviewRows] = useState<Array<ImportReviewRow<Record<string, unknown>>>>([]);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [modalVisible, setModalVisible] = useState(false);

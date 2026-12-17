@@ -3,11 +3,11 @@ import { useScreenQuery, ScreenRequestError } from '../cache/useScreenQuery';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PackingListItem, PackingListTraveler, PackingListV2Trip, PackingPresetPreference } from '../../server/src/types';
 import IconText from './IconText';
-import { packingListPrintCss, themeStyle, getAppTheme, type AppTheme } from '../theme/theme';
+import { packingListPrintCss, themeStyle, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import HorizontalTableScroll from './HorizontalTableScroll';
 import PackingListMatrix from './PackingListMatrix';
 import SelectField, { type SelectFieldOption } from './SelectField';
@@ -130,8 +130,7 @@ export const buildPrintablePackingListHtml = (
 
 const PackingListTable: React.FC<Props> = ({ backendUrl, headers, tripId, variant, title, allowPrint = false, printTitle, theme: providedTheme }) => {
   const _styleTheme = useStyleTheme();
-  const colorScheme = useColorScheme();
-  const theme = providedTheme ?? getAppTheme('auto', colorScheme);
+  const theme = providedTheme ?? _styleTheme;
   const [hasLoaded, setHasLoaded] = useState(false);
   const [items, setItems] = useState<PackingItem[]>([]);
   const [travelers, setTravelers] = useState<Traveler[]>([]);

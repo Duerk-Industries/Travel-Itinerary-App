@@ -1,5 +1,6 @@
 import { themeStyle, getAppTheme as getStyleTheme, getAppTheme } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
+import { isAppearancePreference } from '../utils/appearancePreference';
 import React, { useState, useCallback } from 'react';
 import {
   View,
@@ -45,11 +46,13 @@ export const PremiumSubscriptionPanel: React.FC<Props> = ({
   onRefresh,
   checkoutSuccessMessage = null,
   onDismissCheckoutSuccess,
-  appearancePreference = 'auto',
+  appearancePreference,
   systemColorScheme,
 }) => {
   const _styleTheme = useStyleTheme();
-  const theme = getAppTheme(appearancePreference as any, systemColorScheme);
+  const theme = appearancePreference === undefined && systemColorScheme === undefined
+    ? _styleTheme
+    : getAppTheme(isAppearancePreference(appearancePreference) ? appearancePreference : 'auto', systemColorScheme ?? _styleTheme.mode);
   const styles = makeStyles(theme);
 
   const [selectedPlan, setSelectedPlan] = useState<BillingPlanKey>('premium_monthly');

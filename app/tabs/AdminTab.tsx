@@ -1,12 +1,12 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from '../components/IconText';
-import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as getStyleTheme, getAppTheme, type AppTheme } from '../theme/theme';
+import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as getStyleTheme, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { shadowStyle } from '../utils/shadowStyle';
 import FeatureCohortEditor from '../components/FeatureCohortEditor';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Modal from '../components/KeyboardAwareModal';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 
@@ -3519,8 +3519,7 @@ const AdminTab: React.FC<AdminTabProps> = ({
   onAiOpsSectionChange,
 }) => {
   const _styleTheme = useStyleTheme();
-  const colorScheme = useColorScheme();
-  const theme = getAppTheme('auto', colorScheme);
+  const theme = _styleTheme;
   const [section, setSection] = useState<AdminSection>(initialSection);
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
   const [loadedTiers, setLoadedTiers] = useState<Tier[]>([]);
