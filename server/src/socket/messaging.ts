@@ -57,6 +57,7 @@ export const SERVER_EVENTS = {
   MESSAGE_HISTORY: 'chat:message_history',
   MESSAGE_HISTORY_PAGE: 'chat:message_history_page',
   ERROR: 'chat:error',
+  ITINERARY_DRAFTS_CHANGED: 'itinerary:drafts_changed',
 } as const;
 
 const PALETTE = [

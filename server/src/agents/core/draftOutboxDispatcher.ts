@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { SERVER_EVENTS } from '@wanderbunnies/messaging';
+import { SERVER_EVENTS } from '../../socket/messaging';
 import * as db from '../../db';
 import { triggerBlogSyncForTrip } from '../../blog/triggerSync';
 import { logError, logInfo } from '../../logger';
