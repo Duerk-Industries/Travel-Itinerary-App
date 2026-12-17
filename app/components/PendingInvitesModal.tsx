@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
-import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import type { GroupInvite, PendingTripShareInvite } from '../types/invites';
 
@@ -67,7 +68,7 @@ const PendingInvitesModalComponent: React.FC<PendingInvitesModalProps> = ({
           <Text style={styles.helperText}>
             Choose which pending trip access requests you want to accept.
           </Text>
-          <ScrollView style={styles.inviteList} contentContainerStyle={styles.inviteListContent}>
+          <ScrollView scrollPolicy="dialog" style={styles.inviteList} contentContainerStyle={styles.inviteListContent}>
             {pendingFollowCode ? (
               <View style={styles.inviteCard}>
                 <Text style={styles.bodyText}>Follow shared trip</Text>

@@ -36,7 +36,8 @@ import PendingExpenseLogoutDialog from './components/PendingExpenseLogoutDialog'
  * then UI sections render conditionally based on the active page.
  */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
+import { Alert, AppState, Image, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
+import { SharedScrollView as ScrollView } from './components/SharedScrollView';
 import { SafeAreaView as NativeSafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -3525,11 +3526,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     <ScrollView
       style={styles.pageScroll}
       contentContainerStyle={[styles.pageScrollContent, iosSafariContentInsetStyle, showBottomTabs && activeTripId ? styles.pageViewportInnerFabClearance : null]}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-      nestedScrollEnabled
-      contentInsetAdjustmentBehavior="automatic"
-      showsVerticalScrollIndicator
     >
       <View style={styles.pageScrollInner}>{content}</View>
     </ScrollView>
@@ -4529,9 +4525,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         <ScrollView
           style={styles.signedOutScroll}
           contentContainerStyle={[styles.signedOutScrollContent, iosSafariContentInsetStyle]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          contentInsetAdjustmentBehavior="automatic"
         >
           <TouchableOpacity
             onPress={() => setShowAuthForm(false)}

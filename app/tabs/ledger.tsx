@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as 
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useMemo, useState } from 'react';
-import { ScrollView, Text, View, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { Text, View, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import { useCsvControlsVisible } from '../hooks/useCsvControlsVisible';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 import ExpenseCovering from './ExpenseCovering';

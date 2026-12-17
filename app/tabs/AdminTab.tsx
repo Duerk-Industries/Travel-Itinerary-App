@@ -6,7 +6,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { shadowStyle } from '../utils/shadowStyle';
 import FeatureCohortEditor from '../components/FeatureCohortEditor';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 
@@ -1264,7 +1265,7 @@ const TiersSection: React.FC<{
                 ))}
               </View>
 
-              <ScrollView style={localStyles((theme ?? _styleTheme)).tableBodyScroll} nestedScrollEnabled>
+              <ScrollView style={localStyles((theme ?? _styleTheme)).tableBodyScroll}>
                 {tableRows.map((row, index) => (
                   <View
                     key={row.key}

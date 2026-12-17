@@ -1,7 +1,8 @@
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { memo } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
@@ -59,7 +60,7 @@ const DialogShellComponent: React.FC<DialogShellProps> = ({
         ) : null}
         {message ? <Text style={styles.helperText}>{message}</Text> : null}
         {scrollable ? (
-          <ScrollView style={themeStyle('dialogScroll', {}, _styleTheme)} keyboardShouldPersistTaps="handled" nestedScrollEnabled showsVerticalScrollIndicator>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('dialogScroll', {}, _styleTheme)}>
             {children}
           </ScrollView>
         ) : children}

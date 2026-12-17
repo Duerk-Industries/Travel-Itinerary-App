@@ -4,7 +4,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Alert, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -820,11 +821,10 @@ const AccountProfileManagement = ({
           useNativeModal
           cardStyle={isCompactDialog ? themeStyle('tabs_AccountProfileManagement_21', {  }, (theme ?? _styleTheme)) : undefined}
         >
-            <ScrollView
+            <ScrollView scrollPolicy="dialog"
               testID="address-editor-scroll"
               style={themeStyle('tabs_AccountProfileManagement_22', { isCompactDialog: isCompactDialog }, (theme ?? _styleTheme))}
               contentContainerStyle={themeStyle('tabs_AccountProfileManagement_23', {  }, (theme ?? _styleTheme))}
-              keyboardShouldPersistTaps="handled"
             >
               <DraftTextInput
                 style={styles.input}

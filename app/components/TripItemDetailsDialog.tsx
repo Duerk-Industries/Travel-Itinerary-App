@@ -5,7 +5,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import AddToCalendarButton from './AddToCalendarButton';
 import { type CalendarEvent } from '../utils/calendarEvents';
 import React, { memo, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 
 import DialogShell from './DialogShell';
 
@@ -79,7 +80,7 @@ const TripItemDetailsDialogComponent: React.FC<TripItemDetailsDialogProps> = ({
         </View>
         {subtitle ? <Text style={detailStyles.subtitle} numberOfLines={3}>{subtitle}</Text> : null}
       </View>
-      <ScrollView style={themeStyle('components_TripItemDetailsDialog_2', {  }, (theme ?? _styleTheme))} contentContainerStyle={detailStyles.body} keyboardShouldPersistTaps="handled">
+      <ScrollView scrollPolicy="dialog" style={themeStyle('components_TripItemDetailsDialog_2', {  }, (theme ?? _styleTheme))} contentContainerStyle={detailStyles.body}>
         {rows.map((row) => (
           <View key={row.label} style={detailStyles.row}>
             <Text style={detailStyles.label}>{row.label}</Text>

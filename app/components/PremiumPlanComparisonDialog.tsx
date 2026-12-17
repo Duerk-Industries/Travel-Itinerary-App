@@ -1,7 +1,8 @@
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Platform, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
 import {
   createCheckoutSession,
@@ -196,7 +197,7 @@ const PremiumPlanComparisonDialog: React.FC<PremiumPlanComparisonDialogProps> = 
       accessibilityRole="alert"
       cardStyle={[styles.planComparisonModal, isCompact && themeStyle('components_PremiumPlanComparisonDialog_1', {  }, _styleTheme)]}
     >
-      <ScrollView
+      <ScrollView scrollPolicy="dialog"
         testID="premium-plan-comparison-scroll"
         style={themeStyle('components_PremiumPlanComparisonDialog_2', { isCompact: isCompact }, _styleTheme)}
         contentContainerStyle={themeStyle('components_PremiumPlanComparisonDialog_3', {  }, _styleTheme)}

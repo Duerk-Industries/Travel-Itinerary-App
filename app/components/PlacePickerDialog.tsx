@@ -4,7 +4,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { shadowStyle } from '../utils/shadowStyle';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 
 import DateField from './DateField';
@@ -170,12 +171,9 @@ const PlacePickerDialog: React.FC<PlacePickerDialogProps> = ({
           accessibilityLabel="Add a place"
           testID="place-dialog"
         >
-          <ScrollView
+          <ScrollView scrollPolicy="dialog"
             testID="place-dialog-scroll"
             style={themeStyle('dialogScroll', {}, (theme ?? _styleTheme))}
-            keyboardShouldPersistTaps="handled"
-            nestedScrollEnabled
-            showsVerticalScrollIndicator
           >
           <Text style={[styles((theme ?? _styleTheme)).title, colors && themeStyle('components_PlacePickerDialog_2', { colors: colors }, (theme ?? _styleTheme))]}>Add a place</Text>
           <Text style={[styles((theme ?? _styleTheme)).label, colors && themeStyle('components_PlacePickerDialog_3', { colors: colors }, (theme ?? _styleTheme))]}>Place name</Text>
@@ -195,7 +193,7 @@ const PlacePickerDialog: React.FC<PlacePickerDialogProps> = ({
               ) : null}
             </View>
             {showDropdown ? (
-              <ScrollView style={[styles((theme ?? _styleTheme)).dropdownList, colors && themeStyle('components_PlacePickerDialog_5', { colors: colors }, (theme ?? _styleTheme))]} nestedScrollEnabled keyboardShouldPersistTaps="handled" testID="place-dialog-suggestions">
+              <ScrollView scrollPolicy="dialog" style={[styles((theme ?? _styleTheme)).dropdownList, colors && themeStyle('components_PlacePickerDialog_5', { colors: colors }, (theme ?? _styleTheme))]} testID="place-dialog-suggestions">
                 {suggestions.map((item) => (
                   <Pressable
                     key={`place-suggestion-${item.id}`}

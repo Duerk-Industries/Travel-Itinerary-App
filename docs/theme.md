@@ -32,6 +32,34 @@ Use semantic color pairs:
 
 The screen palettes use neutral graphite colors with mode-specific CTA gradients (`ctaGradientStart` / `ctaGradientEnd`), matching `onCta` text, and muted gold premium accents. Previous color values are preserved beside the tokens in comments. Placeholder card pairs and the translucent white Change Trip pill also live in `theme.ts`. Use `linkText` for link labels. Exported documents have their own centralized paper palettes, so printing does not inherit a dark screen background. Brand logo colors are also defined centrally and retain their required colors.
 
+## Scrolling
+
+Use `SharedScrollView` and `SharedFlatList` from `app/components/` instead of importing
+their React Native counterparts. `app/hooks/useScrollPolicy.ts` owns the shared rules:
+
+| Policy | Intended use | Indicators | Insets |
+| --- | --- | --- | --- |
+| `page` (default) | Main page content | Active axis, only on overflow | Automatic |
+| `dialog` | Modal bodies, pickers, chat panels | Active axis, only on overflow | No additional automatic inset |
+| `table` (default for horizontal views) | Wide tables and bounded table rows | Active axis, only on overflow | No additional automatic inset |
+| `carousel` | Swipeable photo strips | Hidden | No additional automatic inset |
+
+All policies support nested scrolling and preserve taps on controls while the keyboard
+is open. Pages, dialogs, and tables dismiss the keyboard interactively on iOS and on drag
+elsewhere. Carousels leave the keyboard alone. Bounce is not forced for content that fits.
+
+The wrappers measure the viewport and content independently, so indicators disappear when
+content fits, including after deleting rows or closing the keyboard. On web, React Native
+Web's overflow CSS hides the inactive axis. Explicit indicator props can hide an indicator
+but cannot force one onto fitting content. Existing refs, scroll callbacks, virtualization,
+sticky headers, layout styles, and bottom clearance remain the caller's responsibility.
+`HorizontalTableScroll` delegates to the shared table policy. Native HTML table containers
+use the central theme's `overflow: auto` styles for the same overflow-only behavior.
+
+`sharedScrolling.test.tsx` checks overflow, resizing, callbacks, carousel exceptions, and
+platform behavior. `scrollPolicyCentralization.test.ts` prevents new direct native scroll
+imports from bypassing the shared policy.
+
 ## Checks
 
 `themeCentralization.test.ts` rejects new local color literals, inline style overrides, and component stylesheet definitions. It checks token coverage, contrast, action/selection pairs, avatar labels, error screens, settlement colors, and style caching in both modes. `themePropagation.test.tsx` verifies that a dialog updates when its provider changes appearance.

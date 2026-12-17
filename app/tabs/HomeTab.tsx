@@ -3,7 +3,8 @@ import IconText from '../components/IconText';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Modal from '../components/KeyboardAwareModal';
 import { computeTripDays } from '../utils/createTripWizard';
@@ -217,11 +218,6 @@ const HomeTab: React.FC<HomeTabProps> = ({
       <ScrollView
         style={themeStyle('tabs_HomeTab_2', {  }, _styleTheme)}
         contentContainerStyle={[styles.homeScrollContent, themeStyle('tabs_HomeTab_3', {  }, _styleTheme), scrollClearanceStyle(scrollClearance)]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        nestedScrollEnabled
-        contentInsetAdjustmentBehavior="automatic"
       >
         <Pressable
           testID="home-hero-card"
@@ -320,10 +316,8 @@ const HomeTab: React.FC<HomeTabProps> = ({
                   <IconText style={styles.homeModalCloseText}>✕</IconText>
                 </Pressable>
               </View>
-              <ScrollView
+              <ScrollView scrollPolicy="dialog"
                 style={styles.homeModalList}
-                keyboardShouldPersistTaps="handled"
-                nestedScrollEnabled
               >
                 {sortedTrips.map((trip, idx) => (
                   <Pressable

@@ -22,17 +22,8 @@ import { normalizeTransferType } from '../utils/transferTypes';
 import { FlightDetailsDialog, GroundTransferDetailsDialog } from '../components/TransferDetailsDialog';
 import { isFlightTransfer } from '../utils/transferCategory';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-  Image,
-  type LayoutChangeEvent,
-  useWindowDimensions, } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, Image, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import { addDaysToIso, computeTripDays, validateTripDates } from '../utils/createTripWizard';
 import { renderRichTextBlocks } from '../utils/richText';
 import { buildBookingPriorities, BookingPriorityItem, BookingPriorityUrgency } from '../utils/bookingPriorities';
@@ -2930,11 +2921,10 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   };
 
   const renderDayBar = (activeDate: string | null) => (
-    <ScrollView
+    <ScrollView scrollPolicy="table"
       horizontal
       // Swipe scrolling stays; a desktop-style scrollbar under the day tabs does not belong on a phone.
       showsHorizontalScrollIndicator={!isPhoneLayout}
-      nestedScrollEnabled
       style={themeStyle('tabs_overview_14', {  }, (theme ?? _styleTheme))}
       contentContainerStyle={themeStyle('tabs_overview_15', {  }, (theme ?? _styleTheme))}
       testID="overview-day-bar-scroll"
@@ -3206,10 +3196,6 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
               contentContainerStyle={themeStyle('tabs_overview_24', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme))}
               onScroll={(e: any) => { const y = e?.nativeEvent?.contentOffset?.y; if (typeof y === 'number') setScrollY(y); }}
               scrollEventThrottle={16}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              nestedScrollEnabled
-              contentInsetAdjustmentBehavior="automatic"
             >
               <Text style={styles.sectionTitle}>My itinerary</Text>
               <Text style={styles.flightTitle}>{trip.name}</Text>
@@ -3481,10 +3467,6 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
           contentContainerStyle={[themeStyle('tabs_overview_49', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
           onScroll={(e: any) => { const y = e?.nativeEvent?.contentOffset?.y; if (typeof y === 'number') setScrollY(y); }}
           scrollEventThrottle={16}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          nestedScrollEnabled
-          contentInsetAdjustmentBehavior="automatic"
         >
           <View style={[styles.row, themeStyle('tabs_overview_layout2', {  }, (theme ?? _styleTheme))]}>
             <Text style={styles.sectionTitle}>Overview</Text>
@@ -3587,10 +3569,6 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
         contentContainerStyle={[themeStyle('tabs_overview_56', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
           onScroll={(e: any) => { const y = e?.nativeEvent?.contentOffset?.y; if (typeof y === 'number') setScrollY(y); }}
         scrollEventThrottle={16}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        nestedScrollEnabled
-        contentInsetAdjustmentBehavior="automatic"
       >
         <View style={[styles.row, isPhoneLayout ? themeStyle('tabs_overview_57', {  }, (theme ?? _styleTheme)) : null]}>
           <Text style={styles.sectionTitle}>Overview</Text>

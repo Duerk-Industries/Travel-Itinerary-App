@@ -191,7 +191,7 @@ describe('DailyExpensesTab responsive layout', () => {
     expect(getByTestId('daily-expenses-cards')).toBeTruthy();
     expect(queryByTestId('daily-expenses-table')).toBeNull();
     expect(getByTestId('daily-expenses-cards').props.nestedScrollEnabled).toBe(true);
-    expect(getByTestId('daily-expenses-cards').props.showsVerticalScrollIndicator).toBe(true);
+    expect(getByTestId('daily-expenses-cards').props.showsVerticalScrollIndicator).toBe(false);
     expect(getByTestId('daily-expenses-cards').props.style).toEqual(
       expect.arrayContaining([
         styles.dailyExpensesVerticalScroll,

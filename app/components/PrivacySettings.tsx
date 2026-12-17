@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as 
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View, Platform } from 'react-native';
+import { Alert, Linking, Pressable, Share, StyleSheet, Switch, Text, View, Platform } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import type { PrivacyController } from '../hooks/usePrivacyConsent';
 import type { PrivacyChoice } from '../utils/privacyConsent';
@@ -73,7 +74,7 @@ export const PrivacyChoiceDialog = ({ privacy, backendUrl, theme: _providedTheme
   return (
     <Modal visible={privacy.showPrompt} transparent animationType="fade" onRequestClose={() => undefined}>
       <View style={styles((theme ?? _styleTheme)).overlay}><View testID="privacy-choice-panel" style={[styles((theme ?? _styleTheme)).dialog, palette.dialog]}>
-        <ScrollView contentContainerStyle={styles((theme ?? _styleTheme)).dialogContent} showsVerticalScrollIndicator>
+        <ScrollView scrollPolicy="dialog" contentContainerStyle={styles((theme ?? _styleTheme)).dialogContent}>
         <Text style={[styles((theme ?? _styleTheme)).title, palette.title]}>Your privacy choices</Text>
         <Text style={[styles((theme ?? _styleTheme)).text, palette.text]}>You can use WanderBunnies without optional analytics or detailed diagnostics. Choose separately below, and change either choice in Account at any time.</Text>
         {status.privacySignalActive ? <Text style={[styles((theme ?? _styleTheme)).text, palette.text]}>Your browser privacy signal keeps product analytics off.</Text> : null}

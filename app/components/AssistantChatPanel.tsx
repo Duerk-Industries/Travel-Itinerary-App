@@ -22,16 +22,8 @@ import { shadowStyle } from '../utils/shadowStyle';
  *         plan -- but the layout is here for when Phase 4 lands).
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  Platform,
-  ActivityIndicator,
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Platform, ActivityIndicator } from 'react-native';
+import { SharedFlatList as FlatList } from './SharedFlatList';
 
 import { useAssistantChat, type AssistantChatUIMessage } from '../hooks/useAssistantChat';
 import { DEFAULT_MODEL_ID, HIGH_QUALITY_MODEL_ID } from '../utils/assistantLocalModel';
@@ -272,7 +264,7 @@ const AssistantChatPanel: React.FC<Props> = ({
     // ready | generating | error-with-history
     return (
       <>
-        <FlatList
+        <FlatList scrollPolicy="dialog"
           ref={flatListRef}
           data={messages}
           keyExtractor={(item: AssistantChatUIMessage) => item.id}

@@ -1,18 +1,13 @@
 import React from 'react';
-import { ScrollView, type ScrollViewProps } from 'react-native';
+import { type ScrollViewProps } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 
 type HorizontalTableScrollProps = Omit<ScrollViewProps, 'horizontal'>;
 
 const HorizontalTableScroll = ({ children, ...props }: HorizontalTableScrollProps) => (
-  <ScrollView
+  <ScrollView scrollPolicy="table"
     {...props}
     horizontal
-    nestedScrollEnabled
-    showsHorizontalScrollIndicator
-    showsVerticalScrollIndicator
-    alwaysBounceHorizontal
-    keyboardShouldPersistTaps="handled"
-    directionalLockEnabled
   >
     {children}
   </ScrollView>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import IconText from './IconText';
 import { useAppTheme } from '../theme/ThemeContext';
 import { themeStyle } from '../theme/theme';

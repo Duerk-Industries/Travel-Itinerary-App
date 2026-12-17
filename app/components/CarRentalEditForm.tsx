@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import PayerSelect from './PayerSelect';
 import React from 'react';
-import { Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { sanitizeCostInput } from '../utils/sanitizeCost';
 import { toWebStyle } from '../utils/webStyle';
@@ -78,7 +79,7 @@ const CarRentalEditForm: React.FC<CarRentalEditFormProps> = ({
         <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={onCancel} />
         <View style={[styles.modalCard, themeStyle('components_CarRentalEditForm_5', {  }, (theme ?? _styleTheme))]}>
           <Text style={styles.sectionTitle}>{isNew ? 'Add Car Rental' : 'Edit Car Rental'}</Text>
-          <ScrollView style={themeStyle('components_CarRentalEditForm_6', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_CarRentalEditForm_7', {  }, (theme ?? _styleTheme))} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('components_CarRentalEditForm_6', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_CarRentalEditForm_7', {  }, (theme ?? _styleTheme))}>
             <Text style={styles.modalLabel}>Status</Text>
             {Platform.OS === 'web' ? (
               <select

@@ -1,7 +1,8 @@
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { Keyboard, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Keyboard, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DropdownOptionButton from './DropdownOptionButton';
 import Modal from './KeyboardAwareModal';
 
@@ -122,12 +123,9 @@ const SelectFieldComponent: React.FC<SelectFieldProps> = ({
               ]}
             >
               <Text accessibilityRole="header" style={[styles.cellText, themeStyle('components_SelectField_8', {  }, _styleTheme)]}>{title ?? placeholder}</Text>
-              <ScrollView
+              <ScrollView scrollPolicy="dialog"
                 // Inline dropdown positioning must not escape the modal's bounds.
                 style={[listStyle, themeStyle('components_SelectField_9', {  }, _styleTheme)]}
-                nestedScrollEnabled
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator
                 contentContainerStyle={themeStyle('components_SelectField_10', {  }, _styleTheme)}
               >
                 {options.map((option) => (

@@ -2,7 +2,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle } from '../theme
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import StarRating from './StarRating';
 
@@ -72,7 +73,7 @@ const ActivityRecapDialog: React.FC<Props> = ({ visible, activity, styles, theme
       <View style={styles.modalOverlay} testID="activity-recap-dialog">
         <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={busy ? undefined : onClose} />
         <View style={[styles.modalCard, themeStyle('components_ActivityRecapDialog_1', { surface: surface }, (theme ?? _styleTheme))]}>
-<ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator>
+<ScrollView scrollPolicy="dialog">
           <Text style={[styles.sectionTitle, themeStyle('components_ActivityRecapDialog_2', { textColor: textColor }, (theme ?? _styleTheme))]}>Recap activity</Text>
           <Text style={themeStyle('components_ActivityRecapDialog_3', { textColor: textColor }, (theme ?? _styleTheme))}>{activity?.name || 'Activity'}</Text>
           <Text style={themeStyle('components_ActivityRecapDialog_4', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Rate it, then add a note or photos/videos to the trip blog.</Text>

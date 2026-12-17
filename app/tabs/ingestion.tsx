@@ -8,7 +8,8 @@ import type { ImportTripDraft, ImportForwarderTrust, Trip as DomainTrip } from '
 import AutomaticImportSettings from '../components/AutomaticImportSettings';
 import ImportForwardingSetup from '../components/ImportForwardingSetup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Linking, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import { usePolling } from '../hooks/usePolling';
 import DateField from '../components/DateField';
@@ -804,7 +805,7 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
         <Modal transparent animationType="fade" visible onRequestClose={() => setSelectedItem(null)}>
           <View style={styles.modalOverlay}>
             <View style={[styles.modalCard, themeStyle('tabs_ingestion_11', {  }, (theme ?? _styleTheme))]}>
-              <ScrollView style={themeStyle('tabs_ingestion_12', {  }, (theme ?? _styleTheme))}>
+              <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_ingestion_12', {  }, (theme ?? _styleTheme))}>
                 <Text style={styles.sectionTitle}>Review Item</Text>
                 {error && <Text accessibilityRole="alert" style={styles.warningText}>{error}</Text>}
                 <Text style={styles.helperText}>{isAdmin ? `${selectedItem.itemType} • ${selectedItem.status}` : `${selectedItem.itemType.replace(/_/g, ' ')} · Review before adding`}</Text>

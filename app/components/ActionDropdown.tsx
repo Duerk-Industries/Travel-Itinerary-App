@@ -1,7 +1,8 @@
 import IconText from './IconText';
 import { themeStyle } from '../theme/theme';
 import React, { useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { useAppTheme } from '../theme/ThemeContext';
 
 export type DropdownAction = { id: string; label: string; onSelect: () => void };
@@ -37,7 +38,7 @@ export default function ActionDropdown({ actions, styles, testID, label = 'Menu'
       <View style={themeStyle('components_ActionDropdown_layout1', {  }, theme)} onAccessibilityEscape={() => setOpen(false)}>
         <Pressable testID={`${testID}-dismiss`} accessibilityRole="button" accessibilityLabel="Close menu" style={themeStyle('components_ActionDropdown_layout2', {  }, theme)} onPress={() => setOpen(false)} />
         <View testID={`${testID}-panel`} accessibilityRole="menu" style={themeStyle('components_ActionDropdown_layout3', { theme, position, menuWidth, height }, theme)}>
-          <ScrollView keyboardShouldPersistTaps="handled">
+          <ScrollView scrollPolicy="dialog">
             {actions.map((action) => <TouchableOpacity key={action.id} testID={action.id} accessibilityRole="menuitem" style={themeStyle('components_ActionDropdown_layout4', {  }, theme)} onPress={() => { setOpen(false); action.onSelect(); }}>
               <Text style={themeStyle('components_ActionDropdown_layout5', { theme }, theme)}>{action.label}</Text>
             </TouchableOpacity>)}

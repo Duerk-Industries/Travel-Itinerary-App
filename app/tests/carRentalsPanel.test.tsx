@@ -220,7 +220,7 @@ describe('CarRentalsPanel', () => {
     const tableScroll = getByTestId('car-rentals-table-scroll');
     expect(tableScroll.props.horizontal).toBe(true);
     expect(tableScroll.props.nestedScrollEnabled).toBe(true);
-    expect(tableScroll.props.showsHorizontalScrollIndicator).toBe(true);
+    expect(tableScroll.props.showsHorizontalScrollIndicator).toBe(false);
     expect(tableScroll.props.directionalLockEnabled).toBe(true);
     expect(getByText('LAX → SFO')).toBeTruthy();
     expect(getByText('Hertz • Prius • REF-123')).toBeTruthy();

@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React from 'react';
-import { Image, Linking, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 
 import GoogleSignInButton from './GoogleSignInButton';
 import AppleSignInButton from './AppleSignInButton';

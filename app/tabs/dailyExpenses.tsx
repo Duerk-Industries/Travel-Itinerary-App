@@ -10,7 +10,8 @@ import { singlePayerIds } from '../utils/payerSelection';
 import { splitAmountByWeights } from '../utils/costs';
 import { exportCsv } from '../utils/csvExport';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Platform, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -864,7 +865,7 @@ const DailyExpensesTab: React.FC<DailyExpensesTabProps> = ({
                   <Text style={styles.buttonText}>Cancel</Text>
                 </TouchableOpacity>
               </View>
-              <ScrollView style={styles.expenseModalScroll} contentContainerStyle={themeStyle('tabs_dailyExpenses_17', {  }, (theme ?? _styleTheme))}>
+              <ScrollView scrollPolicy="dialog" style={styles.expenseModalScroll} contentContainerStyle={themeStyle('tabs_dailyExpenses_17', {  }, (theme ?? _styleTheme))}>
                 <View style={styles.expenseFieldRow}>
                   <DateField
                     value={draftDate}
@@ -1014,9 +1015,6 @@ const DailyExpensesTab: React.FC<DailyExpensesTabProps> = ({
           testID="daily-expenses-cards"
           style={narrowCardsScrollStyle}
           contentContainerStyle={[styles.dailyExpensesVerticalContent, themeStyle('tabs_dailyExpenses_18', {  }, (theme ?? _styleTheme))]}
-          nestedScrollEnabled
-          showsVerticalScrollIndicator
-          keyboardShouldPersistTaps="handled"
         >
           {tripDates.map((date) => {
             const dayTotal = dailyTotalsByDay[date] ?? 0;
@@ -1146,7 +1144,7 @@ const DailyExpensesTab: React.FC<DailyExpensesTabProps> = ({
                       </View>
                     ))}
                   </View>
-                  <ScrollView style={themeStyle('tabs_dailyExpenses_24', { viewportHeight: viewportHeight }, (theme ?? _styleTheme))} nestedScrollEnabled>
+                  <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_dailyExpenses_24', { viewportHeight: viewportHeight }, (theme ?? _styleTheme))}>
                     {detailItems.map((expense, index) => (
                       <View key={expense.id} style={[styles.tableRow, index === detailItems.length - 1 && styles.lastRow]}>
                         <View style={[styles.cell, fixedTableColumn(150)]}>

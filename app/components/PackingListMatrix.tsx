@@ -3,7 +3,9 @@ import { layoutMetrics, themeStyle } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useCallback, useRef } from 'react';
-import { Dimensions, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SharedFlatList as FlatList } from './SharedFlatList';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { toWebStyle } from '../utils/webStyle';
 
 // Some consumers (including lightweight test doubles) do not expose
@@ -193,9 +195,9 @@ const PackingListMatrixNative: React.FC<Props> = ({ items, travelers, onToggle, 
   ), [travelers, toggle, disabled, colors, _styleTheme]);
   return (
     <View style={[styles(_styleTheme).root, themeStyle('components_PackingListMatrix_15', { StyleSheet: StyleSheet, colors: colors }, _styleTheme)]}>
-      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator style={styles(_styleTheme).nativeHorizontalScroll}>
+      <ScrollView scrollPolicy="table" horizontal style={styles(_styleTheme).nativeHorizontalScroll}>
         <View style={themeStyle('components_PackingListMatrix_16', { tableWidth: tableWidth }, _styleTheme)}>
-          <FlatList
+          <FlatList scrollPolicy="table"
             data={items}
             keyExtractor={keyOfItem}
             renderItem={renderRow}
@@ -212,8 +214,6 @@ const PackingListMatrixNative: React.FC<Props> = ({ items, travelers, onToggle, 
               </View>
             )}
             stickyHeaderIndices={[0]}
-            nestedScrollEnabled
-            showsVerticalScrollIndicator
             initialNumToRender={24}
             maxToRenderPerBatch={24}
             windowSize={7}

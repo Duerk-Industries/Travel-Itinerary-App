@@ -10,7 +10,8 @@ import { themeFontFamilies, resolveComponentTheme as resolveStyleTheme, themeSty
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // @ts-nocheck
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, ImageBackground, Linking, Platform, ScrollView, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Image, ImageBackground, Linking, Platform, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import BlogPublicationChecklist from '../components/BlogPublicationChecklist';
 import BlogPublicPreview from '../components/BlogPublicPreview';
@@ -1376,9 +1377,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         }}
         style={themeStyle('tabs_tripBlog_6', {  }, (theme ?? _styleTheme))}
         contentContainerStyle={[themeStyle('tabs_tripBlog_7', {  }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        showsVerticalScrollIndicator
       >
         <View style={themeStyle('tabs_tripBlog_8', {  }, (theme ?? _styleTheme))}>
       <View style={themeStyle('tabs_tripBlog_9', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
@@ -2266,7 +2264,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       <Modal visible={!!quickCaptureAsset} transparent animationType="slide" onRequestClose={() => setQuickCaptureAsset(null)}>
         <View style={themeStyle('tabs_tripBlog_175', {  }, (theme ?? _styleTheme))}>
           <View style={themeStyle('tabs_tripBlog_176', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
-            <ScrollView>
+            <ScrollView scrollPolicy="dialog">
               <Text style={themeStyle('tabs_tripBlog_177', { textColor: textColor }, (theme ?? _styleTheme))}>Photo added</Text>
               <Text style={themeStyle('tabs_tripBlog_178', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Add a caption now, or tap Done to add one later.</Text>
               {quickCaptureAsset ? (

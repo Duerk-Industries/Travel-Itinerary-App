@@ -2,7 +2,8 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useMemo, useState } from 'react';
-import { Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import Constants from 'expo-constants';
 import { buildFollowShareLink } from '../utils/shareLinks';
@@ -282,7 +283,7 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
 
           <View style={styles.divider} />
           <Text style={styles.modalLabel}>Recent invites</Text>
-          <ScrollView style={themeStyle('components_ShareTripModal_3', {  }, _styleTheme)}>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('components_ShareTripModal_3', {  }, _styleTheme)}>
             {(shareInviteRows ?? []).length ? (
               shareInviteRows.map((invite) => (
                 <View key={invite.id} style={[styles.row, themeStyle('components_ShareTripModal_4', {  }, _styleTheme)]}>
@@ -302,7 +303,7 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
           </ScrollView>
           <View style={styles.divider} />
           <Text style={styles.modalLabel}>Current followers</Text>
-          <ScrollView style={themeStyle('components_ShareTripModal_5', {  }, _styleTheme)}>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('components_ShareTripModal_5', {  }, _styleTheme)}>
             {followers.length ? followers.map((follower) => {
               const name = `${follower.firstName ?? ''} ${follower.lastName ?? ''}`.trim() || follower.email || 'Follower';
               return (

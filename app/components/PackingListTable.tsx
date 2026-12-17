@@ -7,7 +7,8 @@ import { packingListPrintCss, themeStyle, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import HorizontalTableScroll from './HorizontalTableScroll';
 import PackingListMatrix from './PackingListMatrix';
 import SelectField, { type SelectFieldOption } from './SelectField';
@@ -612,10 +613,8 @@ const PackingListTable: React.FC<Props> = ({ backendUrl, headers, tripId, varian
         </Pressable>
       ) : null}
       {v2 ? (
-        <ScrollView
+        <ScrollView scrollPolicy="table"
           horizontal
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator
           style={localStyles((theme ?? _styleTheme)).presetScroll}
           contentContainerStyle={localStyles((theme ?? _styleTheme)).presetActions}
           testID={`${variant}-packing-preset-scroll`}

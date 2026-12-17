@@ -13,17 +13,8 @@ import { shadowStyle } from '../utils/shadowStyle';
  * Mobile: Full-screen modal with a back button.
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  Platform,
-  ActivityIndicator,
-  useWindowDimensions,
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Platform, ActivityIndicator, useWindowDimensions } from 'react-native';
+import { SharedFlatList as FlatList } from './SharedFlatList';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Socket } from 'socket.io-client';
 import { CLIENT_EVENTS, SERVER_EVENTS } from '../../packages/messaging/src/events';
@@ -388,7 +379,7 @@ const ChatPanel: React.FC<Props> = ({
           <Text style={themedStyles.stateBody}>Start the conversation for this trip.</Text>
         </View>
       ) : (
-        <FlatList
+        <FlatList scrollPolicy="dialog"
           ref={flatListRef}
           data={messages}
           keyExtractor={(item: ChatMessage) => item.id}

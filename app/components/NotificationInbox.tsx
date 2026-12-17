@@ -4,7 +4,8 @@ import { ThemedText as Text } from './ThemedText';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
+import { AppState, Platform, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import type { Notification, NotificationPreferences } from '../../server/src/types';
 import { getSocket } from '../utils/socket';
@@ -135,7 +136,7 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
             <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void read('all').then(() => load()).catch(error => setError(error.message))}><Text>Mark all read</Text></TouchableOpacity>
             <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void showSettings()}><Text>Alert settings</Text></TouchableOpacity>
           </View>
-          <ScrollView>
+          <ScrollView scrollPolicy="dialog">
             {settings ? <>
               <Text>Important updates and Daily summary have independent inbox, mobile alert, and email choices. Turning mobile alerts off never enables email.</Text>
               {preferences.map(preference => <View key={preference.category} style={themeStyle('components_NotificationInbox_6', {  }, _styleTheme)}>

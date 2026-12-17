@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { SharedFlatList as FlatList } from './SharedFlatList';
 import Modal from './KeyboardAwareModal';
 import { mapColumns, HEADER_ALIASES, EXPORT_HEADERS, fieldsForCommit, matchExistingRecords, parseCsv, toCsv, toExportRows, toReviewRows, type ImportReviewRow, type TransferEntity } from '../utils/dataTransfer';
 import { pickCsvFile, shareCsvFile } from '../utils/dataTransferPlatform';
@@ -151,7 +152,7 @@ const CsvTransferControls: React.FC<Props> = ({ entity, backendUrl, headers, tri
       <View style={themeStyle('components_CsvTransferControls_2', { Platform: Platform, colors: colors }, (theme ?? _styleTheme))}>
         <Text style={themeStyle('components_CsvTransferControls_3', { colors: colors }, (theme ?? _styleTheme))}>Review {ENTITY_LABEL[entity]}</Text>
         <Text style={themeStyle('components_CsvTransferControls_4', { colors: colors }, (theme ?? _styleTheme))}>{visibleRows.length} rows selected; {reviewRows.length - visibleRows.length} skipped.{blockingRows.length ? ` ${blockingRows.length} rows need correction or skipping.` : ''}</Text>
-        <FlatList
+        <FlatList scrollPolicy="dialog"
           style={themeStyle('components_CsvTransferControls_5', {  }, (theme ?? _styleTheme))}
           data={reviewRows}
           keyExtractor={(row) => String(row.sourceRow)}

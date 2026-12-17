@@ -2,7 +2,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 
 
@@ -63,7 +64,7 @@ const NoteInputDialog: React.FC<NoteInputDialogProps> = ({ visible, defaultDay, 
           accessibilityLabel="Add a note"
           testID="note-dialog"
         >
-          <ScrollView style={themeStyle('dialogScroll', {}, (theme ?? _styleTheme))} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={themeStyle('components_NoteInputDialog_2', {  }, (theme ?? _styleTheme))} showsVerticalScrollIndicator>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('dialogScroll', {}, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_NoteInputDialog_2', {  }, (theme ?? _styleTheme))}>
           <Text style={[styles((theme ?? _styleTheme)).title, colors && themeStyle('components_NoteInputDialog_3', { colors: colors }, (theme ?? _styleTheme))]}>Add a note</Text>
           <Text style={[styles((theme ?? _styleTheme)).label, colors && themeStyle('components_NoteInputDialog_4', { colors: colors }, (theme ?? _styleTheme))]}>Title</Text>
           <TextInput

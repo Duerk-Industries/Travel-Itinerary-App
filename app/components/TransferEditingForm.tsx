@@ -10,7 +10,8 @@ import type { MapApp } from '../utils/mapLinks';
 import HotelAddressPicker from './HotelAddressPicker';
 import { transferLocationFieldLabel, type TransferActivity, type TransferHotel } from '../utils/transferHotels';
 import React from 'react';
-import {  Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { formatDateLong } from '../utils/formatDateLong';
 import { sanitizeCostInput } from '../utils/sanitizeCost';
@@ -136,12 +137,9 @@ const TransferEditingForm: React.FC<FlightEditingFormProps> = ({
         <KeyboardViewport
           style={themeStyle('components_TransferEditingForm_12', {  }, (theme ?? _styleTheme))}
         >
-        <ScrollView
+        <ScrollView scrollPolicy="dialog"
           style={themeStyle('components_TransferEditingForm_13', {  }, (theme ?? _styleTheme))}
           contentContainerStyle={themeStyle('components_TransferEditingForm_14', {  }, (theme ?? _styleTheme))}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          nestedScrollEnabled
           contentInsetAdjustmentBehavior="automatic"
         >
           <Text style={styles.modalLabel}>Passengers</Text>

@@ -9,7 +9,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // Tapping a photo tile enlarges it inline; tapping a video tile plays it inline (via the same
 // platform-conditional BlogMediaPreview branch the default view already uses).
 import React, { useState } from 'react';
-import { Image, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { Image, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
 import { BlogMediaPreview } from './BlogMediaPreview';
 import BlogReactionBar from './BlogReactionBar';
@@ -136,7 +137,7 @@ const DayMediaLightbox = ({
                 wideLayout ? themeStyle('components_DayMediaLightbox_11', {  }, (theme ?? _styleTheme)) : themeStyle('components_DayMediaLightbox_12', {  }, (theme ?? _styleTheme)),
               ]}
             >
-              <ScrollView style={themeStyle('components_DayMediaLightbox_13', { wideLayout: wideLayout }, (theme ?? _styleTheme))}>
+              <ScrollView scrollPolicy="dialog" style={themeStyle('components_DayMediaLightbox_13', { wideLayout: wideLayout }, (theme ?? _styleTheme))}>
                 <BlogCommentThread
                   testID={`lightbox-comments-${expandedItem.assetId}`}
                   comments={getComments(expandedItem.assetId)}
@@ -167,7 +168,7 @@ const DayMediaLightbox = ({
           ) : null}
         </View>
       ) : (
-        <ScrollView style={themeStyle('components_DayMediaLightbox_14', {  }, (theme ?? _styleTheme))}>
+        <ScrollView scrollPolicy="dialog" style={themeStyle('components_DayMediaLightbox_14', {  }, (theme ?? _styleTheme))}>
           {canRemove ? (
             <IconText style={themeStyle('components_DayMediaLightbox_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Tap ✕ on a photo to remove it from this day.</IconText>
           ) : null}
