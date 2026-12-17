@@ -93,7 +93,7 @@ describe('All trips page', () => {
       expect(onSelectFollowedTrip).not.toHaveBeenCalled();
       fireEvent.press(within(screen.getByTestId('all-trips-unfollow-dialog')).getByText('Unfollow'));
       await waitFor(() => expect(onUnfollowTrip).toHaveBeenCalledWith('followed'));
-      await waitFor(() => expect(screen.queryByTestId('all-trips-unfollow-dialog')).toBeNull(), { timeout: 5000 });
+      await waitFor(() => expect(screen.queryByTestId('all-trips-unfollow-dialog')).not.toBeOnTheScreen(), { timeout: 5000 });
     });
 
     it('keeps the dialog open with the reason when unfollowing fails', async () => {

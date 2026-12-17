@@ -1,4 +1,5 @@
-FROM node:20-bookworm-slim AS build
+# Node 24 LTS for both compilation and production, including require(esm).
+FROM node:24-bookworm-slim AS build
 
 WORKDIR /app
 
@@ -9,7 +10,7 @@ COPY . .
 RUN npm run build
 RUN npm prune --omit=dev
 
-FROM node:20-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime
 
 ENV NODE_ENV=production
 WORKDIR /app

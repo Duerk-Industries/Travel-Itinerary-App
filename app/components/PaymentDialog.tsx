@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import SelectField from './SelectField';
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { sanitizeCostInput } from '../utils/sanitizeCost';
 import DialogShell from './DialogShell';
 import DateField from './DateField';
@@ -158,7 +159,7 @@ const PaymentDialogComponent: React.FC<PaymentDialogProps> = ({
               <Text style={styles.buttonText}>Close</Text>
             </TouchableOpacity>
           </View>
-          <ScrollView style={themeStyle('components_PaymentDialog_4', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_PaymentDialog_5', {  }, (theme ?? _styleTheme))}>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('components_PaymentDialog_4', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_PaymentDialog_5', {  }, (theme ?? _styleTheme))}>
             <View style={themeStyle('components_PaymentDialog_6', {  }, (theme ?? _styleTheme))}>
               <Text style={styles.headerText}>Payment Date</Text>
               <DateField

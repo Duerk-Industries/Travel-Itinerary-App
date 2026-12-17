@@ -25,6 +25,8 @@ import { startBillingReconciliationScheduler } from './billing/subscriptionRecon
 import { startBlogStorageReconciliationScheduler } from './services/blogStorageReconciliationService';
 import { startBlogCounterReconciliationScheduler } from './services/blogCounterReconciliationService';
 import { startNotificationOutboxWorker } from './services/notificationOutboxWorker';
+import { startDraftOutboxSweep } from './agents/core/draftOutboxDispatcher';
+import { startDraftRetentionJob } from './agents/core/draftRetention';
 import { installShutdownHandlers } from './shutdown';
 import { assertStripeBillingConfig, warnIfStripePricesUnconfigured } from './config/stripeBilling';
 import { getBillingPlanConfig } from './db';
@@ -155,6 +157,9 @@ export const startServer = async (portOverride?: number): Promise<Server> => {
   startBlogStorageReconciliationScheduler();
   startBlogCounterReconciliationScheduler();
   startNotificationOutboxWorker();
+  // Itinerary drafts: crash-recovery sweep of the domain-event outbox, and daily retention.
+  startDraftOutboxSweep();
+  startDraftRetentionJob();
   if (process.env.NODE_ENV !== 'test') {
     startScheduledAggregation();
   }

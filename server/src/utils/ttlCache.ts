@@ -1,4 +1,3 @@
-import { dedupeInFlight } from './inflightDedupe';
 import { incrementMetric } from '../metrics';
 
 type Entry<V> = {
@@ -25,7 +24,7 @@ export type TtlCacheOptions<V = unknown> = {
 
 export class TtlCache<V> {
   private readonly store = new Map<string, Entry<V>>();
-  private readonly dedupeSymbol = Symbol('ttl-cache:dedupe');
+  private readonly pending = new Map<string, Promise<V>>();
   private readonly defaultTtlMs: number;
   private readonly metricName: string | undefined;
   private readonly maxEntries: number;
@@ -84,6 +83,7 @@ export class TtlCache<V> {
 
   /** Overwrite the cache entry for `key` with `value` and an expiry. */
   set(key: string, value: V, ttlMs?: number): void {
+    this.pending.delete(key);
     const ttl = Math.max(1, ttlMs ?? this.defaultTtlMs);
     this.removeEntry(key);
     const sizeBytes = this.valueSize(value);
@@ -94,11 +94,13 @@ export class TtlCache<V> {
 
   /** Remove a single entry. */
   delete(key: string): void {
+    this.pending.delete(key);
     this.removeEntry(key);
   }
 
   /** Drop all cached entries. */
   clear(): void {
+    this.pending.clear();
     this.store.clear();
     this.totalSizeBytes = 0;
   }
@@ -130,19 +132,18 @@ export class TtlCache<V> {
       return cached;
     }
     if (this.metricName) incrementMetric(`${this.metricName}.cache_miss`);
-    return dedupeInFlight(
-      key,
-      async () => {
-        // A concurrent caller may have populated the cache between the
-        // initial miss and this closure running — re-check before fetching.
-        const afterWait = this.get(key);
-        if (afterWait !== undefined) return afterWait;
-        const value = await fetcher();
-        this.set(key, value, ttlMs);
-        return value;
-      },
-      { registry: this.dedupeSymbol }
-    );
+    const existing = this.pending.get(key);
+    if (existing) return existing;
+    const request = (async () => fetcher())();
+    this.pending.set(key, request);
+    try {
+      const value = await request;
+      // Invalidating or explicitly replacing an entry also retires its older fetch.
+      if (this.pending.get(key) === request) this.set(key, value, ttlMs);
+      return value;
+    } finally {
+      if (this.pending.get(key) === request) this.pending.delete(key);
+    }
   }
 }
 

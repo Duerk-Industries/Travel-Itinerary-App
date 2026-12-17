@@ -1,0 +1,140 @@
+# Outside assistants (MCP)
+
+[README](../README.md) · [Configuration](configuration.md) · [Feature activation](operations/feature-activation.md) · [Rollout testing](operations/rollout-testing.md) · [Implementation plan](implementation_plans/mcp-a2a-implementation-plan-for-llm-coding.md)
+
+WanderBunnies lets a traveler connect an outside AI assistant (Claude, ChatGPT, Gemini or any MCP client) so it can read the trips they choose, save itinerary drafts for them to review and, if they allow it, create trips. **By default an assistant never changes a trip itself.** Everything it writes is a private draft the traveler reviews and applies in the app (Phase 3). Only if the group owner turns on direct apply for a trip and approves that connection can the assistant apply its own drafts (Phase 4), and it can never publish a link or send an invite without the owner approving in the app.
+
+Everything here is behind the `agent_mcp_server` flag (fail-closed, off until switched on). While it is off, `/mcp`, `/oauth/*`, the metadata documents and `/api/agents` all answer 404.
+
+## How it works
+
+```
+assistant ──(1) register / authorize──▶ OAuth server  <issuer>/oauth/*     (Cloud Run origin)
+   ▲                                       │ (2) sends the traveler's browser to
+   │                                       ▼
+   │                              WanderBunnies web app  /oauth/consent    (signs in, picks trips)
+   │                                       │ (3) POST /api/agents/consent/:id/approve
+   │                                       ▼
+   └────(5) tokens ◀── OAuth server ◀──(4) browser resumes with a one-time approval code
+assistant ──(6) Bearer token──▶ POST /mcp   (any origin that reaches the API)
+```
+
+- **Authorization server:** [`oidc-provider`](https://github.com/panva/node-oidc-provider) 9.x (decision 0.3 in the [Phase 0 record](implementation_plans/mcp-a2a-phase-0-decision-record.md)). Authorization code with PKCE (`S256` only), exact redirect matching, dynamic client registration, Client ID Metadata Documents (fetched only through the SSRF guard in `server/src/agents/core/outboundFetchGuard.ts`), pre-registered static OAuth clients via `AGENT_STATIC_CLIENTS_JSON` (for platforms/directories such as Google Connected Console that use static `client_id`/`client_secret` credentials), refresh rotation with reuse detection, revocation. Opaque access tokens last 1 hour; refresh tokens last 30 days and rotate on every use. Every token is bound to the one MCP resource URL.
+- **MCP server:** `@modelcontextprotocol/server` 2.x, stateless Streamable HTTP, protocol revision 2026-07-28 with the 2025 revisions accepted through the stateless fallback.
+- **Code:** `server/src/agents/` (`auth/` OAuth and consent, `mcp/` tools and resources, `core/` trip context and SSRF guard), `server/src/routes/agentRoutes.ts`, `app/tabs/oauthConsent.tsx`.
+
+### Why the issuer is not the Hosting origin
+
+Firebase Hosting forwards only the `__session` cookie to Cloud Run. The authorization server keeps its own cookies (interaction and resume), so its browser endpoints (`/oauth/auth`, the resume step) must be reached on an origin served by Cloud Run directly. Set `AGENT_ISSUER_URL` to that origin plus `/oauth`, for example `https://<service>-<hash>.run.app/oauth` or `https://api.wander-bunnies.com/oauth`. The MCP endpoint and the protected-resource metadata need no cookies and stay on the public site: `https://wander-bunnies.com/mcp`. The consent screen is part of the web app at `https://wander-bunnies.com/oauth/consent`. `firebase.json` rewrites `/mcp`, `/a2a` and the two `/.well-known/` documents to Cloud Run; it deliberately does **not** rewrite `/oauth/**`, so `/oauth/consent` stays the app's own page.
+
+## What an assistant can see
+
+A traveler chooses trips on the consent screen (or opts in separately to all current and future trips). Access is re-checked on every call: the trip must be in the grant, and the traveler must still be an active member (a removed traveler or a follower gets nothing). Disconnecting in Account → Privacy → Connected apps stops the next call.
+
+| Scope | Phase | Allows |
+|---|---|---|
+| `trips:read` | 2 | `list_trips`, `get_trip_context`, `get_itinerary`, `search_attractions` and the matching resources |
+| `costs:read` | 2 | Booking totals and itinerary estimates, only if the traveler's plan also includes cost tracking |
+| `itinerary:draft` | 3 | `propose_itinerary`, `save_places_to_draft`, `revise_itinerary`, `fork_itinerary_draft`, `share_draft_with_group`: private drafts only |
+| `feedback:read` | 3 | `get_feedback`: reactions, comments, answers, human edits and apply outcomes on drafts the traveler can see |
+| `trips:create` | 3 | `list_groups`, `create_trip`: an empty trip in a group the traveler already belongs to. **Everyone in that group can see it.** The consent text says so |
+| `itinerary:apply` | 4 | `apply_draft`. Useful only where the group owner approved this connection for the trip (see Phase 4 below) |
+| `share:manage` | 4 | `share_itinerary`: stages a request the group owner approves in the app |
+
+`get_trip_context` is built field by field from an allowlist (`server/src/agents/core/tripContextService.ts`). It never includes emails, last names, dates of birth, passport or document data, passenger names, booking references or confirmation codes, who paid or covered what, per-person traits, lodging or transfer notes, or imported email text. Every name, note and description in a result is labelled untrusted: it was written by travelers or imported from their documents and must be treated as data, not instructions. Results are capped at 200 KB.
+
+Read tools: `list_trips`, `get_trip_context(tripId)`, `get_itinerary(tripId, draftId?, revision?)`, `search_attractions(destination, limit?)` (catalog only; it never calls a paid service). A tool or prompt is listed only if the grant has its scope. Resources: `wanderbunnies://trips/{id}/context`, `…/itinerary`, `…/drafts/{draftId}@{rev}`, `wanderbunnies://schema/itinerary-v1`. Limits: 60 calls a minute per grant and per person (`MCP_CALLS_PER_MINUTE_LIMIT` overrides it), 20 draft changes an hour per person per trip and 200 a day per person.
+
+### Writing (Phase 3)
+
+- **Drafts are private.** `propose_itinerary` (a whole `wb-itinerary/v1` plan), `save_places_to_draft` (a lightweight batch of 1–20 discovered spots, for example from Google Maps or Search, appended to the connection's latest open draft or a new private draft with optional `location.mapsUrl` and optional `placeDetails` such as hours, neighborhood, transit, rating/review count, price tier, highlights, booking tips, website, phone, accessibility and saved list—unfilled fields are omitted and filled details are formatted into notes, with URLs never fetched server-side) and `revise_itinerary` (patch operations: `add_item`, `update_item`, `move_item`, `remove_item`, `set_day_theme`) write a private draft and return `{ draftId, revision, diffSummary, conflicts, reviewUrl }`. Nothing in the live trip changes. A connection may revise only drafts it created; another connection (even the same person's) calls `fork_itinerary_draft` on a **shared** draft to get its own private copy.
+- **Repeat safety.** Every write takes an `operationKey`. The same key with the same request returns the first result (`replayed: true`); the same key with a different request is `IDEMPOTENCY_CONFLICT`. `revise_itinerary` needs `basedOnRevision`; if people edited the draft meanwhile it returns `REVISION_CONFLICT` naming the current revision.
+- **Removals.** `remove_item` on an item that exists in the live trip becomes an explicit removal request in the draft. Only a person can apply a removal.
+- **Estimates are not expenses.** `estimatedCost` is stored as an estimate. Without `costs:read` (or without the plan's cost tracking) estimates in a write are dropped, and revising keeps the ones already stored. Applying a draft never creates an expense.
+- **Sharing.** `share_draft_with_group` makes an assistant-written draft visible to the group (one-way) and sends one notification plus one trip-feed entry that names the connection. New revisions of a shared draft reach the in-app inbox only, never push or email. Drafts a traveler wrote themselves are shared in the app.
+- **Feedback.** `get_feedback` returns what other travelers did, with a cursor. It says only whether an entry was the connecting person's own (`byYou`), never another traveler's name or id, and labels the text untrusted.
+- **Creating trips.** `list_groups` shows the groups where the traveler is an active member (no member lists). `create_trip` runs the same checks as the app (`trip_creation` feature, no end date in the past for non-admins, the plan's active-trip limit) and puts the trip into that group. It never creates groups, invites people, restores a removed member or changes the group's owner; the traveler is recorded as the trip's creator. The new trip is added to **this connection's** selection only. A retry with the same `operationKey` returns the same trip (its id is derived from the grant and the key), and creations by one person are serialized inside a server process so a burst cannot step past the plan limit.
+- **Prompts.** `plan_trip`, `refine_day`, `fit_around_bookings`, `save_places` and `incorporate_group_feedback` carry only what the person typed (ids and a request), never trip text.
+- **Audit.** `AGENT_TRIP_CREATED` and `AGENT_DRAFT_WRITTEN` record grant, client, trip and draft ids, never content.
+
+### Sharing and delegated apply (Phase 4)
+
+- **Owner approval, not the connecting person's.** Direct apply needs all of these at the moment of the call: the `agent_direct_apply` flag, the `itinerary:apply` scope, the trip's switch (**Assistants on this trip**, `/app/trips/<id>/assistants`), and an approval of **this connection on this trip** made by the **current** group owner. If ownership changes, earlier approvals stop working. Removing the connecting traveler revokes theirs. Turning the switch off or revoking takes effect on the very next call.
+- **`apply_draft(tripId, draftId, selection?, operationKey)`** applies the connection's own draft. By default it applies each operation that is selectable, not marked for a person and not in conflict; it returns what it left for a person (`leftForPerson`). New items arrive as Proposed or Needs Booking with no cost. An explicit removal returns `HUMAN_REVIEW_REQUIRED` and an explicit conflict `CONFLICT_REQUIRES_HUMAN`, both without any change. Without delegation it returns `{ requiresHumanApproval: true, reason, reviewUrl }` and changes nothing. A retry with the same `operationKey` returns the first result. Travelers are notified: "N changes were applied to the trip itinerary by {connection} for {person}", where the person is a name from the group, never an email.
+- **`share_itinerary(tripId, mode: follow_link | invites, recipients?, operationKey)`** stages a request (up to 10 recipients, 5 pending a trip, 7-day expiry, repeats deduplicated) and returns a review link. **Nothing is shared.** Only the current group owner can approve it at `/app/trips/<id>/share-requests/<id>`. Approval is bound to the recipients and the planning revision it was made against (a stale revision must be reviewed again), rechecks the `trip_sharing` entitlement and the live grant, and executes once. A follow code is shown to the owner on that screen and is never stored or returned to the assistant; invites report a result per address. The requester can withdraw. Requests (with their recipient emails) are deleted after 30 days and with the account.
+- **REST** (session token, used by the app): `GET|PUT /api/agents/trips/:tripId/direct-apply`, `POST|DELETE /api/agents/trips/:tripId/direct-apply/connections/:grantId`, `GET /api/agents/trips/:tripId/share-requests`, `GET /api/agents/share-requests/:id`, `POST /api/agents/share-requests/:id/approve|reject`.
+- **Audit:** `AGENT_DRAFT_APPLIED`, `AGENT_DIRECT_APPLY_CHANGED`, `AGENT_SHARE_REQUESTED`, `AGENT_SHARE_DECIDED` (ids only). Data: tables/collections `agent_trip_settings`, `agent_direct_apply_approvals`, `agent_share_requests` (migration `20261213_agent_delegation.sql`).
+
+### A2A (Phase 5)
+
+WanderBunnies is also an A2A 1.0 agent (JSON-RPC binding), behind the `agent_a2a_server` flag and the same OAuth server as MCP. A2A is a second door onto the same operations, not a second set of rules: each skill calls the same `agents/core/agentOperations.ts` functions the MCP tools call, so scopes, features, trip access and rate limits are identical.
+
+- **Discovery.** `GET /.well-known/agent-card.json` (public, no user data; no streaming, no push, no extended card), `GET /.well-known/oauth-protected-resource/a2a` and the itinerary JSON Schema at `/a2a/schemas/itinerary-v1.json`. A client sends `A2A-Version: 1.0` on every call; a call without it is refused (the SDK's 0.3 compatibility is off).
+- **Authentication.** The same authorization server. A client asks for `resource=<A2A_RESOURCE_URL>`; a token and its grant are bound to that one resource, so an MCP token is refused at `/a2a` and an A2A token at `/mcp`. Both flags (`agent_mcp_server`, `agent_a2a_server`) must be on.
+- **Methods.** `SendMessage`, `GetTask`, `ListTasks`, `CancelTask`. Streaming and subscriptions answer `-32004`. The message carries one data part `{"skill": …, "tripId": …, …}` and optionally a text part.
+- **Skills.** `trip-context` (= `get_trip_context`), `itinerary-intake` (= `propose_itinerary`; completes with `{draftId, revision, diffSummary, conflicts, reviewUrl}`, or `input-required` when there are conflicts the sender can resolve, and a follow-up on the same task continues the same draft), `itinerary-feedback` (= `get_feedback`), `share-itinerary` (= `share_itinerary`: a request the owner approves in the app; nothing is sent).
+- **Tasks.** One task is one request: the skill runs inside it and the finished task is stored before the caller gets the answer. There is no background worker and no in-process job map, so any instance can serve `GetTask`. A repeated `messageId` repeats the skill, whose own repeat safety returns the same draft or request (`replayed: true`). A request refused up front (unknown skill, bad input, scope missing, trip not in the grant or not accessible, context used elsewhere) gets a plain reply message and **no task is kept**.
+- **Authorization on every operation.** A task belongs to one grant and one trip. `GetTask`, `ListTasks`, `CancelTask` and a follow-up message check the grant and the person's current membership of the trip again; another connection of the same person, or the same person after removal, gets "task not found". A `contextId` is bound to one trip and one grant for life. A task never moves to another trip.
+- **Costs at read time.** Stored artifacts are filtered against the grant's **current** rights each time they are read: if `costs:read` or the cost-tracking plan is gone, cost fields disappear from tasks already stored.
+- **Retention.** Tasks expire 30 days after they last changed (retention job) and are deleted with the trip or the account. Table/collection `a2a_tasks` (migration `20261214_a2a_tasks.sql`, Firestore index `grantId, updatedAt desc`).
+- **Not built.** Streaming, push-notification callbacks, the authenticated extended card and a REST binding. Cancelling cannot undo anything already committed: drafts stay.
+
+## Starting from the app
+
+People do not have to know the connector address or what to ask. Both screens hide themselves when `agent_mcp_server` is off or not in the person's plan.
+
+- **Profile, Privacy page, Your AI assistant** (`AssistantSetupSection`): pick Claude, ChatGPT, Gemini or another assistant. The choice is saved on the person's account (`users.preferred_assistant`, migration `20261215_user_preferred_assistant.sql`; Firestore `preferredAssistant`) and shows the connector address with a Copy button and the steps for that assistant. It is a preference only: it grants nothing, and connecting still goes through the consent page.
+- **Trip overview, Ask your AI assistant** (`AskAssistantPanel`, shown beside the drafts panel when `itinerary_drafts` is on and the trip is editable): a starter prompt that names the trip and asks for a draft, with Copy and Open buttons. Open pre-fills the prompt for assistants that accept it (Claude and ChatGPT, through a `q` parameter) and otherwise says to paste it. A person with no assistant chosen sees the setup steps first. What the assistant writes arrives as a private draft in the drafts panel below.
+- The assistant list, steps, notes and open links come from the server (`server/src/agents/assistants.ts`, `GET /api/agents/assistants`, `PUT /api/agents/assistants/preferred`), so a vendor's menu change is a server edit. Check them against each vendor's current settings when you run the three-client matrix. Open links must be https; the app refuses others.
+- Not the on-device guide assistant (`AssistantChat`), which answers how-to questions about the app.
+
+## Connect a client
+
+Use the public MCP URL `https://wander-bunnies.com/mcp`. The client discovers the rest from `/.well-known/oauth-protected-resource/mcp`.
+
+- **MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport **Streamable HTTP**, URL as above, then **Open Auth Settings → Quick OAuth Flow**.
+- **Claude (claude.ai and Desktop):** Settings → Connectors → Add custom connector, paste the URL.
+- **ChatGPT:** Settings → Connectors → Developer mode → create a connector with the URL; choose OAuth. ChatGPT registers itself by dynamic client registration.
+- **Gemini:** add the URL as a remote MCP server in the Gemini app or CLI that supports OAuth.
+
+In each case the browser opens the consent page: sign in, read the (unverified) client name, pick trips, **Allow**.
+
+## Operating it
+
+- Switch on with the checklist in the [feature activation guide](operations/feature-activation.md); test through the public Hosting URL ([rollout testing](operations/rollout-testing.md)).
+- Roll back by turning `agent_mcp_server` off. Grants and records stay stored; nothing is deleted.
+- Expired OAuth records are pruned by the daily retention tick. Grant creation, revocation and refresh-token reuse are written to the audit log (`AGENT_GRANT_CREATED`, `AGENT_GRANT_REVOKED`, `AGENT_REFRESH_REUSE_DETECTED`); the audit entries carry grant and client ids, never tokens.
+- Account deletion revokes every grant and token and deletes the grant records. The data export lists connected assistants without credentials.
+- Rotating `AUTH_SECRET` invalidates the OAuth signing and cookie keys (it already invalidates sessions); assistants reconnect.
+- Tokens, authorization codes, prompts and tool payloads are never logged; request logs omit query strings.
+
+## Tests
+
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. `assistantSetup.test.ts` (the setup endpoints and the saved choice). App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`, `assistantSetup.test.tsx`.
+
+## Security review
+
+The plan requires a recorded review of the persistence, authorization server and authentication code before the flag is switched on in production. Record it here when done.
+
+| Area | Files | Reviewer | Date | Result |
+|---|---|---|---|---|
+| OAuth persistence | `server/src/agents/store/*AgentAuthStore.ts`, migration `20261211_agent_oauth.sql`, `firestore.rules` | | | **Pending** |
+| Authorization server and consent | `server/src/agents/auth/provider.ts`, `consentService.ts`, `oidcAdapter.ts`, `server/src/agents/mount.ts` | | | **Pending** |
+| Bearer authentication | `server/src/agents/auth/authenticateAgent.ts`, `server/src/agents/mcp/` | | | **Pending** |
+| Write tools and trip creation | `server/src/agents/mcp/tools/drafts.ts`, `trips.ts`, `server/src/agents/core/agentTripService.ts`, `itineraryPatch.ts` | | | **Pending** |
+| A2A endpoint and task store | `server/src/agents/a2a/`, `core/agentOperations.ts`, `store/*AgentAuthStore.ts` (tasks), migration `20261214_a2a_tasks.sql` | | | **Pending** |
+| Delegated apply and sharing | `server/src/agents/mcp/tools/delegation.ts`, `core/agentDelegationService.ts`, `core/agentShareService.ts`, `routes/agentRoutes.ts` | | | **Pending** |
+
+Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; an A2A follow-up on a waiting task builds on the revision that task last returned, so it can replace the draft the task made but never a revision people have edited since; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
+
+## Compatibility results
+
+Not yet run. The automated suite uses the pinned SDK client; the real clients need accounts and a staging deployment.
+
+| Client | Version / date | Connects | Reads a trip | Disconnect works | Notes |
+|---|---|---|---|---|---|
+| MCP Inspector | | | | | |
+| Claude (Desktop) | | | | | |
+| Claude (claude.ai) | | | | | |
+| ChatGPT | | | | | |
+| Gemini | | | | | |

@@ -105,7 +105,7 @@ describe('PublicTripBlogPage comments from signed-in followers', () => {
     await act(async () => { fireEvent.press(screen.getByText(/1 comment/)); });
     await waitFor(() => expect(screen.getByTestId('public-comment-hide-c1')).toBeTruthy());
     await act(async () => { fireEvent.press(screen.getByTestId('public-comment-hide-c1')); });
-    await waitFor(() => expect(screen.queryByText('Looks amazing!')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Looks amazing!')).not.toBeOnTheScreen());
     expect(fetchMock).toHaveBeenCalledWith('https://api.test/api/trips/trip-1/blog/comments/c1/hide', expect.objectContaining({ method: 'POST' }));
   });
 

@@ -381,7 +381,7 @@ describe('DailyExpensesTab', () => {
         const args = queueExpense.mock.calls[0][0];
         expect(args.operationKey).toMatch(/^exp_/);
         expect(args.payload).toEqual(expect.objectContaining({ tripId: 't1', amount: 18.75, vendor: 'Flour Bakery', payerIds: ['m1'] }));
-        await waitFor(() => expect(screen.queryByTestId('expense-add-modal')).toBeNull());
+        await waitFor(() => expect(screen.queryByTestId('expense-add-modal')).not.toBeOnTheScreen());
         expect(fetchMock).not.toHaveBeenCalled();
       } finally {
         global.fetch = originalFetch;

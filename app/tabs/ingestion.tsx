@@ -1,3 +1,4 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from '../components/IconText';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme } from '../theme/theme';
 
@@ -7,7 +8,8 @@ import type { ImportTripDraft, ImportForwarderTrust, Trip as DomainTrip } from '
 import AutomaticImportSettings from '../components/AutomaticImportSettings';
 import ImportForwardingSetup from '../components/ImportForwardingSetup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Linking, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import { usePolling } from '../hooks/usePolling';
 import DateField from '../components/DateField';
@@ -183,8 +185,17 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
     const requestScope = scope; setLoading(true); setError(null);
     try {
       const responses = await Promise.all([
-        fetch(`${backendUrl}/api/ingestion/config`, { headers }), fetch(`${backendUrl}/api/ingestion/review-items`, { headers }),
-        fetch(`${backendUrl}/api/ingestion/jobs`, { headers }), fetch(`${backendUrl}/api/ingestion/assignment/trips`, { headers }),
+        fetch(`${backendUrl}/api/ingestion/config`, { headers }), fetch(`${backendUrl}/api/ingestion/review-items`, { headers, isCurrent: () => scopeRef.current === requestScope,
+          onUnavailable: () => { if (scopeRef.current === requestScope) setItems([]); },
+          onCached: raw => { const data = raw as { items?: ReviewItem[] }; if (scopeRef.current === requestScope && Array.isArray(data.items)) setItems(data.items); },
+        }),
+        fetch(`${backendUrl}/api/ingestion/jobs`, { headers, isCurrent: () => scopeRef.current === requestScope,
+          onUnavailable: () => { if (scopeRef.current === requestScope) setJobs([]); },
+          onCached: raw => { const data = raw as { jobs?: ImportJob[] }; if (scopeRef.current === requestScope && Array.isArray(data.jobs)) setJobs(data.jobs); },
+        }), fetch(`${backendUrl}/api/ingestion/assignment/trips`, { headers, isCurrent: () => scopeRef.current === requestScope,
+          onUnavailable: () => { if (scopeRef.current === requestScope) setTrips([]); },
+          onCached: raw => { const data = raw as { trips?: Trip[] }; if (scopeRef.current === requestScope && Array.isArray(data.trips)) setTrips(data.trips.map(trip => ({ id: trip.id, name: trip.name }))); },
+        }),
       ]);
       if (!responses[0]!.ok) throw new Error('Import settings unavailable');
       const [settings, queue, recent, choices] = await Promise.all(responses.map(response => response.ok ? response.json() : Promise.resolve({})));
@@ -794,7 +805,7 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
         <Modal transparent animationType="fade" visible onRequestClose={() => setSelectedItem(null)}>
           <View style={styles.modalOverlay}>
             <View style={[styles.modalCard, themeStyle('tabs_ingestion_11', {  }, (theme ?? _styleTheme))]}>
-              <ScrollView style={themeStyle('tabs_ingestion_12', {  }, (theme ?? _styleTheme))}>
+              <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_ingestion_12', {  }, (theme ?? _styleTheme))}>
                 <Text style={styles.sectionTitle}>Review Item</Text>
                 {error && <Text accessibilityRole="alert" style={styles.warningText}>{error}</Text>}
                 <Text style={styles.helperText}>{isAdmin ? `${selectedItem.itemType} • ${selectedItem.status}` : `${selectedItem.itemType.replace(/_/g, ' ')} · Review before adding`}</Text>

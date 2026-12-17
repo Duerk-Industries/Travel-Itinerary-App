@@ -217,6 +217,7 @@ const TRIP_ACTIVITY_TYPES: TripActivityType[] = [
   'LODGING_ADDED',
   'TOUR_ADDED',
   'NOTE_ADDED',
+  'ITINERARY_DRAFT_SHARED',
 ];
 
 const normalizePackingText = (value: string): string => value.trim().replace(/\s+/g, ' ');
@@ -1560,6 +1561,14 @@ export const initDb = async (): Promise<void> => {
     await del('feature_flags');
     await del('tiers');
     await del('features');
+    await del('agent_grants');
+    await del('oauth_records');
+    await del('domain_event_outbox');
+    await del('itinerary_draft_feedback');
+    await del('itinerary_draft_lineage');
+    await del('itinerary_draft_applications');
+    await del('itinerary_draft_revisions');
+    await del('itinerary_drafts');
     await del('message_reads');
     await del('trip_messages');
     await del('trip_comments');
@@ -1619,6 +1628,8 @@ export const initDb = async (): Promise<void> => {
     ['multiple_groups',         'Create more than one group',         true],
     ['trip_creation',           'Create new trips',                   true],
     ['itinerary_document_import', 'Import itinerary documents',       true],
+    ['agent_mcp_server',        'Connect outside AI assistants (MCP)', true],
+    ['agent_a2a_server',        'Connect outside AI agents (A2A)',     true],
   ];
   for (const [key, description, defaultEnabled] of featureSeedRows) {
     await p.query(
@@ -1649,6 +1660,8 @@ export const initDb = async (): Promise<void> => {
     ['free', 'itinerary_document_import', false],
     ['premium', 'itinerary_document_import', true],
     ['pro', 'itinerary_document_import', true],
+    ['free', 'agent_mcp_server', true], ['premium', 'agent_mcp_server', true], ['pro', 'agent_mcp_server', true],
+    ['free', 'agent_a2a_server', true], ['premium', 'agent_a2a_server', true], ['pro', 'agent_a2a_server', true],
     ['premium', 'cost_tracking', true],
     ['premium', 'receipt_scanning', true],
     ['pro', 'cost_tracking', true],
@@ -2743,6 +2756,18 @@ export const getUserBlogDefaultPublic = async (userId: string): Promise<boolean>
 export const setUserBlogDefaultPublic = async (userId: string, value: boolean): Promise<void> => {
   const p = getPool();
   await p.query(`UPDATE users SET blog_default_public = $2 WHERE id = $1`, [userId, value]);
+};
+
+/** The assistant id this user picked in their profile, or null. */
+export const getUserPreferredAssistant = async (userId: string): Promise<string | null> => {
+  const p = getPool();
+  const { rows } = await p.query<{ value: string | null }>(`SELECT preferred_assistant AS value FROM users WHERE id = $1 LIMIT 1`, [userId]);
+  return rows[0]?.value ?? null;
+};
+
+export const setUserPreferredAssistant = async (userId: string, assistantId: string | null): Promise<void> => {
+  const p = getPool();
+  await p.query(`UPDATE users SET preferred_assistant = $2 WHERE id = $1`, [userId, assistantId]);
 };
 
 /** Records a declared date of birth once; an already-declared value is never overwritten. */
@@ -6968,6 +6993,12 @@ export const listTrips = async (userId: string): Promise<Array<Trip & { groupNam
   return rows;
 };
 
+/** Extra options for createTrip. Agents create trips with a fixed id (a retry finds it) and must never reactivate a removed member. */
+export interface CreateTripOptions {
+  tripId?: string;
+  requireActiveMember?: boolean;
+}
+
 export const createTrip = async (
   userId: string,
   groupId: string,
@@ -6984,13 +7015,17 @@ export const createTrip = async (
     startYear?: number | null;
     durationDays?: number | null;
     currency?: string | null;
-  }
+  },
+  options?: CreateTripOptions
 ): Promise<Trip> => {
   const p = getPool();
   const existing = await p.query(
     `SELECT id, removed_at FROM group_members WHERE group_id = $1 AND user_id = $2 LIMIT 1`,
     [groupId, userId]
   );
+  if (options?.requireActiveMember && (!existing.rowCount || (existing.rows[0] as any).removed_at)) {
+    throw new Error('Not an active member of this group');
+  }
   if (existing.rowCount) {
     const removedAt = (existing.rows[0] as any).removed_at;
     if (removedAt) {
@@ -7009,7 +7044,7 @@ export const createTrip = async (
     );
   }
 
-  const id = randomUUID();
+  const id = options?.tripId ?? randomUUID();
   const { rows } = await p.query<Trip>(
     `INSERT INTO trips (id, group_id, name, description, notes, destination, location_ids, start_date, end_date, start_month, start_year, duration_days, currency, covered_by, must_see_attractions, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
@@ -9974,10 +10009,17 @@ const sourcePriority = (kind: PackingListV2SourceKind, presetKey?: string | null
 
 const rebuildPackingTripV2 = async (client: PoolClient, tripId: string): Promise<void> => {
   const contributionRows = await client.query<any>(
-    `SELECT id, source_kind as "sourceKind", source_user_id as "sourceUserId", source_preset_key as "sourcePresetKey"
+    `SELECT id, source_kind as "sourceKind", source_user_id as "sourceUserId", source_preset_key as "sourcePresetKey",
+            contribution_key as "contributionKey"
      FROM trip_packing_contributions WHERE trip_id = $1 AND removed_at IS NULL`,
     [tripId]
   );
+  // Visit sources highest priority first (General, then Women/Men, trip presets, ...), so item
+  // positions follow the General preset's own order, as on Firestore, rather than whatever
+  // order the rows happen to come back in.
+  contributionRows.rows.sort((a, b) =>
+    sourcePriority(a.sourceKind, a.sourcePresetKey) - sourcePriority(b.sourceKind, b.sourcePresetKey) ||
+    String(a.contributionKey).localeCompare(String(b.contributionKey)));
   const oldItems = await client.query<any>(
     `SELECT id, category, label, normalized_label as "normalizedLabel", position FROM trip_packing_list_items WHERE trip_id = $1`,
     [tripId]
@@ -10150,7 +10192,8 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
   const sourceRows = await p.query<any>(
     `SELECT s.contribution_id as "contributionId", i.id, i.category, i.label, i.position, i.normalized_label as "normalizedLabel"
      FROM trip_packing_item_sources s JOIN trip_packing_list_items i ON i.id = s.trip_item_id
-     JOIN trip_packing_contributions c ON c.id = s.contribution_id AND c.removed_at IS NULL WHERE i.trip_id = $1`,
+     JOIN trip_packing_contributions c ON c.id = s.contribution_id AND c.removed_at IS NULL WHERE i.trip_id = $1
+     ORDER BY i.position`,
     [tripId]
   );
   const contributions = await p.query<any>(`SELECT id, source_kind as "sourceKind", source_user_id as "sourceUserId", source_preset_key as "sourcePresetKey", removed_at as "removedAt" FROM trip_packing_contributions WHERE trip_id = $1`, [tripId]);
@@ -10160,7 +10203,8 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
   const memberByUser = new Map(travelers.filter((member) => member.userId).map((member) => [member.userId as string, member]));
   const inputGroups: any[] = [];
   for (const contribution of activeContributions) {
-    const linked = sourceRows.rows.filter((source) => source.contributionId === contribution.id);
+    // Keep each group in list order; pg-mem does not reliably apply the query's ORDER BY to joins.
+    const linked = sourceRows.rows.filter((source) => source.contributionId === contribution.id).sort((a, b) => a.position - b.position);
     if (!linked.length) continue;
     const preset = contribution.sourcePresetKey ? presetByKey.get(contribution.sourcePresetKey) : null;
     const member = contribution.sourceUserId ? memberByUser.get(contribution.sourceUserId) : null;
@@ -14499,3 +14543,7 @@ export const listTripTemplates = async (options: { enabledOnly?: boolean } = {})
 };
 
 export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, setLastExpenseCurrency } from './services/moneyMetadataPostgres';
+
+// Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
+export { postgresDraftStore as itineraryDraftStore } from './agents/store/postgresDraftStore';
+export { postgresAgentAuthStore as agentAuthStore } from './agents/store/postgresAgentAuthStore';

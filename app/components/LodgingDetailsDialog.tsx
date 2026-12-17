@@ -6,7 +6,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import AddToCalendarButton from './AddToCalendarButton';
 import { lodgingCalendarEvent } from '../utils/calendarEvents';
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, ScrollView, Text, View, TouchableOpacity, useWindowDimensions, Image, Platform } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, useWindowDimensions, Image, Platform } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { type Lodging, fetchPlaceDetailsApi, type PlaceDetailsPayload } from '../tabs/lodging';
 import { formatDateLong } from '../utils/formatDateLong';
 import { buildStaticMapUrl } from '../utils/googleMaps';
@@ -168,12 +169,9 @@ const LodgingDetailsDialogComponent: React.FC<LodgingDetailsDialogProps> = ({
       cardStyle={[styles.modalCard, detailStyles.detailCard, isCompact && themeStyle('components_LodgingDetailsDialog_1', {  }, (theme ?? _styleTheme))]}
       showTitle={false}
     >
-        <ScrollView
+        <ScrollView scrollPolicy="dialog"
           style={themeStyle('components_LodgingDetailsDialog_2', {  }, (theme ?? _styleTheme))}
           contentContainerStyle={themeStyle('components_LodgingDetailsDialog_3', {  }, (theme ?? _styleTheme))}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          nestedScrollEnabled
           contentInsetAdjustmentBehavior="automatic"
         >
           <View style={[detailStyles.imageWrap, themeStyle('components_LodgingDetailsDialog_4', { imageHeight: imageHeight }, (theme ?? _styleTheme))]}>

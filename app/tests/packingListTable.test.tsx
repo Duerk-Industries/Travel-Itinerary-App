@@ -6,6 +6,8 @@
 
 import React from 'react';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { ThemeProvider } from '../theme/ThemeContext';
+import { getAppTheme } from '../theme/theme';
 
 jest.mock('react-native', () => ({
   Platform: { OS: 'web' },
@@ -37,6 +39,23 @@ jest.mock('react-native', () => ({
 const PackingListTable = require('../components/PackingListTable').default as React.FC<any>;
 
 describe('PackingListTable', () => {
+  it('inherits appearance changes and still honors an explicit theme override', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ items: [], travelers: [] }) } as Response);
+    const light = getAppTheme('light', 'light');
+    const dark = getAppTheme('dark', 'dark');
+    const draw = (inherited: typeof light, override?: typeof light) => <ThemeProvider theme={inherited}>
+      <PackingListTable backendUrl="http://localhost" headers={{}} variant="user" theme={override} />
+    </ThemeProvider>;
+    const screen = render(draw(dark));
+    const background = () => Object.assign({}, ...screen.getByTestId('user-packing-list').props.style).backgroundColor;
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    expect(background()).toBe(dark.colors.surface);
+    screen.rerender(draw(light));
+    expect(background()).toBe(light.colors.surface);
+    screen.rerender(draw(dark, light));
+    expect(background()).toBe(light.colors.surface);
+  });
+
   afterEach(() => {
     jest.restoreAllMocks();
   });

@@ -18,7 +18,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
  * pick, not the model's itemName text, is what actually resolves the item.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, ScrollView, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
+import { Platform, Text, TouchableOpacity, View, StyleSheet } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 
 import DialogShell from './DialogShell';
 import type { Tour } from '../tabs/activities';
@@ -111,7 +112,7 @@ const AssistantActionConfirmDialog: React.FC<Props> = ({
             // always small (one trip's activities), so virtualization buys
             // nothing here, and a plain mapped list of real elements is
             // simpler to reason about (and to test) than a renderItem prop.
-            <ScrollView style={themedStyles.pickerList} testID="assistant-action-picker-list">
+            <ScrollView scrollPolicy="dialog" style={themedStyles.pickerList} testID="assistant-action-picker-list">
               {rankedActivities.map((item: Tour) => (
                 <TouchableOpacity
                   key={item.id}

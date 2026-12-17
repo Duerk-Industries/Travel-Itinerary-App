@@ -206,7 +206,7 @@ describe('AdminTab tier table', () => {
     fireEvent.press(getByTestId('tier-feature-cell-cost_tracking-free'));
     expect(getByText('Change feature access')).toBeTruthy();
     fireEvent.press(getByTestId('tier-feature-cancel-button'));
-    await waitFor(() => expect(queryByText('Change feature access')).toBeNull());
+    await waitFor(() => expect(queryByText('Change feature access')).not.toBeOnTheScreen());
   });
 
   test('shows inherited feature access for higher tiers and keeps inherited toggles locked', async () => {

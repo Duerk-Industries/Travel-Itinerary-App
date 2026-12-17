@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
-import { findOrCreateGoogleUser, isInternalCanaryAccount } from './db';
+import { findOrCreateGoogleUser } from './db';
+import { isCanaryRequestUser } from './middleware/canarySafeMode';
 import { isPasswordSetupRequired } from './db';
 import { User, UserRole } from './types';
 import passport from 'passport';
@@ -134,6 +135,9 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
   const [, token] = authHeader.split(' ');
   try {
     const decoded = verifyToken(token);
+    // Read canary status alongside the password check instead of after it.
+    const canary = isCanaryRequestUser(decoded.userId);
+    canary.catch(() => undefined);
     const mustSetupPassword = await isPasswordSetupRequired(decoded.userId);
     if (mustSetupPassword && !isPasswordSetupAllowlistedRequest(req)) {
       res.status(403).json({ error: 'Password setup required before accessing this endpoint.' });
@@ -150,9 +154,8 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     (req as Request & { user?: TokenPayload }).user = decoded;
     setRequestContextUserId(decoded.userId);
     // Canary status isn't embedded in the JWT (it can be toggled without a
-    // token refresh), so it's resolved fresh from the DB on every
-    // authenticated request rather than trusted from decoded token claims.
-    res.locals.canarySafeMode = await isInternalCanaryAccount(decoded.userId);
+    // token refresh), so it's resolved fresh on every authenticated request.
+    res.locals.canarySafeMode = await canary;
     next();
   } catch (err) {
     res.status(401).json({ error: 'Invalid token' });

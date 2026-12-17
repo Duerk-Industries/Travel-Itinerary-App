@@ -107,6 +107,9 @@ export const seedEntitlementDefaults = async (): Promise<void> => {
     ['pro', 'receipt_scanning', true],
     ['pro', 'flight_parser', true],
     ['pro', 'itinerary_document_import', true],
+    // Connecting an outside model is free in every tier (MCP/A2A plan §6.6, decided 2026-12-09).
+    ['free', 'agent_mcp_server', true], ['premium', 'agent_mcp_server', true], ['pro', 'agent_mcp_server', true],
+    ['free', 'agent_a2a_server', true], ['premium', 'agent_a2a_server', true], ['pro', 'agent_a2a_server', true],
   ];
   for (const [tierKey, featureKey, isAllowed] of entitlementSeeds) {
     const tier = tierByKey.get(tierKey);
@@ -165,6 +168,9 @@ const flagCache = new Map<string, { enabled: boolean; expiresAt: number }>();
 const FLAG_CACHE_TTL_MS = 60_000;
 const FAIL_CLOSED_FLAGS = new Set([
   'planning_optimize_order',
+  // External geocoding contacts a provider and the native renderer needs a compatible binary;
+  // a missing row must never turn either on (planning_geocoding still also needs reviewed config).
+  'planning_geocoding', 'planning_native_map',
   'planning_web_map', 'planning_day_order', 'planning_auto_assign', 'planning_nearby', 'planning_locate_items', 'planning_trip_inspiration', 'planning_notifications', 'planning_structured_import', 'trip_bundle',
   'feature_ingest_forwarded_mailbox',
   'packing_lists_v2',
@@ -184,6 +190,8 @@ const FAIL_CLOSED_FLAGS = new Set([
   'itinerary_live_weather_variants',
   'itinerary_anchor_schedule_verification',
   'itinerary_document_import',
+  // MCP/A2A plan: every agent surface stays off until switched on, even with no DB row.
+  'agent_mcp_server', 'agent_a2a_server', 'agent_direct_apply', 'agent_a2a_planners',
   // Explicitly "off until infra is provisioned" — see feature-flags.yaml's description
   // (GOOGLE_STATIC_MAPS_API_KEY / GOOGLE_MAPS_API_KEY). An unseeded DB row must default
   // to off, not on, or a deployment whose seeding pass hasn't caught up yet silently
@@ -229,6 +237,9 @@ const FAIL_CLOSED_FLAGS = new Set([
   // An unseeded DB row must not silently enable AI-driven writes on a fresh or
   // misconfigured deployment.
   'ai_assistant_actions',
+  // MCP/A2A plan Phase 1: drafts replace the generator's direct writes and add a new apply path
+  // into live trips. A deployment whose seed has not arrived must keep today's behavior.
+  'itinerary_drafts',
 ]);
 
 /**
@@ -250,9 +261,22 @@ export const isFeatureEnabled = async (key: string, userId?: string, _role?: str
   return enabled && await isInFeatureCohort(key, userId);
 };
 
+// Raw rows, for callers whose default for a missing row differs from isFeatureEnabled's. Same 60-second lifetime.
+const flagRowCache = new Map<string, { flag: Awaited<ReturnType<typeof getFeatureFlag>>; expiresAt: number }>();
+
+/** A feature flag's row (null when absent), cached like isFeatureEnabled so polled endpoints don't read it each time. */
+export const getCachedFeatureFlag = async (key: string): Promise<Awaited<ReturnType<typeof getFeatureFlag>>> => {
+  const cached = flagRowCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.flag;
+  const flag = await getFeatureFlag(key);
+  flagRowCache.set(key, { flag, expiresAt: Date.now() + FLAG_CACHE_TTL_MS });
+  return flag;
+};
+
 export const clearFeatureFlagCacheForTesting = (): void => {
   if (process.env.NODE_ENV === 'test') {
     flagCache.clear();
+    flagRowCache.clear();
     clearCohortCache();
   }
 };

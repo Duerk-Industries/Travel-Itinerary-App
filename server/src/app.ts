@@ -1,4 +1,7 @@
 console.log('Backend starting... WanderBunnies v1.0.0');
+import agentRoutes from './routes/agentRoutes';
+import { mountAgentEndpoints } from './agents/mount';
+import itineraryDraftRoutes, { ITINERARY_DRAFT_BODY_LIMIT } from './routes/itineraryDraftRoutes';
 import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
@@ -108,6 +111,10 @@ app.set('trust proxy', 1);
 app.use('/api/ingestion/webhooks', ingestionWebhookRoutes);
 app.use('/api/billing/webhooks', express.raw({ type: 'application/json' }), stripeWebhookRoutes);
 
+// Outside-assistant protocols (OAuth server, MCP): own CORS, body limits and logging, so they go
+// ahead of the global cors() and express.json() below.
+mountAgentEndpoints(app);
+
 const isRunningLocally = isLocalEnv();
 const webUrl = getBackendUrl('https://wander-bunnies.com') || 'https://wander-bunnies.com';
 
@@ -168,6 +175,8 @@ app.use((req, res, next) => {
 app.use('/api', dataTransferRoutes);
 // Template bundles are large, so this router brings its own (admin-only) JSON parser and goes first.
 app.use('/api/admin/trip-templates', adminTripTemplateRoutes);
+// Whole itineraries (up to 256 KiB) are posted here; body-parser skips a body that is already parsed.
+app.use('/api/trips/:id/itinerary-drafts', express.json({ limit: ITINERARY_DRAFT_BODY_LIMIT }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -280,8 +289,17 @@ app.post('/api/auth/exchange', (req, res) => {
 });
 
 app.get('/api/auth/google/callback', async (req, res, next) => {
+  const rawState = typeof req.query.state === 'string' ? req.query.state : undefined;
+  const state = rawState ? decodeOAuthState(rawState) : null;
+  if (rawState && !state) {
+    redirectToLoginWithError(req, res, webUrl, 'google_callback_failed');
+    return;
+  }
+  const redirectUri = state?.redirectUri && isRedirectUriAllowed(state.redirectUri, webUrl)
+    ? state.redirectUri
+    : undefined;
   passport.authenticate('google', { session: false }, async (err: any, user: any) => {
-    if (err || !user) return res.redirect('/login?auth_error=google_failed');
+    if (err || !user) return redirectToLoginWithError(req, res, webUrl, 'google_login_failed');
     try {
       await ensureDefaultGroupForUser(user.id, user.email);
       await ensureCurrentUserTier(user.id, getSeededTierForEmail(user.email));
@@ -290,9 +308,13 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
       const role = await getUserRole(user.id);
       const token = createToken({ userId: user.id, email: user.email, provider: user.provider, role });
       const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: requiresPasswordSetup });
+      if (redirectUri) {
+        res.redirect(appendAuthCodeToRedirect(redirectUri, authCode));
+        return;
+      }
       res.redirect(`/login?auth_code=${encodeURIComponent(authCode)}`);
     } catch (e) {
-      res.redirect('/login?auth_error=post_login_failed');
+      redirectToLoginWithError(req, res, webUrl, 'google_post_login_failed');
     }
   })(req, res, next);
 });
@@ -468,6 +490,8 @@ app.use('/api/transfers', trackItemSaved('transfer'), confirmEditedItem('transfe
 // Backward-compatible alias for older clients/tests still calling flights endpoints — do not remove.
 app.use('/api/flights', trackItemSaved('transfer'), confirmEditedItem('transfer'), transferRoutes);
 app.use('/api/groups', groupsRouter);
+app.use('/api/trips/:id/itinerary-drafts', itineraryDraftRoutes);
+app.use('/api/agents', agentRoutes);
 app.use('/api/trips', tripRoutes);
 app.use('/api/trip-templates', tripTemplateRoutes);
 app.use('/api/template-images', templateImageRoutes);

@@ -122,6 +122,10 @@ export const getUserBlogDefaultPublic = async (...args: Parameters<ReturnType<ty
   adapter().getUserBlogDefaultPublic(...args);
 export const setUserBlogDefaultPublic = async (...args: Parameters<ReturnType<typeof adapter>['setUserBlogDefaultPublic']>) =>
   adapter().setUserBlogDefaultPublic(...args);
+export const getUserPreferredAssistant = async (...args: Parameters<ReturnType<typeof adapter>['getUserPreferredAssistant']>) =>
+  adapter().getUserPreferredAssistant(...args);
+export const setUserPreferredAssistant = async (...args: Parameters<ReturnType<typeof adapter>['setUserPreferredAssistant']>) =>
+  adapter().setUserPreferredAssistant(...args);
 export const hasUserDateOfBirth = async (...args: Parameters<ReturnType<typeof adapter>['hasUserDateOfBirth']>) =>
   adapter().hasUserDateOfBirth(...args);
 export const setUserDateOfBirth = async (...args: Parameters<ReturnType<typeof adapter>['setUserDateOfBirth']>) =>
@@ -926,6 +930,9 @@ export const setActivitySharing = async (...args: Parameters<ReturnType<typeof a
 export const listSimilarTrips = async (...args: Parameters<ReturnType<typeof adapter>['listSimilarTrips']>) => adapter().listSimilarTrips(...args);
 export const copyPublicActivity = async (...args: Parameters<ReturnType<typeof adapter>['copyPublicActivity']>) => adapter().copyPublicActivity(...args);
 export const undoCatalogActivity = async (...args: Parameters<ReturnType<typeof adapter>['undoCatalogActivity']>) => adapter().undoCatalogActivity(...args);
+/** Itinerary draft store of the active adapter (agents/store). */
+export const itineraryDraftStore = (): import('./agents/store/draftStoreTypes').DraftStore => adapter().itineraryDraftStore;
+export const agentAuthStore = (): import('./agents/store/agentAuthStoreTypes').AgentAuthStore => adapter().agentAuthStore;
 
 export const getPlanningRevision = async (...args: Parameters<ReturnType<typeof adapter>['getPlanningRevision']>) => adapter().getPlanningRevision(...args);
 

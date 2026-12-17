@@ -1,3 +1,4 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import { formatMoney } from '../../packages/domain/src/money';
 import ActivitySummaryCard from '../components/ActivitySummaryCard';
 import IconText from '../components/IconText';
@@ -10,7 +11,8 @@ import AddToCalendarButton from '../components/AddToCalendarButton';
 import { activityCalendarEvent } from '../utils/calendarEvents';
 import type { Activity, PlanningCoordinates } from '../../server/src/types';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Image, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Image, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 import { startItemSaveTask } from '../utils/analytics/track';
@@ -290,16 +292,28 @@ export const fetchActivitiesForTrip = async ({
   backendUrl,
   activeTripId,
   token,
+  onCached,
+  isCurrent,
+  freshOnly,
+  onUnavailable,
 }: {
   backendUrl: string;
   activeTripId: string | null;
   token?: string | null;
+  onCached?: (items: Tour[]) => void;
+  isCurrent?: () => boolean;
+  freshOnly?: boolean;
+  onUnavailable?: () => void;
 }): Promise<Tour[]> => {
   if (!activeTripId || !token) return [];
   const res = await fetch(`${backendUrl}/api/activities?tripId=${activeTripId}`, {
     headers: { Authorization: `Bearer ${token}` },
+    ...(freshOnly ? { cache: 'no-store' as const } : {}),
+    isCurrent,
+    onUnavailable: () => { if (onUnavailable) onUnavailable(); else onCached?.([]); },
+    onCached: onCached ? raw => { if (Array.isArray(raw)) onCached(raw.map(normalizeActivityFromApi)); } : undefined,
   });
-  if (!res.ok) throw new Error('Unable to load trip details');
+  if (!res.ok) { if ([401, 402, 403, 404].includes(res.status)) (onUnavailable ? onUnavailable() : onCached?.([])); throw new Error('Unable to load trip details'); }
   const data = await res.json();
     if (!Array.isArray(data)) throw new Error('Invalid trip details response');
   return (data as any[]).map(normalizeActivityFromApi);
@@ -1295,7 +1309,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>Activity Details</Text>
               </View>
-              <ScrollView style={themeStyle('tabs_activities_18', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('tabs_activities_19', {  }, (theme ?? _styleTheme))}>
+              <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_activities_18', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('tabs_activities_19', {  }, (theme ?? _styleTheme))}>
                 <AddToCalendarButton event={activityCalendarEvent(selectedTour)} styles={styles} />
                 {renderDetailRow('Date', selectedTour.date ? formatDateLong(selectedTour.date) : 'Optional')}
                 {renderDetailRow('Type', selectedTour.activityType || 'Tour')}

@@ -1,0 +1,154 @@
+// /api/agents: consent and Connected apps for outside assistants (implementation plan 2.10).
+// Session-JWT authenticated (the signed-in person), never an agent token.
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { authenticate, type TokenPayload } from '../auth';
+import { EntitlementError } from '../errors';
+import { logError } from '../logger';
+import { assertCanUseFeature } from '../services/entitlementService';
+import * as db from '../db';
+import { AGENT_FEATURE_FLAG } from '../agents/auth/authenticateAgent';
+import { approveConsent, ConsentError, denyConsent, getConsentDetails } from '../agents/auth/consentService';
+import { listAgentGrantSummaries, revokeAgentGrant } from '../agents/auth/agentGrantService';
+import { approveConnection, getDirectApplyOverview, revokeConnection, setDirectApplyEnabled } from '../agents/core/agentDelegationService';
+import { approveShareRequest, listShareRequestsFor, loadShareRequestFor, rejectShareRequest, shareRequestDto } from '../agents/core/agentShareService';
+import { PlanningError } from '../services/planningOperations';
+import { ASSISTANTS, connectorUrl, isAssistantId } from '../agents/assistants';
+
+const router = Router();
+router.use(authenticate);
+router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+
+const userOf = (req: Request): TokenPayload => (req as Request & { user: TokenPayload }).user;
+
+// Flag off: the feature does not exist (404). Tier denial: 402 like every other entitlement.
+router.use((req, res, next) => {
+  const user = userOf(req);
+  assertCanUseFeature(user.userId, AGENT_FEATURE_FLAG, user.role).then(() => next()).catch((error: unknown) => {
+    if (error instanceof EntitlementError && error.code === 'FEATURE_DISABLED') { res.status(404).json({ error: 'Not found' }); return; }
+    if (error instanceof EntitlementError) { res.status(402).json({ error: error.message, code: error.code }); return; }
+    logError('[agents.routes] entitlement check failed', error);
+    res.status(500).json({ error: 'Something went wrong.' });
+  });
+});
+
+const fail = (res: Response, error: unknown): void => {
+  if (error instanceof ConsentError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
+  if (error instanceof PlanningError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
+  if (error instanceof EntitlementError) { res.status(402).json({ error: error.message, code: error.code }); return; }
+  logError('[agents.routes] request failed', error);
+  res.status(500).json({ error: 'Something went wrong.' });
+};
+
+router.get('/consent/:uid', async (req, res) => {
+  try { res.json(await getConsentDetails(req.params.uid, userOf(req).userId)); } catch (error) { fail(res, error); }
+});
+
+const approveBody = z.strictObject({ tripIds: z.array(z.string().min(1).max(100)).max(200).default([]), allTrips: z.boolean().default(false) });
+
+router.post('/consent/:uid/approve', async (req, res) => {
+  const parsed = approveBody.safeParse(req.body ?? {});
+  if (!parsed.success) { res.status(400).json({ error: 'Choose the trips to share.', code: 'INVALID_INPUT' }); return; }
+  try {
+    const { redirectTo } = await approveConsent(req.params.uid, userOf(req).userId, parsed.data);
+    res.json({ redirectTo });
+  } catch (error) { fail(res, error); }
+});
+
+router.post('/consent/:uid/deny', async (req, res) => {
+  try { res.json(await denyConsent(req.params.uid)); } catch (error) { fail(res, error); }
+});
+
+// --- Setup help: which assistants can connect, where to paste the address, and the person's choice ---
+
+router.get('/assistants', async (req, res) => {
+  try {
+    const stored = await db.getUserPreferredAssistant(userOf(req).userId);
+    res.json({ connectorUrl: connectorUrl(), assistants: ASSISTANTS, preferred: isAssistantId(stored) ? stored : null });
+  } catch (error) { fail(res, error); }
+});
+
+router.put('/assistants/preferred', async (req, res) => {
+  const parsed = z.strictObject({ assistantId: z.string().max(40).nullable() }).safeParse(req.body ?? {});
+  if (!parsed.success || (parsed.data.assistantId !== null && !isAssistantId(parsed.data.assistantId))) {
+    res.status(400).json({ error: 'Choose one of the listed assistants.', code: 'INVALID_INPUT' });
+    return;
+  }
+  try {
+    await db.setUserPreferredAssistant(userOf(req).userId, parsed.data.assistantId);
+    res.json({ preferred: parsed.data.assistantId });
+  } catch (error) { fail(res, error); }
+});
+
+router.get('/grants', async (req, res) => {
+  try {
+    const grants = (await listAgentGrantSummaries(userOf(req).userId)).filter((grant) => !grant.revokedAt);
+    const trips = await db.listTrips(userOf(req).userId);
+    const names = new Map(trips.map((trip) => [trip.id, String(trip.name ?? '')]));
+    res.json({ grants: grants.map((grant) => ({ ...grant, trips: grant.tripIds.map((id) => ({ id, name: names.get(id) ?? null })) })) });
+  } catch (error) { fail(res, error); }
+});
+
+router.delete('/grants/:id', async (req, res) => {
+  try {
+    const grant = await db.agentAuthStore().getAgentGrant(req.params.id);
+    // Same answer for someone else's grant and a missing one.
+    if (!grant || grant.userId !== userOf(req).userId) { res.status(404).json({ error: 'Not found' }); return; }
+    await revokeAgentGrant(grant.id, 'user', { actorUserId: userOf(req).userId });
+    res.status(204).end();
+  } catch (error) { fail(res, error); }
+});
+
+// --- Direct apply: the group owner's switch and per-connection approval (plan 4.4) ---
+
+router.get('/trips/:tripId/direct-apply', async (req, res) => {
+  try { res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId)); } catch (error) { fail(res, error); }
+});
+
+router.put('/trips/:tripId/direct-apply', async (req, res) => {
+  const parsed = z.strictObject({ allow: z.boolean() }).safeParse(req.body ?? {});
+  if (!parsed.success) { res.status(400).json({ error: 'Send { allow: true | false }.', code: 'INVALID_INPUT' }); return; }
+  try {
+    await setDirectApplyEnabled(userOf(req).userId, userOf(req).role, req.params.tripId, parsed.data.allow);
+    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
+  } catch (error) { fail(res, error); }
+});
+
+router.post('/trips/:tripId/direct-apply/connections/:grantId', async (req, res) => {
+  try {
+    await approveConnection(userOf(req).userId, userOf(req).role, req.params.tripId, req.params.grantId);
+    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
+  } catch (error) { fail(res, error); }
+});
+
+router.delete('/trips/:tripId/direct-apply/connections/:grantId', async (req, res) => {
+  try {
+    await revokeConnection(userOf(req).userId, req.params.tripId, req.params.grantId);
+    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
+  } catch (error) { fail(res, error); }
+});
+
+// --- Share requests an assistant staged: the group owner approves or rejects (plan 4.2, 4.3) ---
+
+router.get('/trips/:tripId/share-requests', async (req, res) => {
+  try { res.json(await listShareRequestsFor(userOf(req).userId, req.params.tripId)); } catch (error) { fail(res, error); }
+});
+
+router.get('/share-requests/:id', async (req, res) => {
+  try {
+    const { request, isOwner } = await loadShareRequestFor(userOf(req).userId, req.params.id);
+    res.json({ isOwner, request: shareRequestDto(request) });
+  } catch (error) { fail(res, error); }
+});
+
+router.post('/share-requests/:id/approve', async (req, res) => {
+  const parsed = z.strictObject({ planningRevision: z.string().max(4096).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) { res.status(400).json({ error: 'Invalid request.', code: 'INVALID_INPUT' }); return; }
+  try { res.json(await approveShareRequest(userOf(req).userId, userOf(req).role, req.params.id, parsed.data.planningRevision)); } catch (error) { fail(res, error); }
+});
+
+router.post('/share-requests/:id/reject', async (req, res) => {
+  try { res.json({ request: await rejectShareRequest(userOf(req).userId, req.params.id) }); } catch (error) { fail(res, error); }
+});
+
+export default router;

@@ -1,6 +1,24 @@
 # Documentation Hub
 
-This is the main documentation index for the WanderBunnies Travel Itinerary App.
+This is the main documentation index for the WanderBunnies Travel Itinerary App. For every Markdown reference under this documentation tree, use the [complete reference index](reference-index.md).
+
+## Current application and operator guides
+
+Start with these maintained guides. Implementation plans below capture design intent and historical rollout steps; confirm live enablement and outstanding manual work before treating them as completed deployments.
+
+| Need | Guide |
+|---|---|
+| Understand the running system | [Architecture](architecture.md) |
+| Configure local, test and hosted environments | [Configuration](configuration.md) |
+| Administer the application by hand | [Manual administration runbook](operations/manual-administration.md) and [admin reference](admin.md) |
+| Turn on a built feature that is switched off | [Feature activation guide](operations/feature-activation.md) |
+| Look up any feature flag | [Feature flag guide](feature-flags.md) and [complete flag inventory](feature-flag-inventory.md) (generated) |
+| Run automated checks | [Test guide](../TEST_PLAN.md) and [browser journeys](e2e-test-plan.md) |
+| Validate and record a release | [Rollout testing checklist](operations/rollout-testing.md) and [release evidence runbook](operations/gap-closing-evidence.md) |
+| See what is built, off or planned | [Gap-closing status](implementation_plans/implementation-plan-gap-closing.md#status-at-a-glance-2026-11-06) |
+| All operator procedures | [Operations index](operations/README.md) |
+| Deploy, promote and recover | [Production deployment guide](production-deployment-guide.md) |
+| Complete external/manual prerequisites | [Analytics follow-ups](analytics-manual-followups.md), [ingestion rollout](ingestion-rollout.md), [blog enablement](trip-blog-enablement-runbook.md), [ACL backfill](security/firestore-acl-backfill-runbook.md) |
 
 ## Start Here
 
@@ -77,27 +95,44 @@ This is the main documentation index for the WanderBunnies Travel Itinerary App.
 - [Data Docs Index](data/README.md)
 - [Catalog Source Strategy](data/catalog_source_strategy.md)
 - [Future Attraction Data Sources](data/future-attraction-data-sources.md)
-- [Itinerary Generation Debug Plan](itinerary-generation-debug-plan.md)
+- [Itinerary Generation Debug Plan](implementation_plans/itinerary-generation-debug-plan.md)
 
-## Architecture, Entitlements, and Roadmap Notes
+## Architecture and feature references
+
+- [Shared screen data caching](client-data-cache.md)
+
+- [Current application architecture](architecture.md)
+- [Activity/lodging import-export architecture](activity-lodging-import-export-architecture.md)
+- [Trip-blog social architecture](trip-blog-social-architecture.md)
+- [Travel-blog architecture](travel-blog-architecture.md)
+- [Itinerary import/export schema](itinerary-import-export-schema.md)
+- [Travel field specification](travel-field-spec.md)
+- [Theme implementation](theme.md)
+- [Operations guides](operations/README.md)
+
+## Entitlements and implementation plans
 
 - [Implementation Plan: AI Trip Assistant](implementation_plans/implementation-plan-ai-assistant.md)
-- [Implementation Plan: Entitlements](implementation-plan-entitlements.md)
+- [Implementation Plan: Entitlements](implementation_plans/implementation-plan-entitlements.md)
 - [Implementation Plan: UX Remediation](implementation_plans/implementation-plan-ux-remediation.md)
 - [Implementation Plan: Wanderlog Competitive Analysis](implementation_plans/implementation-plan-wanderlog-competitive-analysis.md)
 - [Implementation Plan: Gap Closing (map, discovery, email import, dark features, offline)](implementation_plans/implementation-plan-gap-closing.md)
+- [MCP and A2A Agent Integration Plan (outside models generate/refine itineraries; WanderBunnies reviews and shares)](implementation_plans/mcp-a2a-agent-integration-plan.md)
+- [Stay22 Integration Plan (hotel affiliate links, gap-closing §11.3 H1)](implementation_plans/stay22-integration-plan.md)
+- [Stay22 Implementation Plan (PRs, tests, rollout)](implementation_plans/stay22-implementation-plan.md)
+- [Stay22 Phase 0 Partner Contract Record](implementation_plans/stay22-phase-0-contract.md)
 - [Implementation Plan: Itinerary Narrative Depth & Validation](implementation_plans/itinerary-narrative-depth-and-validation.md)
 - [Implementation Plan: Itinerary Document Import](implementation_plans/itinerary-document-import.md)
-- [GetYourGuide Phase 0 Partner Contract](getyourguide-phase-0-contract.md)
-- [GetYourGuide Phase 2 Server Descriptor](getyourguide-phase-2.md)
-- [GetYourGuide Phase 3 Client CTA](getyourguide-phase-3.md)
-- [GetYourGuide Phase 4 Itinerary Integration](getyourguide-phase-4.md)
-- [GetYourGuide Phase 5 Partner API Enrichment](getyourguide-phase-5.md)
-- [GetYourGuide Phase 6 Operations and Rollout](getyourguide-phase-6.md)
+- [GetYourGuide Phase 0 Partner Contract](implementation_plans/getyourguide-phase-0-contract.md)
+- [GetYourGuide Phase 2 Server Descriptor](implementation_plans/getyourguide-phase-2.md)
+- [GetYourGuide Phase 3 Client CTA](implementation_plans/getyourguide-phase-3.md)
+- [GetYourGuide Phase 4 Itinerary Integration](implementation_plans/getyourguide-phase-4.md)
+- [GetYourGuide Phase 5 Partner API Enrichment](implementation_plans/getyourguide-phase-5.md)
+- [GetYourGuide Phase 6 Operations and Rollout](implementation_plans/getyourguide-phase-6.md)
 
 ## Root-Level Reference Notes
 
-- [Expense Tracking Notes](../EXPENSE_TRACKING.md)
+- [Expense Tracking Notes](implementation_plans/EXPENSE_TRACKING.md)
 - [Accounting Fixes](../Accounting_Fixes.md)
 - [Traits Reference](../traits_list.md)
 
@@ -116,11 +151,12 @@ This is the main documentation index for the WanderBunnies Travel Itinerary App.
 2. [FAQ](../FAQ.md)
 3. [FAQ Index](faq/README.md)
 
-### For deployment work
+### For administration or a release
 
-1. [Deployment Runbook](../DEPLOYMENT-GCP-FIREBASE.md)
-2. [GCP Email Ingest Setup](gcp-email-ingest-setup.md)
-3. [Security / Key Management](security/key-management.md)
+1. [Configuration](configuration.md) and [manual administration](operations/manual-administration.md)
+2. [Automated tests](../TEST_PLAN.md) and [rollout checklist](operations/rollout-testing.md)
+3. [Production deployment and rollback](production-deployment-guide.md)
+4. Relevant subsystem runbook and manual follow-ups from the table above
 
 ### For product and UI work
 

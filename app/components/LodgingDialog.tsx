@@ -2,7 +2,8 @@ import { themeStyle, type AppTheme } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import KeyboardViewport from './KeyboardViewport';
 import React from 'react';
-import {  Platform, ScrollView, Text, View, useWindowDimensions, TouchableOpacity } from 'react-native';
+import { Platform, Text, View, useWindowDimensions, TouchableOpacity } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import type { LodgingDraft } from '../tabs/lodging';
 import LodgingForm from './LodgingForm'; // Assuming we extract the form fields into this component
 import DialogShell from './DialogShell';
@@ -56,12 +57,9 @@ const LodgingDialog: React.FC<LodgingDialogProps> = (props) => {
           <KeyboardViewport
             style={themeStyle('components_LodgingDialog_4', {  }, _styleTheme)}
           >
-            <ScrollView
+            <ScrollView scrollPolicy="dialog"
               style={themeStyle('components_LodgingDialog_5', { isCompact: isCompact }, _styleTheme)}
               contentContainerStyle={themeStyle('components_LodgingDialog_6', {  }, _styleTheme)}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              nestedScrollEnabled
               contentInsetAdjustmentBehavior="automatic"
             >
               <LodgingForm {...props} isCompact={isCompact} />

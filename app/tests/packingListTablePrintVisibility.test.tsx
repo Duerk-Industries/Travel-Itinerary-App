@@ -20,7 +20,7 @@ jest.mock('react-native', () => ({
   View: 'View',
   Image: 'Image',
   ImageBackground: 'ImageBackground',
-  FlatList: 'FlatList',
+  FlatList: require('./mockFlatList').MockFlatList,
   SectionList: 'SectionList',
   Switch: 'Switch',
   Modal: 'Modal',
@@ -62,6 +62,6 @@ describe('PackingListTable print button on native platforms', () => {
     );
 
     expect(await findByText('Passport')).toBeTruthy();
-    await waitFor(() => expect(queryByTestId('trip-packing-print')).toBeNull());
+    await waitFor(() => expect(queryByTestId('trip-packing-print')).not.toBeOnTheScreen());
   });
 });

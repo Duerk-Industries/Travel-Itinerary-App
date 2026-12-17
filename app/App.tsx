@@ -1,3 +1,11 @@
+import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
+import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
+import { OAuthConsentTab } from './tabs/oauthConsent';
+import { ShareRequestReview, TripAssistantAccess } from './tabs/agentAccess';
+import ScreenCacheStatus from './cache/ScreenCacheStatus';
+import { screenFetch as fetch } from './cache/screenFetch';
+import { ScreenCacheProvider } from './cache/ScreenCacheProvider';
+import { clearScreenCache } from './cache/screenCache';
 import { amountInTripCurrency, formatMoney } from '../packages/domain/src/money';
 import IconText from './components/IconText';
 import { getStandaloneTheme, applyDocumentLayout, buildStyles, rootErrorStyles, themeStyle, getAppTheme, hitSlop } from './theme/theme';
@@ -28,7 +36,8 @@ import PendingExpenseLogoutDialog from './components/PendingExpenseLogoutDialog'
  * then UI sections render conditionally based on the active page.
  */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Image, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
+import { Alert, AppState, Image, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
+import { SharedScrollView as ScrollView } from './components/SharedScrollView';
 import { SafeAreaView as NativeSafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -170,6 +179,7 @@ import { installPermissionDeniedInterceptor } from './utils/permissionDeniedInte
 installPermissionDeniedInterceptor();
 import { type AsyncItineraryTracker, useAsyncItineraryPolling } from './hooks/useAsyncItineraryPolling';
 import { useTripsData } from './hooks/useTripsData';
+import { useStableCallback } from './hooks/useStableCallback';
 import { useTripMembers } from './hooks/useTripMembers';
 import { useLayoutBreakpoints } from './hooks/useLayoutBreakpoints';
 import { useRetryableMutation } from './hooks/useRetryableMutation';
@@ -309,14 +319,6 @@ const idleRefreshMultiplier = 5;
 // pathname-based routing anywhere else (everything else is state-driven, always at `/`), so
 // there's nothing else a two-segment path could collide with. Web only — a public link is a
 // browser-shareable artifact, not something native deep-linking needs to solve today.
-const PUBLIC_BLOG_SLUG = /^[a-z0-9][a-z0-9-]*$/i;
-const parsePublicBlogPath = (pathname: string): { username: string; tripSlug: string } | null => {
-  const parts = pathname.split('/').filter(Boolean);
-  if (parts.length !== 2) return null;
-  const [username, tripSlug] = parts;
-  if (!PUBLIC_BLOG_SLUG.test(username) || !PUBLIC_BLOG_SLUG.test(tripSlug)) return null;
-  return { username, tripSlug };
-};
 const idleThresholdMs = 2 * 60 * 1000;
 const sessionKey = 'stp.session';
 const sessionDurationMs = 12 * 60 * 60 * 1000;
@@ -627,6 +629,26 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [showTripGroupDropdown, setShowTripGroupDropdown] = useState(false);
   const [tripDropdownOpenId, setTripDropdownOpenId] = useState<string | null>(null);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
+  // A draft review link (/app/trips/{tripId}/drafts/{draftId}) opened directly or remembered across a
+  // sign-in; it is opened on the trip overview once there is a session.
+  const [pendingDraftLink, setPendingDraftLink] = useState<DraftReviewLink | null>(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? initialDraftReviewLink(window.location.pathname, window.location.search)
+      : null
+  );
+  const [openDraftLink, setOpenDraftLink] = useState<DraftReviewLink | null>(null);
+  // An outside assistant's sign-in request (/oauth/consent?interaction=...), kept across a sign-in.
+  const [pendingConsent, setPendingConsent] = useState<ConsentLink | null>(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? initialConsentLink(window.location.pathname, window.location.search)
+      : null
+  );
+  // Assistant pages: an assistant's share request for the owner to review, and the owner's direct-apply settings.
+  const [pendingAgentPage, setPendingAgentPage] = useState<AgentPageLink | null>(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? initialAgentPageLink(window.location.pathname)
+      : null
+  );
   // Set when the traveler taps the evening trip reminder notification — tells TripBlogTab to open
   // the add-photos flow once it's mounted and ready. See tripReminderNotifications.ts.
   const [autoOpenAddPhotos, setAutoOpenAddPhotos] = useState(false);
@@ -742,11 +764,14 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [featureDayPlanCsvExport, setFeatureDayPlanCsvExport] = useState(false);
   const [featureAiItineraryGeneration, setFeatureAiItineraryGeneration] = useState(false);
   const [featureActivityRecap, setFeatureActivityRecap] = useState(false);
+  const [featureItineraryDrafts, setFeatureItineraryDrafts] = useState(false);
   // Master Premium switch. Defaults on so a slow first fetch does not hide Premium UI; the server enforces regardless.
   const [featurePremium, setFeaturePremium] = useState(true);
+  const refreshFeaturesRef = useRef<(() => void) | null>(null);
+  const featuresFetchedAtRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
-    const refreshFeatures = () => fetch(`${backendUrl}/api/auth/features`, { cache: 'no-store' })
+    const refreshFeatures = () => { featuresFetchedAtRef.current = Date.now(); return fetch(`${backendUrl}/api/auth/features`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) {
@@ -770,18 +795,38 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           setFeatureDayPlanCsvImport(Boolean(data.featureDayPlanCsvImport));
           setFeatureDayPlanCsvExport(Boolean(data.featureDayPlanCsvExport));
           setFeatureActivityRecap(Boolean(data.featureActivityRecap));
+          setFeatureItineraryDrafts(Boolean(data.featureItineraryDrafts));
           setFeatureAiItineraryGeneration(Boolean(data.featureAiItineraryGeneration));
           setFeaturePremium(data.featurePremium !== false);
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined); };
+    const visible = () => AppState.currentState === 'active' &&
+      !(typeof document !== 'undefined' && document.visibilityState === 'hidden');
     void refreshFeatures();
-    const timer = setInterval(() => { void refreshFeatures(); }, 15000);
+    refreshFeaturesRef.current = () => { void refreshFeatures(); };
+    // Admin flag toggles reach the server cache within 60s, so polling faster only adds load;
+    // skip polls while the app is backgrounded or the tab is hidden, and catch up on return.
+    const timer = setInterval(() => { if (visible()) void refreshFeatures(); }, 60_000);
+    const appState = AppState.addEventListener('change', (next: string) => {
+      if (next === 'active' && Date.now() - featuresFetchedAtRef.current > 15_000) void refreshFeatures();
+    });
+    const onVisible = () => {
+      if (visible() && Date.now() - featuresFetchedAtRef.current > 15_000) void refreshFeatures();
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(timer);
+      appState?.remove?.();
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+      refreshFeaturesRef.current = null;
       cancelled = true;
     };
-  }, [backendUrl, activePage]);
+  }, [backendUrl]);
+  // Moving between pages still picks up a recent admin toggle, but at most once every 15s.
+  useEffect(() => {
+    if (Date.now() - featuresFetchedAtRef.current > 15_000) refreshFeaturesRef.current?.();
+  }, [activePage]);
   const {
     accountProfile,
     mapApp,
@@ -1566,6 +1611,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   };
 
   const logout = useCallback(() => {
+    if (userId) void clearScreenCache({ userId, environment: backendUrl }).catch(() => undefined);
     offlineUnlockEpochRef.current += 1;
     setOfflineUnlocking(false);
     setLodgings([]);
@@ -1610,7 +1656,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     // PresenceProvider and ChatProvider reset their state automatically when
     // userToken or activeTripId becomes null after clearSession().
     void clearSessionAsync();
-  }, [clearSessionState, clearTripsData, offlineOwner, userEmail, userId]);
+  }, [backendUrl, clearSessionState, clearTripsData, offlineOwner, userEmail, userId]);
   const [pendingLogoutBusy, setPendingLogoutBusy] = useState(false);
   const [pendingLogoutError, setPendingLogoutError] = useState<string | null>(null);
   const [pendingLogoutVisible, setPendingLogoutVisible] = useState(false);
@@ -2062,46 +2108,55 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
   };
 
+  const tripReadScope = `${backendUrl}:${userToken}:${activeTripId}:${isFollowingMode}:${offlineReadOnly}:${costTrackingAllowed}:${activePage}`;
+  const tripReadScopeRef = useRef(tripReadScope);
+  tripReadScopeRef.current = tripReadScope;
+  useEffect(() => {
+    if (offlineReadOnly) return;
+    setFlights([]); setLodgings([]); setTours([]); setCarRentals([]); setExpenses([]); setTripPayments([]);
+  }, [backendUrl, userToken, activeTripId, isFollowingMode, offlineReadOnly]);
+
   // Fetch flights for the active trip; normalize paidBy casing.
   const fetchFlights = useCallback(async (token?: string) => {
     if (offlineReadOnly) return;
-    if (!activeTripId) {
-      setFlights([]);
-      return;
-    }
+    const isCurrent = () => tripReadScopeRef.current === tripReadScope;
+    const canApply = () => isCurrent() && !areScreenReadsPaused(backendUrl, token ?? userToken);
+    if (!activeTripId || !(token ?? userToken)) { setFlights([]); return; }
     try {
-      const data = await fetchFlightsForTrip({
-        backendUrl,
-        activeTripId,
-        token: token ?? userToken,
-      });
-      setFlights(data);
-    } catch {
-      setFlights([]);
-    }
-  }, [activeTripId, backendUrl, offlineReadOnly, userToken]);
+      const data = await fetchFlightsForTrip({ backendUrl, activeTripId, token: token ?? userToken,
+        onCached: items => { if (canApply()) setFlights(items); },
+        onUnavailable: () => { if (isCurrent()) setFlights([]); }, isCurrent });
+      if (canApply()) setFlights(data);
+    } catch { /* Cached/current data remains visible on transient failure or cancellation. */ }
+  }, [activeTripId, backendUrl, offlineReadOnly, userToken, tripReadScope]);
 
   // Fetch lodgings for the active trip; normalize nullable fields.
   const fetchLodgings = useCallback(async (token?: string) => {
     if (offlineReadOnly) return;
-    if (!activeTripId || !(token ?? userToken)) {
-      setLodgings([]);
-      return;
-    }
-    const data = await fetchLodgingsApi(backendUrl, activeTripId, (token ?? userToken) as string);
-    setLodgings(data);
-  }, [activeTripId, backendUrl, offlineReadOnly, userToken]);
+    const isCurrent = () => tripReadScopeRef.current === tripReadScope;
+    const canApply = () => isCurrent() && !areScreenReadsPaused(backendUrl, token ?? userToken);
+    if (!activeTripId || !(token ?? userToken)) { setLodgings([]); return; }
+    try {
+      const data = await fetchLodgingsApi(backendUrl, activeTripId, (token ?? userToken)!, {
+        onCached: items => { if (canApply()) setLodgings(items); },
+        onUnavailable: () => { if (isCurrent()) setLodgings([]); }, isCurrent });
+      if (canApply()) setLodgings(data);
+    } catch { /* Cached/current data remains visible on transient failure or cancellation. */ }
+  }, [activeTripId, backendUrl, offlineReadOnly, userToken, tripReadScope]);
 
   // Fetch tours for the active trip; normalize string fields.
   const fetchTours = useCallback(async (token?: string) => {
     if (offlineReadOnly) return;
-    if (!activeTripId || !(token ?? userToken)) {
-      setTours([]);
-      return;
-    }
-    const data = await fetchActivitiesForTrip({ backendUrl, activeTripId, token: token ?? userToken });
-    setTours(data);
-  }, [activeTripId, backendUrl, offlineReadOnly, userToken]);
+    const isCurrent = () => tripReadScopeRef.current === tripReadScope;
+    const canApply = () => isCurrent() && !areScreenReadsPaused(backendUrl, token ?? userToken);
+    if (!activeTripId || !(token ?? userToken)) { setTours([]); return; }
+    try {
+      const data = await fetchActivitiesForTrip({ backendUrl, activeTripId, token: token ?? userToken,
+        onCached: items => { if (canApply()) setTours(items); },
+        onUnavailable: () => { if (isCurrent()) setTours([]); }, isCurrent });
+      if (canApply()) setTours(data);
+    } catch { /* Cached/current data remains visible on transient failure or cancellation. */ }
+  }, [activeTripId, backendUrl, offlineReadOnly, userToken, tripReadScope]);
 
   useEffect(() => {
     if (!pendingActivityRecap || pendingActivityRecap.tripId !== activeTripId) return;
@@ -2141,59 +2196,54 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
   const fetchCarRentals = useCallback(async (token?: string) => {
     if (offlineReadOnly) return;
-    if (!activeTripId || !(token ?? userToken)) {
-      setCarRentals([]);
-      return;
-    }
-    const data = await fetchCarRentalsForTrip({ backendUrl, activeTripId, token: token ?? userToken });
-    setCarRentals(data);
-  }, [activeTripId, backendUrl, offlineReadOnly, userToken]);
+    const isCurrent = () => tripReadScopeRef.current === tripReadScope;
+    const canApply = () => isCurrent() && !areScreenReadsPaused(backendUrl, token ?? userToken);
+    if (!activeTripId || !(token ?? userToken)) { setCarRentals([]); return; }
+    try {
+      const data = await fetchCarRentalsForTrip({ backendUrl, activeTripId, token: token ?? userToken,
+        onCached: items => { if (canApply()) setCarRentals(items); },
+        onUnavailable: () => { if (isCurrent()) setCarRentals([]); }, isCurrent });
+      if (canApply()) setCarRentals(data);
+    } catch { /* Cached/current data remains visible on transient failure or cancellation. */ }
+  }, [activeTripId, backendUrl, offlineReadOnly, userToken, tripReadScope]);
 
   const fetchExpenses = useCallback(async (token?: string, options?: { costTrackingAllowed?: boolean }) => {
     if (offlineReadOnly) return;
     const authToken = token ?? userToken;
-    const canUseCostTracking = options?.costTrackingAllowed ?? costTrackingAllowed;
-    if (!activeTripId || !authToken || isFollowingMode || !canUseCostTracking) {
-      setExpenses([]);
-      return;
-    }
+    const allowed = options?.costTrackingAllowed ?? costTrackingAllowed;
+    const isCurrent = () => tripReadScopeRef.current === tripReadScope;
+    const canApply = () => isCurrent() && !areScreenReadsPaused(backendUrl, token ?? userToken);
+    if (!activeTripId || !authToken || isFollowingMode || !allowed) { setExpenses([]); return; }
     try {
-      const res = await fetch(`${backendUrl}/api/expenses?tripId=${activeTripId}`, {
-        headers: { Authorization: `Bearer ${authToken}` },
+      const response = await fetch(`${backendUrl}/api/expenses?tripId=${activeTripId}`, {
+        headers: { Authorization: `Bearer ${authToken}` }, isCurrent,
+        onCached: raw => { if (canApply() && Array.isArray(raw)) setExpenses(raw); },
+        onUnavailable: () => { if (isCurrent()) setExpenses([]); },
       });
-      if (!res.ok) {
-        setExpenses([]);
-        return;
-      }
-      const data = await res.json();
-      setExpenses(Array.isArray(data) ? data : []);
-    } catch {
-      setExpenses([]);
-    }
-  }, [activeTripId, backendUrl, costTrackingAllowed, isFollowingMode, offlineReadOnly, userToken]);
+      if (!response.ok) { if (isCurrent()) setExpenses([]); return; }
+      const data = await response.json();
+      if (canApply()) setExpenses(Array.isArray(data) ? data : []);
+    } catch { /* Keep current financial data on transient refresh failure. */ }
+  }, [activeTripId, backendUrl, costTrackingAllowed, isFollowingMode, offlineReadOnly, userToken, tripReadScope]);
 
   const fetchTripPayments = useCallback(async (token?: string, options?: { costTrackingAllowed?: boolean }) => {
     if (offlineReadOnly) return;
     const authToken = token ?? userToken;
-    const canUseCostTracking = options?.costTrackingAllowed ?? costTrackingAllowed;
-    if (!activeTripId || !authToken || isFollowingMode || !canUseCostTracking) {
-      setTripPayments([]);
-      return;
-    }
+    const allowed = options?.costTrackingAllowed ?? costTrackingAllowed;
+    const isCurrent = () => tripReadScopeRef.current === tripReadScope;
+    const canApply = () => isCurrent() && !areScreenReadsPaused(backendUrl, token ?? userToken);
+    if (!activeTripId || !authToken || isFollowingMode || !allowed) { setTripPayments([]); return; }
     try {
-      const res = await fetch(`${backendUrl}/api/payments?tripId=${activeTripId}`, {
-        headers: { Authorization: `Bearer ${authToken}` },
+      const response = await fetch(`${backendUrl}/api/payments?tripId=${activeTripId}`, {
+        headers: { Authorization: `Bearer ${authToken}` }, isCurrent,
+        onCached: raw => { if (canApply() && Array.isArray(raw)) setTripPayments(raw); },
+        onUnavailable: () => { if (isCurrent()) setTripPayments([]); },
       });
-      if (!res.ok) {
-        setTripPayments([]);
-        return;
-      }
-      const data = await res.json();
-      setTripPayments(Array.isArray(data) ? data : []);
-    } catch {
-      setTripPayments([]);
-    }
-  }, [activeTripId, backendUrl, costTrackingAllowed, isFollowingMode, offlineReadOnly, userToken]);
+      if (!response.ok) { if (isCurrent()) setTripPayments([]); return; }
+      const data = await response.json();
+      if (canApply()) setTripPayments(Array.isArray(data) ? data : []);
+    } catch { /* Keep current financial data on transient refresh failure. */ }
+  }, [activeTripId, backendUrl, costTrackingAllowed, isFollowingMode, offlineReadOnly, userToken, tripReadScope]);
 
   const addTripPayment = useCallback(async (draft: {
     payerId: string;
@@ -2362,14 +2412,31 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
   const refreshPageData = useCallback(async (tokenOverride?: string, pageOverride?: Page) => {
     const authToken = tokenOverride ?? userToken;
-    if (!authToken || offlineReadOnly || refreshInFlightRef.current || requirePasswordSetup) return;
+    if (!authToken || offlineReadOnly || refreshInFlightRef.current || requirePasswordSetup || areScreenReadsPaused(backendUrl, authToken)) return;
     refreshInFlightRef.current = true;
     setIsRefreshing(true);
     try {
+      // Cached content can paint while the account/entitlement check runs. Reuse the
+      // same promises below so a fast response does not cause a second HTTP request.
+      const currentPage = pageOverride ?? activePage;
+      const reads = new Map<string, Promise<void>>();
+      const read = (name: string, action: () => Promise<void>) => {
+        if (!reads.has(name)) reads.set(name, action());
+        return reads.get(name)!;
+      };
+      const readFlights = () => read('flights', () => fetchFlights(authToken));
+      const readLodgings = () => read('lodgings', () => fetchLodgings(authToken));
+      const readTours = () => read('tours', () => fetchTours(authToken));
+      const readCars = () => read('cars', () => fetchCarRentals(authToken));
+      if (['overview', 'blog', 'expenses', 'ledger', 'cost', 'ground-transfers'].includes(currentPage)) {
+        void Promise.all([readFlights(), readLodgings(), readTours(), readCars()]);
+      } else if (currentPage === 'flights') void readFlights();
+      else if (currentPage === 'lodging') void readLodgings();
+      else if (currentPage === 'tours') void readTours();
+      else if (currentPage === 'car') void readCars();
       const account = await loadAccountProfile(authToken);
       if (!account.ok) return;
       const currentCostTrackingAllowed = account.entitlements?.costTracking === true;
-      const currentPage = pageOverride ?? activePage;
       switch (currentPage) {
         case 'home':
         case 'trips':
@@ -2385,10 +2452,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           await Promise.all([
             fetchTrips(authToken),
             fetchGroups(),
-            fetchFlights(authToken),
-            fetchLodgings(authToken),
-            fetchTours(authToken),
-            fetchCarRentals(authToken),
+            readFlights(),
+            readLodgings(),
+            readTours(),
+            readCars(),
             fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed }),
             fetchTripPayments(authToken, { costTrackingAllowed: currentCostTrackingAllowed }),
             fetchFollowedTrips(authToken),
@@ -2396,19 +2463,19 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           break;
         case 'flights':
         case 'ground-transfers':
-          await Promise.all([fetchFlights(authToken), ...(currentPage === 'ground-transfers' ? [fetchLodgings(authToken), fetchTours(authToken)] : []), fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed })]);
+          await Promise.all([readFlights(), ...(currentPage === 'ground-transfers' ? [readLodgings(), readTours()] : []), fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed })]);
           break;
         case 'lodging':
-          await Promise.all([fetchLodgings(authToken), fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed })]);
+          await Promise.all([readLodgings(), fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed })]);
           break;
         case 'packing':
           await fetchTrips(authToken);
           break;
         case 'car':
-          await Promise.all([fetchCarRentals(authToken), fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed })]);
+          await Promise.all([readCars(), fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed })]);
           break;
         case 'tours':
-          await fetchTours(authToken);
+          await readTours();
           break;
         case 'blog':
           // Trip blog's Phase 2 route map (TripDayMap, reused from overview.tsx's day-detail
@@ -2417,10 +2484,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           // these, so the map silently had nothing to plot unless Overview happened to run first
           // in the same session and left the shared state populated.
           await Promise.all([
-            fetchFlights(authToken),
-            fetchLodgings(authToken),
-            fetchTours(authToken),
-            fetchCarRentals(authToken),
+            readFlights(),
+            readLodgings(),
+            readTours(),
+            readCars(),
           ]);
           break;
         case 'expenses':
@@ -2431,10 +2498,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           // pages first silently leaves every booking out of the ledger and cost report.
           await Promise.all([
             fetchTrips(authToken),
-            fetchFlights(authToken),
-            fetchLodgings(authToken),
-            fetchTours(authToken),
-            fetchCarRentals(authToken),
+            readFlights(),
+            readLodgings(),
+            readTours(),
+            readCars(),
             fetchExpenses(authToken, { costTrackingAllowed: currentCostTrackingAllowed }),
             fetchTripPayments(authToken, { costTrackingAllowed: currentCostTrackingAllowed }),
           ]);
@@ -2500,6 +2567,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     featureAiItineraryGeneration,
     requirePasswordSetup
   ]);
+
+  useEffect(() => {
+    if (!userToken) return;
+    return subscribeScreenReadResume(backendUrl, userToken, () => { void refreshPageData(); });
+  }, [backendUrl, userToken, refreshPageData]);
 
   useEffect(() => {
     if (userToken && !requirePasswordSetup) {
@@ -2672,6 +2744,27 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       connectSocket(userToken);
     }
   }, [offlineReadOnly, userToken]);
+
+  // Someone sent here by an assistant must sign in first; show the sign-in form straight away.
+  useEffect(() => {
+    if (pendingConsent && !userToken) setShowAuthForm(true);
+  }, [pendingConsent, userToken]);
+  useEffect(() => {
+    if (pendingAgentPage && !userToken) setShowAuthForm(true);
+  }, [pendingAgentPage, userToken]);
+
+  useEffect(() => {
+    if (!userToken || !pendingDraftLink) return;
+    setActiveTripId(pendingDraftLink.tripId);
+    setActivePage('overview');
+    setOpenDraftLink(pendingDraftLink);
+    setPendingDraftLink(null);
+    consumeReturnTo(); // forget the copy kept for the sign-in round trip
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
+      // Leave the deep link so a reload does not reopen the review.
+      window.history.replaceState(null, '', '/');
+    }
+  }, [pendingDraftLink, userToken]);
 
   useEffect(
     // Any request the server refuses for a missing date of birth opens the prompt right away,
@@ -2856,17 +2949,20 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       return;
     }
     if (offlineReadOnly) return;
+    let current = true;
     const fetchCoveredBy = async () => {
       try {
-        const res = await fetch(`${backendUrl}/api/trips/${activeTripId}/covered-by`, { headers });
-        if (!res.ok) throw new Error('Failed to fetch covering rules.');
+        const res = await fetch(`${backendUrl}/api/trips/${activeTripId}/covered-by`, { headers, isCurrent: () => current,
+          onCached: raw => { if (current && raw && typeof raw === 'object' && !Array.isArray(raw)) setCoveredBy(raw as Record<string, string>); },
+          onUnavailable: () => { if (current) setCoveredBy({}); },
+        });
+        if (!res.ok) { if (current && [401, 402, 403, 404].includes(res.status)) setCoveredBy({}); return; }
         const data = await res.json();
-        setCoveredBy(data || {});
-      } catch (err) {
-        setCoveredBy({});
-      }
+        if (current) setCoveredBy(data || {});
+      } catch { /* Retain the last confirmed covering rules on transient failure. */ }
     };
     fetchCoveredBy();
+    return () => { current = false; };
   }, [userToken, activeTripId, headers, offlineReadOnly]);
 
   const addMemberToGroup = async (groupId: string, type: 'user' | 'relationship') => {
@@ -3243,6 +3339,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     fetchTrips();
     fetchExpenses();
   };
+  // Stable props for the memoized OverviewTab, so unrelated App state changes skip its render.
+  const updateTripCurrencyStable = useStableCallback(updateTripCurrency);
+  const handleOverviewAutoOpenAddHandled = useCallback(() => setPendingItineraryAdd(null), []);
+  const handleOverviewOpenDraftLinkHandled = useCallback(() => setOpenDraftLink(null), []);
+  const refreshGroupMembersForOverview = useCallback(async () => {
+    await fetchGroupMembersForActiveTrip();
+  }, [fetchGroupMembersForActiveTrip]);
 
   const deleteGroupApi = async (groupId: string) => {
     if (!userToken) return;
@@ -3260,6 +3363,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     setSelectedLodging(lodging);
     setShowLodgingDetails(true);
   }, []);
+  // OverviewTab's Lodging is a narrower shape than the lodging tab's record.
+  const openLodgingDetailsFromOverview = useCallback((lodging: unknown) => openLodgingDetails(lodging as Lodging), [openLodgingDetails]);
 
   const deleteLodging = async (lodgingId: string) => {
     if (!activeTripId) return;
@@ -3421,11 +3526,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     <ScrollView
       style={styles.pageScroll}
       contentContainerStyle={[styles.pageScrollContent, iosSafariContentInsetStyle, showBottomTabs && activeTripId ? styles.pageViewportInnerFabClearance : null]}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-      nestedScrollEnabled
-      contentInsetAdjustmentBehavior="automatic"
-      showsVerticalScrollIndicator
     >
       <View style={styles.pageScrollInner}>{content}</View>
     </ScrollView>
@@ -3549,6 +3649,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
               {!offlineReadOnly && <NotificationInbox backendUrl={backendUrl} token={userToken} openNotificationId={pendingNotificationId} onOpenHandled={() => setPendingNotificationId(null)} onOpen={target => {
                 if (target.tripId) setActiveTripId(target.tripId);
                 if (target.openChat && target.tripId) setChatNotificationRequest({ tripId: target.tripId, key: Date.now() });
+                if (target.draftId && target.tripId) setOpenDraftLink({ tripId: target.tripId, draftId: target.draftId, revision: null });
                 requestPageChange(target.page);
               }} />}
 
@@ -3599,6 +3700,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           </View>
         ) : null}
       </View>
+      <ScreenCacheStatus />
       {userId && <PendingExpenseRecovery error={pendingExpenses.storageError} getRecoveryData={pendingExpenses.getRecoveryData} repairQueue={pendingExpenses.repairQueue} ownerId={userId} environment={backendUrl} />}
       <OfflineBanner
         status={connection.status}
@@ -3607,7 +3709,36 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         canAddExpenses={Boolean(userId) && !offlineMode && !isFollowingMode}
       />
       {offlineSaveError && <Text accessibilityRole="alert">{offlineSaveError}</Text>}
-      {userToken ? (
+      {userToken && pendingConsent ? (
+        <View style={styles.contentViewport}>
+          <OAuthConsentTab
+            backendUrl={backendUrl}
+            headers={headers}
+            interaction={pendingConsent.interaction}
+            styles={styles}
+            onCancel={() => {
+              setPendingConsent(null);
+              consumeReturnTo();
+              if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState(null, '', '/');
+            }}
+          />
+        </View>
+      ) : userToken && pendingAgentPage ? (
+        <View style={styles.contentViewport}>
+          {(() => {
+            const close = () => {
+              setPendingAgentPage(null);
+              consumeReturnTo();
+              if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) window.history.replaceState(null, '', '/');
+            };
+            return pendingAgentPage.kind === 'share-request' ? (
+              <ShareRequestReview backendUrl={backendUrl} headers={headers} styles={styles} onClose={close} requestId={pendingAgentPage.requestId} />
+            ) : (
+              <TripAssistantAccess backendUrl={backendUrl} headers={headers} styles={styles} onClose={close} tripId={pendingAgentPage.tripId} />
+            );
+          })()}
+        </View>
+      ) : userToken ? (
         <View style={styles.contentViewport}>
           {activePage === 'home'
             ? renderBoundedPage(
@@ -4266,7 +4397,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                 <OverviewTab
                   useBottomAddMenu={showBottomTabs}
                   autoOpenAdd={pendingItineraryAdd}
-                  onAutoOpenAddHandled={() => setPendingItineraryAdd(null)}
+                  onAutoOpenAddHandled={handleOverviewAutoOpenAddHandled}
                   featureDayPlanCsvImport={featureDayPlanCsvImport}
                   featureDayPlanCsvExport={featureDayPlanCsvExport}
                   onOpenShareTrip={activeTrip?.id && !isFollowingMode ? handleOpenShareTrip : undefined}
@@ -4300,13 +4431,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   aiItineraryGenerationAllowed={aiItineraryGenerationAllowed}
                   editSignal={overviewEditSignal}
                   goToDay1Signal={goToDay1Signal}
-                  onUpdateCurrency={updateTripCurrency}
+                  onUpdateCurrency={updateTripCurrencyStable}
                   onOpenAddress={openMaps}
                   onRefreshTrips={fetchTrips}
                   onRefreshGroups={fetchGroups}
-                  onRefreshGroupMembers={async () => {
-                    await fetchGroupMembersForActiveTrip();
-                  }}
+                  onRefreshGroupMembers={refreshGroupMembersForOverview}
                   onFlightDataChanged={handleFlightsDataChanged}
                   onLodgingDataChanged={handleLodgingsDataChanged}
                   onTourDataChanged={handleToursDataChanged}
@@ -4314,7 +4443,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   onAddCarRental={addCarRentalFromOverview}
                   onUpdateCarRental={updateCarRental}
                   openFlightInFlightsTab={openFlightInFlightsTab}
-                  openLodgingDetails={(lodging) => openLodgingDetails(lodging as Lodging)}
+                  openLodgingDetails={openLodgingDetailsFromOverview}
                   theme={theme}
                   userTier={accountProfile.tierKey}
                   documentImportAllowed={parsingAccess?.documentImport === true}
@@ -4324,6 +4453,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   featureItineraryReactions={featureItineraryReactions}
                   featureItineraryItemKinds={featureItineraryItemKinds}
                   featureItineraryDocumentImport={featureItineraryDocumentImport}
+                  featureItineraryDrafts={featureItineraryDrafts && !offlineReadOnly}
+                  currentUserId={userId ?? null}
+                  openDraftLink={openDraftLink && openDraftLink.tripId === (activeTripForHome ?? activeTrip)?.id ? openDraftLink : null}
+                  onOpenDraftLinkHandled={handleOverviewOpenDraftLinkHandled}
                   cachedItinerary={offlineReadOnly ? offlineItineraries[(activeTripForHome ?? activeTrip)?.id ?? activeTripId ?? ''] ?? null : undefined}
                   onItineraryCacheChange={cacheItineraryForOfflineUse}
                 />
@@ -4392,9 +4525,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         <ScrollView
           style={styles.signedOutScroll}
           contentContainerStyle={[styles.signedOutScrollContent, iosSafariContentInsetStyle]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          contentInsetAdjustmentBehavior="automatic"
         >
           <TouchableOpacity
             onPress={() => setShowAuthForm(false)}
@@ -4726,6 +4856,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   );
 
   return (
+    <ScreenCacheProvider userId={userId} environment={backendUrl} token={userToken}>
     <CalendarPreferenceContext.Provider value={accountProfile.calendarPreference ?? 'google'}>
     <ThemeProvider theme={theme}>
     <NavigationContainer
@@ -4826,6 +4957,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     </NavigationContainer>
     </ThemeProvider>
     </CalendarPreferenceContext.Provider>
+    </ScreenCacheProvider>
   );
 };
 

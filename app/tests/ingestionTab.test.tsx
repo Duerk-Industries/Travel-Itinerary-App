@@ -359,7 +359,7 @@ describe('IngestionTab role-based view', () => {
       expect(view.getByText('Copy my forwarding address')).toBeTruthy();
       mockLoad(disabled);
       await act(async () => { jest.advanceTimersByTime(15000); });
-      await waitFor(() => expect(view.queryByText('Manual Upload')).toBeNull());
+      await waitFor(() => expect(view.queryByText('Manual Upload')).not.toBeOnTheScreen());
       expect(view.queryByText('Gmail Import')).toBeNull();
       expect(view.queryByText('Copy my forwarding address')).toBeNull();
     } finally { view.unmount(); jest.useRealTimers(); }

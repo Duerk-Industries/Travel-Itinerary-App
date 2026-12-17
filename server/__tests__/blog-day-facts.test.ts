@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag } from '../src/db';
 import { firestore, isFirebase, sql } from './providerRows';
-import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser } from './helpers';
+import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser, futureDateString, futureDateStringPlusDays } from './helpers';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 import { clearDayFactsCacheForTests } from '../src/services/blogDayFactsService';
 
@@ -27,7 +27,7 @@ describe('GET /:tripId/blog/days/:dayDate/facts', () => {
   let followerToken = '';
   let tripId = '';
   let flightTripId = '';
-  const dayDate = '2027-03-05';
+  const dayDate = futureDateString();
 
   beforeAll(async () => {
     await initDb();
@@ -128,7 +128,7 @@ describe('GET /:tripId/blog/days/:dayDate/facts', () => {
   });
 
   it('geocodes flight legs from the bundled airport dataset into a distance fact and Places', async () => {
-    const flightDate = '2027-03-06';
+    const flightDate = futureDateStringPlusDays(1);
     const flightTrip = await request(app)
       .post('/api/trips/wizard')
       .set('Authorization', `Bearer ${travelerToken}`)
@@ -182,7 +182,7 @@ describe('GET /:tripId/blog/days/:dayDate/facts', () => {
   });
 
   it('a follower gets no distance fact from a traveler-only flight leg, even though it exists', async () => {
-    const flightDate = '2027-03-06';
+    const flightDate = futureDateStringPlusDays(1);
     expect(flightTripId).toBeTruthy();
     const followerId = (await loginWebUser(follower)).body.user.id;
     await followTrip(flightTripId, followerId);
@@ -193,7 +193,7 @@ describe('GET /:tripId/blog/days/:dayDate/facts', () => {
   });
 
   it('an unresolvable airport code falls back gracefully — no distance fact, but the flight still appears in Places via free text', async () => {
-    const flightDate = '2027-03-07';
+    const flightDate = futureDateStringPlusDays(2);
     const trip = await request(app)
       .post('/api/trips/wizard')
       .set('Authorization', `Bearer ${travelerToken}`)

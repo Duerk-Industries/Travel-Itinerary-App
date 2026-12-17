@@ -39,7 +39,15 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
   // /api/notifications/preferences) before this category ever reaches them at all.
   blog_day_photo_reminder: { inApp: false, push: false, email: false },
   activity_recap: { inApp: true, push: true, email: false },
+  // Itinerary drafts (agents/core/draftOutboxDispatcher.ts).
+  itinerary_draft_shared: { inApp: true, push: true, email: false },
+  itinerary_draft_applied: { inApp: true, push: false, email: false },
+  // Revisions can arrive in bursts while someone (or an assistant) iterates: in-app only, always.
+  itinerary_draft_revised: { inApp: true, push: false, email: false },
 };
+
+/** Categories whose push and email channels are off regardless of saved preferences. */
+export const IN_APP_ONLY_CATEGORIES: ReadonlySet<string> = new Set(['itinerary_draft_revised']);
 
 export const notify = async (options: NotifyOptions): Promise<void> => {
   const { userIds, category, threadKey } = options;
@@ -63,10 +71,11 @@ export const notify = async (options: NotifyOptions): Promise<void> => {
 
       // Independent channel consent: email-only users still need a durable
       // delivery row; it is excluded from inbox history/counts.
-      if (inAppEnabled === false && !userPref.push && !userPref.email) continue;
+      if (inAppEnabled === false && (IN_APP_ONLY_CATEGORIES.has(category) || (!userPref.push && !userPref.email))) continue;
       const channels: Array<'push' | 'email'> = [];
-      if (userPref.push) channels.push('push');
-      if (userPref.email) channels.push('email');
+      const inAppOnly = IN_APP_ONLY_CATEGORIES.has(category);
+      if (userPref.push && !inAppOnly) channels.push('push');
+      if (userPref.email && !inAppOnly) channels.push('email');
       await notificationRepository().createNotificationWithOutbox({
         userId, category, inApp: inAppEnabled !== false, tripId: options.tripId ?? null,
         actorUserId: options.actorUserId ?? null, title: options.title, body: options.body,
@@ -83,5 +92,6 @@ export const notify = async (options: NotifyOptions): Promise<void> => {
 export const getNotificationPreference = async (userId: string, category: NotificationCategory, rows?: any[]): Promise<Pick<NotificationPreferences, 'inApp' | 'push' | 'email' | 'quietTiming' | 'digestTiming'>> => {
   const saved = (rows ?? await notificationRepository().getPreferences([userId])).find(row => row.category === category);
   const fallback = DEFAULT_PREFERENCES[category] || { inApp: true, push: false, email: false };
-  return { digestTiming: saved?.digest_timing ?? saved?.digestTiming ?? null, quietTiming: saved?.quiet_timing ?? saved?.quietTiming ?? null, inApp: saved?.in_app ?? saved?.inApp ?? fallback.inApp, push: saved?.push ?? fallback.push, email: saved?.email ?? fallback.email };
+  const inAppOnly = IN_APP_ONLY_CATEGORIES.has(category);
+  return { digestTiming: saved?.digest_timing ?? saved?.digestTiming ?? null, quietTiming: saved?.quiet_timing ?? saved?.quietTiming ?? null, inApp: saved?.in_app ?? saved?.inApp ?? fallback.inApp, push: inAppOnly ? false : saved?.push ?? fallback.push, email: inAppOnly ? false : saved?.email ?? fallback.email };
 };

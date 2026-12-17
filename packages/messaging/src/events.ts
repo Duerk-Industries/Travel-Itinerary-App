@@ -43,6 +43,8 @@ export const SERVER_EVENTS = {
   MESSAGE_HISTORY_PAGE: 'chat:message_history_page',
   /** Generic error back to the emitting client */
   ERROR: 'chat:error',
+  /** A trip's itinerary drafts or live itinerary changed through a draft; refetch. Payload: { tripId } only. */
+  ITINERARY_DRAFTS_CHANGED: 'itinerary:drafts_changed',
 } as const;
 
 export type ClientEvent = (typeof CLIENT_EVENTS)[keyof typeof CLIENT_EVENTS];

@@ -1,3 +1,4 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from '../components/IconText';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme } from '../theme/theme';
 
@@ -6,7 +7,8 @@ import PayerSelect from '../components/PayerSelect';
 import { singlePayerIds } from '../utils/payerSelection';
 import type { ImportTripDraft } from '../../server/src/types';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 import type { Trait } from './traits';
 import { FlightsTab, type Flight, type GroupMemberOption, type Trip } from './transfers';
@@ -2560,8 +2562,6 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
           testID="wizard-step-scroll"
           style={themeStyle('tabs_createTripWizard_56', {  }, (theme ?? _styleTheme))}
           contentContainerStyle={themeStyle('tabs_createTripWizard_57', {  }, (theme ?? _styleTheme))}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           onLayout={keepDescriptionInView}
           onContentSizeChange={keepDescriptionInView}
         >
@@ -2668,7 +2668,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
           <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={closeWizardLodgingEditor} />
           <View style={styles.modalCard}>
             <Text style={styles.sectionTitle}>Edit Lodging</Text>
-            <ScrollView style={themeStyle('tabs_createTripWizard_76', {  }, (theme ?? _styleTheme))}>
+            <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_createTripWizard_76', {  }, (theme ?? _styleTheme))}>
               <Text style={styles.modalLabel}>Name</Text>
               <TextInput
                 style={styles.input}

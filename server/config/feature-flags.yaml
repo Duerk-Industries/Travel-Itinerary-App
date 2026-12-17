@@ -11,8 +11,8 @@ flags:
     enabled: false
     description: "Native MapLibre renderer; requires compatible EAS binary and named-device checks"
   planning_geocoding:
-    enabled: false
-    description: "Reviewed public catalog POI lookup via a configured self-hosted/contracted endpoint; no private addresses"
+    enabled: true
+    description: "Reviewed public catalog POI lookup via a configured self-hosted/contracted endpoint; no private addresses. Does nothing until the reviewed endpoint/policy config is set; missing row = off"
   planning_web_map:
     enabled: false
     description: "P1 on-device web map; enable after bundle and WebGL checks"
@@ -420,3 +420,23 @@ flags:
   planning_notifications:
     enabled: false
     description: "Owner: planning. Durable deadline/digest scheduler; retire after measured rollout."
+
+  itinerary_drafts:
+    enabled: false
+    description: "Owner: planning. Model and generator itineraries land as private drafts that people review, partially apply and undo (MCP/A2A plan Phase 1). Off = today's generate-and-write behavior. Missing row = off."
+
+  agent_mcp_server:
+    enabled: false
+    description: "Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off."
+
+  agent_a2a_server:
+    enabled: false
+    description: "Owner: planning. The A2A 1.0 endpoint at /a2a, its Agent Card at /.well-known/agent-card.json and the published itinerary schema (MCP/A2A plan Phase 5). Needs agent_mcp_server too, because both share one OAuth server. All of it answers 404 while this is off. Missing row = off."
+
+  agent_direct_apply:
+    enabled: false
+    description: "Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval, per trip and per connection (MCP/A2A plan Phase 4). Share requests need the owner's in-app approval whatever this says. Missing row = off."
+
+  agent_a2a_planners:
+    enabled: false
+    description: "Owner: planning. Outside A2A planners inside the app (MCP/A2A plan Phase 6; deferred, not built). Missing row = off."

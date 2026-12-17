@@ -38,15 +38,20 @@ const rebuildAccess = async (groupId: string, tripId?: string) => {
 };
 
 /** Makes an existing account a full traveler on the trip's group, without the invite flow. */
-export const addTripMember = async (tripId: string, userId: string): Promise<string> => {
+export const addTripMember = async (tripId: string, userId: string): Promise<string> =>
+  (await addTripMemberWithId(tripId, userId)).groupId;
+
+/** As addTripMember, also returning the new membership's id (for the remove-member route). */
+export const addTripMemberWithId = async (tripId: string, userId: string, addedBy = userId): Promise<{ groupId: string; memberId: string }> => {
   const groupId = await groupIdForTrip(tripId);
+  const memberId = randomUUID();
   if (isFirebase()) {
-    await firestore().collection('group_members').doc(randomUUID()).set({ groupId, userId, addedBy: userId, createdAt: new Date().toISOString(), removedAt: null });
+    await firestore().collection('group_members').doc(memberId).set({ groupId, userId, addedBy, createdAt: new Date().toISOString(), removedAt: null });
     await rebuildAccess(groupId, tripId);
   } else {
-    await sql('INSERT INTO group_members (id, group_id, user_id, added_by) VALUES ($1, $2, $3, $3)', [randomUUID(), groupId, userId]);
+    await sql('INSERT INTO group_members (id, group_id, user_id, added_by) VALUES ($1, $2, $3, $4)', [memberId, groupId, userId, addedBy]);
   }
-  return groupId;
+  return { groupId, memberId };
 };
 
 /** Adds guests (travelers without an account) to the trip's group, added by the group's owner. */
@@ -237,4 +242,10 @@ export const abandonRecapSnapshot = async (tripId: string, contentRevision: numb
     await Promise.all((await docs('blog_recap_snapshots', [['tripId', tripId]])).filter(d => Number(d.contentRevision) === contentRevision)
       .map(d => firestore().collection('blog_recap_snapshots').doc(d._id).set({ state: 'pending', leaseExpiresAt: '2000-01-01T00:00:00.000Z', leaseOwner: 'dead-worker' }, { merge: true })));
   } else await sql("UPDATE blog_recap_snapshots SET state = 'pending', lease_expires_at = '2000-01-01', lease_owner = 'dead-worker' WHERE trip_id = $1 AND content_revision = $2", [tripId, contentRevision]);
+};
+
+/** Hands a group to another member (the account-deletion flow does this; tests need it directly). */
+export const setGroupOwner = async (groupId: string, userId: string): Promise<void> => {
+  if (isFirebase()) await firestore().collection('groups').doc(groupId).update({ ownerId: userId });
+  else await sql('UPDATE groups SET owner_id = $2 WHERE id = $1', [groupId, userId]);
 };

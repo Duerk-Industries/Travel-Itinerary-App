@@ -44,8 +44,10 @@ describe('ImportSenderAddresses', () => {
     fireEvent.press(screen.getByTestId('import-sender-confirm'));
     await screen.findByText('me@example.com · Confirmed');
     expect(calls).toEqual(['start:{"email":"me@example.com"}', 'confirm:{"email":"me@example.com","code":"abcd2345"}']);
+    // The list can show before the confirm call finishes; Remove is ignored until then.
+    await waitFor(() => expect(screen.getByTestId('import-sender-remove-a1').props.accessibilityState?.disabled).toBeFalsy());
     fireEvent.press(screen.getByTestId('import-sender-remove-a1'));
-    await waitFor(() => expect(screen.queryByText('me@example.com · Confirmed')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('me@example.com · Confirmed')).not.toBeOnTheScreen());
   });
 
   it('shows the server message for a wrong code and keeps the code box open', async () => {

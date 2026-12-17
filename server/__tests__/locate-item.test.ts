@@ -3,7 +3,7 @@
 import request from 'supertest';
 import { app } from '../src/app';
 import { closePool, initDb, insertActivity, insertCarRental, insertLodging, listActivities, listCarRentals, listLodgings, setFeatureFlag, updateTripDetails } from '../src/db';
-import { registerAndLoginWebUser, seedTiersForTest, setUserTierInDb } from './helpers';
+import { registerAndLoginWebUser, seedTiersForTest, setUserTierInDb, futureDateString, futureDateStringPlusDays } from './helpers';
 import * as geocoder from '../src/services/geocoder';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 
@@ -42,19 +42,19 @@ describe('POST /api/trips/:id/locate-item ("Find locations")', () => {
     outsiderToken = outsider.token;
     const groups = await request(app).get('/api/groups').set('Authorization', `Bearer ${token}`).expect(200);
     const trip = await request(app).post('/api/trips').set('Authorization', `Bearer ${token}`)
-      .send({ name: `Locate Trip ${uniq}`, groupId: groups.body[0].id, destination: 'Japan', startDate: '2027-03-02', endDate: '2027-03-06' }).expect(201);
+      .send({ name: `Locate Trip ${uniq}`, groupId: groups.body[0].id, destination: 'Japan', startDate: futureDateString(), endDate: futureDateStringPlusDays(4) }).expect(201);
     tripId = trip.body.id;
     await updateTripDetails(userId, tripId, { destination: 'Japan' });
 
-    const fallbackLodging = await insertLodging({ userId, tripId, status: 'Booked', name: 'Richmond Hotel Asakusa', checkInDate: '2027-03-02', checkOutDate: '2027-03-03', rooms: 1, totalCost: 10, costPerNight: 10, address: 'Tokyo-to, Tokyo, Taito-ku Asakusa 2-6-7, Japan', paid_by: [], traveler_ids: [] });
+    const fallbackLodging = await insertLodging({ userId, tripId, status: 'Booked', name: 'Richmond Hotel Asakusa', checkInDate: futureDateString(), checkOutDate: futureDateStringPlusDays(1), rooms: 1, totalCost: 10, costPerNight: 10, address: 'Tokyo-to, Tokyo, Taito-ku Asakusa 2-6-7, Japan', paid_by: [], traveler_ids: [] });
     fallbackLodgingId = fallbackLodging.id;
-    const lodging = await insertLodging({ userId, tripId, status: 'Booked', name: 'Hotel Gracia', checkInDate: '2027-03-02', checkOutDate: '2027-03-06', rooms: 1, totalCost: 100, costPerNight: 25, address: 'Asakusa 2-6-7, Taito, Tokyo, Japan', paid_by: [], traveler_ids: [] });
+    const lodging = await insertLodging({ userId, tripId, status: 'Booked', name: 'Hotel Gracia', checkInDate: futureDateString(), checkOutDate: futureDateStringPlusDays(4), rooms: 1, totalCost: 100, costPerNight: 25, address: 'Asakusa 2-6-7, Taito, Tokyo, Japan', paid_by: [], traveler_ids: [] });
     lodgingId = lodging.id;
-    const activity = await insertActivity({ userId, tripId, status: 'Proposed', activityType: 'Other', date: '2027-03-03', name: 'Senso-ji', startLocation: '2-3-1 Asakusa, Taito City, Tokyo, Japan', startTime: '9:00', duration: '', cost: 0, bookedOn: '', reference: '', notes: '', paidBy: [], travelerIds: [] });
+    const activity = await insertActivity({ userId, tripId, status: 'Proposed', activityType: 'Other', date: futureDateStringPlusDays(1), name: 'Senso-ji', startLocation: '2-3-1 Asakusa, Taito City, Tokyo, Japan', startTime: '9:00', duration: '', cost: 0, bookedOn: '', reference: '', notes: '', paidBy: [], travelerIds: [] });
     activityId = activity.id;
-    const bare = await insertActivity({ userId, tripId, status: 'Proposed', activityType: 'Other', date: '2027-03-03', name: 'Ameyoko', startLocation: 'Ameyoko', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '', paidBy: [], travelerIds: [] });
+    const bare = await insertActivity({ userId, tripId, status: 'Proposed', activityType: 'Other', date: futureDateStringPlusDays(1), name: 'Ameyoko', startLocation: 'Ameyoko', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '', paidBy: [], travelerIds: [] });
     bareActivityId = bare.id;
-    const rental = await insertCarRental({ userId, tripId, status: 'Proposed', pickupLocation: 'Narita Airport', pickupDate: '2027-03-04', dropoffLocation: 'Haneda Airport', dropoffDate: '2027-03-05', reference: '', vendor: 'Toyota', prepaid: '', cost: 0, model: '', notes: '', paidBy: [], travelerIds: [] });
+    const rental = await insertCarRental({ userId, tripId, status: 'Proposed', pickupLocation: 'Narita Airport', pickupDate: futureDateStringPlusDays(2), dropoffLocation: 'Haneda Airport', dropoffDate: futureDateStringPlusDays(3), reference: '', vendor: 'Toyota', prepaid: '', cost: 0, model: '', notes: '', paidBy: [], travelerIds: [] });
     rentalId = rental.id;
     await setFeatureFlag('planning_web_map', true, null);
   });
@@ -111,7 +111,7 @@ describe('POST /api/trips/:id/locate-item ("Find locations")', () => {
   });
 
   it('uses the hotel address country instead of the overall trip country', async () => {
-    const hotel = await insertLodging({ userId, tripId, status: 'Booked', name: 'London Hotel', checkInDate: '2027-03-02', checkOutDate: '2027-03-03', rooms: 1, totalCost: 10, costPerNight: 10, address: '10 Example Street, London, UK', paid_by: [], traveler_ids: [] });
+    const hotel = await insertLodging({ userId, tripId, status: 'Booked', name: 'London Hotel', checkInDate: futureDateString(), checkOutDate: futureDateStringPlusDays(1), rooms: 1, totalCost: 10, costPerNight: 10, address: '10 Example Street, London, UK', paid_by: [], traveler_ids: [] });
     mockedGeocode.mockResolvedValue({ lat: 51.5, lng: -0.1, geoCity: 'London', confidence: 0.95, countryCode: 'gb' });
     expect((await locate({ kind: 'lodging', itemId: hotel.id }).expect(200)).body.status).toBe('located');
     expect(mockedGeocode).toHaveBeenCalledWith('10 Example Street, London, UK', { countryCode: 'gb', strictCountry: true, requirePreciseMatch: true });
@@ -140,7 +140,7 @@ describe('POST /api/trips/:id/locate-item ("Find locations")', () => {
   });
 
   it('gives up cleanly when neither the address nor the name matches, and does not search by name after a provider error', async () => {
-    const fresh = await insertLodging({ userId, tripId, status: 'Booked', name: 'Ghost Inn', checkInDate: '2027-03-02', checkOutDate: '2027-03-03', rooms: 1, totalCost: 1, costPerNight: 1, address: 'Nowhere Lane, Japan', paid_by: [], traveler_ids: [] });
+    const fresh = await insertLodging({ userId, tripId, status: 'Booked', name: 'Ghost Inn', checkInDate: futureDateString(), checkOutDate: futureDateStringPlusDays(1), rooms: 1, totalCost: 1, costPerNight: 1, address: 'Nowhere Lane, Japan', paid_by: [], traveler_ids: [] });
     mockedGeocode.mockResolvedValue(null);
     expect((await locate({ kind: 'lodging', itemId: fresh.id }).expect(200)).body.status).toBe('not_found');
     expect(mockedGeocode).toHaveBeenCalledTimes(2);
@@ -163,7 +163,7 @@ describe('POST /api/trips/:id/locate-item ("Find locations")', () => {
   });
 
   it('reports not found, quota and provider trouble as plain statuses, never as a pin', async () => {
-    const fresh = await insertActivity({ userId, tripId, status: 'Proposed', activityType: 'Other', date: '2027-03-04', name: 'Mystery place', startLocation: 'zzzz', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '', paidBy: [], travelerIds: [] });
+    const fresh = await insertActivity({ userId, tripId, status: 'Proposed', activityType: 'Other', date: futureDateStringPlusDays(2), name: 'Mystery place', startLocation: 'zzzz', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '', paidBy: [], travelerIds: [] });
     mockedGeocode.mockResolvedValueOnce(null);
     expect((await locate({ kind: 'activity', itemId: fresh.id }).expect(200)).body.status).toBe('not_found');
     mockedGeocode.mockRejectedValueOnce(new geocoder.GeocoderError('quota'));
@@ -178,7 +178,7 @@ describe('POST /api/trips/:id/locate-item ("Find locations")', () => {
     const capabilities = await request(app).get(`/api/trips/${tripId}/planning-capabilities`).set('Authorization', `Bearer ${token}`).expect(200);
     expect(capabilities.body.locate).toBe(true);
     expect(capabilities.body.locateProvider).toBe('Geoapify');
-    const points = await request(app).get(`/api/trips/${tripId}/planning-map-points?dayDate=2027-03-04`).set('Authorization', `Bearer ${token}`).expect(200);
+    const points = await request(app).get(`/api/trips/${tripId}/planning-map-points?dayDate=${futureDateStringPlusDays(2)}`).set('Authorization', `Bearer ${token}`).expect(200);
     const lodging = points.body.points.find((point: any) => point.id === lodgingId);
     expect(lodging).toEqual(expect.objectContaining({ lat: 35.7148, lng: 139.7966, coordinateSource: 'geocoder', coordinateProvider: 'geoapify' }));
     expect(lodging.coordinateAttribution).toMatch(/Geoapify.*OpenStreetMap/);

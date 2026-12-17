@@ -78,7 +78,7 @@ describe('TripBlogTab — "Blog tools" drawer visibility', () => {
     expect(screen.queryByText(/Photos & videos:/)).toBeNull();
     expect(screen.getByText('Planned vs. actual: 3 completed of 3 planned')).toBeTruthy();
     fireEvent.press(screen.getByText('Done editing'));
-    await waitFor(() => expect(screen.queryByText('Places: Bucharest')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Places: Bucharest')).not.toBeOnTheScreen());
     expect(screen.queryByText(/Planned vs\. actual:/)).toBeNull();
     expect(screen.getByTestId('blog-day-fact-2026-09-01-weather')).toBeTruthy();
   });

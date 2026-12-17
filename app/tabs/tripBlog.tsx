@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from '../components/IconText';
 import { useLayoutBreakpoints } from '../hooks/useLayoutBreakpoints';
 import { themeFontFamilies, resolveComponentTheme as resolveStyleTheme, themeStyle } from '../theme/theme';
@@ -9,7 +10,8 @@ import { themeFontFamilies, resolveComponentTheme as resolveStyleTheme, themeSty
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // @ts-nocheck
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, ImageBackground, Linking, Platform, ScrollView, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Image, ImageBackground, Linking, Platform, RefreshControl, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import BlogPublicationChecklist from '../components/BlogPublicationChecklist';
 import BlogPublicPreview from '../components/BlogPublicPreview';
@@ -415,8 +417,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     return points;
   }, [flights, lodgings, tours, carRentals]);
 
+  const blogReadScope = `${backendUrl}:${activeTripId}:${JSON.stringify(headers)}`;
+  const blogReadScopeRef = useRef(blogReadScope); blogReadScopeRef.current = blogReadScope;
   const load = async (nextCursor = null, silent = false) => {
     if (!activeTripId) return;
+    const isCurrent = () => blogReadScopeRef.current === blogReadScope;
     if (!silent) setLoading(true);
     try {
       // On a refresh (no cursor — e.g. after any mutation), re-request every day the user has
@@ -427,9 +432,18 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const params = new URLSearchParams({ limit: String(effectiveLimit) });
       if (nextCursor) params.set('cursor', nextCursor);
       const reactionEpochAtRequest = engagement.getMutationEpoch();
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?${params.toString()}`, { headers });
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?${params.toString()}`, { headers, isCurrent, onUnavailable: () => { if (isCurrent()) setBlog(null); },
+        onCached: data => {
+          if (!isCurrent() || nextCursor || editMode || !Array.isArray(data?.days)) return;
+          setBlog(data); engagement.seedFromBlog(data, reactionEpochAtRequest);
+          const last = data.days[data.days.length - 1];
+          setCursor(data.days.length >= effectiveLimit && last ? last.localDate : null);
+        },
+      });
+      if ([401, 402, 403, 404].includes(response.status) && isCurrent()) setBlog(null);
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to load the trip blog');
       const data = await response.json();
+      if (!isCurrent()) return;
       const days = Array.isArray(data.days) ? data.days : [];
       setBlog((current) => {
         if (!nextCursor || !current) return data;
@@ -442,9 +456,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const lastDay = days[days.length - 1];
       setCursor(days.length >= effectiveLimit && lastDay ? lastDay.localDate : null);
     } catch (error) {
-      if (!silent) alertMessage('Trip blog', error.message || 'Unable to load the trip blog');
+      if (!silent && isCurrent() && error.name !== 'AbortError') alertMessage('Trip blog', error.message || 'Unable to load the trip blog');
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && isCurrent()) setLoading(false);
     }
   };
 
@@ -624,6 +638,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     await Promise.all([load(), loadPublicationStatus()]);
   };
 
+  // Pull-to-refresh: the blog keeps its bounce even when the days fit the screen, so a pull always reloads.
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const onPullRefresh = () => {
+    setPullRefreshing(true);
+    void refreshBlogAndPublication().finally(() => setPullRefreshing(false));
+  };
+
   // Followers' approximate maps: off until a traveler has seen exactly what would be shown.
   const [mapPreview, setMapPreview] = useState<Array<{ dayDate: string; points: Array<{ lat: number; lng: number }> }> | null>(null);
   const [mapShareBusy, setMapShareBusy] = useState(false);
@@ -793,6 +814,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     setComposerFiles(supported);
   };
   const closePhotoComposer = () => { setComposerFiles(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
+
+  // Add actions enter authoring before the photo effect waits for editable days.
+  useEffect(() => {
+    if (!readOnly && (autoOpenAddPhotos || autoOpenActivityCapture?.date)) setEditMode(true);
+  }, [readOnly, autoOpenAddPhotos, autoOpenActivityCapture?.date]);
 
   // Deep-link target for the evening trip reminder notification (see tripReminderNotifications.ts
   // / App.tsx's notification response listener) — opens the same picker the "+ Add photos" button
@@ -1042,9 +1068,14 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     void loadCapabilities();
   }, [activeTripId]);
 
-  const loadMore = () => {
-    if (cursor && !loading) {
-      void load(cursor);
+  const pageRequest = useRef(false);
+  const automaticPage = useRef<string | null>(null);
+  const loadMore = (automatic = false) => {
+    const pageKey = `${blogReadScope}:${cursor}`;
+    if (cursor && !loading && !pageRequest.current && (!automatic || automaticPage.current !== pageKey)) {
+      pageRequest.current = true;
+      automaticPage.current = pageKey;
+      void load(cursor).finally(() => { pageRequest.current = false; });
     }
   };
 
@@ -1346,11 +1377,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       ) : null}
       <ScrollView
         ref={scrollRef}
+        testID="blog-scroll"
+        alwaysBounceVertical
+        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={(theme ?? _styleTheme).colors.textMuted} testID="blog-pull-refresh" />}
+        scrollEventThrottle={100}
+        onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
+          if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 300) loadMore(true);
+        }}
         style={themeStyle('tabs_tripBlog_6', {  }, (theme ?? _styleTheme))}
         contentContainerStyle={[themeStyle('tabs_tripBlog_7', {  }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        showsVerticalScrollIndicator
       >
         <View style={themeStyle('tabs_tripBlog_8', {  }, (theme ?? _styleTheme))}>
       <View style={themeStyle('tabs_tripBlog_9', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
@@ -2049,7 +2084,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         {cursor ? (
           <TouchableOpacity
             style={[styles.button, themeStyle('tabs_tripBlog_127', {  }, (theme ?? _styleTheme))]}
-            onPress={loadMore}
+            onPress={() => loadMore()}
             disabled={loading}
           >
             <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_128', {  }, (theme ?? _styleTheme))]}>
@@ -2238,7 +2273,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       <Modal visible={!!quickCaptureAsset} transparent animationType="slide" onRequestClose={() => setQuickCaptureAsset(null)}>
         <View style={themeStyle('tabs_tripBlog_175', {  }, (theme ?? _styleTheme))}>
           <View style={themeStyle('tabs_tripBlog_176', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
-            <ScrollView>
+            <ScrollView scrollPolicy="dialog">
               <Text style={themeStyle('tabs_tripBlog_177', { textColor: textColor }, (theme ?? _styleTheme))}>Photo added</Text>
               <Text style={themeStyle('tabs_tripBlog_178', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Add a caption now, or tap Done to add one later.</Text>
               {quickCaptureAsset ? (

@@ -28,7 +28,7 @@ describe('Phase 11 workflow dispatch wiring', () => {
     }
   });
 
-  it('deploys the API from its Node 20 Dockerfile without unsupported runtime flags', () => {
+  it('deploys the API from its Node 24 Dockerfile without unsupported runtime flags', () => {
     const workflow = fs.readFileSync(path.join(root, '.github/workflows/deploy-api.yml'), 'utf8');
     const dockerfile = fs.readFileSync(path.join(root, 'server/Dockerfile'), 'utf8');
 
@@ -38,6 +38,28 @@ describe('Phase 11 workflow dispatch wiring', () => {
     expect(workflow).toContain('--max-instances 1');
     expect(workflow).toContain('--to-latest');
     expect(workflow).not.toContain('--runtime');
-    expect(dockerfile).toMatch(/^FROM node:20-/m);
+    expect(dockerfile.match(/^FROM node:24-bookworm-slim AS (build|runtime)$/gm)).toHaveLength(2);
+  });
+
+  it.each(workflows)('%s uses the shared Node version', (workflow) => {
+    const source = fs.readFileSync(path.join(root, '.github/workflows', workflow), 'utf8');
+    expect(source).toContain('node-version-file: ".nvmrc"');
+  });
+
+  it('keeps the runtime requirements and lockfile metadata aligned', () => {
+    const readJson = (file: string) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    for (const directory of ['', 'server/']) {
+      const manifest = readJson(`${directory}package.json`);
+      const lock = readJson(`${directory}package-lock.json`);
+      expect(manifest.engines.node).toBe('>=24.9');
+      expect(lock.packages[''].engines.node).toBe(manifest.engines.node);
+    }
+    expect(readJson('package-lock.json').packages.server.engines.node).toBe('>=24.9');
+    const pinned = fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim();
+    expect(pinned).toMatch(/^24\./);
+    const eas = readJson('app/eas.json');
+    for (const profile of Object.values(eas.build) as Array<{ node: string }>) {
+      expect(profile.node).toBe(pinned);
+    }
   });
 });

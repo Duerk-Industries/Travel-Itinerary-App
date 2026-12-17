@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from './IconText';
 import { themeFontFamilies, themeStyle } from '../theme/theme';
 
@@ -15,7 +16,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import BlogMap from './BlogMap';
 import type { BlogMapDay } from '../../server/src/services/blogMapService';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import BlogRichTextView from './BlogRichTextView';
 import Constants from 'expo-constants';
 import { useFonts, Fraunces_400Regular, Fraunces_500Medium, Fraunces_600SemiBold, Fraunces_600SemiBold_Italic } from '@expo-google-fonts/fraunces';

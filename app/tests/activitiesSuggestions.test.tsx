@@ -93,7 +93,7 @@ describe('activity suggestions', () => {
     // Dismiss waits for the server before updating the list; pressing inside act applies that update
     // before the check, rather than leaving it to React's scheduler, which can run late on a busy machine.
     await act(async () => { fireEvent.press(getByTestId('activity-suggestion-dismiss-a')); });
-    expect(queryByTestId('activity-suggestion-a')).toBeNull();
+    await waitFor(() => expect(queryByTestId('activity-suggestion-a')).not.toBeOnTheScreen());
     expect(within(getByTestId('activity-suggestion-add-b')).getByText('Add to specific day')).toBeTruthy();
     fireEvent.press(getByTestId('activity-suggestion-add-b'));
     expect(getByTestId('activity-form-modal')).toBeTruthy();
@@ -106,7 +106,7 @@ describe('activity suggestions', () => {
     // Dismiss waits for the server before updating the list; pressing inside act applies that update
     // before the check, rather than leaving it to React's scheduler, which can run late on a busy machine.
     await act(async () => { fireEvent.press(getByTestId('activity-suggestion-dismiss-a')); });
-    expect(queryByTestId('activity-suggestion-a')).toBeNull();
+    await waitFor(() => expect(queryByTestId('activity-suggestion-a')).not.toBeOnTheScreen());
     const post = ((global as any).fetch as jest.Mock).mock.calls.find((call) => call[1]?.method === 'POST');
     expect(post[0]).toContain('/api/trip-templates/trips/trip-1/activity-suggestions/dismissals');
     expect(JSON.parse(post[1].body)).toEqual({ key: 'a' });

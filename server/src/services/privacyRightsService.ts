@@ -109,6 +109,32 @@ registerErasureStep({
   },
 });
 registerErasureStep({
+  // Phase 0 record §0.6: private drafts go; shared drafts stay with authorship removed.
+  name: 'itinerary_drafts',
+  scopes: ['account'],
+  run: async (userId) => {
+    // Lazy for the same import-cycle reason as push_tokens above.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { itineraryDraftStore } = require('../db') as typeof import('../db');
+    return { affected: await itineraryDraftStore().eraseDraftAuthor(userId), note: 'Private drafts deleted; authorship removed from shared drafts and feedback.' };
+  },
+});
+registerErasureStep({
+  // Outside assistants: tokens are revoked first, so none outlives the account, then the grants go.
+  name: 'agent_grants',
+  scopes: ['account'],
+  run: async (userId) => {
+    // Lazy for the same import-cycle reason as push_tokens above.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { revokeAllAgentGrantsForUser } = require('../agents/auth/agentGrantService') as typeof import('../agents/auth/agentGrantService');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { agentAuthStore } = require('../db') as typeof import('../db');
+    await revokeAllAgentGrantsForUser(userId, 'account_deleted');
+    const shareRequests = (await agentAuthStore().deleteShareRequestsForUser(userId)) + (await agentAuthStore().deleteA2aTasksForUser(userId));
+    return { affected: (await agentAuthStore().deleteAgentGrantsForUser(userId)) + shareRequests, note: 'Connected assistants disconnected and their tokens revoked; grant records, share requests and A2A tasks deleted.' };
+  },
+});
+registerErasureStep({
   name: 'ai_captures',
   scopes: ['analytics', 'account'],
   run: async () => ({

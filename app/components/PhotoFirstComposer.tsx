@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from './IconText';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle } from '../theme/theme';
 
@@ -16,7 +17,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 //
 // On commit it drives the existing uploadBlogFiles() batch once per day bucket.
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { uploadBlogFiles, type PickedMediaFile } from '../utils/blogUpload';
 import { formatDateLong } from '../utils/formatDateLong';
@@ -182,7 +184,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
   };
 
   const dayChips = (clientId: string) => (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={themeStyle('components_PhotoFirstComposer_1', {  }, (theme ?? _styleTheme))}>
+    <ScrollView scrollPolicy="carousel" horizontal showsHorizontalScrollIndicator={false} style={themeStyle('components_PhotoFirstComposer_1', {  }, (theme ?? _styleTheme))}>
       {pickableDays.map((dayDate) => {
         const active = assignment[clientId] === dayDate;
         return (
@@ -269,7 +271,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
               </Text>
               {defaultTags.length ? <Text style={themeStyle('components_PhotoFirstComposer_26', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Tagged: {defaultTags.map((tag) => `#${tag}`).join(' ')}</Text> : null}
 
-              <ScrollView style={themeStyle('components_PhotoFirstComposer_27', {  }, (theme ?? _styleTheme))}>
+              <ScrollView scrollPolicy="dialog" style={themeStyle('components_PhotoFirstComposer_27', {  }, (theme ?? _styleTheme))}>
                 {unplaced.length > 0 ? (
                   <Text testID={`${testID}-unplaced-count`} style={themeStyle('components_PhotoFirstComposer_28', { theme: theme }, (theme ?? _styleTheme))}>
                     {unplaced.length} photo{unplaced.length === 1 ? '' : 's'} still need a day

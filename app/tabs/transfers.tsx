@@ -1,3 +1,4 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import { formatMoney, amountInTripCurrency } from '../../packages/domain/src/money';
 import IconText from '../components/IconText';
 import { useLayoutBreakpoints } from '../hooks/useLayoutBreakpoints';
@@ -18,7 +19,8 @@ import { isFlightTransfer } from '../utils/transferCategory';
 import { airportDisplayForCode } from '../utils/airportDisplay';
 import type { PlanningCoordinates } from '../../server/src/types';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
 import DropdownOptionButton from '../components/DropdownOptionButton';
@@ -480,17 +482,29 @@ export const fetchFlightsForTrip = async ({
   backendUrl,
   activeTripId,
   token,
+  onCached,
+  isCurrent,
+  freshOnly,
+  onUnavailable,
 }: {
   backendUrl: string;
   activeTripId: string | null;
   token?: string | null;
+  onCached?: (items: Flight[]) => void;
+  isCurrent?: () => boolean;
+  freshOnly?: boolean;
+  onUnavailable?: () => void;
 }): Promise<Flight[]> => {
   if (!activeTripId || !token) return [];
   try {
     const res = await fetch(`${backendUrl}/api/transfers?tripId=${activeTripId}`, {
       headers: { Authorization: `Bearer ${token}` },
+    ...(freshOnly ? { cache: 'no-store' as const } : {}),
+    isCurrent,
+    onUnavailable: () => { if (onUnavailable) onUnavailable(); else onCached?.([]); },
+    onCached: onCached ? raw => { if (Array.isArray(raw)) onCached(raw.map(normalizeFlightFromApi)); } : undefined,
     });
-    if (!res.ok) throw new Error('Unable to load trip details');
+    if (!res.ok) { if ([401, 402, 403, 404].includes(res.status)) (onUnavailable ? onUnavailable() : onCached?.([])); throw new Error('Unable to load trip details'); }
     const data = await res.json();
     if (!Array.isArray(data)) throw new Error('Invalid trip details response');
     return (data as any[]).map((f) => normalizeFlightFromApi(f));
@@ -2024,7 +2038,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
               }}
               autoFocus
             />
-            <ScrollView style={styles.dropdownScroll}>
+            <ScrollView scrollPolicy="dialog" keyboardDismissMode="none" style={styles.dropdownScroll}>
               {locationSuggestions.map((loc) => (
                 <DropdownOptionButton
                   key={`overlay-${loc}`}

@@ -3,6 +3,22 @@ import { Linking, Text } from 'react-native';
 
 type InlineToken = { text: string; bold?: boolean; italic?: boolean; link?: string };
 
+/**
+ * Returns the URL only when it is an absolute http(s) link, otherwise null. Rich text can come from
+ * people and from AI models, so a link target is never trusted: `javascript:`, `data:`, app-specific
+ * schemes and relative paths are shown as plain text instead of being opened.
+ */
+export const safeLinkUrl = (raw: string): string | null => {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+};
+
 const parseInlineMarkdown = (input: string): InlineToken[] => {
   const tokens: InlineToken[] = [];
   const pattern = /(\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]+)\))/g;
@@ -18,7 +34,8 @@ const parseInlineMarkdown = (input: string): InlineToken[] => {
     } else if (match[3]) {
       tokens.push({ text: match[3], italic: true });
     } else if (match[4] && match[5]) {
-      tokens.push({ text: match[4], link: match[5] });
+      const link = safeLinkUrl(match[5]);
+      tokens.push(link ? { text: match[4], link } : { text: match[4] });
     }
     lastIndex = match.index + match[0].length;
   }

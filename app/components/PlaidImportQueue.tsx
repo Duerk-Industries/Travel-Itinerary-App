@@ -1,16 +1,10 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle, AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
-  Alert,
-  Platform,
-} from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, Alert, Platform } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 
 import DialogShell from './DialogShell';
 import SelectField from './SelectField';
@@ -116,7 +110,7 @@ const PlaidImportQueue: React.FC<PlaidImportQueueProps> = ({
           <Text style={themeStyle('components_PlaidImportQueue_3', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>No new transactions found.</Text>
         </View>
       ) : (
-        <ScrollView style={themeStyle('components_PlaidImportQueue_4', {  }, (theme ?? _styleTheme))}>
+        <ScrollView scrollPolicy="dialog" style={themeStyle('components_PlaidImportQueue_4', {  }, (theme ?? _styleTheme))}>
           {candidates.map((c) => (
             <View
               key={c.id}

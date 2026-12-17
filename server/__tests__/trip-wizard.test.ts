@@ -3,7 +3,7 @@
 import request from 'supertest';
 import { app } from '../src/app';
 import { closePool, initDb } from '../src/db';
-import { registerAndLoginWebUser, cleanupTestUsersByEmail } from './helpers';
+import { registerAndLoginWebUser, cleanupTestUsersByEmail, futureDateString, futureDateStringPlusDays } from './helpers';
 
 describe('Trip wizard flow', () => {
   let token: string;
@@ -34,8 +34,8 @@ describe('Trip wizard flow', () => {
         description: 'A **bold** trip',
         locationIds: ['paris-abc123', 'london-def456'],
         mustSeeAttractions: ['Eiffel Tower', 'Louvre Museum'],
-        startDate: '2027-03-01',
-        endDate: '2027-03-05',
+        startDate: futureDateString(),
+        endDate: futureDateStringPlusDays(4),
         participants: [
           { firstName: 'Casey', lastName: 'Guest' },
           { firstName: 'Pat', lastName: 'Invite', email: 'pat-invite@example.com' },

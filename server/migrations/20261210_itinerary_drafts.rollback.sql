@@ -1,0 +1,11 @@
+ALTER TABLE itineraries DROP COLUMN IF EXISTS day_themes;
+ALTER TABLE itinerary_details DROP COLUMN IF EXISTS estimated_cost_currency;
+ALTER TABLE itinerary_details DROP COLUMN IF EXISTS estimated_cost;
+ALTER TABLE tours DROP COLUMN IF EXISTS estimated_cost_currency;
+ALTER TABLE tours DROP COLUMN IF EXISTS estimated_cost;
+DROP TABLE IF EXISTS domain_event_outbox;
+DROP TABLE IF EXISTS itinerary_draft_feedback;
+DROP TABLE IF EXISTS itinerary_draft_lineage;
+DROP TABLE IF EXISTS itinerary_draft_applications;
+DROP TABLE IF EXISTS itinerary_draft_revisions;
+DROP TABLE IF EXISTS itinerary_drafts;

@@ -65,6 +65,7 @@ describe('GET /api/auth/features', () => {
     await setFeatureFlag('feature_tap_to_edit_tables', true, null);
     await setFeatureFlag('feature_cover_photo_fallback_v2', true, null);
     await setFeatureFlag('feature_quick_start_trip_wizard', true, null);
+    clearFeatureFlagCacheForTesting();
 
     const res = await request(app).get('/api/auth/features');
 
@@ -81,6 +82,7 @@ describe('GET /api/auth/features', () => {
     await setFeatureFlag('feature_tap_to_edit_tables', false, null);
     await setFeatureFlag('feature_cover_photo_fallback_v2', false, null);
     await setFeatureFlag('feature_quick_start_trip_wizard', false, null);
+    clearFeatureFlagCacheForTesting();
 
     const res = await request(app).get('/api/auth/features');
 

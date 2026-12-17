@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { screenFetch as fetch } from '../cache/screenFetch';
 import { formatMoney } from '../../packages/domain/src/money';
 import ActivitySummaryCard from '../components/ActivitySummaryCard';
 import IconText from '../components/IconText';
@@ -21,17 +22,8 @@ import { normalizeTransferType } from '../utils/transferTypes';
 import { FlightDetailsDialog, GroundTransferDetailsDialog } from '../components/TransferDetailsDialog';
 import { isFlightTransfer } from '../utils/transferCategory';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-  Image,
-  type LayoutChangeEvent,
-  useWindowDimensions, } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, Image, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import { addDaysToIso, computeTripDays, validateTripDates } from '../utils/createTripWizard';
 import { renderRichTextBlocks } from '../utils/richText';
 import { buildBookingPriorities, BookingPriorityItem, BookingPriorityUrgency } from '../utils/bookingPriorities';
@@ -118,6 +110,8 @@ import AddItemPopover, { type AddItemActivityOption, type AddItemKind } from '..
 import NoteInputDialog, { type NoteSubmit } from '../components/NoteInputDialog';
 import ChecklistInputDialog, { type ChecklistSubmit } from '../components/ChecklistInputDialog';
 import ItineraryDocumentImport, { canShowItineraryDocumentImport } from '../components/ItineraryDocumentImport';
+import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
+import { AskAssistantPanel } from './agentAccess';
 // AsyncStorage is loaded lazily (see getAsyncStorage below) so the day-card
 // cache import doesn't add @react-native-async-storage/async-storage to the
 // module-evaluation graph of every tab that ends up importing this file.
@@ -305,6 +299,11 @@ type OverviewTabProps = {
   featureItineraryReactions?: boolean;
   featureItineraryItemKinds?: boolean;
   featureItineraryDocumentImport?: boolean;
+  // Itinerary drafts (fail-closed flag): review banner, draft review screen and JSON import.
+  featureItineraryDrafts?: boolean;
+  currentUserId?: string | null;
+  openDraftLink?: { tripId: string; draftId: string; revision: number | null } | null;
+  onOpenDraftLinkHandled?: () => void;
   // Day-plan (notes, checklists, places) CSV import/export.
   featureDayPlanCsvImport?: boolean;
   featureDayPlanCsvExport?: boolean;
@@ -492,7 +491,7 @@ const localTodayIso = (): string => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-export const OverviewTab: React.FC<OverviewTabProps> = ({
+const OverviewTabView: React.FC<OverviewTabProps> = ({
   backendUrl,
   headers,
   jsonHeaders,
@@ -543,6 +542,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   featureItineraryReactions = true,
   featureItineraryItemKinds = true,
   featureItineraryDocumentImport = false,
+  featureItineraryDrafts = false,
+  currentUserId = null,
+  openDraftLink = null,
+  onOpenDraftLinkHandled,
   featureDayPlanCsvImport = false,
   featureDayPlanCsvExport = false,
   userTier,
@@ -744,9 +747,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   }, [selectedDay]);
 
 
+  // The trip whose itinerary is on screen, so a failed load for another trip never shows this one.
+  const itineraryTripRef = useRef<string | null>(null);
   useEffect(() => {
+    let current = true;
+    const showingTrip = () => { itineraryTripRef.current = trip?.id ?? null; };
     const loadItinerary = async () => {
       if (cachedItinerary !== undefined && itineraryReload === 0) {
+        showingTrip();
         setItineraryDetails((cachedItinerary?.details ?? []) as ItineraryDetail[]);
         setItineraryId(cachedItinerary?.id ?? null);
         setItineraryPlanMarkdown(cachedItinerary?.planMarkdown ?? null);
@@ -754,6 +762,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         return;
       }
       if (!trip?.id) {
+        showingTrip();
         setItineraryDetails([]);
         setItineraryId(null);
         setItineraryPlanMarkdown(null);
@@ -761,16 +770,28 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       }
       setItineraryLoading(true);
       try {
-        const res = await fetch(`${backendUrl}/api/itineraries`, { headers });
+        const res = await fetch(`${backendUrl}/api/itineraries`, { headers, isCurrent: () => current,
+          onUnavailable: () => { if (current) { setItineraryDetails([]); setItineraryId(null); setItineraryPlanMarkdown(null); } },
+          onCached: raw => {
+            if (!current || !Array.isArray(raw)) return;
+            const latest = raw.filter(record => record.tripId === trip?.id).sort((a, b) =>
+              new Date(b.updatedAt ?? b.createdAt ?? 0).getTime() - new Date(a.updatedAt ?? a.createdAt ?? 0).getTime())[0];
+            if (latest) { setItineraryId(latest.id); setItineraryPlanMarkdown(latest.planMarkdown ?? null); }
+          },
+        });
+        if (!current) return;
         if (!res.ok) {
+          showingTrip();
           setItineraryDetails([]);
           setItineraryId(null);
           setItineraryPlanMarkdown(null);
           return;
         }
         const data = await res.json();
+        if (!current) return;
         const records = (Array.isArray(data) ? data : []).filter((i) => i.tripId === trip.id);
         if (!records.length) {
+          showingTrip();
           setItineraryDetails([]);
           setItineraryId(null);
           setItineraryPlanMarkdown(null);
@@ -784,22 +805,34 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         const latest = [...records].sort((a, b) => recordTs(b) - recordTs(a))[0];
         setItineraryId(latest.id ?? null);
         setItineraryPlanMarkdown(typeof latest.planMarkdown === 'string' && latest.planMarkdown.trim() ? latest.planMarkdown : null);
-        const detailsRes = await fetch(`${backendUrl}/api/itineraries/${latest.id}/details`, { headers });
+        const detailsRes = await fetch(`${backendUrl}/api/itineraries/${latest.id}/details`, { headers, isCurrent: () => current,
+          onUnavailable: () => { if (current) setItineraryDetails([]); },
+          onCached: raw => { if (current && Array.isArray(raw)) { showingTrip(); setItineraryDetails(raw); } },
+        });
+        if (!current) return;
+        showingTrip();
         if (!detailsRes.ok) {
           setItineraryDetails([]);
           return;
         }
         const details = await detailsRes.json();
+        if (!current) return;
         setItineraryDetails(Array.isArray(details) ? details : []);
       } catch {
-        setItineraryDetails([]);
-        setItineraryId(null);
-        setItineraryPlanMarkdown(null);
+        // Keep a saved itinerary for this trip on network/cancellation errors; denied responses clear it above.
+        // Never leave the previous trip's itinerary under this one.
+        if (current && itineraryTripRef.current !== trip.id) {
+          showingTrip();
+          setItineraryDetails([]);
+          setItineraryId(null);
+          setItineraryPlanMarkdown(null);
+        }
       } finally {
-        setItineraryLoading(false);
+        if (current) setItineraryLoading(false);
       }
     };
     loadItinerary();
+    return () => { current = false; };
   }, [backendUrl, cachedItinerary, headers, trip?.id, itineraryReload]);
 
   useEffect(() => {
@@ -2354,7 +2387,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     return (
       <View style={styles.modalOverlay}>
         <View style={[styles.confirmModal, styles.detailModal]}>
-          <ScrollView style={styles.detailModalScroll}>
+          <ScrollView scrollPolicy="dialog" style={styles.detailModalScroll}>
             <Text style={styles.sectionTitle}>{modal.title}</Text>
             {modal.sections.map((section, idx) => (
               <View key={`${section.title ?? 'section'}-${idx}`} style={styles.detailSection}>
@@ -2771,6 +2804,31 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     </View>
   ));
 
+  const renderDraftsPanel = () => (featureItineraryDrafts && trip?.id ? (
+    <>
+    <AskAssistantPanel
+      backendUrl={backendUrl}
+      headers={headers}
+      styles={styles}
+      readOnly={readOnly}
+      trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
+    />
+    <ItineraryDraftsPanel
+      backendUrl={backendUrl}
+      headers={headers}
+      tripId={trip.id}
+      currentUserId={currentUserId}
+      readOnly={readOnly}
+      openLink={openDraftLink}
+      onOpenLinkHandled={onOpenDraftLinkHandled}
+      onTripChanged={() => {
+        setItineraryReload((count) => count + 1);
+        void Promise.resolve(onTourDataChanged());
+      }}
+    />
+    </>
+  ) : null);
+
   const renderDocumentImporter = () => trip?.id ? (
     <ItineraryDocumentImport
       backendUrl={backendUrl}
@@ -2863,11 +2921,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   };
 
   const renderDayBar = (activeDate: string | null) => (
-    <ScrollView
+    <ScrollView scrollPolicy="table"
       horizontal
       // Swipe scrolling stays; a desktop-style scrollbar under the day tabs does not belong on a phone.
       showsHorizontalScrollIndicator={!isPhoneLayout}
-      nestedScrollEnabled
       style={themeStyle('tabs_overview_14', {  }, (theme ?? _styleTheme))}
       contentContainerStyle={themeStyle('tabs_overview_15', {  }, (theme ?? _styleTheme))}
       testID="overview-day-bar-scroll"
@@ -3139,10 +3196,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               contentContainerStyle={themeStyle('tabs_overview_24', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme))}
               onScroll={(e: any) => { const y = e?.nativeEvent?.contentOffset?.y; if (typeof y === 'number') setScrollY(y); }}
               scrollEventThrottle={16}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              nestedScrollEnabled
-              contentInsetAdjustmentBehavior="automatic"
             >
               <Text style={styles.sectionTitle}>My itinerary</Text>
               <Text style={styles.flightTitle}>{trip.name}</Text>
@@ -3414,10 +3467,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           contentContainerStyle={[themeStyle('tabs_overview_49', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
           onScroll={(e: any) => { const y = e?.nativeEvent?.contentOffset?.y; if (typeof y === 'number') setScrollY(y); }}
           scrollEventThrottle={16}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          nestedScrollEnabled
-          contentInsetAdjustmentBehavior="automatic"
         >
           <View style={[styles.row, themeStyle('tabs_overview_layout2', {  }, (theme ?? _styleTheme))]}>
             <Text style={styles.sectionTitle}>Overview</Text>
@@ -3437,6 +3486,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             </View>
           </View>
           {renderDocumentImporter()}
+          {renderDraftsPanel()}
           <Text style={styles.flightTitle}>{trip.name}</Text>
           {isUnscheduled ? <Text style={styles.helperText}>Dates not set · {trip.durationDays} day(s)</Text> : null}
           {travelerAvatars.length ? (
@@ -3519,10 +3569,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         contentContainerStyle={[themeStyle('tabs_overview_56', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}
           onScroll={(e: any) => { const y = e?.nativeEvent?.contentOffset?.y; if (typeof y === 'number') setScrollY(y); }}
         scrollEventThrottle={16}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        nestedScrollEnabled
-        contentInsetAdjustmentBehavior="automatic"
       >
         <View style={[styles.row, isPhoneLayout ? themeStyle('tabs_overview_57', {  }, (theme ?? _styleTheme)) : null]}>
           <Text style={styles.sectionTitle}>Overview</Text>
@@ -3554,6 +3600,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           )}
         </View>
         {renderDocumentImporter()}
+        {renderDraftsPanel()}
         <Text style={styles.flightTitle}>{trip.name}</Text>
         {tripLocationLabel ? <Text style={styles.helperText}>Locations: {tripLocationLabel}</Text> : null}
         {tripAttractionsLabel ? <Text style={styles.helperText}>Must-see: {tripAttractionsLabel}</Text> : null}
@@ -4147,6 +4194,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     </View>
   );
 };
+
+/** Memoized: App.tsx re-renders on many unrelated state changes (polls, presence, chat). */
+export const OverviewTab = React.memo(OverviewTabView);
 
 export default OverviewTab;
 

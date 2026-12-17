@@ -104,6 +104,6 @@ describe('AdminTab packing preset catalog section', () => {
     ]);
 
     // The editor closes after a successful save.
-    await waitFor(() => expect(queryByTestId('admin-packing-preset-editor-beach')).toBeNull());
+    await waitFor(() => expect(queryByTestId('admin-packing-preset-editor-beach')).not.toBeOnTheScreen());
   });
 });

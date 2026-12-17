@@ -21,6 +21,7 @@ Four formats move trip data in or out of the app. They share no code path, so ea
 | B | **Itinerary document import** (pasted text, PDF, markdown, image) | Import | Everything in §2.1 | `POST /api/trips/:tripId/import-document` | feature flag `itinerary_document_import` + Premium/Pro tier |
 | C | **CSV import** | Import | Activities, lodging, ground transfers, car rentals, day-plan items **[Spec 2026-10-26]** (the last three) | `POST /api/activities/import`, `/api/lodgings/import`, `/api/transfers/import`, `/api/car-rentals/import`, `/api/itineraries/details/import` | `activity_lodging_csv_import`, plus one flag per new entity (§8) |
 | D | **CSV export** | Export | Same entities as C | `CsvTransferControls` → `shareCsvFile` (client only) | `csv_export` and `activity_lodging_csv_export`, plus one flag per new entity |
+| E | **`wb-itinerary/v1` draft** (JSON) | Import, as a reviewable draft | Day-plan activities, places, notes, checklists, day themes, trip guide; transfers, lodging and car rentals only as suggestions | `POST /api/trips/:id/itinerary-drafts`; the built-in generator | `itinerary_drafts` (fail-closed); see [§13](#13-format-e--wb-itineraryv1-drafts) |
 
 A and B form a **round trip** for the whole itinerary: B detects A's output and reads it deterministically (no AI call). C and D form a second round trip for tabular entities. Use A/B to move a whole trip; use C/D to edit one list in a spreadsheet.
 
@@ -916,3 +917,91 @@ Not covered by automated tests: the tab buttons and review dialog for the three 
 | New extractor candidate type | `ItineraryDocumentCandidateType`, system prompt, `findExistingTripItemMatches`, the write branch in `importItineraryDocument` |
 
 Tests: `server/__tests__/itineraryDocumentImportService*.test.ts`, `document-import-async.test.ts`, `wanderBunniesPrintImport.test.ts`, `data-transfer-routes.test.ts`, `item-coordinates.test.ts`; `app/tests/csvExport.test.ts`, `dataTransfer.test.ts`, `dataTransferEntities.test.ts`, `printableItinerary.test.ts`, `printableItineraryRoundTrip.test.ts`, `itineraryDocumentImportVisibility.test.ts`.
+
+---
+
+## 13. Format E — `wb-itinerary/v1` drafts
+
+**Added 2026-12-10, behind `itinerary_drafts` (off by default).** This is the exchange format for itineraries that a model or a person proposes. A payload never writes to the trip directly. It becomes a **draft**, people review the differences, and only the changes they pick are applied. Source of truth: `server/src/agents/core/itinerarySchema.ts`, with fixtures in `server/__tests__/fixtures/agents/`.
+
+### 13.1 Payload
+
+| Field | Rule |
+|---|---|
+| `schema` | Always `"wb-itinerary/v1"` |
+| `tripId` | Must be the trip in the URL |
+| `basedOnRevision` | `null` for a new draft; for a new revision, the draft's latest revision number (otherwise `409 REVISION_CONFLICT`) |
+| `summary`, `assumptions[]` (≤ 20), `openQuestions[]` (≤ 20, `{id, text}`) | Shown in the review screen; people answer questions there |
+| `tripGuideMarkdown` | ≤ 32 KiB |
+| `days[]` (≤ 60) | `{dayNumber?, date?, theme?, items[] (≤ 40)}`. Dated trips use `date` (`YYYY-MM-DD`, inside the trip). Month-only trips use `dayNumber` |
+| `unscheduled[]` (≤ 100) | Activities with no day and no time |
+| `removals[]` (≤ 100) | `{wbTarget, reason?}`. Removing a live item always needs a person to apply it |
+
+Each item has `ref` (a stable key, 1–64 characters `[A-Za-z0-9_.:-]`, unique within the payload), `kind` (`activity`, `place`, `note`, `checklist`), `title` (≤ 300 characters), and optional `time` (`HH:mm`), `notes` (≤ 2 KiB) and `wbTarget` (`{type: activity|itinerary_detail, id}`). The `wbTarget` links the item to an existing trip item. Kind-specific fields:
+
+- `activity`: `activityType`, `durationMinutes`, `location {name, address, lat, lng}`, `estimatedCost` (≥ 0) with `estimatedCostCurrency` (ISO 4217), and `needsBooking`.
+- `place`: `location` and an estimate.
+- `checklist`: `entries[]` (≤ 100).
+
+Objects are strict: unknown keys are rejected. The whole payload is limited to 256 KiB (`413 PAYLOAD_TOO_LARGE`) and 1,000 items. Validation errors return `422 INVALID_ITINERARY` with `issues[{path, message}]`.
+
+**Estimates are not costs.** `estimatedCost` is stored on the activity or day-plan row as an estimate, the item's `cost` stays 0, and no ledger expense is created. Viewers without cost tracking never receive estimate fields. When such a viewer saves an edit, the server copies the estimates over from the previous revision.
+
+**Place location** is shown in the review but is not stored on apply, because there is no column for it yet.
+
+### 13.2 Draft lifecycle
+
+| State | Meaning |
+|---|---|
+| `open` | Not applied, or every apply was undone |
+| `partially_applied` / `applied` | Some or all of the selectable changes are in the trip |
+| `discarded` | Closed by the author, or by the group owner for a shared draft |
+
+- **Visibility.** A draft starts `private`, visible only to its author. Sharing makes it visible to the group, one way, and notifies the travelers. Followers never see drafts.
+- **Forks.** Only a shared draft can be forked. A fork is a private copy that keeps the item links.
+- **Limits.** 5 open drafts per author and 20 per trip. The 50 newest revisions are kept, plus any revision an application or a piece of feedback refers to. Closed drafts are deleted after 90 days.
+
+### 13.3 Review and apply
+
+`GET /api/trips/:id/itinerary-drafts/:draftId?rev=n` returns `{draft, revision, diff}`. The `diff.operations[]` describe changes against the live trip. Each one has:
+
+- an `id`: a hash of the change, recomputed on every read;
+- a `kind`: `add`, `update`, `remove`, `set_theme`, `set_guide` or `conflict`;
+- `selectable` and `requiresHuman` flags;
+- an optional `conflict.reason`:
+  - `PROTECTED`: the item is Booked, Completed or Cancelled, so it cannot be selected;
+  - `CONCURRENT_EDIT`: both the trip and the draft changed the field. Selecting it applies the draft value;
+  - `DELETED_IN_LIVE`, `UNKNOWN_TARGET` or `KIND_MISMATCH`.
+
+Leaving an item out of the payload never removes it from the trip; only `removals` does.
+
+`POST …/apply` takes `{revision, operationIds[], operationKey}`:
+
+- **Retries.** Repeating the same key and selection returns the first result (`replayed: true`). Reusing a key for a different selection returns `409 IDEMPOTENCY_CONFLICT`.
+- **Stale ids.** If the operation ids no longer match a fresh diff, the call returns `409 OPERATIONS_STALE` and writes nothing.
+- **Other errors.** `OPERATION_NOT_APPLICABLE`, `HUMAN_REVIEW_REQUIRED`, `ITEM_HAS_SHARED_STATE` (the item has expenses or ratings), `APPLY_SELECTION_TOO_LARGE` (more than 120 changes or 400 writes), `NOTHING_SELECTED`.
+- **Result.** The response includes the refreshed diff. Applied items are created as `Proposed`, or `Needs Booking` when `needsBooking` is set.
+
+`POST …/applications/:applicationId/undo` restores what the apply changed:
+
+- It works within 30 days.
+- It works only while nothing the apply touched has changed since. Otherwise it returns `409 UNDO_CONFLICT` with `blockers[]`.
+- After 30 days it returns `UNDO_EXPIRED`.
+
+### 13.4 Endpoints
+
+All endpoints are under `/api/trips/:id/itinerary-drafts`. They need a signed-in trip member, and they return 404 when the flag is off.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /` (`?limit&cursor`) | Drafts this person can see |
+| `POST /` `{payload, title?}` | Import pasted JSON as a private draft |
+| `GET /:draftId` | Review: draft, revision and diff |
+| `GET`, `POST /:draftId/revisions` `{payload}` | List revisions; save an edit as a new revision |
+| `POST /:draftId/restore` `{revision}` | Copy an older revision as a new one |
+| `POST /:draftId/share`, `/fork` `{revision, operationKey}`, `/discard` | Lifecycle |
+| `POST /:draftId/apply`; `GET /:draftId/applications`; `POST …/undo` | Apply and undo |
+| `GET`, `POST /:draftId/feedback` `{revision, kind: reaction\|comment\|answer, itemRef?, questionId?, value}` | Reactions (±1 on an item), comments and answers (≤ 2,048 characters) |
+
+Review links have the form `/app/trips/{tripId}/drafts/{draftId}?rev=n`. They survive Google and Apple sign-in through a one-use, 15-minute `sessionStorage` entry (`app/utils/appRoutes.ts`).
+

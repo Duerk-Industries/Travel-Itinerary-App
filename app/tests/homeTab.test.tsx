@@ -297,7 +297,7 @@ describe('HomeTab', () => {
     fireEvent.press(getByTestId('all-trips-follow-submit'));
 
     await waitFor(() => expect(onFollowTrip).toHaveBeenCalledWith('ABC123'));
-    await waitFor(() => expect(queryByTestId('all-trips-follow-dialog')).toBeNull());
+    await waitFor(() => expect(queryByTestId('all-trips-follow-dialog')).not.toBeOnTheScreen());
   });
 
   test('offers Share on Home when the traveler can share the active trip', () => {

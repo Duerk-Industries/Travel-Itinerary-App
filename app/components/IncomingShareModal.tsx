@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from './IconText';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle } from '../theme/theme';
 
@@ -11,7 +12,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // optional message, then uploads via the same app/utils/blogUpload.ts plumbing the in-tab
 // "+ Photo/Video" button uses.
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
 import DateField from './DateField';
 import { useShareIntent, planShareUpload, normalizeShareIntentFiles } from '../utils/incomingShare';
@@ -154,7 +156,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
 
   return (
     <DialogShell scrollable={false} visible title="Send to WanderBunnies" styles={styles} onClose={close} useNativeModal cardStyle={themeStyle('components_IncomingShareModal_3', {  }, (theme ?? _styleTheme))}>
-      <ScrollView style={themeStyle('components_IncomingShareModal_4', {  }, (theme ?? _styleTheme))}>
+      <ScrollView scrollPolicy="dialog" style={themeStyle('components_IncomingShareModal_4', {  }, (theme ?? _styleTheme))}>
         <Text style={themeStyle('components_IncomingShareModal_5', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
           {files.length} {files.length === 1 ? 'item' : 'items'} shared from your device.
         </Text>

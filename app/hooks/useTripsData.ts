@@ -75,6 +75,16 @@ export const useTripsData = ({
   const [trips, setTrips] = useState<Trip[]>([]);
   const [groupMembers, setGroupMembers] = useState<GroupMemberOption[]>([]);
   const suppressedGroupMemberFetchesRef = useRef<Map<string, string>>(new Map());
+  // Responses from a previous trip/session must not replace the current roster.
+  const memberContext = `${backendUrl}:${userToken}:${activeTripId}:${isFollowingMode}:${offlineMode}`;
+  const memberContextRef = useRef(memberContext);
+  memberContextRef.current = memberContext;
+  const memberRequestRef = useRef(0);
+
+  const directoryContext = `${backendUrl}:${userToken}:${offlineMode}`;
+  const directoryContextRef = useRef(directoryContext);
+  directoryContextRef.current = directoryContext;
+  const directoryCurrent = () => directoryContextRef.current === directoryContext;
 
   const clearGroupMembers = useCallback(() => {
     setGroupMembers((current) => (current.length ? [] : current));
@@ -105,12 +115,17 @@ export const useTripsData = ({
       try {
         const data = await requestJson<GroupView[]>(
           `${backendUrl}/api/groups?sort=${sort ?? groupSort}`,
-          { token: userToken }
+          { token: userToken, isCurrent: directoryCurrent,
+            onUnavailable: () => { if (directoryCurrent()) setGroups([]); },
+            onCached: raw => { if (directoryCurrent() && Array.isArray(raw)) setGroups(raw.map(normalizeGroup)); },
+          }
         );
         const normalized = (Array.isArray(data) ? data : []).map(normalizeGroup);
+        if (!directoryCurrent()) return [];
         setGroups(normalized);
         return normalized;
       } catch (error) {
+        if (directoryCurrent() && error instanceof ApiClientError && [401, 402, 403, 404].includes(error.status)) setGroups([]);
         handleRequestError(error);
         return [];
       }
@@ -128,8 +143,16 @@ export const useTripsData = ({
       }
 
       try {
-        const data = await requestJson<Trip[]>(`${backendUrl}/api/trips`, { token: authToken });
+        const data = await requestJson<Trip[]>(`${backendUrl}/api/trips`, { token: authToken, isCurrent: directoryCurrent,
+          onUnavailable: () => { if (directoryCurrent()) setTrips([]); },
+          onCached: raw => {
+            if (!directoryCurrent() || !Array.isArray(raw)) return;
+            setTrips(raw);
+            setActiveTripId(current => current ?? loadLastActiveTripId(userEmail ?? null) ?? raw[0]?.id ?? null);
+          },
+        });
         const normalized = Array.isArray(data) ? data : [];
+        if (!directoryCurrent()) return [];
         setTrips(normalized);
         setActiveTripId((currentTripId) => {
           const preferredTripId = currentTripId ?? loadLastActiveTripId(userEmail ?? null);
@@ -143,6 +166,7 @@ export const useTripsData = ({
         });
         return normalized;
       } catch (error) {
+        if (directoryCurrent() && error instanceof ApiClientError && [401, 402, 403, 404].includes(error.status)) setTrips([]);
         handleRequestError(error);
         return [];
       }
@@ -174,27 +198,33 @@ export const useTripsData = ({
       return [];
     }
 
+    const requestId = ++memberRequestRef.current;
+    const isCurrentRequest = () => memberContextRef.current === memberContext && memberRequestRef.current === requestId;
     try {
       const data = await requestJson<any[]>(`${backendUrl}/api/groups/${groupId}/members`, {
         token: userToken,
       });
+      if (!isCurrentRequest()) return [];
       suppressedGroupMemberFetchesRef.current.delete(groupId);
       const normalized = dedupeMembersByIdentity((Array.isArray(data) ? data : []).map(normalizeGroupMember));
       const visibleMembers = normalized.filter((member) => member.status !== 'removed');
       setGroupMembers(visibleMembers);
       return visibleMembers;
     } catch (error) {
+      if (!isCurrentRequest()) return [];
       if (error instanceof ApiClientError && error.status === 401) {
         onUnauthorized?.();
-      } else if (error instanceof ApiClientError) {
+      } else if (error instanceof ApiClientError && (error.status === 403 || error.status === 404)) {
         const message = String(error.message ?? `status ${error.status}`);
         suppressedGroupMemberFetchesRef.current.set(groupId, message);
         console.warn(`[groups] suppressing repeated member fetch for group=${groupId}: ${message}`);
       }
-      clearGroupMembers();
+      // Keep a loaded roster on transient failures and allow the next refresh to retry.
+      if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) clearGroupMembers();
       return [];
     }
   }, [
+    memberContext,
     activeTripId,
     backendUrl,
     clearGroupMembers,
@@ -209,7 +239,8 @@ export const useTripsData = ({
 
   useEffect(() => {
     suppressedGroupMemberFetchesRef.current.clear();
-  }, [activeTripId]);
+    clearGroupMembers();
+  }, [memberContext, clearGroupMembers]);
 
   useEffect(() => {
     if (offlineMode) return;

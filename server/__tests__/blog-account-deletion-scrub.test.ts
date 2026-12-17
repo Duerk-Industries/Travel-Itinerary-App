@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag, deleteWebUserAndCleanup } from '../src/db';
 import { addTripMember, commentRow, counterRows, reactionRows } from './providerRows';
-import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser } from './helpers';
+import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser, futureDateString } from './helpers';
 
 // Phase 4 of docs/trip-blog-social-implementation-plan.md — "confirm/verify account-deletion
 // behavior scrubs comment body/author, preserves a required tombstone, deletes reactions, and
@@ -17,7 +17,7 @@ describe('account deletion scrubs blog engagement data', () => {
   let departingToken = '';
   let departingId = '';
   let tripId = '';
-  const dayDate = '2027-01-05';
+  const dayDate = futureDateString();
   let itemId = '';
   let commentId = '';
   let replyId = '';

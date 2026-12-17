@@ -96,6 +96,7 @@ import { orderDayActivities } from './utils/dayOrder';
 import type { DayOrderOutcome } from './db.postgres';
 import { buildPackingListDisplayGroups } from './utils/packingListDisplay';
 import { getApiLimitsConfig } from './config/apiLimits';
+import { getReservedUsernames } from './config/authFlags';
 import { DEFAULT_PACKING_LIST_ITEMS } from './config/defaultPackingList';
 import { ActivityBlockSchema, LocationProfileSchema, type ActivityBlock, type LocationProfile } from './schemas/itineraryCacheSchemas';
 
@@ -217,7 +218,14 @@ const generateUniqueUsername = async (
 
   let candidate = base.slice(0, USERNAME_MAX_LEN);
   let counter = 2;
-  while (!USERNAME_ALLOWED_REGEX.test(candidate) || !(await isUsernameAvailable(candidate, excludeUserId))) {
+  // Same reserved-name rule as the Postgres adapter: route segments such as `oauth`, `app` or `admin`
+  // must never become a username, or a public blog URL /{username}/{trip} would collide with them.
+  const reserved = new Set(getReservedUsernames().map((name) => name.toLowerCase()));
+  while (
+    !USERNAME_ALLOWED_REGEX.test(candidate) ||
+    reserved.has(candidate.toLowerCase()) ||
+    !(await isUsernameAvailable(candidate, excludeUserId))
+  ) {
     candidate = appendUsernameSuffix(base, counter);
     counter += 1;
     if (counter > 100000) {
@@ -738,6 +746,7 @@ const TRIP_ACTIVITY_TYPES: TripActivityType[] = [
   'LODGING_ADDED',
   'TOUR_ADDED',
   'NOTE_ADDED',
+  'ITINERARY_DRAFT_SHARED',
 ];
 
 export const getDb = (): Firestore => {
@@ -874,6 +883,8 @@ export const initDb = async (): Promise<void> => {
     { key: 'multiple_groups',         description: 'Create more than one group' },
     { key: 'trip_creation',           description: 'Create new trips' },
     { key: 'itinerary_document_import', description: 'Import itinerary documents' },
+    { key: 'agent_mcp_server',        description: 'Connect outside AI assistants (MCP)' },
+    { key: 'agent_a2a_server',        description: 'Connect outside AI agents (A2A)' },
   ];
   for (const feature of featureSeeds) {
     const ref = db.collection('features').doc(feature.key);
@@ -901,6 +912,12 @@ export const initDb = async (): Promise<void> => {
     { tierKey: 'premium', featureKey: 'receipt_scanning', isAllowed: true },
     { tierKey: 'pro', featureKey: 'cost_tracking', isAllowed: true },
     { tierKey: 'pro', featureKey: 'receipt_scanning', isAllowed: true },
+    { tierKey: 'free', featureKey: 'agent_mcp_server', isAllowed: true },
+    { tierKey: 'premium', featureKey: 'agent_mcp_server', isAllowed: true },
+    { tierKey: 'pro', featureKey: 'agent_mcp_server', isAllowed: true },
+    { tierKey: 'free', featureKey: 'agent_a2a_server', isAllowed: true },
+    { tierKey: 'premium', featureKey: 'agent_a2a_server', isAllowed: true },
+    { tierKey: 'pro', featureKey: 'agent_a2a_server', isAllowed: true },
   ];
   for (const { tierKey, featureKey, isAllowed } of tierEntitlementSeeds) {
     const docId = `${tierKey}_${featureKey}`;
@@ -1263,13 +1280,8 @@ export const setTripPackingItemPacked = async (userId: string, tripId: string, i
     && (member.data() as any).groupId === access.groupId
     && !(member.data() as any).removedAt;
   // Packing Lists v2 derives preset and personal items on demand instead of materializing them
-  // under trip_packing_lists/{tripId}/items. The old legacy-only existence check therefore
-  // rejected every v2 checkbox mutation in Firebase production. Retain the cheap legacy lookup,
-  // then validate a missing item against the same derived view returned by GET /packing-list.
-  const validV2Item = item.exists
-    ? true
-    : (await getPackingListV2(userId, tripId)).items?.some((candidate) => candidate.id === itemId) === true;
-  if (!validV2Item || !validTraveler) {
+  // under trip_packing_lists/{tripId}/items, so look in those sources when the legacy lookup misses.
+  if (!validTraveler || !(item.exists || await isPackingV2SourceItem(tripId, access.groupId, itemId))) {
     throw new Error('Packing item or traveler not found');
   }
   const ref = tripPackingChecksCollection(tripId).doc(`${itemId}_${travelerId}`);
@@ -1957,6 +1969,17 @@ export const setUserBlogDefaultPublic = async (userId: string, value: boolean): 
   await getDb().collection('users').doc(userId).set({ blogDefaultPublic: value }, { merge: true });
 };
 
+/** The assistant id this user picked in their profile, or null. */
+export const getUserPreferredAssistant = async (userId: string): Promise<string | null> => {
+  const doc = await getDb().collection('users').doc(userId).get();
+  const value = (doc.data() as any)?.preferredAssistant;
+  return typeof value === 'string' ? value : null;
+};
+
+export const setUserPreferredAssistant = async (userId: string, assistantId: string | null): Promise<void> => {
+  await getDb().collection('users').doc(userId).set({ preferredAssistant: assistantId }, { merge: true });
+};
+
 /** Records a declared date of birth once; an already-declared value is never overwritten. */
 export const setUserDateOfBirth = async (userId: string, dateOfBirth: string): Promise<void> => {
   const db = getDb();
@@ -2551,13 +2574,14 @@ export const listTrips = async (userId: string): Promise<Array<Trip & { groupNam
     for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
     return chunks;
   };
-  const tripDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
-  for (const ids of chunk(tripIds)) {
-    const trips = await db.collection('trips').where(FieldPath.documentId(), 'in', ids).get();
-    tripDocs.push(...trips.docs);
-  }
+  const tripDocs: FirebaseFirestore.QueryDocumentSnapshot[] = (await Promise.all(
+    chunk(tripIds).map((ids) => db.collection('trips').where(FieldPath.documentId(), 'in', ids).get())
+  )).flatMap((trips) => trips.docs);
   const groupIds = Array.from(new Set(tripDocs.map((doc) => String((doc.data() as any).groupId ?? '').trim()).filter(Boolean)));
-  const groups = groupIds.length ? await db.collection('groups').where(FieldPath.documentId(), 'in', groupIds).get() : { docs: [] as any[] };
+  // An `in` query takes at most 30 values, so the groups are read in chunks too.
+  const groups = { docs: (await Promise.all(
+    chunk(groupIds).map((ids) => db.collection('groups').where(FieldPath.documentId(), 'in', ids).get())
+  )).flatMap((snap) => snap.docs) };
   const groupNames = Object.fromEntries(groups.docs.map((g) => [g.id, g.data().name]));
   return tripDocs
     .map((t) => {
@@ -2589,10 +2613,12 @@ export const createTrip = async (
   userId: string,
   groupId: string,
   name: string,
-  details: Partial<Trip> = {}
+  details: Partial<Trip> = {},
+  options: { tripId?: string; requireActiveMember?: boolean } = {}
 ): Promise<Trip> => {
   const db = getDb();
   const allowed = await ensureMembership(groupId, userId);
+  if (!allowed && options.requireActiveMember) throw new Error('Not an active member of this group');
   if (!allowed) {
     await db.collection('group_members').doc(randomUUID()).set({
       groupId,
@@ -2602,7 +2628,7 @@ export const createTrip = async (
       removedAt: null,
     });
   }
-  const id = randomUUID();
+  const id = options.tripId ?? randomUUID();
   const payload = {
     createdBy: userId,
     groupId,
@@ -2621,7 +2647,8 @@ export const createTrip = async (
     coveredBy: details.coveredBy ?? {},
     createdAt: nowIso(),
   };
-  await db.collection('trips').doc(id).set(payload);
+  if (options.tripId) await db.collection('trips').doc(id).create(payload);
+  else await db.collection('trips').doc(id).set(payload);
   await rebuildTripAccessForTrip(id);
   await ensureTripPackingList(id);
   const activeUserIds = await listActiveGroupUserIds(groupId);
@@ -2693,7 +2720,9 @@ export const updateTripCovering = async (
 // collection must be cleared explicitly here.
 const deleteAllTripArtifacts = async (tripId: string): Promise<void> => {
   const db = getDb();
-  for (const collection of ['trip_blog_privacy_choices', 'blog_visibility_transitions']) {
+  // Itinerary drafts and everything hanging off them (Phase 0 record §0.6: trip deletion cascades).
+  for (const collection of ['trip_blog_privacy_choices', 'blog_visibility_transitions', 'itinerary_draft_feedback', 'itinerary_draft_applications',
+    'itinerary_draft_bases', 'itinerary_draft_revisions', 'itinerary_draft_lineage', 'domain_event_outbox', 'itinerary_drafts']) {
     for (;;) {
       const page = await db.collection(collection).where('tripId', '==', tripId).limit(200).get();
       if (page.empty) break;
@@ -2756,6 +2785,10 @@ const deleteAllTripArtifacts = async (tripId: string): Promise<void> => {
   await deleteQueryBatch(db.collection('item_votes').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('item_ratings').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('trip_activity').where('tripId', '==', tripId));
+  await deleteQueryBatch(db.collection('agent_share_requests').where('tripId', '==', tripId));
+  await deleteQueryBatch(db.collection('a2a_tasks').where('tripId', '==', tripId));
+  await deleteQueryBatch(db.collection('agent_direct_apply_approvals').where('tripId', '==', tripId));
+  await db.collection('agent_trip_settings').doc(tripId).delete();
   await deleteQueryBatch(db.collection('trip_comments').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('trip_followers').where('tripId', '==', tripId));
   await deleteQueryBatch(db.collection('follow_codes').where('tripId', '==', tripId));
@@ -3589,7 +3622,13 @@ export const listPendingTripShareInvitesForUser = async (
 > => {
   const db = getDb();
   const email = normalizeEmail(emailRaw ?? '');
-  const invites = await db.collection('trip_share_invites').get();
+  // Invitee emails are stored normalized, so two equality queries find this user's invites.
+  const [byUser, byEmail] = await Promise.all([
+    db.collection('trip_share_invites').where('inviteeUserId', '==', userId).get(),
+    email ? db.collection('trip_share_invites').where('inviteeEmail', '==', email).get() : Promise.resolve(null),
+  ]);
+  const inviteDocs = new Map<string, any>();
+  for (const doc of [...byUser.docs, ...(byEmail?.docs ?? [])]) inviteDocs.set(doc.id, doc);
   const results: Array<{
     id: string;
     tripId: string;
@@ -3604,32 +3643,34 @@ export const listPendingTripShareInvitesForUser = async (
     inviterFirstName?: string | null;
     inviterLastName?: string | null;
   }> = [];
-  for (const doc of invites.docs) {
+  const rows = await Promise.all(Array.from(inviteDocs.values()).map(async (doc) => {
     const data = doc.data() as any;
     const inviteeEmail = normalizeEmail(String(data.inviteeEmail ?? ''));
-    if (String(data.status ?? 'pending') !== 'pending' || data.revokedAt) continue;
-    if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) continue;
-    if (String(data.inviteeUserId ?? '') !== userId && (!email || inviteeEmail !== email)) continue;
+    if (String(data.status ?? 'pending') !== 'pending' || data.revokedAt) return null;
+    if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) return null;
+    if (String(data.inviteeUserId ?? '') !== userId && (!email || inviteeEmail !== email)) return null;
     const tripId = String(data.tripId ?? '').trim();
-    if (!tripId) continue;
-    const tripDoc = await db.collection('trips').doc(tripId).get();
-    if (!tripDoc.exists) continue;
-    const tripData = tripDoc.data() as any;
+    if (!tripId) return null;
     const inviterId = String(data.inviterId ?? '').trim();
+    const [tripDoc, inviterUserDoc, inviterProfileDoc] = await Promise.all([
+      db.collection('trips').doc(tripId).get(),
+      inviterId ? db.collection('users').doc(inviterId).get() : Promise.resolve(null),
+      inviterId ? db.collection('web_users').doc(inviterId).get() : Promise.resolve(null),
+    ]);
+    if (!tripDoc.exists) return null;
+    const tripData = tripDoc.data() as any;
     let inviterEmail: string | null = null;
     let inviterFirstName: string | null = null;
     let inviterLastName: string | null = null;
-    if (inviterId) {
-      const inviterUserDoc = await db.collection('users').doc(inviterId).get();
+    if (inviterUserDoc && inviterProfileDoc) {
       inviterEmail = inviterUserDoc.exists ? String((inviterUserDoc.data() as any)?.email ?? '') || null : null;
-      const inviterProfileDoc = await db.collection('web_users').doc(inviterId).get();
       if (inviterProfileDoc.exists) {
         const inviterProfile = inviterProfileDoc.data() as any;
         inviterFirstName = inviterProfile.firstName ? String(inviterProfile.firstName) : null;
         inviterLastName = inviterProfile.lastName ? String(inviterProfile.lastName) : null;
       }
     }
-    results.push({
+    const row: (typeof results)[number] = {
       id: doc.id,
       tripId,
       tripName: String(tripData.name ?? 'Trip'),
@@ -3642,8 +3683,10 @@ export const listPendingTripShareInvitesForUser = async (
       inviterEmail,
       inviterFirstName,
       inviterLastName,
-    });
-  }
+    };
+    return row;
+  }));
+  for (const row of rows) if (row) results.push(row);
   return results.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 };
 
@@ -3861,12 +3904,12 @@ export const listFollowedTrips = async (
   const db = getDb();
   const followers = await db.collection('trip_followers').where('followerUserId', '==', userId).get();
   const results: Array<{ tripId: string; tripName: string; destination?: string | null; inviterName?: string | null }> = [];
-  for (const doc of followers.docs) {
+  const rows = await Promise.all(followers.docs.map(async (doc) => {
     const data = doc.data() as any;
     const tripId = String(data.tripId ?? '').trim();
-    if (!tripId) continue;
+    if (!tripId) return null;
     const tripDoc = await db.collection('trips').doc(tripId).get();
-    if (!tripDoc.exists) continue;
+    if (!tripDoc.exists) return null;
     const trip = tripDoc.data() as any;
     const activeMembership = await db
       .collection('group_members')
@@ -3874,7 +3917,7 @@ export const listFollowedTrips = async (
       .where('userId', '==', userId)
       .where('removedAt', '==', null)
       .get();
-    if (!activeMembership.empty) continue;
+    if (!activeMembership.empty) return null;
     const groupDoc = await db.collection('groups').doc(trip.groupId).get();
     const ownerId = groupDoc.exists ? (groupDoc.data() as any).ownerId : null;
     let inviterName: string | null = null;
@@ -3890,13 +3933,14 @@ export const listFollowedTrips = async (
         inviterName = userDoc.exists ? ((userDoc.data() as any).email ?? null) : null;
       }
     }
-    results.push({
+    return {
       tripId,
       tripName: trip.name ?? 'Trip',
       destination: trip.destination ?? null,
       inviterName,
-    });
-  }
+    };
+  }));
+  for (const row of rows) if (row) results.push(row);
   return results;
 };
 
@@ -4146,8 +4190,7 @@ export const listFlights = async (userId: string, tripId?: string): Promise<Flig
   }
   if (!allowedTripIds.length) return [];
   const docs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
-  for (const ids of chunk(allowedTripIds)) {
-    const snap = await db.collection('flights').where('tripId', 'in', ids).get();
+  for (const snap of await Promise.all(chunk(allowedTripIds).map((ids) => db.collection('flights').where('tripId', 'in', ids).get()))) {
     docs.push(...snap.docs);
   }
   let validPassengerIds: Set<string> | null = null;
@@ -4187,6 +4230,30 @@ export const getAirportByIataCode = async (iataCode: string): Promise<{ iataCode
   return { iataCode: doc.id, name: data.name ?? '', city: data.city ?? '', country: data.country ?? '', lat: data.lat ?? null, lng: data.lng ?? null };
 };
 
+// Partial airport searches scan every airport. Keep the few fields they match on in memory for an hour instead of
+// reading the whole collection on each keystroke; refreshing the collection on this instance drops the copy.
+const AIRPORT_SEARCH_CACHE_MS = 60 * 60_000;
+type AirportSearchRecord = { label: string; code: string; city: string; name: string };
+let airportSearchCache: { expiresAt: number; records: Promise<AirportSearchRecord[]> } | null = null;
+
+const airportSearchRecords = (): Promise<AirportSearchRecord[]> => {
+  if (!airportSearchCache || airportSearchCache.expiresAt <= Date.now()) {
+    const records = getDb().collection('airports').get()
+      .then((snap: any) => snap.docs.map((doc: any) => doc.data() as any).map((data: any) => ({
+        label: String(data.label ?? '').trim(),
+        code: String(data.iata_code ?? '').trim().toLowerCase(),
+        city: String(data.city ?? '').trim().toLowerCase(),
+        name: String(data.name ?? '').trim().toLowerCase(),
+      })))
+      .catch(() => [] as AirportSearchRecord[]);
+    // An empty result (a failed read, or a collection not yet loaded) is not kept.
+    const entry = { expiresAt: Date.now() + AIRPORT_SEARCH_CACHE_MS, records };
+    records.then((rows) => { if (!rows.length && airportSearchCache === entry) airportSearchCache = null; });
+    airportSearchCache = entry;
+  }
+  return airportSearchCache.records;
+};
+
 export const searchFlightLocations = async (_userId: string, query: string): Promise<string[]> => {
   const db = getDb();
   const normalized = query.trim().toLowerCase();
@@ -4203,17 +4270,10 @@ export const searchFlightLocations = async (_userId: string, query: string): Pro
   }
 
   // Fallback for partial airport queries when Firestore only has exact search tokens.
-  const airports = await db.collection('airports').get().catch(() => null);
-  if (!airports || airports.empty) return searchBundledAirportDataset(query);
+  const airports = await airportSearchRecords();
+  if (!airports.length) return searchBundledAirportDataset(query);
 
-  const matches = airports.docs
-    .map((doc) => doc.data() as any)
-    .map((data) => ({
-      label: String(data.label ?? '').trim(),
-      code: String(data.iata_code ?? '').trim().toLowerCase(),
-      city: String(data.city ?? '').trim().toLowerCase(),
-      name: String(data.name ?? '').trim().toLowerCase(),
-    }))
+  const matches = airports
     .filter((airport) =>
       airport.label.toLowerCase().includes(normalized) ||
       airport.code.includes(normalized) ||
@@ -4869,8 +4929,7 @@ export const listLodgings = async (userId: string, tripId?: string | null): Prom
   if (!uniqueTripIds.length) return [];
 
   const lodgings: Lodging[] = [];
-  for (const tripChunk of chunk(uniqueTripIds)) {
-    const lodgingsSnap = await db.collection('lodgings').where('trip_id', 'in', tripChunk).get();
+  for (const lodgingsSnap of await Promise.all(chunk(uniqueTripIds).map((tripChunk) => db.collection('lodgings').where('trip_id', 'in', tripChunk).get()))) {
     lodgingsSnap.docs.forEach((doc) => lodgings.push(normalizeLodgingRecord(doc.data()) as Lodging));
   }
   return lodgings;
@@ -4994,8 +5053,7 @@ export const listActivities = async (userId: string, tripId?: string): Promise<A
   const uniqueTripIds = await listReadableTripIdsForUser(userId);
   if (!uniqueTripIds.length) return [];
   const activities: Activity[] = [];
-  for (const ids of chunk(uniqueTripIds)) {
-    const snapshot = await db.collection('tours').where('tripId', 'in', ids).get();
+  for (const snapshot of await Promise.all(chunk(uniqueTripIds).map((ids) => db.collection('tours').where('tripId', 'in', ids).get()))) {
     snapshot.docs.forEach((d) => activities.push(normalizeActivityRecord(d.data()) as Activity));
   }
   return activities;
@@ -5123,8 +5181,7 @@ export const listCarRentals = async (userId: string, tripId?: string): Promise<C
   const uniqueTripIds = await listReadableTripIdsForUser(userId);
   if (!uniqueTripIds.length) return [];
   const rentals: CarRental[] = [];
-  for (const ids of chunk(uniqueTripIds)) {
-    const snapshot = await db.collection('car_rentals').where('tripId', 'in', ids).get();
+  for (const snapshot of await Promise.all(chunk(uniqueTripIds).map((ids) => db.collection('car_rentals').where('tripId', 'in', ids).get()))) {
     snapshot.docs.forEach((d) =>
       rentals.push({ ...(d.data() as CarRental), status: normalizeItineraryStatus((d.data() as any).status) })
     );
@@ -5263,13 +5320,12 @@ export const getItemVoteSummaries = async (
     for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
     return chunks;
   };
-  for (const ids of chunk(normalized)) {
-    const snap = await db
-      .collection('item_votes')
-      .where('tripId', '==', tripId)
-      .where('itemType', '==', itemTypeKey)
-      .where('itemId', 'in', ids)
-      .get();
+  for (const snap of await Promise.all(chunk(normalized).map((ids) => db
+    .collection('item_votes')
+    .where('tripId', '==', tripId)
+    .where('itemType', '==', itemTypeKey)
+    .where('itemId', 'in', ids)
+    .get()))) {
     snap.docs.forEach((doc) => {
       const vote = doc.data() as any;
       const itemId = String(vote.itemId ?? '');
@@ -5498,11 +5554,10 @@ export const getItineraryDetailReactionSummaries = async (
     for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
     return chunks;
   };
-  for (const ids of chunk(normalized)) {
-    const snap = await db
-      .collection('itinerary_detail_reactions')
-      .where('detailId', 'in', ids)
-      .get();
+  for (const snap of await Promise.all(chunk(normalized).map((ids) => db
+    .collection('itinerary_detail_reactions')
+    .where('detailId', 'in', ids)
+    .get()))) {
     snap.docs.forEach((doc) => {
       const row = doc.data() as any;
       const detailId = String(row.detailId ?? '');
@@ -5788,15 +5843,19 @@ export const listChatMentionableUsers = async (tripId: string, userId: string): 
     ...followers.docs.map(doc => ({ userId: String(doc.data().followerUserId ?? ''), role: 'follower' as const })),
   ];
   const users = new Map<string, import('./types').ChatMentionableUser>();
-  for (const candidate of candidates) {
-    if (!candidate.userId || users.has(candidate.userId) || !(await ensureUserCanReadTrip(tripId, candidate.userId))) continue;
+  // Access depends only on the user, so each user's first entry decides; check them all at once.
+  const unique = new Map<string, (typeof candidates)[number]>();
+  for (const candidate of candidates) if (candidate.userId && !unique.has(candidate.userId)) unique.set(candidate.userId, candidate);
+  const resolved = await Promise.all(Array.from(unique.values()).map(async (candidate) => {
+    if (!(await ensureUserCanReadTrip(tripId, candidate.userId))) return null;
     const [userDoc, profileDoc] = await Promise.all([
       db.collection('users').doc(candidate.userId).get(), db.collection('web_users').doc(candidate.userId).get(),
     ]);
     const profile = profileDoc.data();
     const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ').trim() || String(userDoc.data()?.email ?? '').split('@')[0] || 'Traveler';
-    users.set(candidate.userId, { ...candidate, displayName });
-  }
+    return { ...candidate, displayName };
+  }));
+  for (const entry of resolved) if (entry) users.set(entry.userId, entry);
   return [...users.values()];
 };
 
@@ -5969,13 +6028,40 @@ export const refreshAirportsDaily = async (): Promise<void> => {
       logError('Failed to refresh airports batch', err);
     }
   }
+  airportSearchCache = null;
   logInfo(`[airports] Refreshed ${filtered.length} airports in Firestore`);
 };
 
+// Search matches any part of a name or email, which Firestore cannot query, so the search reads every user. It
+// keeps that read for a minute instead of repeating it on each keystroke.
+const USER_SEARCH_INDEX_MS = 60_000;
+// When nothing matches, an index older than this is read again once, so someone who just signed up is found.
+const USER_SEARCH_RECHECK_MS = 5_000;
+let userSearchIndex: { startedAt: number; entries: Promise<Array<{ haystack: string; user: User }>> } | null = null;
+
+const userSearchEntries = (): Promise<Array<{ haystack: string; user: User }>> => {
+  if (!userSearchIndex || Date.now() - userSearchIndex.startedAt >= USER_SEARCH_INDEX_MS) {
+    const entry = { startedAt: Date.now(), entries: readUserSearchIndex() };
+    entry.entries.catch(() => {
+      if (userSearchIndex === entry) userSearchIndex = null;
+    });
+    userSearchIndex = entry;
+  }
+  return userSearchIndex.entries;
+};
+
 export const searchUsersByEmail = async (query: string): Promise<User[]> => {
-  const db = getDb();
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [];
+  const search = async () => (await userSearchEntries()).filter((entry) => entry.haystack.includes(normalized)).slice(0, 10).map((entry) => entry.user);
+  const found = await search();
+  if (found.length || !userSearchIndex || Date.now() - userSearchIndex.startedAt < USER_SEARCH_RECHECK_MS) return found;
+  userSearchIndex = null;
+  return search();
+};
+
+const readUserSearchIndex = async (): Promise<Array<{ haystack: string; user: User }>> => {
+  const db = getDb();
   const [userSnap, webUserSnap, userEmailSnap] = await Promise.all([
     db.collection('users').get(),
     db.collection('web_users').get(),
@@ -6008,11 +6094,8 @@ export const searchUsersByEmail = async (query: string): Promise<User[]> => {
       ]
         .join(' ')
         .toLowerCase();
-      return { matches: haystack.includes(normalized), user: { id: d.id, ...user } as User };
-    })
-    .filter((entry) => entry.matches)
-    .slice(0, 10)
-    .map((entry) => entry.user);
+      return { haystack, user: { id: d.id, ...user } as User };
+    });
 };
 
 export const listTraitsForGroupTrip = async (
@@ -6061,17 +6144,22 @@ export const saveUserDemographics = async (userId: string, data: any) => {
 // Itineraries
 export const listItineraries = async (userId: string): Promise<Array<Itinerary & { tripName: string }>> => {
   const db = getDb();
-  const itineraries = await db.collection('itineraries').get();
-  const trips = await listTrips(userId);
+  // Only the itineraries of trips this user can read (the trip_access rows ensureUserCanReadTrip checks), not
+  // the whole collection.
+  const [tripIds, trips] = await Promise.all([listReadableTripIdsForUser(userId), listTrips(userId)]);
+  if (!tripIds.length) return [];
   const tripNames = Object.fromEntries(trips.map((t) => [t.id, t.name]));
-  const visible: Array<Itinerary & { tripName: string }> = [];
-  for (const d of itineraries.docs) {
-    const data = d.data() as any;
-    const access = await ensureUserCanReadTrip(String(data.tripId ?? ''), userId);
-    if (!access) continue;
-    visible.push({ ...(data as any), id: d.id, tripName: tripNames[data.tripId] ?? '' });
-  }
-  return visible;
+  const chunks: string[][] = [];
+  for (let i = 0; i < tripIds.length; i += 30) chunks.push(tripIds.slice(i, i + 30));
+  const snaps = await Promise.all(chunks.map((ids) => db.collection('itineraries').where('tripId', 'in', ids).get()));
+  return snaps
+    .flatMap((snap) => snap.docs)
+    // A read of the whole collection returned documents by id; keep that order.
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .map((d) => {
+      const data = d.data() as any;
+      return { ...(data as any), id: d.id, tripName: tripNames[data.tripId] ?? '' };
+    });
 };
 
 export const createItineraryRecord = async (
@@ -9299,6 +9387,24 @@ const firebasePackingItem = (data: any, id: string, index = 0): PackingListItem 
   updatedAt: data.updatedAt ?? null,
 });
 
+/**
+ * Checkmarks are stored against item ids, so a rewrite of a list must keep the id of every item that survives it.
+ * Returns a function that hands out the existing document for a label (preferring the same category), once each.
+ */
+const packingItemRefReuser = (docs: any[]) => {
+  const unused = new Set(docs);
+  const labelOf = (data: any) => normalizePackingLabel(String(data.label ?? ''));
+  return {
+    take: (item: { category: string; label: string }): any | null => {
+      const sameLabel = Array.from(unused).filter((doc) => labelOf(doc.data()) === labelOf(item));
+      const match = sameLabel.find((doc) => doc.data().category === item.category) ?? sameLabel[0];
+      if (match) unused.delete(match);
+      return match?.ref ?? null;
+    },
+    leftovers: () => Array.from(unused),
+  };
+};
+
 export const syncPackingPresetCatalogV2 = async (presets: any[]): Promise<PackingPreset[]> => {
   const db = getDb();
   const activeKeys = new Set(presets.map((preset) => preset.key));
@@ -9322,10 +9428,9 @@ export const syncPackingPresetCatalogV2 = async (presets: any[]): Promise<Packin
       updatedAt: nowIso(),
     }, { merge: true });
     const itemCollection = ref.collection('items');
-    const oldItems = await itemCollection.get();
-    oldItems.docs.forEach((doc: any) => batch.delete(doc.ref));
+    const reuse = packingItemRefReuser((await itemCollection.get()).docs);
     for (const item of preset.items) {
-      batch.set(itemCollection.doc(), {
+      batch.set(reuse.take(item) ?? itemCollection.doc(), {
         category: item.category,
         label: item.label,
         normalizedLabel: item.normalizedLabel,
@@ -9334,20 +9439,23 @@ export const syncPackingPresetCatalogV2 = async (presets: any[]): Promise<Packin
         updatedAt: nowIso(),
       });
     }
+    reuse.leftovers().forEach((doc: any) => batch.delete(doc.ref));
   }
   await batch.commit();
+  forgetPackingPresets();
   return listPackingPresetsV2(true);
 };
 
-export const listPackingPresetsV2 = async (includeInactive = false): Promise<PackingPreset[]> => {
+const readPackingPresets = async (): Promise<PackingPreset[]> => {
   const snap = await packingV2PresetCollection().get();
-  const result: PackingPreset[] = [];
-  for (const doc of snap.docs) {
+  const result: PackingPreset[] = await Promise.all(snap.docs.map(async (doc: any) => {
     const data = doc.data() as any;
-    if (!includeInactive && data.isActive === false) continue;
     const itemSnap = await doc.ref.collection('items').get();
-    const items = itemSnap.docs.map((itemDoc: any, index: number) => firebasePackingItem(itemDoc.data(), itemDoc.id, index));
-    result.push({
+    // Firestore returns documents by id; keep the catalog's own order, as the PostgreSQL adapter does.
+    const items = itemSnap.docs
+      .map((itemDoc: any, index: number) => firebasePackingItem(itemDoc.data(), itemDoc.id, index))
+      .sort((a: PackingListItem, b: PackingListItem) => a.position - b.position);
+    return {
       id: doc.id,
       key: String(data.key ?? doc.id),
       label: String(data.label ?? doc.id),
@@ -9357,28 +9465,137 @@ export const listPackingPresetsV2 = async (includeInactive = false): Promise<Pac
       sourceFilename: String(data.sourceFilename ?? `${doc.id}.md`),
       isActive: data.isActive !== false,
       items,
-    });
-  }
+    };
+  }));
   return result.sort((a, b) => {
     const rank = (key: string) => ({ general: 0, women: 1, men: 2 } as Record<string, number>)[key] ?? 3;
     return rank(a.key) - rank(b.key) || a.label.localeCompare(b.label);
   });
 };
 
-export const getUserPackingPreferencesV2 = async (userId: string): Promise<PackingPresetPreference> => {
-  const doc = await packingV2PreferenceCollection().doc(userId).get();
-  const keys = Array.isArray(doc.data()?.presetKeys) ? doc.data()?.presetKeys.filter((key: unknown): key is string => typeof key === 'string') : [];
-  return { userId, presetKeys: Array.from(new Set(['general', ...keys])) };
+// The catalog is ~25 subcollection queries and several hundred documents, and every packing request needs it.
+// Writes on this instance drop the cache; other instances catch up when it expires.
+const PACKING_PRESET_CACHE_MS = 60_000;
+// An unknown item id rereads the catalog only when the cached copy is older than this, so stale or made-up ids
+// cannot force a full reread on every request.
+const PACKING_PRESET_RECHECK_MS = 10_000;
+let packingPresetCache: { startedAt: number; expiresAt: number; presets: Promise<PackingPreset[]> } | null = null;
+const forgetPackingPresets = (): void => {
+  packingPresetCache = null;
 };
 
-export const getUserPackingListV2 = async (userId: string): Promise<PackingListItem[]> => {
-  const preference = await packingV2PreferenceCollection().doc(userId).get();
+export const listPackingPresetsV2 = async (includeInactive = false): Promise<PackingPreset[]> => {
+  if (!packingPresetCache || packingPresetCache.expiresAt <= Date.now()) {
+    const entry = { startedAt: Date.now(), expiresAt: Date.now() + PACKING_PRESET_CACHE_MS, presets: readPackingPresets() };
+    entry.presets.catch(() => {
+      if (packingPresetCache === entry) forgetPackingPresets();
+    });
+    packingPresetCache = entry;
+  }
+  const presets = await packingPresetCache.presets;
+  return presets.filter((preset) => includeInactive || preset.isActive);
+};
+
+const isPackingV2SourceItem = async (tripId: string, groupId: string, itemId: string): Promise<boolean> => {
+  const inCatalog = async () => (await listPackingPresetsV2()).some((preset) => preset.items.some((item) => item.id === itemId));
+  if (await inCatalog()) return true;
+  const [tripDoc, members] = await Promise.all([
+    packingV2TripCollection().doc(tripId).get(),
+    getDb().collection('group_members').where('groupId', '==', groupId).where('removedAt', '==', null).get(),
+  ]);
+  const manualItems: any[] = (tripDoc.data() as any)?.manualItems ?? [];
+  if (manualItems.some((item, index) => (item.id ?? `${tripId}-manual-${index}`) === itemId)) return true;
+  const personal = await Promise.all(members.docs
+    .map((member: any) => member.data().userId)
+    .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+    .map((id: string) => userPackingCollection(id).doc(itemId).get()));
+  if (personal.some((doc: any) => doc.exists)) return true;
+  // Another instance may have added the preset item since this one cached the catalog.
+  if (packingPresetCache && Date.now() - packingPresetCache.startedAt < PACKING_PRESET_RECHECK_MS) return false;
+  forgetPackingPresets();
+  return inCatalog();
+};
+
+/**
+ * The active travelers of a trip's group, with only what the packing list shows. Names resolve as in
+ * listGroupMembers, which also reads invites and every profile twice, one read after another.
+ */
+const listPackingTravelers = async (groupId: string, userId: string): Promise<PackingListTraveler[]> => {
+  const db = getDb();
+  const [allowed, membersSnap] = await Promise.all([
+    ensureMembership(groupId, userId),
+    db.collection('group_members').where('groupId', '==', groupId).where('removedAt', '==', null).get(),
+  ]);
+  if (!allowed) throw new Error('Not authorized to view members');
+  const members = membersSnap.docs.map((doc: any) => {
+    const data = doc.data() as any;
+    const inviteEmail = typeof data.inviteEmail === 'string' && data.inviteEmail.trim() ? normalizeEmail(data.inviteEmail) : '';
+    return { id: doc.id as string, data, inviteEmail };
+  });
+  // A member added by email is matched to an existing account and profile by that email.
+  const byEmail = new Map(await Promise.all(Array.from(new Set(members.map((member) => member.inviteEmail).filter(Boolean))).map(async (email) => {
+    const [users, profiles] = await Promise.all([
+      db.collection('users').where('email', '==', email).limit(1).get(),
+      db.collection('web_users').where('email', '==', email).limit(1).get(),
+    ]);
+    return [email, { userId: users.empty ? null : users.docs[0].id as string, profile: profiles.empty ? null : profiles.docs[0].data() as any }] as const;
+  })));
+  const resolved = members.map((member) => ({
+    ...member,
+    userId: (member.data.userId || (member.inviteEmail ? byEmail.get(member.inviteEmail)?.userId : null)) ?? null,
+  }));
+  const ids = Array.from(new Set(resolved.map((member) => member.userId).filter((id): id is string => typeof id === 'string' && id.trim().length > 0)));
+  const snaps = ids.length
+    ? await db.getAll(...ids.map((id) => db.collection('users').doc(id)), ...ids.map((id) => db.collection('web_users').doc(id)))
+    : [];
+  const records = new Map<string, any>();
+  const profiles = new Map<string, any>();
+  snaps.forEach((doc: any, index: number) => {
+    if (doc.exists) (index < ids.length ? records : profiles).set(doc.id, doc.data());
+  });
+  return resolved.map((member) => {
+    const profile = member.userId ? profiles.get(member.userId) : null;
+    const record = member.userId ? records.get(member.userId) : null;
+    const inviteProfile = member.inviteEmail ? byEmail.get(member.inviteEmail)?.profile : null;
+    const email = member.data.inviteEmail ?? profile?.email ?? record?.email ?? inviteProfile?.email ?? member.data.email;
+    const firstName = member.data.firstName ?? profile?.firstName ?? record?.firstName ?? inviteProfile?.firstName;
+    const lastName = member.data.lastName ?? profile?.lastName ?? record?.lastName ?? inviteProfile?.lastName;
+    return {
+      id: member.id,
+      userId: member.userId,
+      name: [firstName, lastName].filter(Boolean).join(' ') || member.data.guestName || email || 'Traveler',
+      email: email ?? null,
+    };
+  });
+};
+
+const packingPresetKeysOf = (preference: any): string[] => {
+  const raw = preference.data()?.presetKeys;
+  const keys = Array.isArray(raw) ? raw.filter((key: unknown): key is string => typeof key === 'string') : [];
+  return Array.from(new Set(['general', ...keys]));
+};
+
+const personalPackingItemsOf = (preference: any, snap: any): PackingListItem[] => {
   if (!preference.exists) return [];
-  const snap = await userPackingCollection(userId).get();
   return snap.docs
     .map((doc: any, index: number) => firebasePackingItem(doc.data(), doc.id, index))
     .sort((a: PackingListItem, b: PackingListItem) => a.category.localeCompare(b.category, undefined, { sensitivity: 'base' }) || a.position - b.position || a.label.localeCompare(b.label));
 };
+
+/** A user's preset choices and personal items, read together in one round trip. */
+const readUserPacking = async (userId: string): Promise<{ presetKeys: string[]; items: PackingListItem[] }> => {
+  const [preference, snap] = await Promise.all([
+    packingV2PreferenceCollection().doc(userId).get(),
+    userPackingCollection(userId).get(),
+  ]);
+  return { presetKeys: packingPresetKeysOf(preference), items: personalPackingItemsOf(preference, snap) };
+};
+
+export const getUserPackingPreferencesV2 = async (userId: string): Promise<PackingPresetPreference> => {
+  return { userId, presetKeys: packingPresetKeysOf(await packingV2PreferenceCollection().doc(userId).get()) };
+};
+
+export const getUserPackingListV2 = async (userId: string): Promise<PackingListItem[]> => (await readUserPacking(userId)).items;
 
 export const replaceUserPackingPreferencesV2 = async (
   userId: string,
@@ -9392,9 +9609,9 @@ export const replaceUserPackingPreferencesV2 = async (
   const batch = db.batch();
   batch.set(packingV2PreferenceCollection().doc(userId), { userId, presetKeys, updatedAt: nowIso() }, { merge: true });
   const existing = await userPackingCollection(userId).get();
-  existing.docs.forEach((doc: any) => batch.delete(doc.ref));
+  const reuse = packingItemRefReuser(existing.docs);
   for (const item of items) {
-    batch.set(userPackingCollection(userId).doc(), {
+    batch.set(reuse.take(item) ?? userPackingCollection(userId).doc(), {
       category: item.category,
       label: item.label,
       normalizedLabel: normalizePackingLabel(item.label),
@@ -9403,15 +9620,14 @@ export const replaceUserPackingPreferencesV2 = async (
       updatedAt: nowIso(),
     });
   }
+  reuse.leftovers().forEach((doc: any) => batch.delete(doc.ref));
   await batch.commit();
   return { preferences: { userId, presetKeys }, items: await getUserPackingListV2(userId) };
 };
 
 /**
- * Rebuild the derived packing-list view for every trip the user can currently
- * read. The Firebase implementation derives the view on demand in
- * getPackingListV2, so reconciliation consists of resolving each active
- * projected trip access entry just like the PostgreSQL adapter does.
+ * The PostgreSQL adapter stores each trip's list and rebuilds it here. Firestore derives the list when
+ * getPackingListV2 reads it, so there is nothing to rebuild: this only counts the trips the user can read.
  */
 export const reconcileUserPackingListsV2 = async (userId: string): Promise<{ tripsReconciled: number }> => {
   const accessSnap = await getDb().collection('trip_access').where('userId', '==', userId).get();
@@ -9423,25 +9639,19 @@ export const reconcileUserPackingListsV2 = async (userId: string): Promise<{ tri
       .filter((tripId) => tripId.length > 0)
   ));
 
-  for (const tripId of tripIds) {
-    await getPackingListV2(userId, tripId);
-  }
-
   return { tripsReconciled: tripIds.length };
 };
 
 export const getPackingListV2 = async (userId: string, tripId: string): Promise<PackingListV2Trip> => {
   const access = await ensureUserCanReadTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to view this trip');
-  const travelers = (await listGroupMembers(access.groupId, userId)).filter((member) => !member.removedAt).map((member) => ({
-    id: member.id,
-    userId: member.userId ?? null,
-    name: [member.firstName, member.lastName].filter(Boolean).join(' ') || member.guestName || member.email || 'Traveler',
-    email: member.email ?? null,
-  }));
-  const presets = await listPackingPresetsV2();
+  const [travelers, presets, tripDoc, checksSnap] = await Promise.all([
+    listPackingTravelers(access.groupId, userId),
+    listPackingPresetsV2(),
+    packingV2TripCollection().doc(tripId).get(),
+    tripPackingChecksCollection(tripId).where('packed', '==', true).get(),
+  ]);
   const presetByKey = new Map(presets.map((preset) => [preset.key, preset]));
-  const tripDoc = await packingV2TripCollection().doc(tripId).get();
   const tripData = tripDoc.data() as any;
   const tripPresetKeys = Array.isArray(tripData?.presetKeys) ? tripData.presetKeys.filter((key: unknown): key is string => typeof key === 'string') : [];
   const disabledPresetKeys = new Set<string>(Array.isArray(tripData?.disabledPresetKeys) ? tripData.disabledPresetKeys.filter((key: unknown): key is string => typeof key === 'string') : []);
@@ -9449,9 +9659,11 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
   const manualItems = Array.isArray(tripData?.manualItems) ? tripData.manualItems : [];
   const inputGroups: any[] = [];
   const attachedPresetKeys = new Set<string>(tripPresetKeys);
-  for (const member of travelers) {
-    if (!member.userId) continue;
-    const preferences = await getUserPackingPreferencesV2(member.userId);
+  const memberLists = await Promise.all(travelers.filter((member) => member.userId).map(async (member) => {
+    const { presetKeys, items: personal } = await readUserPacking(member.userId as string);
+    return { member, userId: member.userId as string, preferences: { presetKeys }, personal };
+  }));
+  for (const { member, userId: memberUserId, preferences, personal } of memberLists) {
     for (const key of preferences.presetKeys) {
       if (disabledPresetKeys.has(key)) continue;
       const preset = presetByKey.get(key);
@@ -9459,8 +9671,7 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
       attachedPresetKeys.add(key);
       inputGroups.push({ key, label: preset.label, kind: 'preset', order: key === 'general' ? 0 : undefined, ownerMemberId: null, items: preset.items });
     }
-    const personal = await getUserPackingListV2(member.userId);
-    if (!disabledPersonalUserIds.has(member.userId) && personal.length) inputGroups.push({ key: `personal:${member.userId}`, label: `${member.name}'s list`, kind: 'personal', ownerMemberId: member.userId, items: personal.map((item) => ({ ...item, personalOwnerIds: [member.userId] })) });
+    if (!disabledPersonalUserIds.has(memberUserId) && personal.length) inputGroups.push({ key: `personal:${memberUserId}`, label: `${member.name}'s list`, kind: 'personal', ownerMemberId: memberUserId, items: personal.map((item) => ({ ...item, personalOwnerIds: [memberUserId] })) });
   }
   for (const key of tripPresetKeys) {
     if (disabledPresetKeys.has(key)) continue;
@@ -9468,7 +9679,6 @@ export const getPackingListV2 = async (userId: string, tripId: string): Promise<
     if (preset) inputGroups.push({ key, label: preset.label, kind: 'preset', items: preset.items });
   }
   if (manualItems.length) inputGroups.push({ key: 'trip_manual', label: 'Trip additions', kind: 'trip_manual', items: manualItems.map((item: any, index: number) => ({ ...item, id: item.id ?? `${tripId}-manual-${index}`, position: index })) });
-  const checksSnap = await tripPackingChecksCollection(tripId).where('packed', '==', true).get();
   const packedBy = new Map<string, string[]>();
   checksSnap.docs.forEach((doc: any) => {
     const data = doc.data() as any;
@@ -9525,8 +9735,8 @@ export const setTripPackingSourceV2 = async (
   } else {
     const ownerId = sourceKey.replace(/^personal:/, '');
     if (!ownerId) throw new Error('Packing list owner is required');
-    const members = await listGroupMembers(access.groupId, userId);
-    if (!members.some((member) => !member.removedAt && member.userId === ownerId)) throw new Error('Packing list owner is not a trip member');
+    const members = await listPackingTravelers(access.groupId, userId);
+    if (!members.some((member) => member.userId === ownerId)) throw new Error('Packing list owner is not a trip member');
     const disabled = new Set<string>(Array.isArray(current?.disabledPersonalUserIds) ? current.disabledPersonalUserIds.filter((key: unknown): key is string => typeof key === 'string') : []);
     if (enabled) disabled.delete(ownerId);
     else disabled.add(ownerId);
@@ -9537,10 +9747,12 @@ export const setTripPackingSourceV2 = async (
 
 export const removePackingPresetV2 = async (presetKey: string): Promise<void> => {
   await packingV2PresetCollection().doc(presetKey).set({ isActive: false, updatedAt: nowIso() }, { merge: true });
+  forgetPackingPresets();
 };
 
 export const reactivatePackingPresetV2 = async (presetKey: string): Promise<void> => {
   await packingV2PresetCollection().doc(presetKey).set({ isActive: true, updatedAt: nowIso() }, { merge: true });
+  forgetPackingPresets();
 };
 
 export const updatePackingPresetV2 = async (presetKey: string, patch: { label?: string; description?: string; items?: Array<{ category: string; label: string }> }): Promise<PackingPreset | null> => {
@@ -9552,20 +9764,22 @@ export const updatePackingPresetV2 = async (presetKey: string, patch: { label?: 
   if (patch.description !== undefined) update.description = patch.description;
   if (patch.items) {
     const batch = getDb().batch();
-    const oldItems = await ref.collection('items').get();
-    oldItems.docs.forEach((item: any) => batch.delete(item.ref));
+    const reuse = packingItemRefReuser((await ref.collection('items').get()).docs);
     const seen = new Set<string>();
     for (const item of patch.items) {
       const normalizedLabel = normalizePackingLabel(item.label);
       if (!item.category.trim() || !normalizedLabel || seen.has(normalizedLabel)) continue;
       seen.add(normalizedLabel);
-      batch.set(ref.collection('items').doc(), { category: item.category.trim(), label: item.label.trim(), normalizedLabel, position: seen.size - 1, updatedAt: nowIso() });
+      const next = { category: item.category.trim(), label: item.label.trim() };
+      batch.set(reuse.take(next) ?? ref.collection('items').doc(), { ...next, normalizedLabel, position: seen.size - 1, updatedAt: nowIso() });
     }
+    reuse.leftovers().forEach((item: any) => batch.delete(item.ref));
     batch.set(ref, update, { merge: true });
     await batch.commit();
   } else {
     await ref.set(update, { merge: true });
   }
+  forgetPackingPresets();
   return (await listPackingPresetsV2(true)).find((preset) => preset.key === presetKey) ?? null;
 };
 
@@ -10242,6 +10456,7 @@ export const upsertTripTemplate = async (template: TripTemplateRecord): Promise<
   // `enabled` belongs to the admin once the document exists; seeding never re-enables a template.
   const enabled = existing.exists ? (existing.data() as any).enabled !== false : template.enabled;
   await ref.set({ ...template, enabled, updatedAt: nowIso() });
+  tripTemplateCache = null;
 };
 
 export type EstimatedItemType = 'activity' | 'lodging' | 'transfer';
@@ -10338,7 +10553,26 @@ export const restoreDismissedActivitySuggestions = async (tripId: string, userId
   await batch.commit();
 };
 
+// Templates are read for each preview, trip creation and suggestion. Writes on this instance drop the copy;
+// other instances catch up within a minute.
+const TRIP_TEMPLATE_CACHE_MS = 60_000;
+let tripTemplateCache: { expiresAt: number; records: Promise<TripTemplateRecord[]> } | null = null;
+
 export const listTripTemplates = async (options: { enabledOnly?: boolean } = {}): Promise<TripTemplateRecord[]> => {
+  if (!tripTemplateCache || tripTemplateCache.expiresAt <= Date.now()) {
+    const entry = { expiresAt: Date.now() + TRIP_TEMPLATE_CACHE_MS, records: readTripTemplates() };
+    entry.records.catch(() => {
+      if (tripTemplateCache === entry) tripTemplateCache = null;
+    });
+    tripTemplateCache = entry;
+  }
+  // Copies, so a caller that changes a record cannot change the cached one.
+  return (await tripTemplateCache.records)
+    .filter((template) => !options.enabledOnly || template.enabled)
+    .map((template) => ({ ...template, countries: [...template.countries], cities: [...template.cities], highlights: [...template.highlights] }));
+};
+
+const readTripTemplates = async (): Promise<TripTemplateRecord[]> => {
   const snap = await getDb().collection('trip_templates').get();
   return snap.docs
     .map((doc) => {
@@ -10358,8 +10592,11 @@ export const listTripTemplates = async (options: { enabledOnly?: boolean } = {})
         sortOrder: Number(data.sortOrder) || 0,
       } as TripTemplateRecord;
     })
-    .filter((template) => !options.enabledOnly || template.enabled)
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
 };
 
 export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, setLastExpenseCurrency } from './services/moneyMetadataFirebase';
+
+// Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
+export { firebaseDraftStore as itineraryDraftStore } from './agents/store/firebaseDraftStore';
+export { firebaseAgentAuthStore as agentAuthStore } from './agents/store/firebaseAgentAuthStore';

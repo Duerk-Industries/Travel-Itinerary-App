@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React from 'react';
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import Icon, { type IconName } from './Icon';
 
@@ -76,7 +77,7 @@ const AddItemPopover: React.FC<AddItemPopoverProps> = ({ visible, mode = 'items'
         accessibilityRole="menu"
         testID="add-item-popover"
       >
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator>
+        <ScrollView scrollPolicy="dialog">
         <Text style={[styles((theme ?? _styleTheme)).title, colors && themeStyle('components_AddItemPopover_2', { colors: colors }, (theme ?? _styleTheme))]}>{mode === 'activities' ? 'Add activity' : 'Add to itinerary'}</Text>
         {mode === 'activities' && optionalActivities.length > 0 && onSelectOptionalActivity ? <>
           <Text style={[styles((theme ?? _styleTheme)).title, colors && themeStyle('components_AddItemPopover_2', { colors }, (theme ?? _styleTheme))]}>Optional activities for this day</Text>

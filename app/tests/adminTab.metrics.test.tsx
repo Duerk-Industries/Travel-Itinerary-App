@@ -7,6 +7,8 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import AdminTab from '../tabs/AdminTab';
+import { ThemeProvider } from '../theme/ThemeContext';
+import { getAppTheme } from '../theme/theme';
 
 jest.mock('react-native', () => {
   return {
@@ -39,6 +41,17 @@ jest.mock('react-native', () => {
 
 const backendUrl = 'https://wanderbunnies.test';
 const headers = { Authorization: 'Bearer test-token' };
+
+it('follows the app appearance even when the system uses a different mode', () => {
+  const draw = (mode: 'light' | 'dark') => <ThemeProvider theme={getAppTheme(mode, mode)}>
+    <AdminTab backendUrl={backendUrl} headers={headers} />
+  </ThemeProvider>;
+  const screen = render(draw('dark'));
+  const background = () => Object.assign({}, ...screen.toJSON()!.props.style).backgroundColor;
+  expect(background()).toBe(getAppTheme('dark', 'dark').colors.background);
+  screen.rerender(draw('light'));
+  expect(background()).toBe(getAppTheme('light', 'light').colors.background);
+});
 
 const createJsonResponse = (body: unknown) =>
   Promise.resolve({ ok: true, json: async () => body } as Response);

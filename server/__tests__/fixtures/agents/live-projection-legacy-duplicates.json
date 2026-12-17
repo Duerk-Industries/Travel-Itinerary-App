@@ -1,0 +1,28 @@
+{
+  "note": "The built-in generator writes each suggestion twice: an Activity row and an ItineraryDetail(kind 'activity') text line. The projection shows the Activity once and hides the matching line.",
+  "trip": { "id": "trip_dup", "startDate": "2027-04-12", "endDate": "2027-04-13", "startMonth": null, "durationDays": 2 },
+  "live": {
+    "activities": [
+      { "id": "act_1", "name": "Louvre Museum", "date": "2027-04-12", "startTime": "09:30", "duration": "3h", "status": "Proposed", "cost": 0 },
+      { "id": "act_2", "name": "Eiffel Tower", "date": "2027-04-13", "startTime": "18:00", "duration": "2h", "status": "Booked", "cost": 30, "reference": "CONF-123" }
+    ],
+    "itineraryDetails": [
+      { "id": "det_1", "day": 1, "kind": "activity", "activity": "  louvre museum. " },
+      { "id": "det_2", "day": 1, "kind": "activity", "activity": "Coffee at Café Kitsuné" },
+      { "id": "det_3", "day": 2, "kind": "activity", "activity": "Eiffel Tower" }
+    ]
+  },
+  "expectedProjection": {
+    "days": [
+      { "dayNumber": 1, "date": "2027-04-12", "items": [
+        { "kind": "activity", "title": "Louvre Museum", "wbTarget": { "type": "activity", "id": "act_1" }, "protected": false },
+        { "kind": "note", "title": "Coffee at Café Kitsuné", "wbTarget": { "type": "itinerary_detail", "id": "det_2" }, "legacyActivityLine": true }
+      ] },
+      { "dayNumber": 2, "date": "2027-04-13", "items": [
+        { "kind": "activity", "title": "Eiffel Tower", "wbTarget": { "type": "activity", "id": "act_2" }, "protected": true }
+      ] }
+    ],
+    "hiddenDetailIds": ["det_1", "det_3"],
+    "neverExposed": ["CONF-123", "cost"]
+  }
+}

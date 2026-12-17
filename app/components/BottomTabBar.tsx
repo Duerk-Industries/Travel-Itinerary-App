@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Icon, { type IconName } from './Icon';
 import { themeStyle, type AppTheme } from '../theme/theme';
 
@@ -94,7 +95,7 @@ const BottomTabBar: React.FC<Props> = ({ theme, activePage, leftTabs, rightTabs,
           <View style={styles.grabber} />
           <Text style={styles.sheetTitle} numberOfLines={2}>{addTitle}</Text>
           <Text style={styles.sheetSubtitle}>Pick what you want to add.</Text>
-          <ScrollView style={themeStyle('bottomAddSheetScroll', {}, theme)} contentContainerStyle={styles.grid}>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('bottomAddSheetScroll', {}, theme)} contentContainerStyle={styles.grid}>
             {addOptions.map((option) => (
               <TouchableOpacity
                 key={option.key}

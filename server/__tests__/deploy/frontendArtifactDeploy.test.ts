@@ -7,7 +7,7 @@ import path from 'path';
 const root = path.resolve(__dirname, '../../..');
 
 describe('Phase 11 frontend artifact deployment', () => {
-  it.each(['/public/blog/**', '/sitemap-trip-blogs.xml'])('routes %s to the backend before the SPA fallback in every hosting config', (sourcePath) => {
+  it.each(['/public/blog/**', '/sitemap-trip-blogs.xml', '/mcp', '/a2a', '/.well-known/oauth-protected-resource/**', '/.well-known/oauth-authorization-server/**'])('routes %s to the backend before the SPA fallback in every hosting config', (sourcePath) => {
     const hosting = JSON.parse(fs.readFileSync(path.join(root, 'firebase.json'), 'utf8')).hosting;
     const index = hosting.rewrites.findIndex((rewrite: { source: string }) => rewrite.source === sourcePath);
     expect(index).toBeGreaterThanOrEqual(0);

@@ -50,6 +50,13 @@ export const isCanaryRecipientEmail = async (email: string, sideEffect: string):
 };
 
 /**
+ * Canary status for an authenticated request, read fresh because it can change without a new token. Only the
+ * configured canary account can have it, so environments without one skip the read on every request.
+ */
+export const isCanaryRequestUser = async (userId: string): Promise<boolean> =>
+  getEnvValue('CANARY_ACCOUNT_EMAIL') ? isInternalCanaryAccount(userId) : false;
+
+/**
  * Real enforcement point for outbound side effects keyed by userId (e.g.
  * Stripe billing operations, which already have the acting user's ID in
  * scope). Returns true when the side effect should be skipped/logged

@@ -115,7 +115,7 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
 
     await waitFor(() => expect(patchCallCount).toBe(2), { timeout: 3000 });
     // Conflict banner clears once the retry succeeds.
-    await waitFor(() => expect(queryByTestId('blog-day-meta-conflict-2026-09-10')).toBeNull());
+    await waitFor(() => expect(queryByTestId('blog-day-meta-conflict-2026-09-10')).not.toBeOnTheScreen());
   }, 10000);
 
   it('"Use theirs" adopts the server headline/summary without issuing a write', async () => {
@@ -210,6 +210,6 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     expect(queryByText('Updating…')).not.toBeNull();
 
     await act(async () => { releaseReload(); });
-    await waitFor(() => expect(queryByText('Updating…')).toBeNull());
+    await waitFor(() => expect(queryByText('Updating…')).not.toBeOnTheScreen());
   }, 15000);
 });

@@ -21,7 +21,7 @@ it('renders only server-projected public maps and removes them after a visibilit
     expect(screen.getByText(/Approximate areas/)).toBeTruthy();
     sharing = false;
     act(() => document.dispatchEvent(new Event('visibilitychange')));
-    await waitFor(() => expect(screen.queryByTestId('public-map-2027-04-05')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('public-map-2027-04-05')).not.toBeOnTheScreen());
     expect(screen.getByText('Museum day')).toBeTruthy();
   } finally {
     screen.unmount(); global.fetch = originalFetch;

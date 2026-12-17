@@ -3,7 +3,8 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme }
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 
 
@@ -81,12 +82,9 @@ const ChecklistInputDialog: React.FC<ChecklistInputDialogProps> = ({
           accessibilityLabel="Add a checklist"
           testID="checklist-dialog"
         >
-          <ScrollView
+          <ScrollView scrollPolicy="dialog"
             testID="checklist-dialog-scroll"
             style={themeStyle('dialogScroll', {}, (theme ?? _styleTheme))}
-            keyboardShouldPersistTaps="handled"
-            nestedScrollEnabled
-            showsVerticalScrollIndicator
           >
           <Text style={[styles((theme ?? _styleTheme)).title, colors && themeStyle('components_ChecklistInputDialog_2', { colors: colors }, (theme ?? _styleTheme))]}>Add a checklist</Text>
           <Text style={[styles((theme ?? _styleTheme)).label, colors && themeStyle('components_ChecklistInputDialog_3', { colors: colors }, (theme ?? _styleTheme))]}>Title</Text>
@@ -100,7 +98,7 @@ const ChecklistInputDialog: React.FC<ChecklistInputDialogProps> = ({
             autoFocus
           />
           <Text style={[styles((theme ?? _styleTheme)).label, themeStyle('components_ChecklistInputDialog_5', {  }, (theme ?? _styleTheme)), colors && themeStyle('components_ChecklistInputDialog_6', { colors: colors }, (theme ?? _styleTheme))]}>Items</Text>
-          <ScrollView style={styles((theme ?? _styleTheme)).itemsScroll} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+          <ScrollView scrollPolicy="dialog" style={styles((theme ?? _styleTheme)).itemsScroll}>
             {items.map((value, idx) => (
               <View key={idx} style={styles((theme ?? _styleTheme)).itemRow}>
                 <TextInput

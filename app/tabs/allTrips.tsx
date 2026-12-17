@@ -1,8 +1,10 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from '../components/IconText';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import type { Trip } from '../../server/src/types';
 import type { FollowedTrip } from './follow';
 import { getTripPeriod, TripPeriod } from '../utils/tripPeriod';
@@ -84,7 +86,7 @@ export default function AllTripsTab({ backendUrl, headers, trips, followedTrips,
 
   return (
     <View style={[styles.card, themeStyle('tabs_allTrips_layout1', {  }, _styleTheme)]}>
-      <ScrollView contentContainerStyle={[styles.homeScrollContent, scrollClearanceStyle(scrollClearance)]} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.homeScrollContent, scrollClearanceStyle(scrollClearance)]}>
         <Pressable accessibilityRole="button" onPress={onBack}><Text style={styles.homeModalRowMeta}>‹ Home</Text></Pressable>
         <View style={[styles.row, themeStyle('tabs_allTrips_layout2', {  }, _styleTheme)]}>
           <Text accessibilityRole="header" style={styles.homeTitle}>All Trips</Text>

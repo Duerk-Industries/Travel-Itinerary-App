@@ -1,5 +1,7 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, Text, TouchableOpacity, View } from 'react-native';
+import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
@@ -110,7 +112,9 @@ const TripTemplatePicker: React.FC<Props> = ({ backendUrl, headers, selectedLoca
     if (!query) return undefined;
     (async () => {
       try {
-        const res = await fetch(`${backendUrl}/api/trip-templates?${query}`, { headers });
+        const res = await fetch(`${backendUrl}/api/trip-templates?${query}`, { headers, isCurrent: () => !cancelled,
+          onUnavailable: () => { if (!cancelled) setTemplates([]); }, onCached: (raw: any) => { if (!cancelled && Array.isArray(raw.templates)) setTemplates(raw.templates); },
+        });
         if (!res.ok) return;
         const data = await res.json().catch(() => ({}));
         if (!cancelled && Array.isArray(data.templates)) setTemplates(data.templates);
@@ -232,7 +236,7 @@ const TripTemplatePicker: React.FC<Props> = ({ backendUrl, headers, selectedLoca
               <Text style={styles.linkText ?? styles.buttonText}>Close</Text>
             </TouchableOpacity>
           </View>
-          <ScrollView>
+          <ScrollView scrollPolicy="dialog">
             {detail?.summary ? <Text style={styles.bodyText}>{detail.summary}</Text> : null}
             <Text style={styles.helperText}>{detail?.days} days · {detail?.route}</Text>
             <Text style={styles.helperText}>Hotels are placeholders: you choose where to stay. Anything marked "Book ahead" sells out, so book it early.</Text>

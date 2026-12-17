@@ -1,3 +1,4 @@
+import { removeGroupMemberWithCleanup } from '../agents/core/travelerRemoval';
 import { Router, type Request } from 'express';
 import { recordServerEvent } from '../analytics/ingestService';
 import { z } from 'zod';
@@ -960,7 +961,7 @@ router.delete('/trips/:tripId/members/:memberId', async (req, res) => {
   }
   try {
     try {
-      await removeGroupMember(userId, membership.groupId, req.params.memberId);
+      await removeGroupMemberWithCleanup(userId, membership.groupId, req.params.memberId);
       res.status(204).send();
       return;
     } catch (err) {
@@ -1106,7 +1107,7 @@ groupsRouter.delete('/:groupId/members/:memberId', async (req, res) => {
     return;
   }
   try {
-    await removeGroupMember(user.userId, req.params.groupId, req.params.memberId);
+    await removeGroupMemberWithCleanup(user.userId, req.params.groupId, req.params.memberId);
     res.status(204).send();
   } catch (err) {
     if ((err as Error).message === 'Member not found') {

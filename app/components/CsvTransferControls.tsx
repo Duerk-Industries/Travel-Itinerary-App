@@ -1,8 +1,10 @@
-import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme, type AppTheme } from '../theme/theme';
+import { screenFetch as fetch } from '../cache/screenFetch';
+import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { SharedFlatList as FlatList } from './SharedFlatList';
 import Modal from './KeyboardAwareModal';
 import { mapColumns, HEADER_ALIASES, EXPORT_HEADERS, fieldsForCommit, matchExistingRecords, parseCsv, toCsv, toExportRows, toReviewRows, type ImportReviewRow, type TransferEntity } from '../utils/dataTransfer';
 import { pickCsvFile, shareCsvFile } from '../utils/dataTransferPlatform';
@@ -54,7 +56,7 @@ const CsvTransferControls: React.FC<Props> = ({ entity, backendUrl, headers, tri
   const showCsvControls = useCsvControlsVisible();
   const canImportCsv = showCsvControls && enabledImport && !readOnly;
   const canExportCsv = showCsvControls && enabledExport;
-  const colors = (theme ?? getAppTheme('light', 'light')).colors;
+  const colors = theme.colors;
   const [reviewRows, setReviewRows] = useState<Array<ImportReviewRow<Record<string, unknown>>>>([]);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [modalVisible, setModalVisible] = useState(false);
@@ -150,7 +152,7 @@ const CsvTransferControls: React.FC<Props> = ({ entity, backendUrl, headers, tri
       <View style={themeStyle('components_CsvTransferControls_2', { Platform: Platform, colors: colors }, (theme ?? _styleTheme))}>
         <Text style={themeStyle('components_CsvTransferControls_3', { colors: colors }, (theme ?? _styleTheme))}>Review {ENTITY_LABEL[entity]}</Text>
         <Text style={themeStyle('components_CsvTransferControls_4', { colors: colors }, (theme ?? _styleTheme))}>{visibleRows.length} rows selected; {reviewRows.length - visibleRows.length} skipped.{blockingRows.length ? ` ${blockingRows.length} rows need correction or skipping.` : ''}</Text>
-        <FlatList
+        <FlatList scrollPolicy="dialog"
           style={themeStyle('components_CsvTransferControls_5', {  }, (theme ?? _styleTheme))}
           data={reviewRows}
           keyExtractor={(row) => String(row.sourceRow)}
