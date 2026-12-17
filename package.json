@@ -6,7 +6,9 @@
   "expo": {
     "install": {
       "exclude": [
-        "@react-native-community/datetimepicker"
+        "@react-native-community/datetimepicker",
+        "jest",
+        "@types/jest"
       ]
     },
     "autolinking": {
@@ -140,7 +142,7 @@
     "websocket-driver": "0.8.3"
   },
   "engines": {
-    "node": ">=22.12"
+    "node": ">=24.9"
   },
   "packageManager": "npm@10.8.2",
   "devDependencies": {

@@ -42,7 +42,13 @@ WanderBunnies is a shared trip-planning application for web, iOS, and Android. I
 
 ## Quick Start
 
-Requires Node 22.12+ and npm (the repository declares npm 10.8.2). Run commands from the repository root.
+Requires Node 24.9+ and npm (the repository declares npm 10.8.2). Run commands from the repository root.
+
+Use `.nvmrc` for the tested development and CI version.
+Jest's VM loader requires this newer Node version to load the A2A SDK's ESM
+dependencies. Server test scripts already enable `--experimental-vm-modules`.
+CI and deployment workflows use `.nvmrc`. Both production Docker stages use
+`node:24-bookworm-slim` to receive Node 24 security and maintenance updates.
 
 ```sh
 npm ci

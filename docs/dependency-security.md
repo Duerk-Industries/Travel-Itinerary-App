@@ -1,6 +1,6 @@
 # Dependency security
 
-Last checked: 2026-12-13, using npm's advisory database.
+Last checked: 2026-12-17, using npm's advisory database.
 
 Audit the root workspace and each standalone lockfile separately. The app,
 server container, and Firebase Functions can install independently, so fixing
@@ -23,6 +23,31 @@ only the root lockfile does not cover every build.
   resolutions. Retained Expo SDK 54, React Native 0.81.5, React 19.1.0,
   and Jest 30.
 
+### 2026-12-17 lockfile refresh
+
+The root manifest's security overrides were already correct, but its lockfile
+still contained older nested copies under Expo tooling. Refreshing with the
+repository's declared npm 10.8.2 reconciled every nested copy to glob 14.0.9 and
+minimatch 11.0.13. Expo SDK 54 and expo-share-intent 5.1.1 were retained. The
+standalone app, server, and Functions lockfiles also received compatible semver
+patches for range-parsing ReDoS findings.
+
+Use the repository's npm version for dependency maintenance:
+
+```sh
+npx --yes npm@10.8.2 update glob minimatch --ignore-scripts --no-audit --no-fund
+```
+
+Run `npm audit` explicitly afterward. Avoid accepting an audit suggestion that
+changes the Expo SDK or expo-share-intent major version without planning that
+migration. `app/tests/dependencySecurity.test.ts` now checks every nested glob
+and minimatch in all four lockfiles against their security overrides, so stale
+resolutions fail CI rather than silently returning.
+
+The refresh passed 45 focused app tests, Expo's resolved prebuild configuration,
+and glob/minimatch API checks through the share-intent plugin, fingerprint, and
+rimraf consumers. All four audits below report zero vulnerabilities.
+
 ## Audit results
 
 | Lockfile | Low | Moderate | High | Critical |
@@ -37,7 +62,7 @@ Reproduce the full audits with `npm audit` at the root and
 `audit=false` setting disables automatic install-time audits; explicit audit
 commands still report findings.
 
-## Verification
+## Previous full verification (2026-12-13)
 
 - Clean-directory npm ci dry runs passed for all four lockfiles, with scripts
   disabled. A complete clean root install and dependency import checks also

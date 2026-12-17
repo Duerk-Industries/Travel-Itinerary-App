@@ -10,7 +10,8 @@
       "env": {
         "EXPO_NO_SENTRY_METRO": "1",
         "EXPO_NO_CAPABILITY_SYNC": "1"
-      }
+      },
+      "node": "24.13.0"
     },
     "preview": {
       "distribution": "internal",
@@ -21,7 +22,8 @@
         "SENTRY_ALLOW_FAILURE": "true",
         "EXPO_NO_CAPABILITY_SYNC": "1",
         "NATIVE_MAP_RENDERER": "1"
-      }
+      },
+      "node": "24.13.0"
     },
     "production": {
       "autoIncrement": true,
@@ -31,7 +33,8 @@
         "SENTRY_ALLOW_FAILURE": "true",
         "EXPO_NO_CAPABILITY_SYNC": "1",
         "NATIVE_MAP_RENDERER": "1"
-      }
+      },
+      "node": "24.13.0"
     }
   },
   "submit": {

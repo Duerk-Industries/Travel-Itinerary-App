@@ -215,6 +215,20 @@ before proceeding.
 
 Fix any failures before proceeding.
 
+### Intentional Jest version exception
+
+The workspace uses Jest 30 with `ts-jest` and custom React Native mocks, rather
+than the `jest-expo` preset. The server also uses Jest 30's ESM support for its
+agent integrations. Expo SDK 54 recommends Jest 29.7, but this test runner is
+managed separately from the SDK. Both root and app `package.json` files list
+`jest` and `@types/jest` under `expo.install.exclude` so Expo Doctor does not flag this intentional
+version choice. Other dependency version checks remain enabled.
+
+Do not run `expo install jest` to downgrade the shared runner solely to clear
+this check. When upgrading Jest, validate both app and server tests. Expo
+documents this package-specific exception in its
+[package.json reference](https://docs.expo.dev/versions/latest/config/package-json/#installexclude).
+
 ---
 
 ## 2. EAS secrets — one-time setup

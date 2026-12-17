@@ -48,7 +48,9 @@
     "install": {
       "exclude": [
         "@sentry/react-native",
-        "@react-native-community/datetimepicker"
+        "@react-native-community/datetimepicker",
+        "jest",
+        "@types/jest"
       ]
     },
     "autolinking": {

@@ -1,4 +1,5 @@
 /** @type {import('jest').Config} */
+require('../scripts/check-jest-node.cjs')();
 const path = require('node:path');
 const tsJestTransformer = require.resolve('ts-jest', {
   paths: [path.resolve(__dirname, '..')],

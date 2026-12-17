@@ -33,7 +33,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
 
       - name: Verify Node
         shell: bash
@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           node --version
           npm --version
-          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 12)) throw new Error('Node 22.12 or newer is required (require(esm) for the MCP SDK and oidc-provider)');"
+          node -e "require('./scripts/check-jest-node.cjs')()"
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -79,7 +79,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
 
       - name: Verify Node
         shell: bash
@@ -87,7 +87,7 @@ jobs:
           set -euo pipefail
           node --version
           npm --version
-          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 12)) throw new Error('Node 22.12 or newer is required (require(esm) for the MCP SDK and oidc-provider)');"
+          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 24 || (major === 24 && minor < 9)) throw new Error('Node 24.9 or newer is required; use .nvmrc');"
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -125,7 +125,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
 
       - name: Verify Node
         shell: bash
@@ -133,7 +133,7 @@ jobs:
           set -euo pipefail
           node --version
           npm --version
-          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 12)) throw new Error('Node 22.12 or newer is required (require(esm) for the MCP SDK and oidc-provider)');"
+          node -e "require('./scripts/check-jest-node.cjs')()"
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -159,7 +159,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
 
       - name: Verify Node
         shell: bash
@@ -167,7 +167,7 @@ jobs:
           set -euo pipefail
           node --version
           npm --version
-          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 12)) throw new Error('Node 22.12 or newer is required (require(esm) for the MCP SDK and oidc-provider)');"
+          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 24 || (major === 24 && minor < 9)) throw new Error('Node 24.9 or newer is required; use .nvmrc');"
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -196,7 +196,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
 
       - name: Verify Node
         shell: bash
@@ -204,7 +204,7 @@ jobs:
           set -euo pipefail
           node --version
           npm --version
-          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 12)) throw new Error('Node 22.12 or newer is required (require(esm) for the MCP SDK and oidc-provider)');"
+          node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 24 || (major === 24 && minor < 9)) throw new Error('Node 24.9 or newer is required; use .nvmrc');"
 
       # server/ is an npm workspace member, so the "server" job's workspace-aware
       # `npm ci` above never touches server/package-lock.json — it updates the
