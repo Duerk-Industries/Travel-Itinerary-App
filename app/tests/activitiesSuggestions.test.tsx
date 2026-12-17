@@ -2,7 +2,7 @@
 /// <reference types="node" />
 
 import React from 'react';
-import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { ActivityTab, fetchActivitySuggestions, type ActivitySuggestion } from '../tabs/activities';
 
 const styles = {
@@ -90,7 +90,9 @@ describe('activity suggestions', () => {
     mockSuggestions([suggestion('a', 'First place'), suggestion('b', 'Second place')]);
     const { findByTestId, getByTestId, queryByTestId } = renderTab();
     await findByTestId('activity-suggestion-a');
-    fireEvent.press(getByTestId('activity-suggestion-dismiss-a'));
+    // Dismiss waits for the server before updating the list; pressing inside act applies that update
+    // before the check, rather than leaving it to React's scheduler, which can run late on a busy machine.
+    await act(async () => { fireEvent.press(getByTestId('activity-suggestion-dismiss-a')); });
     await waitFor(() => expect(queryByTestId('activity-suggestion-a')).not.toBeOnTheScreen());
     expect(within(getByTestId('activity-suggestion-add-b')).getByText('Add to specific day')).toBeTruthy();
     fireEvent.press(getByTestId('activity-suggestion-add-b'));
@@ -101,7 +103,9 @@ describe('activity suggestions', () => {
     mockSuggestions([suggestion('a', 'First place')]);
     const { findByTestId, getByTestId, queryByTestId } = renderTab();
     await findByTestId('activity-suggestion-a');
-    fireEvent.press(getByTestId('activity-suggestion-dismiss-a'));
+    // Dismiss waits for the server before updating the list; pressing inside act applies that update
+    // before the check, rather than leaving it to React's scheduler, which can run late on a busy machine.
+    await act(async () => { fireEvent.press(getByTestId('activity-suggestion-dismiss-a')); });
     await waitFor(() => expect(queryByTestId('activity-suggestion-a')).not.toBeOnTheScreen());
     const post = ((global as any).fetch as jest.Mock).mock.calls.find((call) => call[1]?.method === 'POST');
     expect(post[0]).toContain('/api/trip-templates/trips/trip-1/activity-suggestions/dismissals');

@@ -2,7 +2,7 @@ import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import type { Tour } from '../tabs/activities';
 import type { AppTheme } from '../theme/theme';
-import ActivityPhoto from './ActivityPhoto';
+import EditableActivityPhoto, { type ActivityPhotoImage, type ActivityPhotoSource } from './EditableActivityPhoto';
 import GetYourGuideCta from './GetYourGuideCta';
 import { formatClockTime } from '../utils/timeFormat';
 
@@ -21,11 +21,14 @@ type Props = {
   destination?: string | null;
   /** Opens the start location in the traveler's maps app. */
   onOpenLocation?: (address: string) => void;
+  /** Travelers on the trip can change, add or remove the photo; followers only see it. */
+  canEditPhoto?: boolean;
+  onPhotoChanged?: (image: ActivityPhotoImage, photoSource: ActivityPhotoSource) => void;
 };
 
 /** Shared activity summary for itinerary days and the mobile Activities page. */
 export default function ActivitySummaryCard({ activity, styles, theme, onPress, testID, photoTestID,
-  bookingTestID, travelers, controls, backendUrl, headers, destination, onOpenLocation }: Props) {
+  bookingTestID, travelers, controls, backendUrl, headers, destination, onOpenLocation, canEditPhoto = false, onPhotoChanged }: Props) {
   const location = activity.startLocation?.trim() ?? '';
   return (
     <View style={styles.dayInfoRow}>
@@ -42,7 +45,8 @@ export default function ActivitySummaryCard({ activity, styles, theme, onPress, 
           {activity.duration ? ` · ${activity.duration}` : ''}
         </Text>
         {activity.notes ? <Text style={styles.helperText}>{activity.notes}</Text> : null}
-        <ActivityPhoto image={activity.image} name={activity.name} testID={photoTestID} />
+        <EditableActivityPhoto activityId={activity.id} name={activity.name} image={activity.image} photoSource={activity.photoSource}
+          backendUrl={backendUrl} headers={headers} canEdit={canEditPhoto} styles={styles} testID={photoTestID} onChanged={onPhotoChanged} />
         {travelers ? <Text style={styles.helperText}>Travelers: {travelers}</Text> : null}
         <GetYourGuideCta backendUrl={backendUrl} headers={headers} activity={activity}
           destination={destination} theme={theme} testID={bookingTestID} />

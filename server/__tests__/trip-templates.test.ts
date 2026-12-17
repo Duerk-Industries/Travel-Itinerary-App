@@ -5,6 +5,7 @@ import { app } from '../src/app';
 import { closePool, initDb, listTripTemplates, setFeatureFlag } from '../src/db';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 import { loadSeedTemplates, syncTripTemplatesFromSeed, templatesForDestinations, CHOOSE_HOTEL_FEATURE } from '../src/services/tripTemplateService';
+import { searchCountryStateOptions } from '../src/services/locationServices';
 import { registerAndLoginWebUser } from './helpers';
 
 describe('seed files', () => {
@@ -126,7 +127,11 @@ describe('trip templates API', () => {
     // The country/state dataset comes from storage or a local CSV, which the Firestore emulator run does not have;
     // the wizard also sends the names, so ids are only the fallback. Check them where the dataset exists.
     if (process.env.JEST_DB_PROVIDER !== 'firebase') {
-      const byId = await request(app).get('/api/trip-templates?locationIds=country:japan').set(auth()).expect(200);
+      // Ask the dataset for Japan's id: the Cloud Storage copy (used when a bucket is configured) numbers its
+      // ids, the local CSV slugs them, and the wizard always sends whichever the dataset gave it.
+      const japanId = (await searchCountryStateOptions('Japan')).find((option) => option.sourceType === 'country' && option.name === 'Japan')?.id;
+      expect(japanId).toBeTruthy();
+      const byId = await request(app).get(`/api/trip-templates?locationIds=${encodeURIComponent(String(japanId))}`).set(auth()).expect(200);
       expect(byId.body.templates.length).toBeGreaterThanOrEqual(8);
     }
     const hiroshima = await request(app).get('/api/trip-templates?countries=Japan&cities=Hiroshima').set(auth()).expect(200);

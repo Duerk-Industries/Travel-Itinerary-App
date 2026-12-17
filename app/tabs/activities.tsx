@@ -21,7 +21,8 @@ import { formatMemberDisplayName } from '../utils/memberDisplay';
 
 import { formatRating, normalizeRatingFields } from '../utils/votes';
 import { ItemRating } from '../components/StarRating';
-import ActivityPhoto, { type ActivityImage } from '../components/ActivityPhoto';
+import { type ActivityImage } from '../components/ActivityPhoto';
+import EditableActivityPhoto, { type ActivityPhotoImage, type ActivityPhotoSource } from '../components/EditableActivityPhoto';
 import GetYourGuideCta from '../components/GetYourGuideCta';
 import GetYourGuideTourLink from '../components/GetYourGuideTourLink';
 import { canBookTour, useGetYourGuideTourLinks } from '../hooks/useGetYourGuideTourLinks';
@@ -75,6 +76,8 @@ export type Tour = PlanningCoordinates & Pick<Activity, 'nearLodgingId'> & {
   userStars?: number | null;
   /** A picture of the activity with its credit, found by the server; absent until one is found. */
   image?: ActivityImage | null;
+  /** Where the picture came from: found by name, a traveler's own, or removed by a traveler. */
+  photoSource?: 'suggested' | 'custom' | 'removed' | null;
   date: string;
   name: string;
   startLocation: string;
@@ -684,6 +687,11 @@ export const ActivityTab: React.FC<TourTabProps> = ({
     })();
   };
 
+  // A traveler changed an activity's photo: keep the list in step without reloading it.
+  const updateTourPhoto = (id: string, image: ActivityPhotoImage, photoSource: ActivityPhotoSource) => {
+    setTours((prev) => prev.map((t) => (t.id === id ? { ...t, image, photoSource } : t)));
+  };
+
   const removeTour = (id: string) => {
     if (readOnly) return;
     setSelectedTourId((current) => (current === id ? null : current));
@@ -1152,7 +1160,8 @@ export const ActivityTab: React.FC<TourTabProps> = ({
             <ActivitySummaryCard key={tour.id} activity={tour} styles={styles} theme={theme}
               travelers={tour.travelerIds?.length ? formatPeopleList(tour.travelerIds) : undefined}
               testID={`activity-details-${tour.id}`} photoTestID={`activity-photo-${tour.id}`}
-              onPress={() => setSelectedTourId(tour.id)} backendUrl={backendUrl} headers={jsonHeaders} destination={destination} onOpenLocation={onOpenMap} />
+              onPress={() => setSelectedTourId(tour.id)} backendUrl={backendUrl} headers={jsonHeaders} destination={destination} onOpenLocation={onOpenMap}
+              canEditPhoto={!readOnly && mode !== 'wizard'} onPhotoChanged={(image, photoSource) => updateTourPhoto(tour.id, image, photoSource)} />
           ))}
         </View>
       ) : !tableEditing ? <>
@@ -1312,7 +1321,9 @@ export const ActivityTab: React.FC<TourTabProps> = ({
                 ) : selectedTour.startLocation || '-')}
                 {renderDetailRow('Start Time', selectedTour.startTime || '-')}
                 {renderDetailRow('Duration', selectedTour.duration || '-')}
-                <ActivityPhoto image={selectedTour.image} name={selectedTour.name} testID="activity-detail-photo" />
+                <EditableActivityPhoto activityId={selectedTour.id} name={selectedTour.name} image={selectedTour.image} photoSource={selectedTour.photoSource}
+                  backendUrl={backendUrl} headers={jsonHeaders} canEdit={!readOnly && mode !== 'wizard'} styles={styles} testID="activity-detail-photo"
+                  onChanged={(image, photoSource) => updateTourPhoto(selectedTour.id, image, photoSource)} />
                 {renderDetailRow('Status', normalizeItineraryStatus(selectedTour.status, LEGACY_ITINERARY_STATUS))}
                 {renderDetailRow(
                   'Rating',

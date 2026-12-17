@@ -5,7 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 
 const styles: Record<string, any> = {
@@ -140,6 +140,9 @@ describe('TripBlogTab gallery rendering', () => {
     const callsBeforeRemove = blogGetCalls();
     const removeButton = await findByTestId('day-media-remove-asset-1');
     fireEvent.press(removeButton);
+    // Removing asks first, and nothing is deleted until the traveler confirms.
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/blog/media/asset-1'), expect.objectContaining({ method: 'DELETE' }));
+    fireEvent.press(within(await findByTestId('blog-delete-confirm')).getByText('Delete'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       `${backendUrl}/api/trips/${tripId}/blog/media/asset-1`,

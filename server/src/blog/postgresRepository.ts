@@ -71,6 +71,7 @@ const ensureDays = async (tripId: string): Promise<void> => {
     if (!start && dates.length) start = dates[0];
     if (!end && dates.length) end = dates[dates.length - 1];
   }
+  const hasTripDates = Boolean(trip.rows[0].start_date && trip.rows[0].end_date);
   start = start || formatDate(new Date());
   end = end || start;
   const startDate = new Date(`${start}T00:00:00.000Z`);
@@ -80,6 +81,26 @@ const ensureDays = async (tripId: string): Promise<void> => {
       `INSERT INTO blog_days (id, trip_id, local_date) VALUES ($1, $2, $3::date) ON CONFLICT (trip_id, local_date) DO NOTHING`,
       [randomUUID(), tripId, cursor.toISOString().slice(0, 10)]
     );
+  }
+  if (hasTripDates) await removeDaysOutsideTripDates(tripId, start, end);
+};
+
+// The blog follows the trip's dates: when they change, days left outside the new range are removed.
+// A leftover day that still has posts stays, so changing dates never deletes anything a traveler
+// wrote (blog_items cascade on a day's delete, so this check is what protects them). Only runs when
+// the trip has explicit dates; an undated trip's range is a guess and must not prune anything.
+const removeDaysOutsideTripDates = async (tripId: string, start: string, end: string): Promise<void> => {
+  const outside = await queryBlog<{ id: string }>(
+    'SELECT id FROM blog_days WHERE trip_id = $1 AND (local_date < $2::date OR local_date > $3::date)',
+    [tripId, start, end]
+  );
+  for (const day of outside.rows) {
+    const posts = await queryBlog<{ id: string }>(
+      'SELECT id FROM blog_items WHERE blog_day_id = $1 AND deleted_at IS NULL LIMIT 1',
+      [day.id]
+    );
+    if (posts.rows.length) continue;
+    await queryBlog('DELETE FROM blog_days WHERE id = $1', [day.id]);
   }
 };
 

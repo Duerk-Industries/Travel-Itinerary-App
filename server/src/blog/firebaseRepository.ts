@@ -43,6 +43,7 @@ const ensureDays = async (tripId: string): Promise<void> => {
     if (!start && dates.length) start = dates[0];
     if (!end && dates.length) end = dates[dates.length - 1];
   }
+  const hasTripDates = Boolean(data.startDate && data.endDate);
   start = start || dateString(new Date());
   end = end || start;
   const existing = await db.collection('blog_days').where('tripId', '==', tripId).get();
@@ -51,6 +52,18 @@ const ensureDays = async (tripId: string): Promise<void> => {
     const localDate = cursor.toISOString().slice(0, 10);
     if (known.has(localDate)) continue;
     await db.collection('blog_days').add({ tripId, localDate, headline: null, summary: null, updateVersion: 1, createdAt: nowIso(), updatedAt: nowIso() });
+  }
+  // The blog follows the trip's dates: days left outside the range are removed, unless they still
+  // have posts. Only for trips with explicit dates (mirrors the Postgres repository).
+  if (!hasTripDates) return;
+  const outside = existing.docs.filter((doc) => {
+    const localDate = String((doc.data() as any).localDate);
+    return localDate < start || localDate > end;
+  });
+  for (const day of outside) {
+    const items = await db.collection('blog_items').where('blogDayId', '==', day.id).get();
+    if (items.docs.some((item) => (item.data() as any).deletedAt == null)) continue;
+    await day.ref.delete();
   }
 };
 

@@ -20,6 +20,8 @@ describe('Public Blog API', () => {
   const day = futureDateString();
   const expenseAmount = 7777.77;
   let publishedTripId = '';
+  let galleryItemId = '';
+  const galleryAssetIds: string[] = [];
   const expenseCategory = 'Dinner';
 
   beforeAll(async () => {
@@ -41,6 +43,17 @@ describe('Public Blog API', () => {
       .send({ dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024 }).expect(201);
     // Processing (download, resize) is out of scope here: mark the asset ready as it would be.
     await publishUploadedAsset(init.body.asset.id);
+
+    // A two-photo gallery, which the public page shows as one post with both photos in order.
+    await setFeatureFlag('trip_blog_galleries', true, null);
+    const gallery = await request(app).post(`/api/trips/${tripId}/blog/items`).set(auth).send({ kindKey: 'core.gallery', dayDate: day, caption: 'Left Bank', audience: 'public' }).expect(201);
+    galleryItemId = gallery.body.id;
+    for (let index = 0; index < 2; index += 1) {
+      const member = await request(app).post(`/api/trips/${tripId}/blog/media/upload-init`).set(auth).set('Idempotency-Key', `public-blog-gallery-${randomUUID()}`)
+        .send({ dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024, galleryItemId }).expect(201);
+      galleryAssetIds.push(member.body.asset.id);
+      await publishUploadedAsset(member.body.asset.id);
+    }
 
     // Publish at the data layer (the consent flow has its own tests in blog-publication).
     await setStoredVisibility(tripId, 'public');
@@ -70,6 +83,22 @@ describe('Public Blog API', () => {
     expect(photoItem.thumbnailUrl).toMatch(/^https:\/\/signed\.test\//);
     expect(photoItem.objectKey).toBeUndefined();
     expect(photoItem.uploaderUserId).toBeUndefined();
+  });
+
+  it('shows a gallery as one post with every photo signed, in order', async () => {
+    const res = await request(app).get('/public/blog/testuser/paris-2026');
+    const gallery = res.body.days[0].items.find((item: any) => item.kindKey === 'core.gallery');
+    expect(gallery).toBeTruthy();
+    expect(gallery.id).toBe(galleryItemId);
+    expect(gallery.caption).toBe('Left Bank');
+    expect(gallery.assets.map((asset: any) => asset.assetId)).toEqual(galleryAssetIds);
+    for (const asset of gallery.assets) {
+      expect(asset.primaryUrl).toMatch(/^https:\/\/signed\.test\//);
+      expect(asset.objectKey).toBeUndefined();
+    }
+    // The gallery's photos are not also listed as separate posts.
+    const standalone = res.body.days[0].items.filter((item: any) => galleryAssetIds.includes(item.assetId));
+    expect(standalone).toHaveLength(0);
   });
 
   it('does not expose expense or cost data in public response', async () => {

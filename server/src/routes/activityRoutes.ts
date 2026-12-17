@@ -1,6 +1,8 @@
 import { Router, type Response } from 'express';
 import { isActivityType } from '../utils/activityTypes';
 import bodyParser from 'body-parser';
+import multer from 'multer';
+import { randomUUID } from 'crypto';
 import { authenticate } from '../auth';
 import {
   createCatalogActivity,
@@ -9,7 +11,10 @@ import {
   deleteExpenseForSource,
   deleteActivity,
   ensureUserInTrip,
+  clearActivityPhotoOverride,
   getActivityById,
+  getActivityPhotoOverrides,
+  setActivityPhotoOverride,
   getLodgingById,
   insertActivity,
   listGroupMembers,
@@ -21,6 +26,10 @@ import {
 import { normalizeItineraryStatus, shouldRelaxRequiredFields } from '../utils/itineraryStatus';
 import { applyVoteSummary } from '../services/itemVoteService';
 import { attachActivityImages } from '../services/activityImageService';
+import { applyActivityPhotoOverrides } from '../services/activityPhotoOverrides';
+import { activityPhotoObjectKey, createActivityPhotoReadUrl, putActivityPhotoObject, removeActivityPhotoObject } from '../services/activityPhotoStorage';
+import { isAcceptableImage } from '../utils/imageUpload';
+import { logError } from '../logger';
 import { rateItem } from '../services/itemRatingService';
 import { itemRatingDto } from './itemRatingDto';
 import type { ActivityType } from '../types';
@@ -101,7 +110,7 @@ router.get('/', async (req, res) => {
   const activities = await listActivities(userId, tripId);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'activity', activities as any[]);
-    res.json(await attachActivityImages(withVotes));
+    res.json(await applyActivityPhotoOverrides(await attachActivityImages(withVotes)));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -117,7 +126,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'activity', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? await attachActivityImages(merged) : activities);
+  res.json(merged.length ? await applyActivityPhotoOverrides(await attachActivityImages(merged)) : activities);
 });
 
 const nearLodgingIsValid = async (tripId: string, lodgingId?: string | null): Promise<boolean> => {
@@ -535,13 +544,89 @@ router.delete('/:id', async (req, res) => {
 
   if (!(await reserveActivityUsage('ACTIVITIES_ACTIVITY_ROW_DELETE', res))) return;
   const userId = (req as any).user.userId as string;
+  const photo = (await getActivityPhotoOverrides([String(req.params.id)]).catch(() => ({} as Record<string, { objectKey: string | null }>)))[String(req.params.id)];
   const deleted = await deleteActivity(req.params.id, userId);
   if (!deleted) {
     res.status(404).json({ error: 'Activity not found' });
     return;
   }
   await deleteExpenseForSource('activity', req.params.id, userId);
+  // Postgres drops the override row with the activity; Firestore keeps documents, so clear it here too.
+  if (photo) {
+    await clearActivityPhotoOverride(String(req.params.id)).catch((err) => logError('[activity-photos] could not clear a deleted activity photo', err));
+    await removeStoredPhoto(photo.objectKey);
+  }
   res.status(204).send();
+});
+
+// --- Activity photo ---------------------------------------------------------------------------
+// The picture found by name can be wrong for a generic name ("Walking Tour"), so any traveler on the
+// trip can replace it with their own photo, remove it, or go back to the suggested one. The choice
+// is per activity and everyone on the trip sees it.
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
+
+const activityPhotoAccess = async (req: any, res: Response): Promise<{ userId: string; activityId: string; tripId: string; activity: any } | null> => {
+  const userId = req.user.userId as string;
+  const activity = await getActivityById(String(req.params.id));
+  const tripId = String((activity as any)?.tripId ?? (activity as any)?.trip_id ?? '');
+  if (!activity || !tripId) { res.status(404).json({ error: 'Activity not found' }); return null; }
+  if (!(await ensureUserInTrip(tripId, userId))) { res.status(403).json({ error: 'Not authorized' }); return null; }
+  return { userId, activityId: String(req.params.id), tripId, activity };
+};
+
+const removeStoredPhoto = async (objectKey: string | null | undefined): Promise<void> => {
+  if (objectKey) await removeActivityPhotoObject(objectKey).catch((err) => logError('[activity-photos] could not remove a replaced photo', err));
+};
+
+router.put('/:id/photo', photoUpload.single('image'), async (req, res) => {
+  const file = req.file;
+  if (!file) { res.status(400).json({ error: 'Choose a photo to upload' }); return; }
+  if (!isAcceptableImage(file.buffer, file.mimetype)) { res.status(400).json({ error: 'Use a JPEG, PNG or WebP photo' }); return; }
+  const access = await activityPhotoAccess(req, res);
+  if (!access) return;
+  try {
+    const previous = (await getActivityPhotoOverrides([access.activityId]))[access.activityId];
+    const objectKey = activityPhotoObjectKey(access.tripId, access.activityId, file.mimetype, randomUUID());
+    await putActivityPhotoObject(objectKey, file.buffer, file.mimetype);
+    await setActivityPhotoOverride({ activityId: access.activityId, tripId: access.tripId, objectKey, contentType: file.mimetype, hidden: false, updatedBy: access.userId });
+    if (previous?.objectKey !== objectKey) await removeStoredPhoto(previous?.objectKey);
+    res.json({ photoSource: 'custom', image: { url: await createActivityPhotoReadUrl(objectKey), credit: '', pageUrl: '' } });
+  } catch (err) {
+    logError('[activity-photos] could not store a photo', err);
+    res.status(503).json({ error: 'Unable to save the photo. Please try again.' });
+  }
+});
+
+// Removes the picture, whichever it was: the activity then shows none until a traveler adds one or
+// goes back to the suggested photo.
+router.delete('/:id/photo', async (req, res) => {
+  const access = await activityPhotoAccess(req, res);
+  if (!access) return;
+  try {
+    const previous = (await getActivityPhotoOverrides([access.activityId]))[access.activityId];
+    await setActivityPhotoOverride({ activityId: access.activityId, tripId: access.tripId, objectKey: null, contentType: null, hidden: true, updatedBy: access.userId });
+    await removeStoredPhoto(previous?.objectKey);
+    res.json({ photoSource: 'removed', image: null });
+  } catch (err) {
+    logError('[activity-photos] could not remove a photo', err);
+    res.status(500).json({ error: 'Unable to remove the photo. Please try again.' });
+  }
+});
+
+// Goes back to the picture found by name, dropping the traveler's own photo if there was one.
+router.post('/:id/photo/suggested', async (req, res) => {
+  const access = await activityPhotoAccess(req, res);
+  if (!access) return;
+  try {
+    const previous = (await getActivityPhotoOverrides([access.activityId]))[access.activityId];
+    await clearActivityPhotoOverride(access.activityId);
+    await removeStoredPhoto(previous?.objectKey);
+    const [restored] = await attachActivityImages([access.activity]);
+    res.json({ photoSource: restored.image ? 'suggested' : null, image: restored.image });
+  } catch (err) {
+    logError('[activity-photos] could not restore the suggested photo', err);
+    res.status(500).json({ error: 'Unable to restore the suggested photo. Please try again.' });
+  }
 });
 
 router.post('/:id/vote', (_req, res) => {
