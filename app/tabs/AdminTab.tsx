@@ -1265,7 +1265,7 @@ const TiersSection: React.FC<{
                 ))}
               </View>
 
-              <ScrollView style={localStyles((theme ?? _styleTheme)).tableBodyScroll}>
+              <ScrollView scrollPolicy="table" style={localStyles((theme ?? _styleTheme)).tableBodyScroll}>
                 {tableRows.map((row, index) => (
                   <View
                     key={row.key}

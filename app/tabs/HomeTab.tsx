@@ -218,6 +218,7 @@ const HomeTab: React.FC<HomeTabProps> = ({
       <ScrollView
         style={themeStyle('tabs_HomeTab_2', {  }, _styleTheme)}
         contentContainerStyle={[styles.homeScrollContent, themeStyle('tabs_HomeTab_3', {  }, _styleTheme), scrollClearanceStyle(scrollClearance)]}
+        showsVerticalScrollIndicator={false}
       >
         <Pressable
           testID="home-hero-card"

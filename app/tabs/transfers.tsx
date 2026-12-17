@@ -2038,7 +2038,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
               }}
               autoFocus
             />
-            <ScrollView style={styles.dropdownScroll}>
+            <ScrollView scrollPolicy="dialog" keyboardDismissMode="none" style={styles.dropdownScroll}>
               {locationSuggestions.map((loc) => (
                 <DropdownOptionButton
                   key={`overlay-${loc}`}

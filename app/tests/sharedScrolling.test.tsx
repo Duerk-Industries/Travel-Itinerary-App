@@ -79,7 +79,8 @@ it.each(['ios', 'android', 'web'])('uses consistent keyboard and nesting rules o
     const props = screen.getByTestId('scroll').props;
     expect(props.keyboardShouldPersistTaps).toBe('handled');
     expect(props.nestedScrollEnabled).toBe(true);
-    expect(props.keyboardDismissMode).toBe(os === 'ios' ? 'interactive' : 'on-drag');
+    // RN Web blurs the focused input on any scroll under 'on-drag', so web leaves the keyboard alone.
+    expect(props.keyboardDismissMode).toBe(os === 'ios' ? 'interactive' : os === 'web' ? 'none' : 'on-drag');
     expect(props.alwaysBounceVertical).toBe(false);
   } finally {
     Object.assign(Platform, { OS: previous });

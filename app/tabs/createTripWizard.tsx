@@ -2668,7 +2668,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
           <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={closeWizardLodgingEditor} />
           <View style={styles.modalCard}>
             <Text style={styles.sectionTitle}>Edit Lodging</Text>
-            <ScrollView style={themeStyle('tabs_createTripWizard_76', {  }, (theme ?? _styleTheme))}>
+            <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_createTripWizard_76', {  }, (theme ?? _styleTheme))}>
               <Text style={styles.modalLabel}>Name</Text>
               <TextInput
                 style={styles.input}

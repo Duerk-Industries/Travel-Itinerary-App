@@ -46,7 +46,14 @@ their React Native counterparts. `app/hooks/useScrollPolicy.ts` owns the shared 
 
 All policies support nested scrolling and preserve taps on controls while the keyboard
 is open. Pages, dialogs, and tables dismiss the keyboard interactively on iOS and on drag
-elsewhere. Carousels leave the keyboard alone. Bounce is not forced for content that fits.
+on Android. Web never dismisses it: React Native Web blurs the focused input on every
+scroll event under `on-drag`, including wheel and programmatic scrolls. Carousels leave
+the keyboard alone. Suggestion lists under a focused search field (transfer locations,
+place picker) pass `keyboardDismissMode="none"`, because blurring their input commits or
+closes the search. Bounce is not forced for content that fits; the trip blog opts in with
+`alwaysBounceVertical` and a `RefreshControl`, so pulling down reloads the blog and its
+publication status even when the days fit on screen. The home screen hides its vertical
+indicator.
 
 The wrappers measure the viewport and content independently, so indicators disappear when
 content fits, including after deleting rows or closing the keyboard. On web, React Native

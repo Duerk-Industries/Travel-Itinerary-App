@@ -7,7 +7,9 @@ export type ScrollPolicyProps = { scrollPolicy?: ScrollPolicy };
 /** Common interaction rules. Layout, scroll position, and specialized gestures stay with the caller. */
 export const getScrollPolicy = (policy: ScrollPolicy): ScrollViewProps => ({
   keyboardShouldPersistTaps: 'handled',
-  keyboardDismissMode: policy === 'carousel' ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag',
+  // React Native Web blurs the focused input on *every* scroll event under 'on-drag' (wheel and
+  // programmatic scrolls included), not just drags, so web leaves the keyboard alone.
+  keyboardDismissMode: policy === 'carousel' || Platform.OS === 'web' ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag',
   nestedScrollEnabled: true,
   contentInsetAdjustmentBehavior: policy === 'page' ? 'automatic' : 'never',
   directionalLockEnabled: policy === 'table' || policy === 'carousel',

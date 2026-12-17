@@ -2387,7 +2387,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     return (
       <View style={styles.modalOverlay}>
         <View style={[styles.confirmModal, styles.detailModal]}>
-          <ScrollView style={styles.detailModalScroll}>
+          <ScrollView scrollPolicy="dialog" style={styles.detailModalScroll}>
             <Text style={styles.sectionTitle}>{modal.title}</Text>
             {modal.sections.map((section, idx) => (
               <View key={`${section.title ?? 'section'}-${idx}`} style={styles.detailSection}>

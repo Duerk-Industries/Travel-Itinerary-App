@@ -10,7 +10,7 @@ import { themeFontFamilies, resolveComponentTheme as resolveStyleTheme, themeSty
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // @ts-nocheck
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, ImageBackground, Linking, Platform, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Image, ImageBackground, Linking, Platform, RefreshControl, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import BlogPublicationChecklist from '../components/BlogPublicationChecklist';
@@ -636,6 +636,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   const refreshBlogAndPublication = async () => {
     await Promise.all([load(), loadPublicationStatus()]);
+  };
+
+  // Pull-to-refresh: the blog keeps its bounce even when the days fit the screen, so a pull always reloads.
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const onPullRefresh = () => {
+    setPullRefreshing(true);
+    void refreshBlogAndPublication().finally(() => setPullRefreshing(false));
   };
 
   // Followers' approximate maps: off until a traveler has seen exactly what would be shown.
@@ -1371,6 +1378,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       <ScrollView
         ref={scrollRef}
         testID="blog-scroll"
+        alwaysBounceVertical
+        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={(theme ?? _styleTheme).colors.textMuted} testID="blog-pull-refresh" />}
         scrollEventThrottle={100}
         onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
           if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 300) loadMore(true);

@@ -200,7 +200,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
         <TouchableOpacity onPress={onClose} testID="draft-review-close" accessibilityRole="button"><Text style={s.link}>Close</Text></TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={s.body}>
+      <ScrollView scrollPolicy="dialog" contentContainerStyle={s.body}>
         <Text style={s.summary} testID="draft-review-summary">
           {view.diff.summary.added} new · {view.diff.summary.updated} changed · {view.diff.summary.removed} removed · {view.diff.summary.conflicts} conflict{view.diff.summary.conflicts === 1 ? '' : 's'}
         </Text>

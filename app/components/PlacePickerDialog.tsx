@@ -193,7 +193,7 @@ const PlacePickerDialog: React.FC<PlacePickerDialogProps> = ({
               ) : null}
             </View>
             {showDropdown ? (
-              <ScrollView scrollPolicy="dialog" style={[styles((theme ?? _styleTheme)).dropdownList, colors && themeStyle('components_PlacePickerDialog_5', { colors: colors }, (theme ?? _styleTheme))]} testID="place-dialog-suggestions">
+              <ScrollView scrollPolicy="dialog" keyboardDismissMode="none" style={[styles((theme ?? _styleTheme)).dropdownList, colors && themeStyle('components_PlacePickerDialog_5', { colors: colors }, (theme ?? _styleTheme))]} testID="place-dialog-suggestions">
                 {suggestions.map((item) => (
                   <Pressable
                     key={`place-suggestion-${item.id}`}
