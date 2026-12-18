@@ -13,9 +13,12 @@ import type {
   ItineraryDraftApplication,
   ItineraryDraftFeedback,
   ItineraryDraftRevision,
+  WbBookingKind,
 } from '../../types';
 import {
   DraftStoreConflict,
+  type BookingPatch,
+  type BookingRecord,
   FORMER_MEMBER_ID,
   type DraftLineageRecord,
   type DraftListCursor,
@@ -69,8 +72,72 @@ const ACTIVITY_FIELD_COLUMNS: Partial<Record<keyof Activity, string>> = {
   status: 'status', activityType: 'activity_type', date: 'date', name: 'name', startLocation: 'start_location',
   startTime: 'start_time', duration: 'duration', notes: 'notes', lat: 'lat', lng: 'lng',
   coordinateSource: 'coordinate_source', dayPosition: 'day_position', estimatedCost: 'estimated_cost',
-  estimatedCostCurrency: 'estimated_cost_currency',
+  estimatedCostCurrency: 'estimated_cost_currency', cost: 'cost', reference: 'reference',
 };
+
+// Bookings: one normalized record (BookingRecord), three tables. A field missing from a kind's map
+// is not stored for that kind.
+const BOOKING_TABLES: Record<WbBookingKind, string> = { lodging: 'lodgings', transfer: 'flights', car_rental: 'car_rentals' };
+const BOOKING_COLUMNS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, string>>> = {
+  lodging: {
+    status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', location: 'address', rooms: 'rooms',
+    cost: 'total_cost', costPerNight: 'cost_per_night', notes: 'notes',
+  },
+  transfer: {
+    status: 'status', startDate: 'departure_date', endDate: 'arrival_date', startTime: 'departure_time', endTime: 'arrival_time',
+    location: 'departure_location', endLocation: 'arrival_location', provider: 'carrier', serviceNumber: 'flight_number',
+    transferType: 'transfer_type', cost: 'cost', reference: 'booking_reference',
+  },
+  car_rental: {
+    status: 'status', startDate: 'pickup_date', endDate: 'dropoff_date', location: 'pickup_location', endLocation: 'dropoff_location',
+    provider: 'vendor', vehicle: 'model', cost: 'cost', reference: 'reference', notes: 'notes',
+  },
+};
+const DATE_FIELDS = new Set<keyof BookingRecord>(['startDate', 'endDate']);
+/** A three-letter place is an airport code, stored upper-cased beside the place (as insertFlight does). */
+const airportCode = (place: unknown): string | null => (typeof place === 'string' && /^[A-Za-z]{3}$/.test(place.trim()) ? place.trim().toUpperCase() : null);
+
+/** Column → value pairs for the fields of `values` this kind stores. */
+const bookingColumns = (kind: WbBookingKind, values: BookingPatch): Array<[string, unknown]> => {
+  const out: Array<[string, unknown]> = [];
+  for (const [field, column] of Object.entries(BOOKING_COLUMNS[kind]) as Array<[keyof BookingRecord, string]>) {
+    const value = (values as Record<string, unknown>)[field];
+    if (value === undefined) continue;
+    out.push([column, DATE_FIELDS.has(field) ? (value || null) : value]);
+    if (kind === 'transfer' && field === 'location') out.push(['departure_airport_code', airportCode(value)]);
+    if (kind === 'transfer' && field === 'endLocation') out.push(['arrival_airport_code', airportCode(value)]);
+  }
+  return out;
+};
+
+/** Date columns per table, read back as YYYY-MM-DD text (a JS Date would depend on the server's time zone). */
+const BOOKING_DATE_COLUMNS: Record<WbBookingKind, [string, string]> = {
+  lodging: ['check_in_date', 'check_out_date'], transfer: ['departure_date', 'arrival_date'], car_rental: ['pickup_date', 'dropoff_date'],
+};
+const day = (value: unknown): string => (value ? String(value).slice(0, 10) : '');
+const jsonList = (value: unknown): string[] => { const list = parse<unknown>(value); return Array.isArray(list) ? list.map(String) : []; };
+
+const mapBookingRow = (kind: WbBookingKind, row: any): BookingRecord => ({
+  kind, id: row.id, tripId: row.trip_id, userId: row.user_id, status: normalizeItineraryStatus(row.status),
+  name: kind === 'lodging' ? row.name ?? '' : '',
+  startDate: day(row.start_day),
+  endDate: day(row.end_day),
+  startTime: kind === 'transfer' ? row.departure_time ?? '' : '',
+  endTime: kind === 'transfer' ? row.arrival_time ?? '' : '',
+  location: (kind === 'lodging' ? row.address : kind === 'transfer' ? row.departure_location ?? row.departure_airport_code : row.pickup_location) ?? '',
+  endLocation: (kind === 'transfer' ? row.arrival_location ?? row.arrival_airport_code : kind === 'car_rental' ? row.dropoff_location : '') ?? '',
+  provider: (kind === 'transfer' ? row.carrier : kind === 'car_rental' ? row.vendor : '') ?? '',
+  serviceNumber: kind === 'transfer' ? row.flight_number ?? '' : '',
+  transferType: kind === 'transfer' ? row.transfer_type ?? 'Flight' : '',
+  rooms: kind === 'lodging' ? Number(row.rooms ?? 1) : 0,
+  vehicle: kind === 'car_rental' ? row.model ?? '' : '',
+  cost: Number((kind === 'lodging' ? row.total_cost : row.cost) ?? 0),
+  costPerNight: kind === 'lodging' ? Number(row.cost_per_night ?? 0) : 0,
+  reference: (kind === 'transfer' ? row.booking_reference : kind === 'car_rental' ? row.reference : '') ?? '',
+  notes: kind === 'transfer' ? '' : row.notes ?? '',
+  travelerIds: jsonList(kind === 'transfer' ? row.passenger_ids : row.traveler_ids),
+  paidBy: jsonList(row.paid_by),
+});
 
 const DETAIL_FIELD_COLUMNS: Partial<Record<keyof ItineraryDetail, string>> = {
   day: 'day', time: 'time', activity: 'activity', kind: 'kind', noteBody: 'note_body', placeId: 'place_id',
@@ -237,7 +304,15 @@ const pgTx = (client: PoolClient, options: { lock?: boolean } = {}): DraftTx => 
           checklistItems: (byDetail.get(row.id) ?? []).sort((a, b) => a.position - b.position),
         }));
       }
-      return { trip, itinerary, activities, details };
+      const bookings: BookingRecord[] = [];
+      for (const kind of Object.keys(BOOKING_TABLES) as WbBookingKind[]) {
+        const [start, end] = BOOKING_DATE_COLUMNS[kind];
+        const { rows } = await q(
+          `SELECT *, to_char(${start}, 'YYYY-MM-DD') as start_day, to_char(${end}, 'YYYY-MM-DD') as end_day FROM ${BOOKING_TABLES[kind]} WHERE trip_id = $1`,
+          [tripId]);
+        bookings.push(...rows.map((row: any) => mapBookingRow(kind, row)));
+      }
+      return { trip, itinerary, activities, details, bookings };
     },
     async createItinerary(itinerary) {
       await q(
@@ -286,15 +361,40 @@ const pgTx = (client: PoolClient, options: { lock?: boolean } = {}): DraftTx => 
       await q('DELETE FROM itinerary_checklist_items WHERE detail_id = $1', [id]);
       await q('DELETE FROM itinerary_details WHERE id = $1', [id]);
     },
-    async activityHasSharedState(activityId) {
+    async insertBooking(b) {
+      const people = json(b.travelerIds);
+      const fixed: Array<[string, unknown]> = b.kind === 'transfer'
+        ? [['id', b.id], ['user_id', b.userId], ['trip_id', b.tripId], ['passenger_name', ''], ['passenger_ids', people], ['paid_by', '[]']]
+        : [['id', b.id], ['user_id', b.userId], ['trip_id', b.tripId], ['traveler_ids', people], ['paid_by', '[]']];
+      // Required columns of the flights and car_rentals tables that a booking may leave empty.
+      const defaults: Array<[string, unknown]> = b.kind === 'car_rental' ? [['prepaid', '']] : [];
+      const columns = [...fixed, ...defaults, ...bookingColumns(b.kind, b)];
+      await q(
+        `INSERT INTO ${BOOKING_TABLES[b.kind]} (${columns.map(([c]) => c).join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')})`,
+        columns.map(([, v]) => v));
+    },
+    async updateBooking(kind, id, patch) {
+      const columns = bookingColumns(kind, patch);
+      if (!columns.length) return;
+      await q(`UPDATE ${BOOKING_TABLES[kind]} SET ${columns.map(([c], i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`, [id, ...columns.map(([, v]) => v)]);
+    },
+    async deleteBooking(kind, id) {
+      await q(`DELETE FROM ${BOOKING_TABLES[kind]} WHERE id = $1`, [id]);
+    },
+    async activityHasSharedState(activityId, ownSourceType) {
+      const expenses = (await q('SELECT source_type, payer_ids FROM expenses WHERE source_id = $1 LIMIT 20', [activityId])).rows;
+      if (expenses.some((e: any) => !(ownSourceType && e.source_type === ownSourceType && !jsonList(e.payer_ids).length))) return true;
       for (const sql of [
-        'SELECT id FROM expenses WHERE source_id = $1 LIMIT 1',
         'SELECT id FROM item_votes WHERE item_id = $1 LIMIT 1',
         'SELECT stars FROM item_ratings WHERE item_id = $1 LIMIT 1',
       ]) {
         if ((await q(sql, [activityId])).rows.length) return true;
       }
       return false;
+    },
+    async sourceExpense(sourceType, sourceId) {
+      const row = (await q('SELECT amount, payer_ids FROM expenses WHERE source_type = $1 AND source_id = $2 LIMIT 1', [sourceType, sourceId])).rows[0];
+      return row ? { amount: Number(row.amount ?? 0), payerIds: jsonList(row.payer_ids) } : null;
     },
   };
 };

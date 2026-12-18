@@ -22,19 +22,23 @@ import type {
   ItineraryDraftApplication,
   ItineraryDraftRevision,
   LiveProjection,
+  WbBookingKind,
   WbItinerary,
   WbTarget,
 } from '../../types';
 import {
   applicationIdForHash,
   DraftStoreConflict,
+  type BookingPatch,
+  type BookingRecord,
   type DraftStore,
   type DraftTx,
   type LiveTripRaw,
 } from '../store/draftStoreTypes';
 import { diffAgainstLive, fieldsForAdd } from './itineraryDiff';
 import { storedDateForDay, tripCalendar, validateItineraryPayload, type TripCalendar, type ValidationIssue } from './itinerarySchema';
-import { PROTECTED_STATUSES, projectLive, targetKey } from './liveProjection';
+import { mirrorTargets, SOURCE_TYPES, syncExpenseMirrors } from './bookingExpenses';
+import { isBookingKind, joinLodgingNotes, LOCKED_STATUSES, projectLive, splitLodgingNotes, targetKey } from './liveProjection';
 
 // The draft service (spec §5, plan tasks 1.13, 1.15–1.17). All business rules live here and run
 // against the adapter-owned DraftTx, so Postgres and Firestore behave the same.
@@ -108,6 +112,7 @@ const validate = async (tripId: string, payload: unknown): Promise<WbItinerary> 
 const itemRefs = (payload: WbItinerary): string[] => [
   ...payload.days.flatMap((day) => day.items.map((item) => item.ref)),
   ...(payload.unscheduled ?? []).map((item) => item.ref),
+  ...(payload.bookings ?? []).map((booking) => booking.ref),
 ];
 
 /** Keeps each ref's server lineage key across revisions; new refs get a new key. */
@@ -399,7 +404,65 @@ const detailState = (d: Partial<ItineraryDetail>) => ({
   estimatedCost: d.estimatedCost == null ? null : Number(d.estimatedCost), estimatedCostCurrency: d.estimatedCostCurrency ?? null,
   entries: (d.checklistItems ?? []).slice().sort((a, b) => a.position - b.position).map((c) => [c.label, c.checkedBy ?? null]),
 });
+const bookingState = (b: Partial<BookingRecord>) => ({
+  status: normalizeItineraryStatus(b.status), name: b.name ?? '', startDate: b.startDate || null, endDate: b.endDate || null,
+  startTime: b.startTime || null, endTime: b.endTime || null, location: b.location || null, endLocation: b.endLocation || null,
+  provider: b.provider || null, serviceNumber: b.serviceNumber || null, transferType: b.transferType || null, rooms: b.rooms ?? null,
+  vehicle: b.vehicle || null, cost: Number(b.cost ?? 0), reference: b.reference || null, notes: b.notes || null,
+});
 const stateHash = (state: unknown): string => canonicalOperationHash(state);
+
+/** The booking fields undo writes back: everything a draft can change. */
+const BOOKING_RESTORE_FIELDS = [
+  'status', 'name', 'startDate', 'endDate', 'startTime', 'endTime', 'location', 'endLocation', 'provider', 'serviceNumber',
+  'transferType', 'rooms', 'vehicle', 'cost', 'costPerNight', 'reference', 'notes',
+] as const satisfies ReadonlyArray<keyof BookingPatch>;
+
+const nightsBetween = (from: string, to: string): number => {
+  const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+  return Number.isFinite(ms) ? Math.round(ms / 86_400_000) : 0;
+};
+
+/** The stored booking fields a draft change sets, from DraftItemFields values. */
+const bookingPatch = (kind: WbBookingKind, fields: Partial<DraftItemFields>, current: BookingRecord | null): BookingPatch => {
+  const patch: BookingPatch = {};
+  const textOf = (value: unknown) => (value == null ? '' : String(value));
+  if (kind === 'lodging' && fields.title !== undefined) patch.name = textOf(fields.title);
+  if (fields.startDate !== undefined) patch.startDate = textOf(fields.startDate);
+  if (fields.endDate !== undefined) patch.endDate = textOf(fields.endDate);
+  if (fields.time !== undefined) patch.startTime = textOf(fields.time);
+  if (fields.endTime !== undefined) patch.endTime = textOf(fields.endTime);
+  if (fields.locationText !== undefined) patch.location = textOf(fields.locationText);
+  if (fields.endLocationText !== undefined) patch.endLocation = textOf(fields.endLocationText);
+  if (fields.provider !== undefined) patch.provider = textOf(fields.provider);
+  if (fields.serviceNumber !== undefined) patch.serviceNumber = textOf(fields.serviceNumber);
+  if (fields.transferType !== undefined) patch.transferType = textOf(fields.transferType) || 'Flight';
+  if (fields.rooms !== undefined) patch.rooms = fields.rooms ?? 1;
+  if (fields.vehicle !== undefined) patch.vehicle = textOf(fields.vehicle);
+  if (fields.notes !== undefined) patch.notes = textOf(fields.notes);
+  if (fields.status !== undefined) patch.status = normalizeItineraryStatus(fields.status ?? 'Proposed');
+  if (fields.cost !== undefined) patch.cost = fields.cost ?? 0;
+  if (fields.reference !== undefined) patch.reference = textOf(fields.reference);
+  if (kind === 'lodging' && (fields.notes !== undefined || fields.reference !== undefined)) {
+    // The confirmation number lives in a notes line (lodging has no column for it).
+    const now = splitLodgingNotes(current?.notes);
+    patch.notes = joinLodgingNotes(fields.notes !== undefined ? fields.notes ?? null : now.notes, fields.reference !== undefined ? fields.reference ?? null : now.reference);
+    delete patch.reference;
+  }
+  if (kind === 'lodging' && (patch.cost !== undefined || patch.startDate !== undefined || patch.endDate !== undefined)) {
+    const total = patch.cost ?? current?.cost ?? 0;
+    const nights = nightsBetween(patch.startDate ?? current?.startDate ?? '', patch.endDate ?? current?.endDate ?? '');
+    patch.costPerNight = nights > 0 ? Math.round((total / nights) * 100) / 100 : total;
+  }
+  return patch;
+};
+
+const newBooking = (kind: WbBookingKind, tripId: string, userId: string, travelerIds: string[], fields: DraftItemFields): BookingRecord => ({
+  kind, id: randomUUID(), tripId, userId, status: 'Proposed', name: '', startDate: '', endDate: '', startTime: '', endTime: '',
+  location: '', endLocation: '', provider: '', serviceNumber: '', transferType: kind === 'transfer' ? 'Flight' : '',
+  rooms: kind === 'lodging' ? 1 : 0, vehicle: '', cost: 0, costPerNight: 0, reference: '', notes: '', travelerIds,
+  ...bookingPatch(kind, fields, null),
+});
 
 /** The Activity fields a draft change sets, from DraftItemFields values. */
 const activityPatch = (fields: Partial<DraftItemFields>, current: Activity | null, calendar: TripCalendar): Partial<Activity> => {
@@ -421,9 +484,12 @@ const activityPatch = (fields: Partial<DraftItemFields>, current: Activity | nul
   if (fields.estimatedCostCurrency !== undefined) patch.estimatedCostCurrency = fields.estimatedCostCurrency;
   if (fields.needsBooking !== undefined && fields.needsBooking !== null) {
     const status = current ? normalizeItineraryStatus(current.status) : 'Proposed';
-    // Only Proposed ⇄ Needs Booking; nothing else ever touches status.
+    // Only Proposed ⇄ Needs Booking here; Booked comes only from an explicit status a person applies.
     if (status === 'Proposed' || status === 'Needs Booking') patch.status = fields.needsBooking ? 'Needs Booking' : 'Proposed';
   }
+  if (fields.status === 'Booked') patch.status = 'Booked';
+  if (fields.cost !== undefined) patch.cost = fields.cost ?? 0;
+  if (fields.reference !== undefined) patch.reference = fields.reference ?? '';
   return patch;
 };
 
@@ -489,7 +555,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     const selected = operationIds.map((id) => byId.get(id)!);
     if (selected.some((op) => !op.selectable)) throw new PlanningError('OPERATION_NOT_APPLICABLE', 409, 'A selected change cannot be applied (it conflicts with a booked or deleted item).');
     if (actor.kind !== 'human' && selected.some((op) => op.requiresHuman)) {
-      throw new PlanningError('HUMAN_REVIEW_REQUIRED', 403, 'Removing live items needs a person to review and apply it in the app.');
+      throw new PlanningError('HUMAN_REVIEW_REQUIRED', 403, 'Removals, bookings, real costs and changes to booked items need a person to review and apply them in the app.');
     }
     const writes = FIXED_WRITES_PER_APPLY + selected.reduce((sum, op) => sum + writesFor(op, raw), 0);
     const bytes = Buffer.byteLength(JSON.stringify(selected), 'utf8') * 2;
@@ -499,6 +565,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
 
     const activities = new Map(raw.activities.map((a) => [a.id, a]));
     const details = new Map(raw.details.map((d) => [d.id, d]));
+    const bookings = new Map((raw.bookings ?? []).map((b) => [b.id, b]));
     // Every read happens before the first write (Firestore transactions require it).
     for (const op of selected) {
       if (op.kind === 'remove' && op.target?.type === 'activity' && await tx.activityHasSharedState(op.target.id)) {
@@ -509,7 +576,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     const createdAt = nowIso();
     let itinerary: Itinerary | null = raw.itinerary;
     const needsItinerary = selected.some((op) => op.kind === 'set_theme' || op.kind === 'set_guide'
-      || (op.kind === 'add' && op.itemKind !== 'activity'));
+      || (op.kind === 'add' && op.itemKind !== 'activity' && !isBookingKind(op.itemKind)));
     if (!itinerary && needsItinerary) {
       itinerary = {
         id: randomUUID(), userId: actor.userId, tripId, destination: raw.trip.destination || raw.trip.name || 'Trip',
@@ -527,7 +594,13 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
         const lineageKey = op.ref ? revision.lineage[op.ref] ?? null : null;
         let target: WbTarget;
         let afterHash: string;
-        if (op.itemKind === 'activity') {
+        if (isBookingKind(op.itemKind)) {
+          const booking = newBooking(op.itemKind, tripId, actor.userId, travelerIds, fields);
+          await tx.insertBooking(booking);
+          bookings.set(booking.id, booking);
+          target = { type: op.itemKind, id: booking.id };
+          afterHash = stateHash(bookingState(booking));
+        } else if (op.itemKind === 'activity') {
           const activity: Activity = {
             id: randomUUID(), userId: actor.userId, tripId, status: 'Proposed', activityType: 'Tour', date: '', name: '',
             startLocation: '', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '',
@@ -558,7 +631,14 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
         steps.push({ operationId: op.id, kind: 'add', target, ref: op.ref, lineageKey, before: null, afterHash });
       } else if ((op.kind === 'update' || op.kind === 'conflict') && op.target) {
         const fields = changeMap(op);
-        if (op.target.type === 'activity') {
+        if (isBookingKind(op.target.type)) {
+          const current = bookings.get(op.target.id)!;
+          const patch = bookingPatch(op.target.type, fields, current);
+          await tx.updateBooking(op.target.type, current.id, patch);
+          const after = { ...current, ...patch };
+          bookings.set(current.id, after);
+          steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(bookingState(after)) });
+        } else if (op.target.type === 'activity') {
           const current = activities.get(op.target.id)!;
           const patch = activityPatch(fields, current, calendar);
           await tx.updateActivity(current.id, patch);
@@ -579,7 +659,9 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(detailState(after)) });
         }
       } else if (op.kind === 'remove' && op.target) {
-        if (op.target.type === 'activity') {
+        if (isBookingKind(op.target.type)) {
+          throw new PlanningError('OPERATION_NOT_APPLICABLE', 409, 'Remove lodging, transfers and car rentals from the trip page.');
+        } else if (op.target.type === 'activity') {
           const current = activities.get(op.target.id)!;
           await tx.deleteActivity(current.id);
           steps.push({ operationId: op.id, kind: 'remove', target: op.target, ref: null, lineageKey: null, before: { ...current }, afterHash: stateHash(null) });
@@ -628,7 +710,10 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     }));
     return { application, draft: updated, replayed: false, remaining };
   });
-  if (!result.replayed) logInfo(`[itinerary-drafts] applied ${operationIds.length} change(s) to trip ${tripId} from draft ${draftId}`);
+  if (!result.replayed) {
+    logInfo(`[itinerary-drafts] applied ${operationIds.length} change(s) to trip ${tripId} from draft ${draftId}`);
+    if (trip) await syncExpenseMirrors({ tripId, groupId: trip.groupId, userId: actor.userId }, mirrorTargets(result.application.steps), runTx);
+  }
   return result;
 };
 
@@ -648,7 +733,14 @@ export class UndoConflictError extends PlanningError {
   }
 }
 
-export const undoApplication = async (actor: DraftActor, tripId: string, draftId: string, applicationId: string): Promise<ItineraryDraftApplication> =>
+export const undoApplication = async (actor: DraftActor, tripId: string, draftId: string, applicationId: string): Promise<ItineraryDraftApplication> => {
+  const undone = await undoInTransaction(actor, tripId, draftId, applicationId);
+  const trip = await db.getTripById(tripId);
+  if (trip) await syncExpenseMirrors({ tripId, groupId: trip.groupId, userId: actor.userId }, mirrorTargets(undone.steps), runTx);
+  return undone;
+};
+
+const undoInTransaction = async (actor: DraftActor, tripId: string, draftId: string, applicationId: string): Promise<ItineraryDraftApplication> =>
   runTx(async (tx) => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
@@ -661,11 +753,13 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
     const raw = await tx.loadLive(tripId);
     const activities = new Map(raw.activities.map((a) => [a.id, a]));
     const details = new Map(raw.details.map((d) => [d.id, d]));
+    const bookings = new Map((raw.bookings ?? []).map((b) => [b.id, b]));
     const blockers: UndoBlocker[] = [];
     const currentHash = (step: DraftApplicationStep): string => {
       if (step.kind === 'set_theme') return stateHash(raw.itinerary?.dayThemes?.[String((step.before as { day: number }).day)] ?? null);
       if (step.kind === 'set_guide') return stateHash(raw.itinerary?.planMarkdown ?? null);
       if (step.target.type === 'activity') { const a = activities.get(step.target.id); return stateHash(a ? activityState(a) : null); }
+      if (isBookingKind(step.target.type)) { const b = bookings.get(step.target.id); return stateHash(b ? bookingState(b) : null); }
       const d = details.get(step.target.id); return stateHash(d ? detailState(d) : null);
     };
     for (const step of application.steps) {
@@ -676,11 +770,12 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
         continue;
       }
       if (currentHash(step) !== step.afterHash) { blockers.push({ operationId: step.operationId, target: step.target, reason: 'CHANGED_SINCE' }); continue; }
-      if (step.target.type === 'activity') {
-        const current = activities.get(step.target.id);
-        if (current && PROTECTED_STATUSES.has(normalizeItineraryStatus(current.status))) {
+      if (step.target.type === 'activity' || isBookingKind(step.target.type)) {
+        // Unchanged since the apply (checked above), so a Booked status here is the one the apply set.
+        const current = step.target.type === 'activity' ? activities.get(step.target.id) : bookings.get(step.target.id);
+        if (current && LOCKED_STATUSES.has(normalizeItineraryStatus(current.status))) {
           blockers.push({ operationId: step.operationId, target: step.target, reason: 'PROTECTED' });
-        } else if (step.kind === 'add' && await tx.activityHasSharedState(step.target.id)) {
+        } else if (step.kind === 'add' && await tx.activityHasSharedState(step.target.id, SOURCE_TYPES[step.target.type])) {
           blockers.push({ operationId: step.operationId, target: step.target, reason: 'HAS_SHARED_STATE' });
         }
       }
@@ -692,7 +787,15 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
     for (const step of application.steps.slice().reverse()) {
       if (step.kind === 'add') {
         if (step.target.type === 'activity') await tx.deleteActivity(step.target.id);
-        else await tx.deleteDetail(step.target.id);
+        else if (isBookingKind(step.target.type)) {
+          if (step.target.type === 'lodging') {
+            // Activities planned near this lodging lose the link (Postgres does this by foreign key).
+            for (const activity of raw.activities) {
+              if (activity.nearLodgingId === step.target.id) await tx.updateActivity(activity.id, { nearLodgingId: null });
+            }
+          }
+          await tx.deleteBooking(step.target.type, step.target.id);
+        } else await tx.deleteDetail(step.target.id);
         if (step.lineageKey) await tx.deleteLineage(tripId, step.lineageKey);
       } else if (step.kind === 'update' && step.before) {
         if (step.target.type === 'activity') {
@@ -701,7 +804,11 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
             name: before.name, date: before.date, startTime: before.startTime, duration: before.duration, activityType: before.activityType,
             startLocation: before.startLocation, lat: before.lat ?? null, lng: before.lng ?? null, coordinateSource: before.coordinateSource ?? null,
             notes: before.notes ?? '', estimatedCost: before.estimatedCost ?? null, estimatedCostCurrency: before.estimatedCostCurrency ?? null, status: before.status,
+            cost: Number(before.cost ?? 0), reference: before.reference ?? '',
           });
+        } else if (isBookingKind(step.target.type)) {
+          const before = step.before as unknown as BookingRecord;
+          await tx.updateBooking(step.target.type, step.target.id, Object.fromEntries(BOOKING_RESTORE_FIELDS.map((field) => [field, before[field]])) as BookingPatch);
         } else {
           const before = step.before as unknown as ItineraryDetail;
           await tx.updateDetail(step.target.id, {

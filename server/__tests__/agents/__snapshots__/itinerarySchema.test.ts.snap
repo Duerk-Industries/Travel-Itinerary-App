@@ -35,6 +35,479 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
         },
       ],
     },
+    "bookings": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "checkInDate": {
+                "type": "string",
+              },
+              "checkOutDate": {
+                "type": "string",
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "costCurrency": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "kind": {
+                "const": "lodging",
+                "type": "string",
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "ref": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string",
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "rooms": {
+                "anyOf": [
+                  {
+                    "maximum": 50,
+                    "minimum": 1,
+                    "type": "integer",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Proposed",
+                      "Needs Booking",
+                      "Booked",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string",
+              },
+              "wbTarget": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "type": {
+                        "enum": [
+                          "activity",
+                          "itinerary_detail",
+                          "lodging",
+                          "transfer",
+                          "car_rental",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+            },
+            "required": [
+              "ref",
+              "title",
+              "kind",
+              "checkInDate",
+              "checkOutDate",
+            ],
+            "type": "object",
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "arrivalDate": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "arrivalTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "carrier": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "costCurrency": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "departureDate": {
+                "type": "string",
+              },
+              "departureTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "kind": {
+                "const": "transfer",
+                "type": "string",
+              },
+              "number": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "ref": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string",
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Proposed",
+                      "Needs Booking",
+                      "Booked",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string",
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "transferType": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Flight",
+                      "Train",
+                      "Bus",
+                      "Ferry",
+                      "Public Transit",
+                      "Private Transfer",
+                      "Other",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "wbTarget": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "type": {
+                        "enum": [
+                          "activity",
+                          "itinerary_detail",
+                          "lodging",
+                          "transfer",
+                          "car_rental",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+            },
+            "required": [
+              "ref",
+              "title",
+              "kind",
+              "departureDate",
+            ],
+            "type": "object",
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "costCurrency": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "dropoffDate": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "dropoffLocation": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "kind": {
+                "const": "car_rental",
+                "type": "string",
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "pickupDate": {
+                "type": "string",
+              },
+              "pickupLocation": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "ref": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string",
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Proposed",
+                      "Needs Booking",
+                      "Booked",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string",
+              },
+              "vendor": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "wbTarget": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "type": {
+                        "enum": [
+                          "activity",
+                          "itinerary_detail",
+                          "lodging",
+                          "transfer",
+                          "car_rental",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+            },
+            "required": [
+              "ref",
+              "title",
+              "kind",
+              "pickupDate",
+            ],
+            "type": "object",
+          },
+        ],
+      },
+      "maxItems": 100,
+      "type": "array",
+    },
     "days": {
       "items": {
         "additionalProperties": false,
@@ -85,6 +558,29 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                             "Ticketed Attraction",
                             "Tour",
                           ],
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "cost": {
+                      "anyOf": [
+                        {
+                          "maximum": 10000000,
+                          "minimum": 0,
+                          "type": "number",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "costCurrency": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Z]{3}$",
                           "type": "string",
                         },
                         {
@@ -310,6 +806,33 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
                     },
+                    "reference": {
+                      "anyOf": [
+                        {
+                          "maxLength": 100,
+                          "minLength": 1,
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "Proposed",
+                            "Needs Booking",
+                            "Booked",
+                          ],
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "time": {
                       "anyOf": [
                         {
@@ -340,6 +863,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -596,6 +1122,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -666,6 +1195,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -752,6 +1284,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -904,6 +1439,29 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   "Ticketed Attraction",
                   "Tour",
                 ],
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "maximum": 10000000,
+                "minimum": 0,
+                "type": "number",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "costCurrency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
                 "type": "string",
               },
               {
@@ -1129,6 +1687,33 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
             "type": "string",
           },
+          "reference": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Proposed",
+                  "Needs Booking",
+                  "Booked",
+                ],
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
           "time": {
             "type": "null",
           },
@@ -1151,6 +1736,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                     "enum": [
                       "activity",
                       "itinerary_detail",
+                      "lodging",
+                      "transfer",
+                      "car_rental",
                     ],
                     "type": "string",
                   },

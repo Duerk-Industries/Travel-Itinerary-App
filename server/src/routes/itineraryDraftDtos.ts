@@ -4,6 +4,7 @@ import type {
   ItineraryDraft,
   ItineraryDraftApplication,
   ItineraryDraftRevision,
+  WbBooking,
   WbItem,
   WbItinerary,
 } from '../types';
@@ -32,8 +33,8 @@ export const draftDto = (draft: ItineraryDraft) => ({
   sharedAt: draft.sharedAt ?? null,
 });
 
-const COST_KEYS = new Set(['estimatedCost', 'estimatedCostCurrency']);
-const redactItem = <T extends WbItem>(item: T, options: DtoOptions): T => {
+const COST_KEYS = new Set(['estimatedCost', 'estimatedCostCurrency', 'cost', 'costCurrency']);
+const redactItem = <T extends WbItem | WbBooking>(item: T, options: DtoOptions): T => {
   if (options.showCosts) return item;
   return Object.fromEntries(Object.entries(item).filter(([key]) => !COST_KEYS.has(key))) as T;
 };
@@ -46,12 +47,13 @@ const redactItem = <T extends WbItem>(item: T, options: DtoOptions): T => {
 export const restoreRedactedEstimates = (incoming: unknown, previous: WbItinerary): unknown => {
   if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return incoming;
   const estimates = new Map<string, Record<string, unknown>>();
-  const remember = (item: WbItem) => {
+  const remember = (item: WbItem | WbBooking) => {
     const kept = Object.fromEntries(Object.entries(item).filter(([key]) => COST_KEYS.has(key)));
     if (Object.keys(kept).length) estimates.set(item.ref, kept);
   };
   previous.days.forEach((day) => day.items.forEach(remember));
   (previous.unscheduled ?? []).forEach(remember);
+  (previous.bookings ?? []).forEach(remember);
   if (!estimates.size) return incoming;
   const fill = (item: unknown): unknown => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
@@ -69,6 +71,7 @@ export const restoreRedactedEstimates = (incoming: unknown, previous: WbItinerar
         : day)),
     } : {}),
     ...(Array.isArray(payload.unscheduled) ? { unscheduled: payload.unscheduled.map(fill) } : {}),
+    ...(Array.isArray(payload.bookings) ? { bookings: payload.bookings.map(fill) } : {}),
   };
 };
 
@@ -80,6 +83,7 @@ export const payloadDto = (payload: WbItinerary, options: DtoOptions): WbItinera
   tripGuideMarkdown: payload.tripGuideMarkdown,
   days: payload.days.map((day) => ({ dayNumber: day.dayNumber ?? null, date: day.date ?? null, theme: day.theme, items: day.items.map((item) => redactItem(item, options)) })),
   unscheduled: (payload.unscheduled ?? []).map((item) => redactItem(item, options)),
+  bookings: (payload.bookings ?? []).map((booking) => redactItem(booking, options)),
   removals: payload.removals ?? [],
   assumptions: payload.assumptions ?? [],
   openQuestions: payload.openQuestions ?? [],
@@ -111,6 +115,7 @@ const operationDto = (op: DraftOperation, options: DtoOptions) => ({
   day: op.day,
   moved: op.moved,
   requiresHuman: op.requiresHuman,
+  humanReason: op.humanReason ?? (op.requiresHuman ? 'removal' : null),
   selectable: op.selectable,
   conflict: op.conflict ?? null,
   possibleDuplicateOf: op.possibleDuplicateOf ?? null,

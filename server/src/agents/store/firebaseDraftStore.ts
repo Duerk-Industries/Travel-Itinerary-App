@@ -14,10 +14,13 @@ import type {
   ItineraryDraftFeedback,
   ItineraryDraftRevision,
   Trip,
+  WbBookingKind,
 } from '../../types';
 import {
   applicationIdForHash,
   DraftStoreConflict,
+  type BookingPatch,
+  type BookingRecord,
   FORMER_MEMBER_ID,
   type DraftLineageRecord,
   type DraftListCursor,
@@ -67,6 +70,86 @@ const normalizeActivity = (id: string, data: any): Activity => ({
   paidBy: Array.isArray(data.paidBy) ? data.paidBy : [],
   travelerIds: Array.isArray(data.travelerIds) ? data.travelerIds : [],
 });
+
+// Bookings: one normalized record (BookingRecord), three collections with the field names the app's
+// own writes use (lodgings snake_case, flights and car rentals camelCase).
+const BOOKING_COLLECTIONS: Record<WbBookingKind, { collection: string; tripField: string }> = {
+  lodging: { collection: 'lodgings', tripField: 'trip_id' },
+  transfer: { collection: 'flights', tripField: 'tripId' },
+  car_rental: { collection: 'car_rentals', tripField: 'tripId' },
+};
+const BOOKING_FIELDS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, string>>> = {
+  lodging: {
+    status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', location: 'address', rooms: 'rooms',
+    cost: 'total_cost', costPerNight: 'cost_per_night', notes: 'notes',
+  },
+  transfer: {
+    status: 'status', startDate: 'departureDate', endDate: 'arrivalDate', startTime: 'departureTime', endTime: 'arrivalTime',
+    location: 'departureLocation', endLocation: 'arrivalLocation', provider: 'carrier', serviceNumber: 'flightNumber',
+    transferType: 'transferType', cost: 'cost', reference: 'bookingReference',
+  },
+  car_rental: {
+    status: 'status', startDate: 'pickupDate', endDate: 'dropoffDate', location: 'pickupLocation', endLocation: 'dropoffLocation',
+    provider: 'vendor', vehicle: 'model', cost: 'cost', reference: 'reference', notes: 'notes',
+  },
+};
+const airportCode = (place: unknown): string | null => (typeof place === 'string' && /^[A-Za-z]{3}$/.test(place.trim()) ? place.trim().toUpperCase() : null);
+
+const bookingFields = (kind: WbBookingKind, values: BookingPatch): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [field, name] of Object.entries(BOOKING_FIELDS[kind]) as Array<[keyof BookingRecord, string]>) {
+    const value = (values as Record<string, unknown>)[field];
+    if (value === undefined) continue;
+    // A three-letter place is an airport code, upper-cased like the app's own flight writes.
+    out[name] = kind === 'transfer' && (field === 'location' || field === 'endLocation') ? airportCode(value) ?? value : value;
+    if (kind === 'transfer' && field === 'location') out.departureAirportCode = airportCode(value);
+    if (kind === 'transfer' && field === 'endLocation') out.arrivalAirportCode = airportCode(value);
+  }
+  return out;
+};
+
+const firstText = (...values: unknown[]): string => {
+  for (const value of values) if (value !== undefined && value !== null) return String(value);
+  return '';
+};
+const list = (...values: unknown[]): string[] => {
+  for (const value of values) if (Array.isArray(value)) return value.map(String);
+  return [];
+};
+
+/** Reads both spellings the app accepts (camelCase first, as normalizeLodgingRecord does). */
+const normalizeBooking = (kind: WbBookingKind, id: string, d: any): BookingRecord => ({
+  kind, id, tripId: firstText(d.tripId, d.trip_id), userId: firstText(d.userId, d.user_id), status: normalizeItineraryStatus(d.status),
+  name: kind === 'lodging' ? firstText(d.name) : '',
+  startDate: firstText(kind === 'lodging' ? d.checkInDate ?? d.check_in_date : kind === 'transfer' ? d.departureDate : d.pickupDate).slice(0, 10),
+  endDate: firstText(kind === 'lodging' ? d.checkOutDate ?? d.check_out_date : kind === 'transfer' ? d.arrivalDate : d.dropoffDate).slice(0, 10),
+  startTime: kind === 'transfer' ? firstText(d.departureTime) : '',
+  endTime: kind === 'transfer' ? firstText(d.arrivalTime) : '',
+  location: kind === 'lodging' ? firstText(d.address) : kind === 'transfer' ? firstText(d.departureLocation, d.departureAirportCode) : firstText(d.pickupLocation),
+  endLocation: kind === 'transfer' ? firstText(d.arrivalLocation, d.arrivalAirportCode) : kind === 'car_rental' ? firstText(d.dropoffLocation) : '',
+  provider: kind === 'transfer' ? firstText(d.carrier) : kind === 'car_rental' ? firstText(d.vendor) : '',
+  serviceNumber: kind === 'transfer' ? firstText(d.flightNumber) : '',
+  transferType: kind === 'transfer' ? firstText(d.transferType) || 'Flight' : '',
+  rooms: kind === 'lodging' ? Number(d.rooms ?? 1) : 0,
+  vehicle: kind === 'car_rental' ? firstText(d.model) : '',
+  cost: Number((kind === 'lodging' ? d.totalCost ?? d.total_cost : d.cost) ?? 0) || 0,
+  costPerNight: kind === 'lodging' ? Number(d.costPerNight ?? d.cost_per_night ?? 0) || 0 : 0,
+  reference: kind === 'transfer' ? firstText(d.bookingReference) : kind === 'car_rental' ? firstText(d.reference) : '',
+  notes: kind === 'transfer' ? '' : firstText(d.notes),
+  travelerIds: kind === 'transfer' ? list(d.passengerIds) : list(d.travelerIds, d.traveler_ids),
+  paidBy: list(d.paidBy, d.paid_by),
+});
+
+/** A new booking document as the app's own insert writes it. */
+const newBookingDoc = (b: BookingRecord): Record<string, unknown> => {
+  const createdAt = new Date().toISOString();
+  const common = b.kind === 'lodging'
+    ? { id: b.id, user_id: b.userId, trip_id: b.tripId, refund_by: '', features: [], place_id: '', paid_by: [], traveler_ids: b.travelerIds, imageUrl: '' }
+    : b.kind === 'transfer'
+      ? { id: b.id, userId: b.userId, tripId: b.tripId, passengerName: '', passengerIds: b.travelerIds, paidBy: [], createdAt }
+      : { id: b.id, userId: b.userId, tripId: b.tripId, prepaid: '', paidBy: [], travelerIds: b.travelerIds, createdAt };
+  return { ...common, ...bookingFields(b.kind, b) };
+};
 
 const stripListed = (data: Record<string, unknown>): ItineraryDraft => {
   const { listed: _listed, ...draft } = data;
@@ -228,7 +311,13 @@ const fbTx = (db: Firestore, tx: Transaction) => {
           };
         });
       }
-      return { trip, itinerary, activities, details };
+      const bookings: BookingRecord[] = [];
+      for (const kind of Object.keys(BOOKING_COLLECTIONS) as WbBookingKind[]) {
+        const { collection, tripField } = BOOKING_COLLECTIONS[kind];
+        const snap = await tx.get(col(collection).where(tripField, '==', tripId));
+        bookings.push(...snap.docs.map((doc) => normalizeBooking(kind, doc.id, doc.data())));
+      }
+      return { trip, itinerary, activities, details, bookings };
     },
     async createItinerary(itinerary) {
       set(col('itineraries').doc(itinerary.id), itinerary as unknown as Record<string, unknown>);
@@ -269,11 +358,28 @@ const fbTx = (db: Firestore, tx: Transaction) => {
       checklistRefs.delete(detailId);
       remove(col('itinerary_details').doc(detailId));
     },
-    async activityHasSharedState(activityId) {
-      for (const [collection, field] of [['expenses', 'sourceId'], ['item_votes', 'itemId'], ['item_ratings', 'itemId']] as const) {
+    async insertBooking(booking) {
+      set(col(BOOKING_COLLECTIONS[booking.kind].collection).doc(booking.id), newBookingDoc(booking));
+    },
+    async updateBooking(kind, id, patch) {
+      const fields = bookingFields(kind, patch);
+      if (Object.keys(fields).length) set(col(BOOKING_COLLECTIONS[kind].collection).doc(id), fields, true);
+    },
+    async deleteBooking(kind, id) {
+      remove(col(BOOKING_COLLECTIONS[kind].collection).doc(id));
+    },
+    async activityHasSharedState(activityId, ownSourceType) {
+      const expenses = (await query(col('expenses').where('sourceId', '==', activityId).limit(20), 'activityHasSharedState')).docs.map((doc) => doc.data());
+      if (expenses.some((e) => !(ownSourceType && e.sourceType === ownSourceType && !list(e.payerIds).length))) return true;
+      for (const [collection, field] of [['item_votes', 'itemId'], ['item_ratings', 'itemId']] as const) {
         if (!(await query(col(collection).where(field, '==', activityId).limit(1), 'activityHasSharedState')).empty) return true;
       }
       return false;
+    },
+    async sourceExpense(sourceType, sourceId) {
+      const snap = await query(col('expenses').where('sourceId', '==', sourceId).limit(20), 'sourceExpense');
+      const found = snap.docs.map((doc) => doc.data()).find((e) => e.sourceType === sourceType);
+      return found ? { amount: Number(found.amount ?? 0) || 0, payerIds: list(found.payerIds) } : null;
     },
   };
 

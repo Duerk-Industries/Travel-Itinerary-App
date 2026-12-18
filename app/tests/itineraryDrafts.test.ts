@@ -1,5 +1,7 @@
 import {
   applyDraftOperations,
+  addedItemDetails,
+  bookingFactsSummary,
   defaultSelection,
   describeChange,
   DraftApiError,
@@ -40,6 +42,44 @@ describe('itinerary draft helpers', () => {
       op({ id: 'update', kind: 'update' }),
     ];
     expect(defaultSelection(ops)).toEqual(['add', 'update']);
+  });
+
+  it('preselects a booking a person must accept, but not a removal', () => {
+    const ops = [
+      op({ id: 'booked', itemKind: 'lodging', day: null, requiresHuman: true, humanReason: 'booking' }),
+      op({ id: 'remove', kind: 'remove', requiresHuman: true, humanReason: 'removal' }),
+    ];
+    expect(defaultSelection(ops)).toEqual(['booked']);
+  });
+
+  it('puts lodging, transfers and car rentals in their own group, first', () => {
+    const groups = groupOperationsByDay([op({ id: 'a', day: 1 }), op({ id: 'f', itemKind: 'transfer', day: null }), op({ id: 'n', day: null }),
+      op({ id: 'l', kind: 'update', itemKind: 'lodging', target: { type: 'lodging', id: 'x' }, day: null })]);
+    expect(groups.map((g) => [g.bookings ?? false, g.day, g.operations.map((o) => o.id)])).toEqual([[true, null, ['f', 'l']], [false, 1, ['a']], [false, null, ['n']]]);
+  });
+
+  it('describes a new booking: its dates, route and what accepting it records', () => {
+    const flight = op({
+      itemKind: 'transfer', day: null, requiresHuman: true, humanReason: 'booking', changes: [
+        { field: 'startDate', from: null, to: '2027-07-06' }, { field: 'time', from: null, to: '08:15' },
+        { field: 'endDate', from: null, to: '2027-07-06' }, { field: 'endTime', from: null, to: '11:40' },
+        { field: 'locationText', from: null, to: 'DEN' }, { field: 'endLocationText', from: null, to: 'JAC' },
+        { field: 'status', from: null, to: 'Booked' }, { field: 'reference', from: null, to: 'K7Q2ZP' },
+      ],
+    });
+    expect(addedItemDetails(flight)).toEqual({ when: '2027-07-06 08:15 → 2027-07-06 11:40', location: 'DEN → JAC', notes: null });
+    // No cost in the changes (the viewer cannot see costs): it is simply left out.
+    expect(bookingFactsSummary(flight, 'USD')).toBe('Booked · Confirmation K7Q2ZP');
+    expect(describeChange({ field: 'reference', from: null, to: 'K7Q2ZP' })).toBe('Confirmation: — → K7Q2ZP');
+  });
+
+  it('edits a booking in the payload, without giving a transfer notes', () => {
+    const payload: WbPayload = {
+      schema: 'wb-itinerary/v1', tripId: 't', basedOnRevision: 1, days: [],
+      bookings: [{ ref: 'f', kind: 'transfer', title: 'UA 1' }, { ref: 'l', kind: 'lodging', title: 'Inn' }],
+    };
+    expect(editItemInPayload(payload, 'f', { title: 'United 1', notes: null }, 2).bookings![0]).toEqual({ ref: 'f', kind: 'transfer', title: 'United 1' });
+    expect(editItemInPayload(payload, 'l', { title: 'The Inn', notes: 'Late check-in' }, 2).bookings![1]).toEqual({ ref: 'l', kind: 'lodging', title: 'The Inn', notes: 'Late check-in' });
   });
 
   it('describes a field change in words', () => {

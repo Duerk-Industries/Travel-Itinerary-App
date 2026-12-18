@@ -50,7 +50,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
   if (auth.scopes.includes('itinerary:draft')) {
     server.registerTool('propose_itinerary', {
       title: 'Propose an itinerary',
-      description: 'Saves a complete itinerary (wb-itinerary/v1) as a PRIVATE draft for the traveler to review in WanderBunnies. It changes nothing in their trip. Read get_trip_context first. Leave out draftId to start a new draft; pass draftId and basedOnRevision (the draft\'s latest revision) to replace the content of a draft this connection wrote. Estimates are guesses, never real expenses.',
+      description: 'Saves a complete itinerary (wb-itinerary/v1) as a PRIVATE draft for the traveler to review in WanderBunnies. It changes nothing in their trip. Read get_trip_context first. Leave out draftId to start a new draft; pass draftId and basedOnRevision (the draft\'s latest revision) to replace the content of a draft this connection wrote. Lodging, flights and other transfers, and car rentals go in `bookings` (not in days): add new ones, or change one already in the trip by giving its wbTarget from get_trip_context. When the traveler has a confirmation (for example in an email), set status \"Booked\", cost (the real total in the trip currency) and reference (the confirmation number); activities take the same three fields. The traveler must accept those in the app before they apply. Put anything else in notes. Estimates (estimatedCost) are guesses, never real expenses.',
       inputSchema: z.object({
         tripId: id,
         operationKey,
@@ -89,7 +89,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
 
     server.registerTool('revise_itinerary', {
       title: 'Revise an itinerary draft',
-      description: 'Makes small changes to a draft this connection wrote: add, update, move or remove items, or set a day theme. Give the draft\'s latest revision as basedOnRevision; if people changed it since, you get a REVISION_CONFLICT with the latest revision: read it with get_itinerary and try again. Removing an item that exists in the live trip only asks the traveler to remove it; they decide.',
+      description: 'Makes small changes to a draft this connection wrote: add, update, move or remove items, add a booking (add_booking: lodging, transfer or car rental), or set a day theme. update_item and remove_item also reach bookings by ref; a booking already in the trip is only removed by the traveler. Give the draft\'s latest revision as basedOnRevision; if people changed it since, you get a REVISION_CONFLICT with the latest revision: read it with get_itinerary and try again. Removing an item that exists in the live trip only asks the traveler to remove it; they decide.',
       inputSchema: z.object({
         tripId: id,
         draftId: id,

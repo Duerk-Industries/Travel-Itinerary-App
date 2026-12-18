@@ -127,4 +127,48 @@ describe('ItineraryDraftReview', () => {
     expect(screen.queryByTestId('draft-op-location-op-bare')).toBeNull();
     expect(screen.queryByTestId('draft-op-notes-op-bare')).toBeNull();
   });
+
+  it('groups bookings, shows what accepting one records, preselects it and leaves removals opt-in', async () => {
+    const withBookings: DraftView = {
+      ...view,
+      revision: {
+        ...view.revision,
+        payload: {
+          ...view.revision.payload,
+          bookings: [{ ref: 'sml', kind: 'lodging', title: 'Signal Mountain Lodge', status: 'Booked', cost: 900, costCurrency: 'USD', reference: 'SML-4471' }],
+        },
+      },
+      diff: {
+        ...view.diff,
+        summary: { added: 1, updated: 0, moved: 0, removed: 1, conflicts: 0, other: 0 },
+        operations: [
+          {
+            id: 'op-remove', kind: 'remove', ref: null, target: { type: 'activity', id: 'a9' }, itemKind: 'activity', title: 'Old tour', day: 1,
+            moved: false, requiresHuman: true, humanReason: 'removal', selectable: true, conflict: null, possibleDuplicateOf: null, changes: [],
+          },
+          {
+            id: 'op-lodging', kind: 'add', ref: 'sml', target: null, itemKind: 'lodging', title: 'Signal Mountain Lodge', day: null,
+            moved: false, requiresHuman: true, humanReason: 'booking', selectable: true, conflict: null, possibleDuplicateOf: null,
+            changes: [
+              { field: 'startDate', from: null, to: '2027-07-06' }, { field: 'endDate', from: null, to: '2027-07-09' },
+              { field: 'locationText', from: null, to: 'Moran, WY' }, { field: 'status', from: null, to: 'Booked' },
+              { field: 'cost', from: null, to: 900 }, { field: 'reference', from: null, to: 'SML-4471' },
+            ],
+          },
+        ],
+      },
+    };
+    const fetcher = jest.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith('/feedback') ? response(200, { feedback: [] }) : response(200, withBookings));
+    const screen = render(<ItineraryDraftReview api={{ backendUrl: 'https://api.test', headers: {}, fetcher }} tripId="trip-1" draftId="draft-1" currentUserId="user-1" onClose={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('draft-review-bookings')).toBeTruthy());
+    expect(screen.getByText('Lodging, transfers and car rentals')).toBeTruthy();
+    expect(screen.getByTestId('draft-op-when-op-lodging').props.children).toBe('2027-07-06 → 2027-07-09');
+    expect(screen.getByTestId('draft-op-location-op-lodging').props.children).toBe('Moran, WY');
+    const booking = [screen.getByTestId('draft-op-booking-op-lodging').props.children].flat().join('');
+    expect(booking).toMatch(/^Records the booking: Booked · .*900 · Confirmation SML-4471\./);
+    expect(screen.getByTestId('draft-op-toggle-op-lodging').props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getByTestId('draft-op-toggle-op-remove').props.accessibilityState).toMatchObject({ checked: false });
+    expect(screen.getByText('Removes an item from the trip.')).toBeTruthy();
+  });
 });

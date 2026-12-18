@@ -53,7 +53,7 @@ const tripContext: Skill = {
 const itineraryIntake: Skill = {
   id: 'itinerary-intake',
   name: 'Itinerary intake',
-  description: 'Saves a complete itinerary (wb-itinerary/v1) as a PRIVATE draft the traveler reviews in WanderBunnies. Nothing in their trip changes. Send {"skill":"itinerary-intake","tripId":"…","itinerary":{…}} and optionally "draftId" to replace a draft this connection wrote. The task completes with an artifact {draftId, revision, diffSummary, reviewUrl}; if the draft conflicts with live data the task asks for input and you can send a corrected itinerary on the same task.',
+  description: 'Saves a complete itinerary (wb-itinerary/v1) as a PRIVATE draft the traveler reviews in WanderBunnies. Nothing in their trip changes. Lodging, transfers and car rentals go in itinerary.bookings; status "Booked", real cost and the confirmation reference apply only after the traveler accepts them in the app. Send {"skill":"itinerary-intake","tripId":"…","itinerary":{…}} and optionally "draftId" to replace a draft this connection wrote. The task completes with an artifact {draftId, revision, diffSummary, reviewUrl}; if the draft conflicts with live data the task asks for input and you can send a corrected itinerary on the same task.',
   tags: ['itinerary', 'draft', 'write'],
   examples: ['{"skill":"itinerary-intake","tripId":"<trip id>","itinerary":{"schema":"wb-itinerary/v1","days":[]}}'],
   scope: 'itinerary:draft',

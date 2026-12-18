@@ -1577,9 +1577,13 @@ export type LegacyBlogMapArtifact = {tripId:string;dayDate:string;pointsHash:str
 
 export const WB_ITINERARY_SCHEMA = 'wb-itinerary/v1' as const;
 
+/** Live booking records a draft can add or change. A transfer is a flight, train, bus, ferry or other ride. */
+export const WB_BOOKING_KINDS = ['lodging', 'transfer', 'car_rental'] as const;
+export type WbBookingKind = (typeof WB_BOOKING_KINDS)[number];
+
 /** A typed reference to a live record of this trip. The server checks it; it is never permission. */
 export interface WbTarget {
-  type: 'activity' | 'itinerary_detail';
+  type: 'activity' | 'itinerary_detail' | WbBookingKind;
   id: string;
 }
 
@@ -1627,7 +1631,23 @@ interface WbItemBase {
   notes?: string | null;
 }
 
-export interface WbActivityItem extends WbItemBase {
+/** Statuses a draft may propose. Booked is applied only by a person. */
+export type WbProposedStatus = 'Proposed' | 'Needs Booking' | 'Booked';
+
+/**
+ * Booking facts a draft may carry. A person applies them; an assistant's direct apply never does.
+ * `cost` is the real total in the trip's currency (unlike `estimatedCost`), and `reference` is the
+ * confirmation number, which is written but never read back to an assistant.
+ */
+interface WbBookingFacts {
+  status?: WbProposedStatus | null;
+  cost?: number | null;
+  /** When given, must be the trip's currency. */
+  costCurrency?: string | null;
+  reference?: string | null;
+}
+
+export interface WbActivityItem extends WbItemBase, WbBookingFacts {
   kind: 'activity';
   activityType?: ActivityType | null;
   durationMinutes?: number | null;
@@ -1635,6 +1655,7 @@ export interface WbActivityItem extends WbItemBase {
   placeDetails?: WbPlaceDetails | null;
   estimatedCost?: number | null;
   estimatedCostCurrency?: string | null;
+  /** Ignored when `status` is given. */
   needsBooking?: boolean | null;
 }
 
@@ -1656,7 +1677,55 @@ export interface WbChecklistItem extends WbItemBase {
 }
 
 export type WbItem = WbActivityItem | WbPlaceItem | WbNoteItem | WbChecklistItem;
-export type WbItemKind = WbItem['kind'];
+
+/** A booking spans dates rather than sitting on one day, so it lives in `bookings`, not `days`. */
+interface WbBookingBase extends WbBookingFacts {
+  ref: string;
+  wbTarget?: WbTarget | null;
+  /** Shown to people. A lodging stores it as its name; a transfer or car rental only displays it. */
+  title: string;
+}
+
+export interface WbLodgingBooking extends WbBookingBase {
+  kind: 'lodging';
+  checkInDate: string;
+  checkOutDate: string;
+  address?: string | null;
+  rooms?: number | null;
+  notes?: string | null;
+}
+
+export const WB_TRANSFER_TYPES = ['Flight', 'Train', 'Bus', 'Ferry', 'Public Transit', 'Private Transfer', 'Other'] as const;
+
+export interface WbTransferBooking extends WbBookingBase {
+  kind: 'transfer';
+  transferType?: (typeof WB_TRANSFER_TYPES)[number] | null;
+  departureDate: string;
+  departureTime?: string | null;
+  arrivalDate?: string | null;
+  arrivalTime?: string | null;
+  /** Airport code or place, e.g. "JAC" or "Lisbon Oriente". */
+  from?: string | null;
+  to?: string | null;
+  carrier?: string | null;
+  /** Flight or service number, e.g. "UA 1234". */
+  number?: string | null;
+}
+
+export interface WbCarRentalBooking extends WbBookingBase {
+  kind: 'car_rental';
+  pickupDate: string;
+  dropoffDate?: string | null;
+  pickupLocation?: string | null;
+  dropoffLocation?: string | null;
+  /** Rental company; the title is used when omitted. */
+  vendor?: string | null;
+  model?: string | null;
+  notes?: string | null;
+}
+
+export type WbBooking = WbLodgingBooking | WbTransferBooking | WbCarRentalBooking;
+export type WbItemKind = WbItem['kind'] | WbBookingKind;
 
 export interface WbDay {
   /** 1-based. Required for month-only trips; for dated trips it must match `date`. */
@@ -1690,6 +1759,8 @@ export interface WbItinerary {
   days: WbDay[];
   /** Activities with no day. Only `kind: 'activity'` can be unscheduled. */
   unscheduled?: WbActivityItem[];
+  /** Lodging, transfers and car rentals to add, or to change when they carry a wbTarget. */
+  bookings?: WbBooking[];
   removals?: WbRemoval[];
   assumptions?: string[];
   openQuestions?: WbOpenQuestion[];
@@ -1757,13 +1828,31 @@ export interface DraftItemFields {
   needsBooking: boolean | null;
   entries: string[] | null;
   position: number | null;
+  /** Bookings: ISO dates (check-in/out, departure/arrival, pick-up/drop-off). */
+  startDate?: string | null;
+  endDate?: string | null;
+  endTime?: string | null;
+  endLocationText?: string | null;
+  /** Carrier (transfer) or rental company (car rental). */
+  provider?: string | null;
+  /** Flight or service number. */
+  serviceNumber?: string | null;
+  transferType?: string | null;
+  rooms?: number | null;
+  vehicle?: string | null;
+  /** Live status; in a proposal only set when the draft asks for Booked (activities) or any status (bookings). */
+  status?: string | null;
+  /** Real cost in the trip currency; null when none is recorded. */
+  cost?: number | null;
+  /** Confirmation number. */
+  reference?: string | null;
 }
 
 /** One live item as the draft engine sees it. */
 export interface LiveItem {
   target: WbTarget;
   fields: DraftItemFields;
-  /** Booked, Completed or Cancelled activities (and details linked to them) never change. */
+  /** Completed or Cancelled items never change. Booked items change only when a person applies it. */
   protected: boolean;
   status: ItineraryStatus | null;
   /** Legacy generator line shown as a note (§0.4 of the Phase 0 record). */
@@ -1804,7 +1893,7 @@ export interface ItineraryDraftRevision {
 export type DraftOperationKind = 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'conflict';
 
 export type DraftConflictReason =
-  | 'PROTECTED'          // the live item is Booked, Completed or Cancelled
+  | 'PROTECTED'          // the live item is Completed or Cancelled (or, for a removal, Booked)
   | 'CONCURRENT_EDIT'    // someone changed the same field in the live trip since the draft's base
   | 'DELETED_IN_LIVE'    // the item this draft applied earlier is gone from the live trip
   | 'UNKNOWN_TARGET'     // wbTarget does not name a record of this trip
@@ -1831,8 +1920,10 @@ export interface DraftOperation {
   day: number | null;
   changes: DraftFieldChange[];
   moved: boolean;
-  /** Only a person in the app may apply it (live removals). */
+  /** Only a person in the app may apply it (live removals, booking status, real costs, booked items). */
   requiresHuman: boolean;
+  /** Why a person must apply it: a removal is never preselected; booking facts are. */
+  humanReason?: 'removal' | 'booking' | null;
   /** Can be chosen for apply. A concurrent-edit conflict is selectable ("use the draft's value"). */
   selectable: boolean;
   conflict?: { reason: DraftConflictReason; fields?: Array<keyof DraftItemFields> } | null;

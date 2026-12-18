@@ -7,13 +7,15 @@ import type {
   ItineraryDraftRevision,
   LiveItem,
   LiveProjection,
+  WbBooking,
   WbItem,
+  WbItemKind,
   WbLocation,
   WbPlaceDetails,
   WbTarget,
 } from '../../types';
 import { dayNumberOf, type TripCalendar } from './itinerarySchema';
-import { emptyFields, normalizeName, targetKey } from './liveProjection';
+import { emptyFields, isBookingKind, normalizeName, targetKey } from './liveProjection';
 
 // Three-way diff between a draft revision, the live trip it was written against (its base) and
 // the live trip now (spec §4–§5, plan task 1.11). Pure: no database access.
@@ -23,14 +25,27 @@ import { emptyFields, normalizeName, targetKey } from './liveProjection';
 // - Leaving an item out never removes it; only `removals[]` does, and only a person applies it.
 // - Per field: draft == live → nothing to do; draft == base → the live side changed since, live
 //   wins; live == base → a clean change; otherwise both changed → CONCURRENT_EDIT conflict.
-// - Booked, Completed and Cancelled items never change (PROTECTED).
+// - Completed and Cancelled items never change (PROTECTED). A Booked item, a change to Booked, and
+//   any real cost or confirmation number change only when a person applies it (requiresHuman).
+// - Bookings (lodging, transfers, car rentals) are not on a day: they are diffed by their dates.
 // - Operation ids hash the draft id and the operation's full content (including live values), so
 //   an id stays the same while nothing relevant changes and disappears once applied.
 
 export const DIFF_FIELDS: Array<keyof DraftItemFields> = [
   'title', 'day', 'time', 'durationMinutes', 'activityType', 'locationText', 'lat', 'lng',
   'notes', 'estimatedCost', 'estimatedCostCurrency', 'needsBooking', 'entries',
+  'startDate', 'endDate', 'endTime', 'endLocationText', 'provider', 'serviceNumber', 'transferType', 'rooms', 'vehicle',
+  'status', 'cost', 'reference',
 ];
+
+/** Transfers and car rentals have no stored name: their title is a label, never a change. */
+const skipsField = (kind: WbItemKind, field: keyof DraftItemFields): boolean =>
+  isBookingKind(kind) && (field === 'day' || (field === 'title' && kind !== 'lodging'));
+
+/** A change only a person may apply: anything that records a booking or a real cost. */
+const isBookingFactChange = (change: DraftFieldChange): boolean =>
+  change.field === 'cost' || change.field === 'reference'
+  || (change.field === 'status' && (change.to === 'Booked' || change.from === 'Booked'));
 
 export type ProposedFields = { [K in keyof DraftItemFields]?: DraftItemFields[K] };
 
@@ -38,7 +53,7 @@ export interface ProposedItem {
   ref: string;
   lineageKey: string | null;
   wbTarget: WbTarget | null;
-  kind: WbItem['kind'];
+  kind: WbItemKind;
   fields: ProposedFields;
 }
 
@@ -124,6 +139,8 @@ export const proposedFields = (item: WbItem, day: number | null, position: numbe
     notes: text(item.notes),
   };
   if (item.kind === 'activity') {
+    Object.assign(fields, bookingFacts(item));
+    if (item.status && item.status !== 'Booked') fields.needsBooking = item.status === 'Needs Booking';
     fields.activityType = item.activityType === undefined ? undefined : item.activityType ?? null;
     fields.durationMinutes = item.durationMinutes;
     fields.locationText = locationText(item.location);
@@ -132,7 +149,7 @@ export const proposedFields = (item: WbItem, day: number | null, position: numbe
     fields.notes = formatNotesWithPlaceInfo(item.notes, item.location, item.placeDetails);
     fields.estimatedCost = item.estimatedCost;
     fields.estimatedCostCurrency = text(item.estimatedCostCurrency)?.toUpperCase() ?? (item.estimatedCostCurrency === undefined ? undefined : null);
-    fields.needsBooking = item.needsBooking;
+    if (!item.status) fields.needsBooking = item.needsBooking;
   }
   if (item.kind === 'place') {
     fields.notes = formatNotesWithPlaceInfo(item.notes, item.location, item.placeDetails);
@@ -143,6 +160,47 @@ export const proposedFields = (item: WbItem, day: number | null, position: numbe
     fields.entries = item.entries === undefined ? undefined : (item.entries ?? []).map((entry) => entry.trim()).filter(Boolean);
   }
   return fields;
+};
+
+/** A cost of 0 means "none recorded", the same as the live side. */
+const realCost = (value: number | null | undefined): number | null | undefined => (value === undefined ? undefined : value && value > 0 ? value : null);
+
+/** Booking facts of an item. An activity's status is only diffed for Booked; other statuses use needsBooking. */
+const bookingFacts = (item: { kind: string; status?: string | null; cost?: number | null; reference?: string | null }): ProposedFields => {
+  const fields: ProposedFields = { cost: realCost(item.cost), reference: text(item.reference) };
+  if (item.kind !== 'activity') fields.status = item.status === undefined ? undefined : item.status ?? null;
+  else if (item.status === 'Booked') fields.status = 'Booked';
+  return fields;
+};
+
+/** A three-letter place is an airport code, stored upper-cased as the app's own flight writes do. */
+const place = (value: string | null | undefined): string | null | undefined => {
+  const trimmed = text(value);
+  return trimmed && /^[A-Za-z]{3}$/.test(trimmed) ? trimmed.toUpperCase() : trimmed;
+};
+
+/** The fields one booking proposes. Fields it leaves out (undefined) are not changed. */
+export const proposedBookingFields = (booking: WbBooking, position: number): ProposedFields => {
+  const common: ProposedFields = { kind: booking.kind, title: booking.title.trim(), day: null, position, ...bookingFacts(booking) };
+  if (booking.kind === 'lodging') {
+    return {
+      ...common, startDate: booking.checkInDate, endDate: booking.checkOutDate, locationText: text(booking.address),
+      rooms: booking.rooms, notes: text(booking.notes),
+    };
+  }
+  if (booking.kind === 'transfer') {
+    return {
+      ...common, transferType: booking.transferType === undefined ? undefined : booking.transferType ?? null,
+      startDate: booking.departureDate, time: text(booking.departureTime), endDate: text(booking.arrivalDate), endTime: text(booking.arrivalTime),
+      locationText: place(booking.from), endLocationText: place(booking.to), provider: text(booking.carrier), serviceNumber: text(booking.number),
+    };
+  }
+  // A new rental takes its company from the title when no vendor is given; a change never does.
+  const vendor = booking.vendor !== undefined ? text(booking.vendor) : booking.wbTarget ? undefined : text(booking.title);
+  return {
+    ...common, startDate: booking.pickupDate, endDate: text(booking.dropoffDate), locationText: text(booking.pickupLocation),
+    endLocationText: text(booking.dropoffLocation), provider: vendor, vehicle: text(booking.model), notes: text(booking.notes),
+  };
 };
 
 /** Every item of a revision, in day order, with its day number and lineage key. */
@@ -160,6 +218,13 @@ export const proposedItems = (revision: Pick<ItineraryDraftRevision, 'payload' |
     day.items.forEach((item, index) => push(item, dayNumber, index));
   }
   (revision.payload.unscheduled ?? []).forEach((item, index) => push(item, null, index));
+  (revision.payload.bookings ?? []).forEach((booking, index) => out.push({
+    ref: booking.ref,
+    lineageKey: revision.lineage[booking.ref] ?? null,
+    wbTarget: booking.wbTarget ?? null,
+    kind: booking.kind,
+    fields: proposedBookingFields(booking, index),
+  }));
   return out;
 };
 
@@ -171,7 +236,7 @@ const same = (a: unknown, b: unknown): boolean => {
   return false;
 };
 
-const targetTypeFor = (kind: WbItem['kind']): WbTarget['type'] => (kind === 'activity' ? 'activity' : 'itinerary_detail');
+const targetTypeFor = (kind: WbItemKind): WbTarget['type'] => (kind === 'activity' || isBookingKind(kind) ? kind : 'itinerary_detail');
 
 const opId = (draftId: string, content: unknown): string => `op_${canonicalOperationHash({ draftId, content }).slice(0, 24)}`;
 
@@ -201,11 +266,16 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
       day: proposed.fields.day ?? null,
       moved: false,
       requiresHuman: false,
+      humanReason: null,
       possibleDuplicateOf: null,
     };
+    const human = (changes: DraftFieldChange[], booked: boolean) => (booked || changes.some(isBookingFactChange)
+      ? { requiresHuman: true, humanReason: 'booking' as const }
+      : {});
 
     if (!target) {
-      operations.push(finish(draftId, { ...common, kind: 'add', target: null, selectable: true, changes: addChanges(proposed.fields), possibleDuplicateOf: duplicateHint(proposed, live.items, matchedTargets) }));
+      const changes = addChanges(proposed.fields);
+      operations.push(finish(draftId, { ...common, kind: 'add', target: null, selectable: true, changes, ...human(changes, false), possibleDuplicateOf: duplicateHint(proposed, live.items, matchedTargets) }));
       continue;
     }
     const key = targetKey(target);
@@ -227,7 +297,7 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
     const contested: DraftFieldChange[] = [];
     for (const field of DIFF_FIELDS) {
       const to = proposed.fields[field];
-      if (to === undefined) continue;
+      if (to === undefined || skipsField(proposed.kind, field)) continue;
       if (field === 'needsBooking' && current.fields.needsBooking === null) continue; // status outside Proposed/Needs Booking
       const from = current.fields[field];
       if (same(to, from)) continue;
@@ -245,12 +315,13 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
       }));
       continue;
     }
+    const booked = current.status === 'Booked';
     if (clean.length) {
-      operations.push(finish(draftId, { ...common, kind: 'update', target, selectable: true, changes: clean, moved: clean.some((c) => c.field === 'day') }));
+      operations.push(finish(draftId, { ...common, kind: 'update', target, selectable: true, changes: clean, moved: clean.some((c) => c.field === 'day'), ...human(clean, booked) }));
     }
     if (contested.length) {
       operations.push(finish(draftId, {
-        ...common, kind: 'conflict', target, selectable: true, changes: contested, moved: contested.some((c) => c.field === 'day'),
+        ...common, kind: 'conflict', target, selectable: true, changes: contested, moved: contested.some((c) => c.field === 'day'), ...human(contested, booked),
         conflict: { reason: 'CONCURRENT_EDIT', fields: contested.map((c) => c.field as keyof DraftItemFields) },
       }));
     }
@@ -262,10 +333,11 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
     if (!current) continue; // already gone
     const common = {
       ref: null, target: removal.wbTarget, itemKind: current.fields.kind, title: current.fields.title, day: current.fields.day,
-      moved: false, requiresHuman: true, possibleDuplicateOf: null,
+      moved: false, requiresHuman: true, humanReason: 'removal' as const, possibleDuplicateOf: null,
       changes: [{ field: 'title' as const, from: current.fields.title, to: null }],
     };
-    operations.push(current.protected
+    // A draft never removes something the traveler booked.
+    operations.push(current.protected || current.status === 'Booked'
       ? finish(draftId, { ...common, kind: 'conflict', selectable: false, conflict: { reason: 'PROTECTED' } })
       : finish(draftId, { ...common, kind: 'remove', selectable: true }));
   }
@@ -303,7 +375,7 @@ const threeWay = (
   meta: { day: number | null; title: string }
 ): Omit<DraftOperation, 'id'> | null => {
   if (same(to, from) || same(to, base)) return null;
-  const common = { ref: null, target: null, itemKind: null, moved: false, requiresHuman: false, possibleDuplicateOf: null, ...meta };
+  const common = { ref: null, target: null, itemKind: null, moved: false, requiresHuman: false, humanReason: null, possibleDuplicateOf: null, ...meta };
   if (same(from, base)) return { ...common, kind, selectable: true, changes: [{ field, from, to }] };
   return { ...common, kind: 'conflict', selectable: true, changes: [{ field, from, to, base }], conflict: { reason: 'CONCURRENT_EDIT' } };
 };
@@ -321,11 +393,24 @@ const addChanges = (fields: ProposedFields): DraftFieldChange[] => {
 };
 
 const duplicateHint = (proposed: ProposedItem, liveItems: LiveItem[], taken: Set<string>): WbTarget | null => {
+  if (isBookingKind(proposed.kind)) return bookingDuplicateHint(proposed, liveItems, taken);
   const name = normalizeName(proposed.fields.title);
   if (!name) return null;
   const match = liveItems.find((item) => !taken.has(targetKey(item.target))
     && item.fields.day === (proposed.fields.day ?? null)
     && normalizeName(item.fields.title) === name);
+  return match?.target ?? null;
+};
+
+/** The same kind starting the same day, and the same name, service number or company. */
+const bookingDuplicateHint = (proposed: ProposedItem, liveItems: LiveItem[], taken: Set<string>): WbTarget | null => {
+  const f = proposed.fields;
+  const match = liveItems.find((item) => {
+    if (taken.has(targetKey(item.target)) || item.fields.kind !== proposed.kind || item.fields.startDate !== (f.startDate ?? null)) return false;
+    if (proposed.kind === 'lodging') return normalizeName(item.fields.title) === normalizeName(f.title);
+    if (proposed.kind === 'transfer') return Boolean(f.serviceNumber) && normalizeName(item.fields.serviceNumber) === normalizeName(f.serviceNumber);
+    return !f.provider || !item.fields.provider || normalizeName(item.fields.provider) === normalizeName(f.provider);
+  });
   return match?.target ?? null;
 };
 

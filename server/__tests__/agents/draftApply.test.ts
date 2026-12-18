@@ -164,8 +164,14 @@ describe('itinerary drafts: apply, receipts and undo', () => {
     expect(conflict[0].conflict).toEqual({ reason: 'CONCURRENT_EDIT', fields: ['notes'] });
     expect(conflict[0].selectable).toBe(true);
 
-    // Booked items never change.
+    // A booked item still changes, but only by a person.
     await setActivityField(louvre.id, 'status', 'Booked');
+    const bookedOp = opsOf((await previewDraft(human(owner), trip, draft.id)).diff.operations, 'conflict')[0];
+    expect(bookedOp.requiresHuman).toBe(true);
+    expect(bookedOp.humanReason).toBe('booking');
+
+    // Completed items never change.
+    await setActivityField(louvre.id, 'status', 'Completed');
     const preview4 = await previewDraft(human(owner), trip, draft.id);
     const protectedOp = opsOf(preview4.diff.operations, 'conflict')[0];
     expect(protectedOp.conflict?.reason).toBe('PROTECTED');

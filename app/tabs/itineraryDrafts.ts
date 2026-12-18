@@ -34,6 +34,24 @@ export type WbItem = {
   [key: string]: unknown;
 };
 
+/** Lodging, a transfer or a car rental in a draft (the payload's `bookings`). */
+export const BOOKING_KINDS = ['lodging', 'transfer', 'car_rental'] as const;
+export type WbBookingKind = (typeof BOOKING_KINDS)[number];
+export const isBookingKind = (kind: unknown): kind is WbBookingKind => (BOOKING_KINDS as readonly unknown[]).includes(kind);
+
+export type WbBooking = {
+  ref: string;
+  kind: WbBookingKind;
+  title: string;
+  status?: 'Proposed' | 'Needs Booking' | 'Booked' | null;
+  cost?: number | null;
+  costCurrency?: string | null;
+  reference?: string | null;
+  notes?: string | null;
+  wbTarget?: { type: string; id: string } | null;
+  [key: string]: unknown;
+};
+
 export type WbDay = { dayNumber: number | null; date: string | null; theme?: string | null; items: WbItem[] };
 
 export type WbPayload = {
@@ -44,6 +62,7 @@ export type WbPayload = {
   tripGuideMarkdown?: string | null;
   days: WbDay[];
   unscheduled?: WbItem[];
+  bookings?: WbBooking[];
   removals?: Array<{ wbTarget: { type: string; id: string }; reason?: string | null }>;
   assumptions?: string[];
   openQuestions?: Array<{ id: string; text: string }>;
@@ -65,11 +84,13 @@ export type DraftOperation = {
   kind: 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'conflict';
   ref: string | null;
   target: { type: string; id: string } | null;
-  itemKind: WbItem['kind'] | null;
+  itemKind: WbItem['kind'] | WbBookingKind | null;
   title: string;
   day: number | null;
   moved: boolean;
   requiresHuman: boolean;
+  /** Why a person must apply it: it removes an item, or records a booking (Booked, a real cost, a confirmation number). */
+  humanReason?: 'removal' | 'booking' | null;
   selectable: boolean;
   conflict: { reason: 'PROTECTED' | 'CONCURRENT_EDIT' | 'DELETED_IN_LIVE' | 'UNKNOWN_TARGET' | 'KIND_MISMATCH'; fields?: string[] } | null;
   possibleDuplicateOf: { type: string; id: string } | null;
@@ -194,18 +215,26 @@ export const newOperationKey = (): string =>
 // Pure helpers used by the review screen (unit-tested).
 // ---------------------------------------------------------------------------
 
+const formatMoney = (value: number, currency?: string | null): string => {
+  const code = (currency || '').toUpperCase();
+  try {
+    return code ? new Intl.NumberFormat(undefined, { style: 'currency', currency: code, maximumFractionDigits: value % 1 ? 2 : 0 }).format(value) : String(value);
+  } catch {
+    return `${value} ${code}`.trim();
+  }
+};
+
 /** "est. €22" — an estimate, never shown as a cost. */
 export const formatEstimate = (amount: unknown, currency?: string | null): string | null => {
   const value = typeof amount === 'number' ? amount : Number.NaN;
   if (!Number.isFinite(value)) return null;
-  const code = (currency || '').toUpperCase();
-  let text: string;
-  try {
-    text = code ? new Intl.NumberFormat(undefined, { style: 'currency', currency: code, maximumFractionDigits: value % 1 ? 2 : 0 }).format(value) : String(value);
-  } catch {
-    text = `${value} ${code}`.trim();
-  }
-  return `est. ${text}`;
+  return `est. ${formatMoney(value, currency)}`;
+};
+
+/** "€900" — what a confirmation says something cost. */
+export const formatCost = (amount: unknown, currency?: string | null): string | null => {
+  const value = typeof amount === 'number' ? amount : Number.NaN;
+  return Number.isFinite(value) && value > 0 ? formatMoney(value, currency) : null;
 };
 
 export const OPERATION_LABELS: Record<DraftOperation['kind'], string> = {
@@ -218,31 +247,49 @@ export const OPERATION_LABELS: Record<DraftOperation['kind'], string> = {
 };
 
 export const CONFLICT_LABELS: Record<NonNullable<DraftOperation['conflict']>['reason'], string> = {
-  PROTECTED: 'Booked — cannot change',
+  PROTECTED: 'Booked, completed or cancelled — cannot change this way',
   CONCURRENT_EDIT: 'Changed in the trip since',
   DELETED_IN_LIVE: 'Deleted from the trip',
   UNKNOWN_TARGET: 'Not found in this trip',
   KIND_MISMATCH: 'Cannot change this kind of item',
 };
 
-/** Operations grouped by day (null = unscheduled or trip-wide), in day order. */
-export const groupOperationsByDay = (operations: DraftOperation[]): Array<{ day: number | null; operations: DraftOperation[] }> => {
+export const isBookingOperation = (op: DraftOperation): boolean => isBookingKind(op.itemKind) || isBookingKind(op.target?.type);
+
+/**
+ * Operations grouped by day (null = unscheduled or trip-wide), in day order. Lodging, transfers and
+ * car rentals come first, in their own group, since they span days.
+ */
+export const groupOperationsByDay = (operations: DraftOperation[]): Array<{ day: number | null; bookings?: boolean; operations: DraftOperation[] }> => {
+  const bookings = operations.filter(isBookingOperation);
   const groups = new Map<number | null, DraftOperation[]>();
-  for (const op of operations) groups.set(op.day, [...(groups.get(op.day) ?? []), op]);
-  return [...groups.entries()]
+  for (const op of operations) if (!isBookingOperation(op)) groups.set(op.day, [...(groups.get(op.day) ?? []), op]);
+  const days = [...groups.entries()]
     .sort(([a], [b]) => (a ?? Number.MAX_SAFE_INTEGER) - (b ?? Number.MAX_SAFE_INTEGER))
     .map(([day, ops]) => ({ day, operations: ops }));
+  return bookings.length ? [{ day: null, bookings: true, operations: bookings }, ...days] : days;
 };
 
-/** Selectable operation ids; a concurrent-edit conflict is opt-in ("use draft value"), never preselected. */
+/** A change only a person may apply because it removes something; these are opt-in. */
+export const isRemoval = (op: DraftOperation): boolean =>
+  op.requiresHuman && (op.humanReason === 'removal' || (op.humanReason == null && op.kind === 'remove'));
+
+/**
+ * Selectable operation ids. A concurrent-edit conflict is opt-in ("use draft value") and so is a
+ * removal; a booking (Booked, a cost, a confirmation number) is preselected, since the person
+ * reviewing it is the one accepting it.
+ */
 export const defaultSelection = (operations: DraftOperation[]): string[] =>
-  operations.filter((op) => op.selectable && op.kind !== 'conflict' && !op.requiresHuman).map((op) => op.id);
+  operations.filter((op) => op.selectable && op.kind !== 'conflict' && !isRemoval(op)).map((op) => op.id);
 
 // A Map rather than an object literal: the theme check reads `position: '…'` as a style.
 const FIELD_LABELS = new Map<string, string>([
   ['title', 'Name'], ['day', 'Day'], ['time', 'Time'], ['durationMinutes', 'Minutes'], ['activityType', 'Type'], ['locationText', 'Place'],
   ['notes', 'Notes'], ['estimatedCost', 'Estimate'], ['estimatedCostCurrency', 'Estimate currency'], ['needsBooking', 'Needs booking'],
   ['entries', 'List'], ['theme', 'Theme'], ['guide', 'Guide'], ['lat', 'Latitude'], ['lng', 'Longitude'], ['position', 'Order'],
+  ['startDate', 'From'], ['endDate', 'To'], ['endTime', 'Arrives'], ['endLocationText', 'To place'], ['provider', 'Company'],
+  ['serviceNumber', 'Number'], ['transferType', 'Type'], ['rooms', 'Rooms'], ['vehicle', 'Vehicle'], ['status', 'Status'],
+  ['cost', 'Cost'], ['reference', 'Confirmation'],
 ]);
 
 export const describeChange = (change: DraftChange): string => {
@@ -255,25 +302,70 @@ export const describeChange = (change: DraftChange): string => {
   return `${FIELD_LABELS.get(change.field) ?? change.field}: ${show(change.from)} → ${show(change.to)}`;
 };
 
-/** Filled-in location and notes for a new (`add`) draft operation; omits blank/unfilled fields. */
-export const addedItemDetails = (op: DraftOperation): { location: string | null; notes: string | null } => {
-  if (op.kind !== 'add') return { location: null, notes: null };
+/**
+ * Filled-in details for a new (`add`) draft operation; omits blank/unfilled fields. For a booking,
+ * `when` is its dates and times and `location` its place, or route ("DEN → JAC").
+ */
+export const addedItemDetails = (op: DraftOperation): { location: string | null; notes: string | null; when: string | null } => {
+  if (op.kind !== 'add') return { location: null, notes: null, when: null };
   const valueOf = (field: string): string | null => {
     const raw = op.changes.find((c) => c.field === field)?.to;
+    if (typeof raw === 'number') return String(raw);
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
     return trimmed ? trimmed : null;
   };
-  return { location: valueOf('locationText'), notes: valueOf('notes') };
+  if (!isBookingOperation(op)) return { location: valueOf('locationText'), notes: valueOf('notes'), when: null };
+  const at = (date: string | null, time: string | null) => [date, time].filter(Boolean).join(' ') || null;
+  const start = at(valueOf('startDate'), valueOf('time'));
+  const end = at(valueOf('endDate'), valueOf('endTime'));
+  const from = valueOf('locationText');
+  const to = valueOf('endLocationText');
+  return {
+    location: from && to && from !== to ? `${from} → ${to}` : from ?? to,
+    notes: valueOf('notes'),
+    when: start && end && start !== end ? `${start} → ${end}` : start ?? end,
+  };
+};
+
+/**
+ * What a booking change records, for the person accepting it: "Booked · €900 · Confirmation SML-4471".
+ * The cost is absent when the viewer cannot see costs (the server leaves it out).
+ */
+export const bookingFactsSummary = (op: DraftOperation, currency?: string | null): string | null => {
+  const to = (field: string) => op.changes.find((c) => c.field === field)?.to;
+  const parts = [
+    to('status') === 'Booked' ? 'Booked' : null,
+    formatCost(to('cost'), currency),
+    typeof to('reference') === 'string' && String(to('reference')).trim() ? `Confirmation ${String(to('reference')).trim()}` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+};
+
+/** The item or booking a draft operation is about, by its ref. */
+export const payloadItemsByRef = (payload: WbPayload | null | undefined): Map<string, WbItem | WbBooking> => {
+  const map = new Map<string, WbItem | WbBooking>();
+  if (!payload) return map;
+  for (const day of payload.days) for (const item of day.items) map.set(item.ref, item);
+  for (const item of payload.unscheduled ?? []) map.set(item.ref, item);
+  for (const booking of payload.bookings ?? []) map.set(booking.ref, booking);
+  return map;
 };
 
 /** Applies a title/notes edit to one item of a payload, as the next revision's content. */
 export const editItemInPayload = (payload: WbPayload, ref: string, patch: { title?: string; notes?: string | null }, latestRevision: number): WbPayload => {
   const edit = (item: WbItem): WbItem => (item.ref === ref ? { ...item, ...patch } : item);
+  // A transfer has no notes field.
+  const editBooking = (booking: WbBooking): WbBooking => {
+    if (booking.ref !== ref) return booking;
+    const { notes, ...rest } = patch;
+    return { ...booking, ...(booking.kind === 'transfer' ? rest : patch) };
+  };
   return {
     ...payload,
     basedOnRevision: latestRevision,
     days: payload.days.map((day) => ({ ...day, items: day.items.map(edit) })),
     unscheduled: (payload.unscheduled ?? []).map(edit),
+    ...(payload.bookings ? { bookings: payload.bookings.map(editBooking) } : {}),
   };
 };

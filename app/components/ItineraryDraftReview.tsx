@@ -7,6 +7,7 @@ import { themeStyle } from '../theme/theme';
 import {
   addedItemDetails,
   applyDraftOperations,
+  bookingFactsSummary,
   CONFLICT_LABELS,
   defaultSelection,
   describeChange,
@@ -20,8 +21,10 @@ import {
   forkDraft,
   formatEstimate,
   groupOperationsByDay,
+  isRemoval,
   newOperationKey,
   OPERATION_LABELS,
+  payloadItemsByRef,
   postDraftFeedback,
   restoreDraftRevision,
   saveDraftRevision,
@@ -32,7 +35,6 @@ import {
   type DraftFeedback,
   type DraftOperation,
   type DraftView,
-  type WbItem,
 } from '../tabs/itineraryDrafts';
 
 // Review screen for one itinerary draft (plan tasks 1.27 and 1.34): the differences against the
@@ -52,15 +54,10 @@ type Props = {
   onOpenDraft?: (draftId: string) => void;
 };
 
-const dayLabel = (day: number | null): string => (day == null ? 'Unscheduled and trip-wide' : `Day ${day}`);
+const groupLabel = (group: { day: number | null; bookings?: boolean }): string =>
+  group.bookings ? 'Lodging, transfers and car rentals' : group.day == null ? 'Unscheduled and trip-wide' : `Day ${group.day}`;
 
-const itemsByRef = (view: DraftView | null): Map<string, WbItem> => {
-  const map = new Map<string, WbItem>();
-  if (!view) return map;
-  for (const day of view.revision.payload.days) for (const item of day.items) map.set(item.ref, item);
-  for (const item of view.revision.payload.unscheduled ?? []) map.set(item.ref, item);
-  return map;
-};
+const itemsByRef = (view: DraftView | null) => payloadItemsByRef(view?.revision.payload);
 
 export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, currentUserId, initialRevision, onClose, onTripChanged, onOpenDraft }) => {
   const theme = useAppTheme();
@@ -214,12 +211,13 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
         {ops.length === 0 ? <Text style={s.muted} testID="draft-review-empty">Everything in this draft is already in the trip.</Text> : null}
 
         {groups.map((group) => (
-          <View key={String(group.day)} style={s.section}>
-            <Text style={s.sectionTitle}>{dayLabel(group.day)}</Text>
+          <View key={group.bookings ? 'bookings' : String(group.day)} style={s.section} testID={group.bookings ? 'draft-review-bookings' : undefined}>
+            <Text style={s.sectionTitle}>{groupLabel(group)}</Text>
             {group.operations.map((op) => {
               const item = op.ref ? refs.get(op.ref) : undefined;
-              const estimate = item ? formatEstimate(item.estimatedCost, item.estimatedCostCurrency) : null;
+              const estimate = item ? formatEstimate(item.estimatedCost, item.estimatedCostCurrency as string | null | undefined) : null;
               const addedDetails = addedItemDetails(op);
+              const facts = op.humanReason === 'booking' ? bookingFactsSummary(op, item?.costCurrency as string | null | undefined) : null;
               const checked = selected.has(op.id);
               const reactions = feedback.filter((f) => f.kind === 'reaction' && f.itemRef === op.ref);
               return (
@@ -238,6 +236,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                         <Text style={s.badge}>{OPERATION_LABELS[op.kind]}</Text> {op.title}
                         {estimate ? <Text style={s.estimate} testID={`draft-op-estimate-${op.id}`}>  {estimate}</Text> : null}
                       </Text>
+                      {addedDetails.when ? <Text style={s.muted} testID={`draft-op-when-${op.id}`}>{addedDetails.when}</Text> : null}
                       {addedDetails.location ? <Text style={s.muted} testID={`draft-op-location-${op.id}`}>{addedDetails.location}</Text> : null}
                       {addedDetails.notes ? <Text style={s.change} testID={`draft-op-notes-${op.id}`}>{addedDetails.notes}</Text> : null}
                       {op.conflict ? (
@@ -245,7 +244,12 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                           {CONFLICT_LABELS[op.conflict.reason]}{op.conflict.reason === 'CONCURRENT_EDIT' ? ' — tick to use the draft value, leave it to keep the trip value' : ''}
                         </Text>
                       ) : null}
-                      {op.requiresHuman ? <Text style={s.muted}>Removes an item from the trip.</Text> : null}
+                      {isRemoval(op) ? <Text style={s.muted}>Removes an item from the trip.</Text> : null}
+                      {op.humanReason === 'booking' ? (
+                        <Text style={s.muted} testID={`draft-op-booking-${op.id}`}>
+                          {facts ? `Records the booking: ${facts}.` : 'Changes a booked item.'} Only you can accept this, not the assistant.
+                        </Text>
+                      ) : null}
                       {op.possibleDuplicateOf ? <Text style={s.muted}>Looks like something already in the trip.</Text> : null}
                       {op.kind !== 'add' ? op.changes.slice(0, 6).map((change) => (
                         <Text key={change.field} style={s.change}>{describeChange(change)}</Text>
@@ -262,7 +266,9 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                   {editing && item && editing.ref === item.ref ? (
                     <View style={s.editor}>
                       <TextInput style={s.input} value={editing.title} onChangeText={(title) => setEditing({ ...editing, title })} accessibilityLabel="Name" testID="draft-edit-title" />
-                      <TextInput style={s.inputTall} multiline value={editing.notes} onChangeText={(notes) => setEditing({ ...editing, notes })} accessibilityLabel="Notes" testID="draft-edit-notes" />
+                      {item.kind !== 'transfer' ? (
+                        <TextInput style={s.inputTall} multiline value={editing.notes} onChangeText={(notes) => setEditing({ ...editing, notes })} accessibilityLabel="Notes" testID="draft-edit-notes" />
+                      ) : null}
                       <View style={s.row}>
                         <TouchableOpacity onPress={saveEdit} disabled={Boolean(busy)} testID="draft-edit-save"><Text style={s.link}>Save as new revision</Text></TouchableOpacity>
                         <TouchableOpacity onPress={() => setEditing(null)}><Text style={s.link}>Cancel</Text></TouchableOpacity>
