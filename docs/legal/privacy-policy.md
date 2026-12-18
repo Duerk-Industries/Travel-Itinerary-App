@@ -1,15 +1,15 @@
 ---
 title: Privacy Notice
-version: 3.2
-effective: December 10, 2026
-changes: Itinerary drafts and connected assistants. A generated or imported itinerary can be saved as a draft to review before it changes a trip, and you can let an outside AI assistant read trips you choose, save drafts for you to review and, if you allow it, create trips in your groups. We describe what a draft holds, who can see it, how long it is kept, and what happens to it when you export your data or delete your account.
+version: 3.3
+effective: December 18, 2026
+changes: Email signups for trip-planning tips and launch news. Anyone can give their email on our homepage, without an account, to get tips and news; we describe what we keep, why, how long, and how to unsubscribe.
 ---
 
 # Privacy Notice
 
-**WanderBunnies** — Version 3.2, effective December 10, 2026.
+**WanderBunnies** — Version 3.3, effective December 18, 2026.
 
-> **What changed in this version:** a generated or imported itinerary can be saved as a draft that you review before it changes your trip, and you can connect an outside AI assistant (such as Claude, ChatGPT or Gemini) so it can read trips you choose, save drafts for you to review and, if you allow it, create trips in your groups. Sections 2, 5, 8, 10 and 11 describe what a draft holds, who sees it, what a connected assistant receives, how long we keep it, and how export and deletion treat them. Version 3.1 (October 9, 2026) added reactions on public blogs without an account.
+> **What changed in this version:** you can now give your email on our homepage, without an account, to get trip-planning tips and launch news. Sections 2, 3 and 10 describe what we keep, why, how long, and how to unsubscribe. Version 3.2 (December 10, 2026) added itinerary drafts and connected assistants; version 3.1 (October 9, 2026) added reactions on public blogs without an account.
 
 This Privacy Notice explains how **Tristan Duerk**, an individual trading as WanderBunnies ("WanderBunnies," "we," "us," or "our"), processes personal data when you use our web, mobile, and related services (the "Service").
 
@@ -36,6 +36,7 @@ For privacy requests, please identify yourself, describe the request, and provid
 | Itinerary drafts | A proposed itinerary (days, activities, places, notes, checklists, estimated prices, assumptions and questions), its earlier revisions, who created, shared, edited or applied it, and the reactions, comments and answers people add while reviewing it. A record of each applied change, including what the trip held before, so it can be undone. | When the itinerary generator saves a result, when you import an itinerary as a draft, or when you or another trip member review, edit or apply a draft. |
 | Connected assistants | Which assistant you connected (the name it gave itself, which we cannot verify), the scopes and trips you allowed, the trips it created for you, when you connected it and when it last read your data, and security records of its sign-ins (the grant and client identifiers, never its tokens). | When you approve an assistant's request in WanderBunnies. |
 | Public blog reactions | The emoji you choose, the public blog day, note, photo, or video you react to, a random identifier stored in your browser for that blog, and the time of the reaction. Your IP address is used to rate-limit reaction requests. The identifier is not an account or advertising identifier. | Only when you react on a public blog. It lets you change or remove that browser's reaction on a return visit. |
+| Email signups for tips and news | Your email address, the part of the site where you signed up, the wording you agreed to, when you signed up and, if you leave the list, when you unsubscribed. Your IP address is used, in hashed form, to limit repeated signups and is not stored with your email. | When you enter your email in the signup form on our homepage. You don't need an account. |
 | Imported and uploaded content | Documents, PDFs, images and videos you choose to upload or share into the app, emails, email headers and bodies, attachments, extracted travel details, filenames, source metadata, and review history. | Manual uploads, the photo picker, sharing from another app, forwarded email, and optional Gmail import. We only access photos or videos you select or share; we do not use your camera or browse your photo library. |
 | Gmail and Google data | Read-only inbox messages and attachments within the authorized scope, the connected Google account address, OAuth tokens, token status, and import history. | Only after you authorize Gmail access and while the connection remains enabled. |
 | Billing and transaction data | Stripe customer, subscription, invoice, tax, payment status, plan, entitlement, and webhook identifiers. Payment-card details are handled by Stripe rather than stored by WanderBunnies. | Subscription checkout, billing management, and payment events. |
@@ -59,6 +60,7 @@ Do not upload passports, government identification, payment-card numbers, health
 | Operate, maintain, secure, debug, prevent abuse, and keep server-side error reports and security logs. | Legitimate interests, balanced against your rights and expectations; legal obligation where applicable. |
 | Save a public blog reaction and let the same browser change or remove it. | Legitimate interests in providing the interaction you request and preventing abuse, balanced against the small amount of data used and your ability to remove the reaction. |
 | Send service, security, billing, and account notices. | Performance of a contract or legitimate interests. Marketing messages require consent where required. |
+| Send trip-planning tips and launch news to people who asked for them. | Consent, given when you sign up. You can withdraw it at any time with the unsubscribe link in every email. |
 | Generate AI-assisted itineraries, extraction results, summaries, and recommendations. | Performance of a contract or your request for the feature; consent where a separate optional processing activity requires it. |
 | Optional product analytics: understand which features are valuable and improve them. | Consent. Off unless you opt in; you can withdraw at any time. |
 | Optional detailed diagnostics: find and fix crashes and slow screens in the app. | Consent. Off unless you opt in; you can withdraw at any time. |
@@ -140,6 +142,7 @@ We keep information only as long as necessary for the purposes above, to provide
 | Account and profile data | While the account is active and until deletion is completed, except for information required for legal, security, fraud-prevention, or dispute purposes. |
 | Trip and shared content | Until you or an authorized group member deletes it, the account is deleted, or retention is necessary for a legal or shared-collaboration purpose. Shared content may be retained in de-identified or group-scoped form where needed to preserve another member's trip. |
 | Public blog reactions | Until you remove the reaction from the same browser or the associated blog day, post, or trip is deleted. Clearing browser storage removes your ability to identify and remove that reaction from the page; contact us for help with a privacy request. |
+| Email signups for tips and news | Until you unsubscribe. After that we keep only your email address and the date you unsubscribed, so that we don't email you again. Ask us and we will delete those too. |
 | Itinerary drafts | Until the draft is discarded or replaced, the trip is deleted, or the account is deleted (see section 11). Discarded and replaced drafts are deleted 90 days later. We keep the 50 most recent revisions of a draft, plus any earlier revision that an applied change or a comment refers to. The record needed to undo an applied change is kept with the draft; undo is offered for 30 days. Internal records used to send draft notifications are deleted 30 days after they are sent. |
 | Connected assistants | Until you disconnect the assistant or delete your account. Requests an assistant made to share a trip (including any email addresses it named) are deleted 30 days after they were made, and tasks an assistant started through A2A 30 days after they last changed. Short-lived sign-in records (authorization codes, access and refresh tokens) are deleted when they expire or when you disconnect. |
 | Uploads, imported documents, parsed items, and Gmail data | Until the item is deleted, Gmail is disconnected, the account is deleted, or a shorter feature-specific period ends, subject to legal and security exceptions. |

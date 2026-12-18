@@ -499,6 +499,15 @@ export const setActivityPhotoOverride = async (...args: Parameters<ReturnType<ty
   adapter().setActivityPhotoOverride(...args);
 export const clearActivityPhotoOverride = async (...args: Parameters<ReturnType<typeof adapter>['clearActivityPhotoOverride']>) =>
   adapter().clearActivityPhotoOverride(...args);
+
+export const addMarketingSignup = async (...args: Parameters<ReturnType<typeof adapter>['addMarketingSignup']>) =>
+  adapter().addMarketingSignup(...args);
+export const listMarketingSignups = async (...args: Parameters<ReturnType<typeof adapter>['listMarketingSignups']>) =>
+  adapter().listMarketingSignups(...args);
+export const deleteMarketingSignup = async (...args: Parameters<ReturnType<typeof adapter>['deleteMarketingSignup']>) =>
+  adapter().deleteMarketingSignup(...args);
+export const unsubscribeMarketingSignup = async (...args: Parameters<ReturnType<typeof adapter>['unsubscribeMarketingSignup']>) =>
+  adapter().unsubscribeMarketingSignup(...args);
 export const getExpenseReceipt = async (...args: Parameters<ReturnType<typeof adapter>['getExpenseReceipt']>) =>
   adapter().getExpenseReceipt(...args);
 export const setExpenseReceipt = async (...args: Parameters<ReturnType<typeof adapter>['setExpenseReceipt']>) =>

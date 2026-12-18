@@ -20,7 +20,8 @@ const landingHtml = `
 <div id="static-landing-preview" style="font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 40px 20px; text-align: center; color: #111827;">
   <header>
     <h1 style="font-size: 32px; font-weight: bold; margin-bottom: 8px;">WanderBunnies</h1>
-    <h2 style="font-size: 20px; font-weight: 500; color: #6B7280; margin-bottom: 32px;">Collaborative Itinerary & Expense Management</h2>
+    <h2 style="font-size: 26px; font-weight: bold; margin: 4px 0 6px;">Group trips without the chaos.</h2>
+    <p style="font-size: 18px; font-weight: 500; color: #6B7280; margin: 0 0 32px;">Plan the itinerary, chat, and split costs in one shared trip.</p>
   </header>
 
   <section style="background: #fff; padding: 24px; border-radius: 12px; border: 1px solid #E6ECEF; margin-bottom: 40px; line-height: 1.6;">
