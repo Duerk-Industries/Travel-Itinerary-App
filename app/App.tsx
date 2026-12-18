@@ -222,7 +222,7 @@ import type { PresenceUser } from '../packages/messaging/src/types';
 import { isTimeFormat, setTimeFormatPreference } from './utils/timeFormat';
 import { PAGE_FAB_CLEARANCE, PageScrollClearanceContext } from './contexts/PageScrollClearanceContext';
 
-const WEB_DOCUMENT_TITLE = 'WanderBunnies | Collaborative Trip Planner';
+const WEB_DOCUMENT_TITLE = 'WanderBunnies | Group trips without the chaos';
 
 WebBrowser.maybeCompleteAuthSession();
 

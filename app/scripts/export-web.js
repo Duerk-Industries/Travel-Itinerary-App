@@ -8,33 +8,59 @@ const expoCli = path.join(path.dirname(require.resolve('expo/package.json')), 'b
 const HOME_URL = 'https://wander-bunnies.com/';
 const PRIVACY_URL = 'https://wander-bunnies.com/privacy.html';
 const TERMS_URL = 'https://wander-bunnies.com/terms.html';
-const BROWSER_TITLE = 'WanderBunnies | Collaborative Trip Planner';
+const BROWSER_TITLE = 'WanderBunnies | Group trips without the chaos';
 const APP_DESCRIPTION =
   'WanderBunnies is a collaborative trip-planning application that helps friends, families and travel groups create shared itineraries, organize flights and lodging, track expenses, and maintain packing lists.';
 
+const APP_STORE_URL = 'https://apps.apple.com/app/id6758962431';
+const card = 'background:#fff;padding:16px;border:1px solid #E6ECEF;border-radius:12px';
+
+// Mirrors the sections of components/LandingPage.tsx so crawlers and Google's reviewers see the
+// same page before React loads. Keep the two in step.
 const STATIC_PUBLIC_SECTION = `
-      <div id="static-landing-preview" style="background:#f8fafc;color:#111827;padding:40px 20px;font-family:sans-serif;line-height:1.6;max-width:800px;margin:0 auto;text-align:center;">
+      <div id="static-landing-preview" style="background:#f8fafc;color:#111827;padding:40px 20px;font-family:sans-serif;line-height:1.6;max-width:960px;margin:0 auto;text-align:center;">
         <header>
           <h1 style="font-size:32px;font-weight:bold;margin-bottom:8px">WanderBunnies</h1>
-          <h2 style="font-size:20px;font-weight:500;color:#6B7280;margin-bottom:32px">Collaborative Itinerary & Expense Management</h2>
+          <h2 style="font-size:26px;font-weight:bold;margin:4px 0 6px">Group trips without the chaos.</h2>
+          <p style="font-size:18px;font-weight:500;color:#6B7280;margin:0 0 24px">Plan the itinerary, chat, and split costs in one shared trip.</p>
+          <p style="margin:0 0 8px"><a href="${HOME_URL}" style="display:inline-block;background:#111827;color:#fff;font-weight:bold;padding:14px 48px;border-radius:10px;text-decoration:none">Plan a trip</a></p>
+          <p style="font-size:14px;color:#6B7280;margin:0 0 16px">Free to start. No credit card needed.</p>
+          <p style="margin:0 0 40px"><a href="${APP_STORE_URL}" style="color:#45B7C6;text-decoration:underline">Download on the App Store</a></p>
         </header>
 
-        <section style="background:#fff;padding:24px;border-radius:12px;border:1px solid #E6ECEF;margin-bottom:40px">
-          <p>
-            WanderBunnies is a unified travel platform designed for groups. It allows users to build synchronized
-            itineraries, track shared transportation and lodging, and manage a multi-currency expense ledger.
+        <section style="text-align:left;margin-bottom:40px">
+          <h2 style="font-size:22px;font-weight:bold;text-align:center;margin-bottom:16px">One app instead of three</h2>
+          <p style="${card};margin-bottom:16px">
+            WanderBunnies is a collaborative trip-planning app that helps friends, families and travel groups create
+            shared itineraries, organize flights and lodging, track expenses, and maintain packing lists. The application
+            integrates with Google APIs to provide secure authentication.
           </p>
+          <ul style="list-style:none;padding:0;display:grid;gap:12px">
+            <li style="${card}">✓ Collaborative Planning: Build a shared day-by-day itinerary with flights, lodging, activities, and car rentals that everyone in your group can see and edit.</li>
+            <li style="${card}">✓ Shared Expenses: Split and track shared costs with automatic balances for each traveler, so everyone can settle up.</li>
+            <li style="${card}">✓ AI Itinerary Generation: Generate intelligent itinerary suggestions based on your destinations and dates.</li>
+            <li style="${card}">✓ Real-time Collaboration: Chat with your group and see who is online and planning with you.</li>
+            <li style="${card}">✓ Packing &amp; Notes: Shared packing lists and trip-wide notes keep all your travel details in one place.</li>
+          </ul>
         </section>
 
-        <section style="text-align:left;margin-bottom:40px">
-          <h3 style="font-size:18px;font-weight:600;margin-bottom:16px">Core Application Features</h3>
-          <ul style="list-style:none;padding:0;display:grid;gap:12px">
-            <li style="padding:12px;border:1px solid #E6ECEF;border-radius:8px">✓ Collaborative Planning: Build a shared day-by-day itinerary.</li>
-            <li style="padding:12px;border:1px solid #E6ECEF;border-radius:8px">✓ Shared Expenses: Split and track shared costs in a ledger.</li>
-            <li style="padding:12px;border:1px solid #E6ECEF;border-radius:8px">✓ AI Itinerary Generation: Get intelligent suggestions.</li>
-            <li style="padding:12px;border:1px solid #E6ECEF;border-radius:8px">✓ Real-time Collaboration: Chat and plan together.</li>
-            <li style="padding:12px;border:1px solid #E6ECEF;border-radius:8px">✓ Packing & Notes: Everything in one place.</li>
-          </ul>
+        <section style="margin-bottom:40px">
+          <h2 style="font-size:22px;font-weight:bold;margin-bottom:16px">What travelers say</h2>
+          <div style="display:grid;gap:12px;text-align:left">
+            <blockquote style="${card};margin:0"><em>“I haven't been able to organize all my trips together in one place until I found WanderBunnies. Will definitely be using this more!”</em><br><strong>— Sunny L.</strong></blockquote>
+            <blockquote style="${card};margin:0"><em>“I love that you are able to plan trips together with groups. The follower feature also works great, now my kids know what's going on while I am travelling.”</em><br><strong>— Charlotte C.</strong></blockquote>
+            <blockquote style="${card};margin:0"><em>“Great app! Cost splitting is easier and not locked behind paywalls”</em><br><strong>— Edward N.</strong></blockquote>
+          </div>
+        </section>
+
+        <section style="margin-bottom:40px">
+          <h2 style="font-size:22px;font-weight:bold;margin-bottom:8px">Pricing</h2>
+          <p style="color:#6B7280">Planning together and splitting costs are free. Premium is for frequent travelers and big groups.</p>
+          <div style="display:grid;gap:12px;text-align:left">
+            <div style="${card}"><strong>Free: $0 forever.</strong> Up to 3 active trips, up to 6 travelers per trip, shared itinerary, chat and packing lists, cost splitting and settle-up, and 5 AI itineraries a month.</div>
+            <div style="${card}"><strong>Premium: $5 a month, or $35 a year.</strong> Everything in Free, plus up to 250 active trips and 200 travelers per trip, unlimited AI itineraries, receipt scanning, and importing bookings from your email and Gmail.</div>
+          </div>
+          <p style="font-size:12px;color:#6B7280">Prices in US dollars. Sales tax may apply.</p>
         </section>
 
         <section style="background:#f0f7ff;padding:32px;border-radius:12px;border:1px solid #bae6fd;text-align:left;margin-bottom:40px">
@@ -45,7 +71,10 @@ const STATIC_PUBLIC_SECTION = `
           </p>
           <div style="display:grid;gap:12px">
             <div style="background:#fff;padding:12px;border-radius:8px">
-              <p style="font-size:14px;margin:0"><strong>Google Identity:</strong> We use your Google profile to uniquely identify you within your groups.</p>
+              <p style="font-size:14px;margin:0"><strong>Google Identity:</strong> We use your Google profile (name and email) to uniquely identify you within your travel groups and to provide a secure, password-less sign-in experience.</p>
+            </div>
+            <div style="background:#fff;padding:12px;border-radius:8px">
+              <p style="font-size:14px;margin:0"><strong>Data Privacy:</strong> Your Google data is used exclusively for the features you authorize. We do not sell your data, use it for advertising, or allow any third-party access except as required to provide the service.</p>
             </div>
           </div>
           <p style="font-size:14px;color:#0369a1;text-align:center;margin-top:24px;border-top:1px solid #bae6fd;padding-top:16px">
@@ -57,7 +86,8 @@ const STATIC_PUBLIC_SECTION = `
           <nav style="margin-bottom:16px">
             <a href="${PRIVACY_URL}" style="color:#45B7C6;text-decoration:underline">Privacy Policy</a> ·
             <a href="${TERMS_URL}" style="color:#45B7C6;text-decoration:underline">Terms of Service</a> ·
-            <a href="https://wander-bunnies.com/cookies.html" style="color:#45B7C6;text-decoration:underline">Cookie Policy</a>
+            <a href="https://wander-bunnies.com/cookies.html" style="color:#45B7C6;text-decoration:underline">Cookie Policy</a> ·
+            <a href="https://wander-bunnies.com/privacy-choices.html" style="color:#45B7C6;text-decoration:underline">Your Privacy Choices</a>
           </nav>
           <p>© 2026 WanderBunnies · Owned and operated by Tristan Duerk, all rights reserved</p>
         </footer>
@@ -116,7 +146,7 @@ const addPublicMetadata = (args) => {
       '<meta name="application-name" content="WanderBunnies" />',
       `<meta property="og:title" content="${BROWSER_TITLE}" />`,
       '<meta property="og:url" content="https://wander-bunnies.com/" />',
-      '<meta property="og:description" content="Plan shared itineraries, transportation, lodging, activities and expenses with WanderBunnies." />',
+      '<meta property="og:description" content="WanderBunnies is the group trip app that keeps the plan, the chat and the money in one place." />',
       '<meta property="og:type" content="website" />',
     ].join('\n    ');
     html = html.replace(

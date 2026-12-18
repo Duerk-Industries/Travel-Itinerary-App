@@ -2,8 +2,8 @@ import IconText from './IconText';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
-import React from 'react';
-import { Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import { Image, Linking, Platform, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 
 import GoogleSignInButton from './GoogleSignInButton';
@@ -22,17 +22,6 @@ export type LandingPageProps = {
   appleOAuthEnabled?: boolean;
 };
 
-type SampleDay = {
-  label: string;
-  title: string;
-  subtitle: string;
-  color: string;
-};
-
-// Static, clearly-labeled sample data — this is a product preview, never real
-// trip content, so the copy and the day badges both make that explicit.
-const SAMPLE_DAYS = (_theme: import('../theme/theme').AppTheme): SampleDay[] => themeStyle('components_LandingPage_54', {  }, _theme);
-
 // Enumerated so the homepage fully describes app functionality, not just a
 // one-line tagline — a stated requirement for Google OAuth consent-screen
 // homepage review.
@@ -44,10 +33,42 @@ const FEATURES: string[] = [
   'Packing & Notes: Manage shared packing lists and trip-wide notes to keep all your travel details in one central location.',
 ];
 
+// Real screenshots of the app, from the App Store set (scripts/store-screenshots). Each image
+// carries its own headline, so the page adds no caption; the description is for screen readers.
+const SCREENSHOTS = [
+  { key: 'plan', source: require('../assets/landing/plan-together.jpg'), alt: 'Plan your trip together: one shared day-by-day plan the whole group can see and edit' },
+  { key: 'expenses', source: require('../assets/landing/every-expense.jpg'), alt: 'Every meal, ride and ticket: expenses logged day by day and split the way your group wants' },
+  { key: 'owe', source: require('../assets/landing/who-owes-whom.jpg'), alt: 'Know who owes whom: settle up before you fly home, no spreadsheets' },
+  { key: 'story', source: require('../assets/landing/trip-story.jpg'), alt: "Turn your trip into a story: everyone's photos and memories, day by day" },
+];
+
+// Shared with permission by early users.
+const QUOTES = [
+  { quote: "I haven't been able to organize all my trips together in one place until I found WanderBunnies. Will definitely be using this more!", author: 'Sunny L.' },
+  { quote: "I love that you are able to plan trips together with groups. The follower feature also works great, now my kids know what's going on while I am travelling.", author: 'Charlotte C.' },
+  { quote: 'Great app! Cost splitting is easier and not locked behind paywalls', author: 'Edward N.' },
+];
+
+// Mirrors the seeded tier limits (docs/tiers.md) and the live Premium prices.
+const PLANS = [
+  {
+    key: 'free', name: 'Free', price: '$0', period: 'forever', highlight: false,
+    items: ['Up to 3 active trips', 'Up to 6 travelers per trip', 'Shared itinerary, chat and packing lists', 'Cost splitting and settle-up', '5 AI itineraries a month'],
+  },
+  {
+    key: 'premium', name: 'Premium', price: '$5', period: 'a month, or $35 a year', highlight: true,
+    items: ['Everything in Free', 'Up to 250 active trips and 200 travelers per trip', 'Unlimited AI itineraries', 'Receipt scanning', 'Import bookings from your email and Gmail'],
+  },
+];
+
+const APP_STORE_URL = 'https://apps.apple.com/app/id6758962431';
 const PUBLIC_PRIVACY_URL = 'https://wander-bunnies.com/privacy.html';
 const PUBLIC_TERMS_URL = 'https://wander-bunnies.com/terms.html';
 const PUBLIC_COOKIES_URL = 'https://wander-bunnies.com/cookies.html';
 const PUBLIC_PRIVACY_CHOICES_URL = 'https://wander-bunnies.com/privacy-choices.html';
+
+/** Shown under the signup form; the server stores the same wording with each signup. */
+export const SIGNUP_CONSENT_TEXT = 'Trip-planning tips and launch news, now and then. Unsubscribe any time.';
 
 type PublicLinkProps = {
   href: string;
@@ -96,14 +117,17 @@ const SemanticHeading: React.FC<SemanticHeadingProps> = ({ level, children, styl
   );
 };
 
+type SignupState = { status: 'idle' | 'sending' | 'done' | 'error'; message?: string };
+
 /**
- * Public landing page shown before login. Gives new visitors a sense of what
- * the itinerary Overview looks like (a static sample, not live data), fully
- * describes app functionality, explains what account data is requested and
- * why, and links the privacy policy — all visible without signing in, per
- * Google OAuth consent-screen homepage requirements. The "Sign in with
- * Google" control itself lives inside AuthForm/GoogleSignInButton — kept
- * separate so this page never has to reproduce Google's branded button.
+ * Public landing page shown before login. Leads with the benefit headline and one
+ * "Plan a trip" button (sign-in choices appear after it is pressed), then shows real
+ * screenshots, what the app does, what travelers say, pricing and an email signup.
+ * It still fully describes app functionality, explains what Google account data is
+ * requested and why, and links the privacy policy — all visible without signing in,
+ * per Google OAuth consent-screen homepage requirements. The "Sign in with Google"
+ * control itself lives in GoogleSignInButton, so this page never has to reproduce
+ * Google's branded button.
  */
 const LandingPage: React.FC<LandingPageProps> = ({
   theme: _providedTheme,
@@ -118,10 +142,47 @@ const LandingPage: React.FC<LandingPageProps> = ({
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const { colors, typography, spacing } = theme;
+  const { width } = useWindowDimensions();
+  const [showSignInChoices, setShowSignInChoices] = useState(false);
+  const [signupEmail, setSignupEmail] = useState('');
+  const [signupWebsite, setSignupWebsite] = useState('');
+  const [signup, setSignup] = useState<SignupState>({ status: 'idle' });
+
+  // Four screenshots across on a wide screen, two across on a phone. The grid's measured width
+  // is used once known, since scrollbars and padding make the window width an overestimate.
+  const [gridWidth, setGridWidth] = useState(0);
+  const contentWidth = gridWidth || Math.min(width - spacing.lg * 2 - 24, 960);
+  const perRow = contentWidth >= 760 ? 4 : 2;
+  const tileWidth = Math.floor((contentWidth - spacing.lg * (perRow - 1)) / perRow);
 
   const openLegal = (path: string) => {
     const baseUrl = Platform.OS === 'web' ? window.location.origin : (backendUrl || '').replace(/\/api$/, '');
     void Linking.openURL(`${baseUrl}/${path}`);
+  };
+
+  const submitSignup = async () => {
+    const email = signupEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setSignup({ status: 'error', message: 'Please enter a valid email address.' });
+      return;
+    }
+    setSignup({ status: 'sending' });
+    try {
+      const res = await fetch(`${backendUrl ?? ''}/api/marketing/signups`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, website: signupWebsite, source: 'homepage' }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSignup({ status: 'error', message: body?.error || 'Something went wrong. Please try again.' });
+        return;
+      }
+      setSignupEmail('');
+      setSignup({ status: 'done', message: "Thanks! You're on the list." });
+    } catch {
+      setSignup({ status: 'error', message: 'Could not reach WanderBunnies. Please try again.' });
+    }
   };
 
   return (
@@ -143,59 +204,120 @@ const LandingPage: React.FC<LandingPageProps> = ({
         >
           WanderBunnies
         </SemanticHeading>
-        <Text
+        {/* The benefit headline and subline come from the Pitch section of the marketing plan. */}
+        <SemanticHeading
+          level={2}
           style={themeStyle('components_LandingPage_6', { typography: typography, colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
         >
-          Collaborative Itinerary & Expense Management
+          Group trips without the chaos.
+        </SemanticHeading>
+        <Text
+          testID="landing-hero-subline"
+          style={themeStyle('landingHeroSubline', { typography: typography, colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
+        >
+          Plan the itinerary, chat, and split costs in one shared trip.
         </Text>
 
-        {/* 2. FUNCTIONAL PURPOSE STATEMENT - Describes mechanical operation for reviewers */}
-        <View style={themeStyle('components_LandingPage_7', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}>
-          <Text
-            style={themeStyle('components_LandingPage_8', { typography: typography, colors: colors }, (theme ?? _styleTheme))}
-          >
-            WanderBunnies is a collaborative trip-planning app that helps friends, families and travel groups create
-            shared itineraries, organize flights and lodging, track expenses, and maintain packing lists. The application
-            integrates with <Text style={themeStyle('components_LandingPage_9', {  }, (theme ?? _styleTheme))}>Google APIs</Text> to provide secure authentication.
-          </Text>
+        {/* One primary action; the sign-in choices appear once it is pressed. */}
+        <View style={themeStyle('landingCtaBlock', {}, (theme ?? _styleTheme))}>
+          {!showSignInChoices ? (
+            <>
+              <TouchableOpacity
+                onPress={() => setShowSignInChoices(true)}
+                accessibilityRole="button"
+                testID="landing-plan-trip"
+                style={themeStyle('landingPlanButton', {}, (theme ?? _styleTheme))}
+              >
+                <Text style={themeStyle('landingPlanButtonText', {}, (theme ?? _styleTheme))}>Plan a trip</Text>
+              </TouchableOpacity>
+              <Text style={themeStyle('landingMutedCenter', {}, (theme ?? _styleTheme))}>Free to start. No credit card needed.</Text>
+              <View style={themeStyle('landingLoginRow', {}, (theme ?? _styleTheme))}>
+                <Text style={themeStyle('landingMutedCenter', {}, (theme ?? _styleTheme))}>Already have an account?</Text>
+                <TouchableOpacity
+                  onPress={onLogin}
+                  accessibilityRole="button"
+                  testID="landing-login"
+                  style={themeStyle('landingLoginButton', {}, (theme ?? _styleTheme))}
+                >
+                  <Text style={themeStyle('components_LandingPage_15', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>Log In</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : (
+            <View testID="landing-signin-choices" style={themeStyle('components_LandingPage_10', { spacing: spacing }, (theme ?? _styleTheme))}>
+              <Text style={themeStyle('landingChooseHeading', {}, (theme ?? _styleTheme))}>Create your free account</Text>
+              <GoogleSignInButton onPress={onLoginWithGoogle} testID="landing-google-signin" />
+              {onLoginWithApple && appleOAuthEnabled ? (
+                <AppleSignInButton onPress={onLoginWithApple} testID="landing-apple-signin" />
+              ) : null}
+              <View style={themeStyle('components_LandingPage_11', { spacing: spacing }, (theme ?? _styleTheme))}>
+                <TouchableOpacity
+                  onPress={onCreateAccount}
+                  accessibilityRole="button"
+                  testID="landing-create-account"
+                  style={themeStyle('components_LandingPage_12', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
+                >
+                  <Text style={themeStyle('components_LandingPage_13', { typography: typography }, (theme ?? _styleTheme))}>
+                    Sign up with email
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onLogin}
+                  accessibilityRole="button"
+                  testID="landing-login"
+                  style={themeStyle('components_LandingPage_14', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
+                >
+                  <Text style={themeStyle('components_LandingPage_15', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>
+                    Log In
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
         </View>
 
+        {/* The App Store badge only makes sense to people browsing the website. */}
+        {Platform.OS === 'web' ? (
+          <PublicLink href={APP_STORE_URL} testID="landing-app-store" style={themeStyle('landingBadgeLink', {}, (theme ?? _styleTheme))}>
+            <Image
+              source={require('../assets/landing/app-store-badge.svg')}
+              accessibilityLabel="Download on the App Store"
+              style={themeStyle('landingBadgeImage', {}, (theme ?? _styleTheme))}
+              resizeMode="contain"
+            />
+          </PublicLink>
+        ) : null}
+      </View>
+
+      {/* 2. PRODUCT SCREENSHOTS */}
+      <View style={themeStyle('landingSection', {}, (theme ?? _styleTheme))} testID="landing-screenshots">
         <View
-          style={themeStyle('components_LandingPage_10', { spacing: spacing }, (theme ?? _styleTheme))}
+          style={themeStyle('landingShotGrid', {}, (theme ?? _styleTheme))}
+          onLayout={(event) => setGridWidth(Math.floor(event.nativeEvent.layout.width))}
         >
-          <GoogleSignInButton onPress={onLoginWithGoogle} testID="landing-google-signin" />
-          {onLoginWithApple && appleOAuthEnabled ? (
-            <AppleSignInButton onPress={onLoginWithApple} testID="landing-apple-signin" />
-          ) : null}
-
-          <View style={themeStyle('components_LandingPage_11', { spacing: spacing }, (theme ?? _styleTheme))}>
-            <TouchableOpacity
-              onPress={onCreateAccount}
-              accessibilityRole="button"
-              testID="landing-create-account"
-              style={themeStyle('components_LandingPage_12', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
-            >
-              <Text style={themeStyle('components_LandingPage_13', { typography: typography }, (theme ?? _styleTheme))}>
-                Create Account
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={onLogin}
-              accessibilityRole="button"
-              testID="landing-login"
-              style={themeStyle('components_LandingPage_14', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
-            >
-              <Text style={themeStyle('components_LandingPage_15', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>
-                Log In
-              </Text>
-            </TouchableOpacity>
-          </View>
+          {SCREENSHOTS.map((shot) => (
+            <View key={shot.key} style={themeStyle('landingShotTile', { tileWidth }, (theme ?? _styleTheme))}>
+              <Image source={shot.source} accessibilityLabel={shot.alt} resizeMode="cover" style={themeStyle('landingShotImage', { tileWidth }, (theme ?? _styleTheme))} />
+            </View>
+          ))}
         </View>
+      </View>
 
+      {/* 3. FUNCTIONAL PURPOSE STATEMENT AND FEATURES - Describes mechanical operation for reviewers */}
+      <View style={themeStyle('components_LandingPage_3', { spacing: spacing }, (theme ?? _styleTheme))}>
         <View style={themeStyle('components_LandingPage_16', { spacing: spacing }, (theme ?? _styleTheme))}>
-          <SemanticHeading level={2} style={themeStyle('components_LandingPage_17', { typography: typography, colors: colors }, (theme ?? _styleTheme))}>
-            Core Application Features
+          <SemanticHeading level={2} style={themeStyle('landingSectionHeading', {}, (theme ?? _styleTheme))}>
+            One app instead of three
           </SemanticHeading>
+          <View style={themeStyle('components_LandingPage_7', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}>
+            <Text
+              style={themeStyle('components_LandingPage_8', { typography: typography, colors: colors }, (theme ?? _styleTheme))}
+            >
+              WanderBunnies is a collaborative trip-planning app that helps friends, families and travel groups create
+              shared itineraries, organize flights and lodging, track expenses, and maintain packing lists. The application
+              integrates with <Text style={themeStyle('components_LandingPage_9', {  }, (theme ?? _styleTheme))}>Google APIs</Text> to provide secure authentication.
+            </Text>
+          </View>
           {FEATURES.map((feature) => (
             <View key={feature} style={themeStyle('components_LandingPage_18', { colors: colors }, (theme ?? _styleTheme))}>
               <IconText style={themeStyle('components_LandingPage_19', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>{'✓'}</IconText>
@@ -205,7 +327,107 @@ const LandingPage: React.FC<LandingPageProps> = ({
         </View>
       </View>
 
-      {/* 3. TRANSPARENCY SECTION - Explicitly links app features to Google Scopes */}
+      {/* 4. SOCIAL PROOF */}
+      <View style={themeStyle('landingSection', {}, (theme ?? _styleTheme))} testID="landing-quotes">
+        <SemanticHeading level={2} style={themeStyle('landingSectionHeading', {}, (theme ?? _styleTheme))}>
+          What travelers say
+        </SemanticHeading>
+        <View style={themeStyle('landingCardGrid', {}, (theme ?? _styleTheme))}>
+          {QUOTES.map((entry) => (
+            <View key={entry.author} style={themeStyle('landingQuoteCard', {}, (theme ?? _styleTheme))}>
+              <Text style={themeStyle('landingQuoteText', {}, (theme ?? _styleTheme))}>{`“${entry.quote}”`}</Text>
+              <Text style={themeStyle('landingQuoteAuthor', {}, (theme ?? _styleTheme))}>{`— ${entry.author}`}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {/* 5. PRICING */}
+      <View style={themeStyle('landingSection', {}, (theme ?? _styleTheme))} testID="landing-pricing">
+        <SemanticHeading level={2} style={themeStyle('landingSectionHeading', {}, (theme ?? _styleTheme))}>
+          Pricing
+        </SemanticHeading>
+        <Text style={themeStyle('landingSectionIntro', {}, (theme ?? _styleTheme))}>
+          Planning together and splitting costs are free. Premium is for frequent travelers and big groups.
+        </Text>
+        <View style={themeStyle('landingCardGrid', {}, (theme ?? _styleTheme))}>
+          {PLANS.map((plan) => (
+            <View key={plan.key} testID={`landing-plan-${plan.key}`} style={themeStyle('landingPriceCard', { highlight: plan.highlight }, (theme ?? _styleTheme))}>
+              <Text style={themeStyle('landingPriceName', {}, (theme ?? _styleTheme))}>{plan.name}</Text>
+              <Text style={themeStyle('landingPriceAmount', {}, (theme ?? _styleTheme))}>{plan.price}</Text>
+              <Text style={themeStyle('landingPricePeriod', {}, (theme ?? _styleTheme))}>{plan.period}</Text>
+              {plan.items.map((item) => (
+                <View key={item} style={themeStyle('landingPriceRow', {}, (theme ?? _styleTheme))}>
+                  <IconText style={themeStyle('landingPriceItem', {}, (theme ?? _styleTheme))}>{'✓'}</IconText>
+                  <Text style={themeStyle('landingPriceItemText', {}, (theme ?? _styleTheme))}>{item}</Text>
+                </View>
+              ))}
+            </View>
+          ))}
+        </View>
+        <Text style={themeStyle('landingNote', {}, (theme ?? _styleTheme))}>Prices in US dollars. Sales tax may apply.</Text>
+      </View>
+
+      {/* 6. EMAIL SIGNUP */}
+      <View style={themeStyle('landingSection', {}, (theme ?? _styleTheme))} testID="landing-email-signup">
+        <View style={themeStyle('landingSignupCard', {}, (theme ?? _styleTheme))}>
+          <SemanticHeading level={2} style={themeStyle('landingSectionHeading', {}, (theme ?? _styleTheme))}>
+            Get group trip tips
+          </SemanticHeading>
+          <Text style={themeStyle('landingSectionIntro', {}, (theme ?? _styleTheme))}>
+            Itinerary ideas, money tips for group trips, and news when new features land.
+          </Text>
+          <View style={themeStyle('landingSignupRow', {}, (theme ?? _styleTheme))}>
+            <TextInput
+              value={signupEmail}
+              onChangeText={(text) => { setSignupEmail(text); if (signup.status !== 'sending') setSignup({ status: 'idle' }); }}
+              onSubmitEditing={() => { void submitSignup(); }}
+              placeholder="you@example.com"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              accessibilityLabel="Email address"
+              testID="landing-signup-email"
+              style={themeStyle('landingSignupInput', {}, (theme ?? _styleTheme))}
+            />
+            <TextInput
+              value={signupWebsite}
+              onChangeText={setSignupWebsite}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              {...({ tabIndex: -1, 'aria-hidden': true } as any)}
+              testID="landing-signup-website"
+              style={themeStyle('landingHoneypot', {}, (theme ?? _styleTheme))}
+            />
+            <TouchableOpacity
+              onPress={() => { void submitSignup(); }}
+              disabled={signup.status === 'sending'}
+              accessibilityRole="button"
+              testID="landing-signup-submit"
+              style={themeStyle('landingSignupButton', {}, (theme ?? _styleTheme))}
+            >
+              <Text style={themeStyle('landingSignupButtonText', {}, (theme ?? _styleTheme))}>
+                {signup.status === 'sending' ? 'Signing up…' : 'Sign me up'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          {signup.message ? (
+            <Text testID="landing-signup-message" style={themeStyle('landingSignupMessage', { isError: signup.status === 'error' }, (theme ?? _styleTheme))}>
+              {signup.message}
+            </Text>
+          ) : null}
+          <Text style={themeStyle('landingNote', {}, (theme ?? _styleTheme))}>
+            {`${SIGNUP_CONSENT_TEXT} See our `}
+            <PublicLink href={PUBLIC_PRIVACY_URL} onPress={() => openLegal('privacy.html')} style={themeStyle('components_LandingPage_34', {  }, (theme ?? _styleTheme))}>
+              Privacy Policy
+            </PublicLink>.
+          </Text>
+        </View>
+      </View>
+
+      {/* 7. TRANSPARENCY SECTION - Explicitly links app features to Google Scopes. Kept on the
+          homepage for Google verification, but below the marketing content. */}
       <View
         style={themeStyle('components_LandingPage_21', { spacing: spacing, colors: colors }, (theme ?? _styleTheme))}
         testID="landing-data-use"
@@ -256,44 +478,6 @@ const LandingPage: React.FC<LandingPageProps> = ({
         </View>
       </View>
 
-      <View style={themeStyle('components_LandingPage_35', { spacing: spacing }, (theme ?? _styleTheme))}>
-        <SemanticHeading
-          level={2}
-          style={themeStyle('components_LandingPage_36', { typography: typography, colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
-        >
-          Visual Itinerary Preview
-        </SemanticHeading>
-        <View style={themeStyle('components_LandingPage_37', { spacing: spacing }, (theme ?? _styleTheme))}>
-          {SAMPLE_DAYS((theme ?? _styleTheme)).map((day) => (
-            <View
-              key={day.label}
-              style={themeStyle('components_LandingPage_38', { day: day, spacing: spacing }, (theme ?? _styleTheme))}
-            >
-              <View
-                style={themeStyle('components_LandingPage_39', {  }, (theme ?? _styleTheme))}
-              >
-                <Text style={themeStyle('components_LandingPage_40', { typography: typography }, (theme ?? _styleTheme))}>
-                  {day.label.toUpperCase()}
-                </Text>
-              </View>
-              <View>
-                <Text style={themeStyle('components_LandingPage_41', { typography: typography }, (theme ?? _styleTheme))}>
-                  {day.title}
-                </Text>
-                <Text style={themeStyle('components_LandingPage_42', { typography: typography }, (theme ?? _styleTheme))}>
-                  {day.subtitle}
-                </Text>
-              </View>
-            </View>
-          ))}
-        </View>
-        <Text
-          style={themeStyle('components_LandingPage_43', { typography: typography, colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
-        >
-          This is a sample itinerary preview. Log in to create your own custom trip plan.
-        </Text>
-      </View>
-
       <View style={themeStyle('components_LandingPage_44', { spacing: spacing, colors: colors }, (theme ?? _styleTheme))}>
         <View style={themeStyle('components_LandingPage_45', {  }, (theme ?? _styleTheme))}>
           <PublicLink
@@ -332,7 +516,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
           </PublicLink>
         </View>
 
-        {/* 4. CONTROLLER IDENTIFICATION - Aligns with Privacy Policy data controller */}
+        {/* 8. CONTROLLER IDENTIFICATION - Aligns with Privacy Policy data controller */}
         <Text style={themeStyle('components_LandingPage_53', { typography: typography, colors: colors, spacing: spacing }, (theme ?? _styleTheme))}>
           &copy; 2026 WanderBunnies · Owned and operated by Tristan Duerk, all rights reserved
         </Text>
