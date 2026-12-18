@@ -200,6 +200,8 @@ function New-HostingConfig([string]$OutputFile, [string]$Site, [string]$PublicDi
         @{ source = '/api/**'; run = @{ serviceId = $ServiceName; region = $Region } }
         @{ source = '/mcp'; run = @{ serviceId = $ServiceName; region = $Region } }
         @{ source = '/a2a'; run = @{ serviceId = $ServiceName; region = $Region } }
+        @{ source = '/a2a/**'; run = @{ serviceId = $ServiceName; region = $Region } }
+        @{ source = '/.well-known/agent-card.json'; run = @{ serviceId = $ServiceName; region = $Region } }
         @{ source = '/.well-known/oauth-protected-resource/**'; run = @{ serviceId = $ServiceName; region = $Region } }
         @{ source = '/.well-known/oauth-authorization-server/**'; run = @{ serviceId = $ServiceName; region = $Region } }
         @{ source = '/socket.io/**'; run = @{ serviceId = $ServiceName; region = $Region } }
