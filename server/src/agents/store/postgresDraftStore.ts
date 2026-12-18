@@ -73,6 +73,7 @@ const ACTIVITY_FIELD_COLUMNS: Partial<Record<keyof Activity, string>> = {
   startTime: 'start_time', duration: 'duration', notes: 'notes', lat: 'lat', lng: 'lng',
   coordinateSource: 'coordinate_source', dayPosition: 'day_position', estimatedCost: 'estimated_cost',
   estimatedCostCurrency: 'estimated_cost_currency', cost: 'cost', reference: 'reference',
+  freeCancelBy: 'free_cancel_by', bookedOn: 'booked_on',
 };
 
 // Bookings: one normalized record (BookingRecord), three tables. A field missing from a kind's map
@@ -81,7 +82,7 @@ const BOOKING_TABLES: Record<WbBookingKind, string> = { lodging: 'lodgings', tra
 const BOOKING_COLUMNS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, string>>> = {
   lodging: {
     status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', location: 'address', rooms: 'rooms',
-    cost: 'total_cost', costPerNight: 'cost_per_night', notes: 'notes',
+    cost: 'total_cost', costPerNight: 'cost_per_night', refundBy: 'refund_by', lat: 'lat', lng: 'lng', coordinateSource: 'coordinate_source', notes: 'notes',
   },
   transfer: {
     status: 'status', startDate: 'departure_date', endDate: 'arrival_date', startTime: 'departure_time', endTime: 'arrival_time',
@@ -93,7 +94,7 @@ const BOOKING_COLUMNS: Record<WbBookingKind, Partial<Record<keyof BookingRecord,
     provider: 'vendor', vehicle: 'model', cost: 'cost', reference: 'reference', notes: 'notes',
   },
 };
-const DATE_FIELDS = new Set<keyof BookingRecord>(['startDate', 'endDate']);
+const DATE_FIELDS = new Set<keyof BookingRecord>(['startDate', 'endDate', 'refundBy']);
 /** A three-letter place is an airport code, stored upper-cased beside the place (as insertFlight does). */
 const airportCode = (place: unknown): string | null => (typeof place === 'string' && /^[A-Za-z]{3}$/.test(place.trim()) ? place.trim().toUpperCase() : null);
 
@@ -133,6 +134,10 @@ const mapBookingRow = (kind: WbBookingKind, row: any): BookingRecord => ({
   vehicle: kind === 'car_rental' ? row.model ?? '' : '',
   cost: Number((kind === 'lodging' ? row.total_cost : row.cost) ?? 0),
   costPerNight: kind === 'lodging' ? Number(row.cost_per_night ?? 0) : 0,
+  refundBy: kind === 'lodging' ? day(row.refund_by_day ?? row.refund_by) : '',
+  lat: kind === 'lodging' ? num(row.lat) : null,
+  lng: kind === 'lodging' ? num(row.lng) : null,
+  coordinateSource: kind === 'lodging' ? (row.coordinate_source ?? null) : null,
   reference: (kind === 'transfer' ? row.booking_reference : kind === 'car_rental' ? row.reference : '') ?? '',
   notes: kind === 'transfer' ? '' : row.notes ?? '',
   travelerIds: jsonList(kind === 'transfer' ? row.passenger_ids : row.traveler_ids),
@@ -145,7 +150,7 @@ const DETAIL_FIELD_COLUMNS: Partial<Record<keyof ItineraryDetail, string>> = {
 };
 
 const columnValue = (field: string, value: unknown): unknown => {
-  if (field === 'date') return value ? value : null;
+  if (field === 'date' || field === 'freeCancelBy') return value ? value : null;
   if (field === 'paidBy' || field === 'travelerIds') return json(value ?? []);
   return value ?? null;
 };
@@ -307,8 +312,9 @@ const pgTx = (client: PoolClient, options: { lock?: boolean } = {}): DraftTx => 
       const bookings: BookingRecord[] = [];
       for (const kind of Object.keys(BOOKING_TABLES) as WbBookingKind[]) {
         const [start, end] = BOOKING_DATE_COLUMNS[kind];
+        const extraDate = kind === 'lodging' ? `, to_char(refund_by, 'YYYY-MM-DD') as refund_by_day` : '';
         const { rows } = await q(
-          `SELECT *, to_char(${start}, 'YYYY-MM-DD') as start_day, to_char(${end}, 'YYYY-MM-DD') as end_day FROM ${BOOKING_TABLES[kind]} WHERE trip_id = $1`,
+          `SELECT *, to_char(${start}, 'YYYY-MM-DD') as start_day, to_char(${end}, 'YYYY-MM-DD') as end_day${extraDate} FROM ${BOOKING_TABLES[kind]} WHERE trip_id = $1`,
           [tripId]);
         bookings.push(...rows.map((row: any) => mapBookingRow(kind, row)));
       }
@@ -328,11 +334,11 @@ const pgTx = (client: PoolClient, options: { lock?: boolean } = {}): DraftTx => 
     async insertActivity(a) {
       await q(
         `INSERT INTO tours (id, user_id, trip_id, status, activity_type, date, name, start_location, start_time, duration, cost,
-                            booked_on, reference, notes, paid_by, traveler_ids, lat, lng, coordinate_source, day_position,
+                            free_cancel_by, booked_on, reference, notes, paid_by, traveler_ids, lat, lng, coordinate_source, day_position,
                             estimated_cost, estimated_cost_currency, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
         [a.id, a.userId, a.tripId, a.status, a.activityType, a.date || null, a.name, a.startLocation, a.startTime, a.duration, a.cost,
-          a.bookedOn, a.reference, a.notes ?? '', json(a.paidBy ?? []), json(a.travelerIds ?? []), a.lat ?? null, a.lng ?? null,
+          a.freeCancelBy || null, a.bookedOn, a.reference, a.notes ?? '', json(a.paidBy ?? []), json(a.travelerIds ?? []), a.lat ?? null, a.lng ?? null,
           a.coordinateSource ?? null, a.dayPosition ?? null, a.estimatedCost ?? null, a.estimatedCostCurrency ?? null, a.createdAt]);
     },
     updateActivity: (id, patch) => patchRow('tours', id, ACTIVITY_FIELD_COLUMNS as Record<string, string>, patch as Record<string, unknown>),

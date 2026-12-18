@@ -1642,7 +1642,7 @@ export type WbProposedStatus = 'Proposed' | 'Needs Booking' | 'Booked';
 interface WbBookingFacts {
   status?: WbProposedStatus | null;
   cost?: number | null;
-  /** When given, must be the trip's currency. */
+  /** ISO 4217 currency code of `cost`; defaults to the trip currency when omitted. Foreign currencies are converted on apply. */
   costCurrency?: string | null;
   reference?: string | null;
 }
@@ -1655,6 +1655,10 @@ export interface WbActivityItem extends WbItemBase, WbBookingFacts {
   placeDetails?: WbPlaceDetails | null;
   estimatedCost?: number | null;
   estimatedCostCurrency?: string | null;
+  /** Free-cancellation deadline (YYYY-MM-DD), e.g. from a booking confirmation email. */
+  freeCancelBy?: string | null;
+  /** Where the activity was booked (e.g. "GetYourGuide", "Viator", "Direct"). */
+  bookedOn?: string | null;
   /** Ignored when `status` is given. */
   needsBooking?: boolean | null;
 }
@@ -1691,7 +1695,10 @@ export interface WbLodgingBooking extends WbBookingBase {
   checkInDate: string;
   checkOutDate: string;
   address?: string | null;
+  location?: WbLocation | null;
   rooms?: number | null;
+  /** Free-cancellation / refund deadline (YYYY-MM-DD). */
+  refundBy?: string | null;
   notes?: string | null;
 }
 
@@ -1842,10 +1849,16 @@ export interface DraftItemFields {
   vehicle?: string | null;
   /** Live status; in a proposal only set when the draft asks for Booked (activities) or any status (bookings). */
   status?: string | null;
-  /** Real cost in the trip currency; null when none is recorded. */
+  /** Real cost (in `costCurrency` or the trip currency); null when none is recorded. */
   cost?: number | null;
+  /** ISO 4217 currency code of `cost` when it differs from the trip currency; null means trip currency. */
+  costCurrency?: string | null;
   /** Confirmation number. */
   reference?: string | null;
+  /** Free-cancellation deadline (YYYY-MM-DD): activity `freeCancelBy` or lodging `refundBy`. */
+  freeCancelBy?: string | null;
+  /** Activity booking channel/vendor (e.g. "Viator", "Direct"). */
+  bookedOn?: string | null;
 }
 
 /** One live item as the draft engine sees it. */

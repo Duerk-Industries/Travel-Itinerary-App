@@ -36,6 +36,31 @@ export const buildAssistantPrompt = (trip: PromptTrip): string => {
   ].join('\n\n');
 };
 
+export type PromptDay = {
+  date?: string | null;
+  dayNumber?: number | null;
+  isToday?: boolean;
+};
+
+/** Contextual prompt for asking an assistant for suggestions for today or a specific day of a trip. */
+export const buildDayAssistantPrompt = (trip: PromptTrip, day: PromptDay): string => {
+  const name = clean(trip.name, 120) || 'my trip';
+  const destination = clean(trip.destination, 120);
+  const where = destination ? ` in ${destination}` : '';
+  const dateText = clean(day.date, 10);
+  const dayLabel = day.isToday
+    ? (dateText ? `today (${dateText})` : 'today')
+    : dateText
+      ? (day.dayNumber ? `Day ${day.dayNumber} (${dateText})` : dateText)
+      : (day.dayNumber ? `Day ${day.dayNumber}` : 'this day');
+  const dayTarget = dateText ? `{ "date": "${dateText}" }` : day.dayNumber ? `{ "dayNumber": ${day.dayNumber} }` : '"unscheduled"';
+  return [
+    `Use my WanderBunnies connector to suggest ideas for ${dayLabel} on my trip "${name}"${where}. The trip id is ${trip.id}.`,
+    'First call get_trip_context to see what is already scheduled for this day, where we are staying, and where the open time windows are.',
+    `Then save 2–4 nearby suggestions with save_places_to_draft targeting ${dayTarget} (including location, Google Maps link if known, and helpful details like hours or booking tips) so they appear as one-tap suggestions in WanderBunnies.`,
+  ].join('\n\n');
+};
+
 /** The address that opens the assistant, with the prompt filled in when the assistant supports it. Only https links. */
 export const assistantOpenUrl = (assistant: AssistantOption, prompt?: string): string | null => {
   if (!/^https:\/\//i.test(assistant.openUrl)) return null;

@@ -7,9 +7,12 @@ import {
   DraftApiError,
   editItemInPayload,
   fetchDrafts,
+  filterInlineOperations,
   formatEstimate,
   groupOperationsByDay,
+  removeItemFromPayload,
   type DraftOperation,
+  type DraftView,
   type WbPayload,
 } from '../tabs/itineraryDrafts';
 
@@ -98,6 +101,69 @@ describe('itinerary draft helpers', () => {
     expect(next.days[0].items[0]).toEqual({ ref: 'a', kind: 'activity', title: 'Musée du Louvre', notes: 'Book ahead', estimatedCost: 22 });
     expect(next.days[0].items[1]).toBe(payload.days[0].items[1]);
     expect(payload.days[0].items[0].title).toBe('Louvre');
+  });
+
+  it('prefers the operation costCurrency and includes freeCancelBy in bookingFactsSummary', () => {
+    const hotel = op({
+      itemKind: 'lodging', day: null, requiresHuman: true, humanReason: 'booking', changes: [
+        { field: 'status', from: null, to: 'Booked' },
+        { field: 'cost', from: null, to: 600 },
+        { field: 'costCurrency', from: null, to: 'EUR' },
+        { field: 'reference', from: null, to: 'HTL-1' },
+        { field: 'freeCancelBy', from: null, to: '2027-04-05' },
+      ],
+    });
+    const summary = bookingFactsSummary(hotel, 'USD');
+    expect(summary).toContain('Booked');
+    expect(summary).toMatch(/€600|EUR/);
+    expect(summary).toContain('Confirmation HTL-1');
+    expect(summary).toContain('Free cancel by 2027-04-05');
+  });
+
+  it('removes a single item from a payload and returns null when the draft becomes empty', () => {
+    const payload: WbPayload = {
+      schema: 'wb-itinerary/v1', tripId: 't', basedOnRevision: 1,
+      days: [{ dayNumber: 1, date: '2027-04-12', items: [{ ref: 'a', kind: 'activity', title: 'Louvre' }] }],
+      bookings: [{ ref: 'b', kind: 'lodging', title: 'Hotel' }],
+    };
+    const afterOne = removeItemFromPayload(payload, 'a', 2)!;
+    expect(afterOne).not.toBeNull();
+    expect(afterOne.basedOnRevision).toBe(2);
+    expect(afterOne.days).toEqual([]);
+    expect(afterOne.bookings).toHaveLength(1);
+    expect(removeItemFromPayload(afterOne, 'b', 3)).toBeNull();
+  });
+
+  it('filters inline operations by day or booking kind and excludes conflicts/removals/discarded drafts', () => {
+    const baseDraft = {
+      id: 'd1', tripId: 't', title: 'Suggestions', visibility: 'private' as const, status: 'open' as const,
+      source: { kind: 'mcp', agentName: 'Gemini' }, forkedFrom: null, latestRevision: 1, createdBy: 'u1',
+      createdAt: '', updatedAt: '', sharedAt: null,
+    };
+    const payload: WbPayload = { schema: 'wb-itinerary/v1', tripId: 't', basedOnRevision: null, days: [] };
+    const view: DraftView = {
+      draft: baseDraft,
+      revision: { revision: 1, payload, suggestions: [], summary: null, author: { kind: 'agent', userId: 'u1' }, createdAt: '' },
+      diff: {
+        revision: 1, planningRevision: 'r1',
+        summary: { added: 3, updated: 0, moved: 0, removed: 1, conflicts: 0, other: 0 },
+        operations: [
+          op({ id: 'day1-act', kind: 'add', itemKind: 'activity', day: 1, title: 'Cafe' }),
+          op({ id: 'day2-act', kind: 'add', itemKind: 'activity', day: 2, title: 'Museum' }),
+          op({ id: 'lodging-add', kind: 'add', itemKind: 'lodging', day: null, title: 'Hotel', humanReason: 'booking', requiresHuman: true }),
+          op({ id: 'remove-op', kind: 'remove', itemKind: 'activity', day: 1, title: 'Old' }),
+        ],
+      },
+    };
+    const day1 = filterInlineOperations([view], { kind: 'day', dayNumber: 1 });
+    expect(day1.map((i) => i.op.id)).toEqual(['day1-act']);
+    expect(day1[0].sourceLabel).toBe('Suggested by Gemini');
+
+    const lodgings = filterInlineOperations([view], { kind: 'booking', bookingKind: 'lodging' });
+    expect(lodgings.map((i) => i.op.id)).toEqual(['lodging-add']);
+    expect(lodgings[0].sourceLabel).toBe('Booking from Gemini');
+
+    expect(filterInlineOperations([{ ...view, draft: { ...baseDraft, status: 'discarded' } }], { kind: 'day', dayNumber: 1 })).toEqual([]);
   });
 });
 

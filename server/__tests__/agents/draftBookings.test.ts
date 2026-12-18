@@ -215,9 +215,28 @@ describe('itinerary drafts: bookings', () => {
     expect(op.possibleDuplicateOf?.type).toBe('lodging');
   });
 
-  it('refuses a cost in another currency, removals of bookings, and costs from an assistant without cost access', async () => {
+  it('accepts a booking in a foreign currency and records its currency in the expense mirror on apply', async () => {
     const tripId = await newTrip();
-    await expectCode(createDraft(agent(owner), tripId, { payload: payload(tripId, [confirmedLodging({ costCurrency: 'EUR' } as Partial<WbBooking>)]), source }), 'INVALID_ITINERARY');
+    const { draft } = await createDraft(agent(owner), tripId, {
+      payload: payload(tripId, [confirmedLodging({ costCurrency: 'EUR' } as Partial<WbBooking>)]),
+      source,
+    });
+    const { diff } = await previewDraft(human(owner), tripId, draft.id);
+    expect(diff.operations).toHaveLength(1);
+    expect(diff.operations[0].requiresHuman).toBe(true);
+    expect(diff.operations[0].humanReason).toBe('booking');
+    expect(diff.operations[0].changes.find((c) => c.field === 'costCurrency')?.to).toBe('EUR');
+
+    await applyDraft(human(owner), tripId, draft.id, { revision: 1, operationIds: all(diff.operations), operationKey: 'foreign-eur' });
+    const expenses = await db.listExpenses(owner, tripId) as any[];
+    const lodgingExpense = expenses.find((e) => (e.sourceType ?? e.source_type) === 'lodging');
+    expect(lodgingExpense).toBeTruthy();
+    expect(Number(lodgingExpense.amount)).toBe(900);
+    expect(lodgingExpense.currency).toBe('EUR');
+  });
+
+  it('refuses removals of bookings, invalid date ranges, and strips costs from an assistant without cost access', async () => {
+    const tripId = await newTrip();
     await expectCode(createDraft(agent(owner), tripId, {
       payload: payload(tripId, [], { removals: [{ wbTarget: { type: 'lodging', id: randomUUID() } } as never] }), source,
     }), 'INVALID_ITINERARY');

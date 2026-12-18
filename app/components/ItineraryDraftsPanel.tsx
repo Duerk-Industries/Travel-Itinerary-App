@@ -19,6 +19,8 @@ type Props = {
   tripId: string;
   currentUserId: string | null;
   readOnly?: boolean;
+  /** Compact mode (used in Day/Today view): hides the JSON paste trigger and only shows active drafts + review modal. */
+  compact?: boolean;
   openLink?: DraftReviewLink | null;
   onOpenLinkHandled?: () => void;
   /** Called after an apply or undo changed the live itinerary. */
@@ -27,7 +29,7 @@ type Props = {
 
 const MAX_PASTE_BYTES = 256 * 1024;
 
-export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tripId, currentUserId, readOnly, openLink, onOpenLinkHandled, onTripChanged }) => {
+export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tripId, currentUserId, readOnly, compact = false, openLink, onOpenLinkHandled, onTripChanged }) => {
   const theme = useAppTheme();
   const api: DraftApi = useMemo(() => ({ backendUrl, headers }), [backendUrl, headers]);
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
@@ -78,6 +80,8 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
   const active = drafts.filter((d) => d.status !== 'discarded' && d.status !== 'superseded');
   const s = themeStyle('itineraryDraftsPanel', {}, theme);
 
+  if (compact && !active.length && !open) return null;
+
   return (
     <View testID="itinerary-drafts-panel">
       {active.length ? (
@@ -93,7 +97,7 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
         </View>
       ) : null}
 
-      {!readOnly ? (
+      {!readOnly && !compact ? (
         importing ? (
           <View style={s.banner} testID="itinerary-draft-import">
             <Text style={s.bannerTitle}>Import an itinerary as a draft</Text>

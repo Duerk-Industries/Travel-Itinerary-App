@@ -78,7 +78,10 @@ export const activityFields = (activity: Activity, startDate: string | null): Dr
     position: numberOrNull(activity.dayPosition),
     status,
     cost: positiveOrNull(activity.cost),
+    costCurrency: null,
     reference: textOrNull(activity.reference),
+    freeCancelBy: textOrNull(activity.freeCancelBy),
+    bookedOn: textOrNull(activity.bookedOn),
   };
 };
 
@@ -119,6 +122,8 @@ export const bookingFields = (b: BookingRecord): DraftItemFields => ({
   title: bookingLabel(b),
   time: b.kind === 'transfer' ? textOrNull(b.startTime) : null,
   locationText: textOrNull(b.location),
+  lat: b.kind === 'lodging' ? numberOrNull(b.lat) : null,
+  lng: b.kind === 'lodging' ? numberOrNull(b.lng) : null,
   notes: b.kind === 'transfer' ? null : b.kind === 'lodging' ? splitLodgingNotes(b.notes).notes : textOrNull(b.notes),
   startDate: textOrNull(b.startDate),
   endDate: textOrNull(b.endDate),
@@ -131,7 +136,10 @@ export const bookingFields = (b: BookingRecord): DraftItemFields => ({
   vehicle: b.kind === 'car_rental' ? textOrNull(b.vehicle) : null,
   status: normalizeItineraryStatus(b.status),
   cost: positiveOrNull(b.cost),
+  costCurrency: null,
   reference: b.kind === 'lodging' ? splitLodgingNotes(b.notes).reference : textOrNull(b.reference),
+  freeCancelBy: b.kind === 'lodging' ? textOrNull(b.refundBy) : null,
+  bookedOn: null,
 });
 
 export const detailFields = (detail: ItineraryDetail, legacyLine: boolean): DraftItemFields => {
@@ -222,12 +230,17 @@ const itemFromFields = (item: LiveItem): WbItem => {
   const f = item.fields;
   const common = { ref: targetKey(item.target), wbTarget: item.target, title: f.title, time: f.time, notes: f.notes };
   switch (f.kind) {
-    case 'activity':
+    case 'activity': {
+      const status = f.status === 'Proposed' || f.status === 'Needs Booking' || f.status === 'Booked' ? f.status as WbProposedStatus : null;
       return {
         ...common, kind: 'activity', activityType: (f.activityType as never) ?? null, durationMinutes: f.durationMinutes,
         location: f.locationText || f.lat != null ? { name: f.locationText, lat: f.lat, lng: f.lng } : null,
         estimatedCost: f.estimatedCost, estimatedCostCurrency: f.estimatedCostCurrency, needsBooking: f.needsBooking,
+        ...(status ? { status } : {}),
+        ...(f.freeCancelBy ? { freeCancelBy: f.freeCancelBy } : {}),
+        ...(f.bookedOn ? { bookedOn: f.bookedOn } : {}),
       };
+    }
     case 'place':
       return { ...common, kind: 'place', estimatedCost: f.estimatedCost, estimatedCostCurrency: f.estimatedCostCurrency };
     case 'checklist':
@@ -246,7 +259,11 @@ const bookingFromFields = (item: LiveItem): WbBooking => {
   const status = f.status === 'Proposed' || f.status === 'Needs Booking' || f.status === 'Booked' ? f.status as WbProposedStatus : null;
   const common = { ref: targetKey(item.target), wbTarget: item.target, title: f.title, status };
   if (f.kind === 'lodging') {
-    return { ...common, kind: 'lodging', checkInDate: f.startDate ?? '', checkOutDate: f.endDate ?? '', address: f.locationText, rooms: f.rooms ?? null };
+    return {
+      ...common, kind: 'lodging', checkInDate: f.startDate ?? '', checkOutDate: f.endDate ?? '', address: f.locationText, rooms: f.rooms ?? null,
+      ...(f.freeCancelBy ? { refundBy: f.freeCancelBy } : {}),
+      ...(f.lat != null && f.lng != null ? { location: { lat: f.lat, lng: f.lng } } : {}),
+    };
   }
   if (f.kind === 'transfer') {
     const transferType = (WB_TRANSFER_TYPES as readonly string[]).includes(f.transferType ?? '') ? f.transferType as WbTransferBooking['transferType'] : null;

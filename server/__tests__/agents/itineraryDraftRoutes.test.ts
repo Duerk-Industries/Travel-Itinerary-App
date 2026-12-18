@@ -4,6 +4,8 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { app } from '../../src/app';
 import * as db from '../../src/db';
+import * as socketModule from '../../src/socket';
+import { SERVER_EVENTS } from '../../src/socket/messaging';
 import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
 import { makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
 import { addTripMember, followTripAs } from '../providerRows';
@@ -163,5 +165,27 @@ describe('itinerary draft routes', () => {
     const kept = itemsOf(latest.body.revision.payload).find((item) => item.ref === priced.ref)!;
     expect(kept.estimatedCost).toBe(priced.estimatedCost);
     expect(kept.estimatedCostCurrency).toBe(priced.estimatedCostCurrency);
+  });
+
+  it('notifies only the author room on private draft creation, never the trip room', async () => {
+    const emitted: Array<{ room: string; event: string; data: unknown }> = [];
+    const spy = jest.spyOn(socketModule, 'getIo').mockReturnValue({
+      to: (room: string) => ({
+        emit: (event: string, data: unknown) => {
+          emitted.push({ room, event, data });
+        },
+      }),
+    } as any);
+    try {
+      await request(app).post(base()).set(as(ownerToken)).send({ payload: { ...fixture.payload, tripId } }).expect(201);
+      expect(emitted).toContainEqual({
+        room: `user:${ownerId}`,
+        event: SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED,
+        data: { tripId },
+      });
+      expect(emitted.some((e) => e.room === `trip:${tripId}`)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

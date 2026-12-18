@@ -80,6 +80,61 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                 "const": "lodging",
                 "type": "string",
               },
+              "location": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "address": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "lat": {
+                        "anyOf": [
+                          {
+                            "maximum": 90,
+                            "minimum": -90,
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "lng": {
+                        "anyOf": [
+                          {
+                            "maximum": 180,
+                            "minimum": -180,
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "mapsUrl": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "name": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
               "notes": {
                 "type": [
                   "string",
@@ -100,6 +155,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   {
                     "type": "null",
                   },
+                ],
+              },
+              "refundBy": {
+                "type": [
+                  "string",
+                  "null",
                 ],
               },
               "rooms": {
@@ -565,6 +626,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         },
                       ],
                     },
+                    "bookedOn": {
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
                     "cost": {
                       "anyOf": [
                         {
@@ -621,6 +688,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         {
                           "type": "null",
                         },
+                      ],
+                    },
+                    "freeCancelBy": {
+                      "type": [
+                        "string",
+                        "null",
                       ],
                     },
                     "kind": {
@@ -1446,6 +1519,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
               },
             ],
           },
+          "bookedOn": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
           "cost": {
             "anyOf": [
               {
@@ -1502,6 +1581,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
               {
                 "type": "null",
               },
+            ],
+          },
+          "freeCancelBy": {
+            "type": [
+              "string",
+              "null",
             ],
           },
           "kind": {

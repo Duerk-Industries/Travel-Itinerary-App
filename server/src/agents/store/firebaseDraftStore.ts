@@ -81,7 +81,7 @@ const BOOKING_COLLECTIONS: Record<WbBookingKind, { collection: string; tripField
 const BOOKING_FIELDS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, string>>> = {
   lodging: {
     status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', location: 'address', rooms: 'rooms',
-    cost: 'total_cost', costPerNight: 'cost_per_night', notes: 'notes',
+    cost: 'total_cost', costPerNight: 'cost_per_night', refundBy: 'refund_by', lat: 'lat', lng: 'lng', coordinateSource: 'coordinateSource', notes: 'notes',
   },
   transfer: {
     status: 'status', startDate: 'departureDate', endDate: 'arrivalDate', startTime: 'departureTime', endTime: 'arrivalTime',
@@ -134,6 +134,10 @@ const normalizeBooking = (kind: WbBookingKind, id: string, d: any): BookingRecor
   vehicle: kind === 'car_rental' ? firstText(d.model) : '',
   cost: Number((kind === 'lodging' ? d.totalCost ?? d.total_cost : d.cost) ?? 0) || 0,
   costPerNight: kind === 'lodging' ? Number(d.costPerNight ?? d.cost_per_night ?? 0) || 0 : 0,
+  refundBy: kind === 'lodging' ? firstText(d.refundBy, d.refund_by).slice(0, 10) : '',
+  lat: kind === 'lodging' && typeof d.lat === 'number' && Number.isFinite(d.lat) ? d.lat : null,
+  lng: kind === 'lodging' && typeof d.lng === 'number' && Number.isFinite(d.lng) ? d.lng : null,
+  coordinateSource: kind === 'lodging' ? (d.coordinateSource ?? d.coordinate_source ?? null) : null,
   reference: kind === 'transfer' ? firstText(d.bookingReference) : kind === 'car_rental' ? firstText(d.reference) : '',
   notes: kind === 'transfer' ? '' : firstText(d.notes),
   travelerIds: kind === 'transfer' ? list(d.passengerIds) : list(d.travelerIds, d.traveler_ids),

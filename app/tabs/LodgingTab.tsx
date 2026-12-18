@@ -55,6 +55,7 @@ type LodgingTabProps = {
   // Kill switch for row-tap-to-edit + sticky identity/actions columns
   // (implementation-plan-ux-remediation.md, Initiative A). Defaults to `true`.
   featureTapToEditTables?: boolean;
+  headerBanner?: React.ReactNode;
 };
 
 export const formatShortDate = (dateString?: string | null): string => {
@@ -92,6 +93,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
   onExternalEditHandled,
   showList = true,
   featureTapToEditTables = true,
+  headerBanner,
 }) => {
   const _styleTheme = useStyleTheme();
   const scrollClearance = usePageScrollClearance();
@@ -387,6 +389,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
       {gridMessage ? <Text style={styles.helperText}>{gridMessage}</Text> : null}
 
       <ScrollView style={themeStyle('tabs_LodgingTab_16', {  }, (theme ?? _styleTheme))} contentContainerStyle={[themeStyle('tabs_LodgingTab_17', {  }, (theme ?? _styleTheme)), scrollClearanceStyle(scrollClearance)]}>
+      {headerBanner}
       {tableEditing ? <>
         <HorizontalTableScroll style={styles.tableScroll} contentContainerStyle={styles.tableScrollContent}>
           <EditableDataGrid rows={sortedGridRows} columns={gridColumns} disabled={gridSaving} cellErrors={gridErrors} stagedDeleteIds={gridDeleteIds} onCellChange={changeGridCell} onDeleteRow={toggleGridDelete} onUndo={undoGridChange} onRedo={redoGridChange} sortKey={lodgingSort.key} sortDirection={lodgingSort.direction} onSort={sortLodgingTable} styles={styles} theme={theme} />

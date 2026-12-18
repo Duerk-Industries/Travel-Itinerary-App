@@ -289,7 +289,7 @@ const FIELD_LABELS = new Map<string, string>([
   ['entries', 'List'], ['theme', 'Theme'], ['guide', 'Guide'], ['lat', 'Latitude'], ['lng', 'Longitude'], ['position', 'Order'],
   ['startDate', 'From'], ['endDate', 'To'], ['endTime', 'Arrives'], ['endLocationText', 'To place'], ['provider', 'Company'],
   ['serviceNumber', 'Number'], ['transferType', 'Type'], ['rooms', 'Rooms'], ['vehicle', 'Vehicle'], ['status', 'Status'],
-  ['cost', 'Cost'], ['reference', 'Confirmation'],
+  ['cost', 'Cost'], ['costCurrency', 'Currency'], ['reference', 'Confirmation'], ['freeCancelBy', 'Free cancel by'], ['bookedOn', 'Booked on'],
 ]);
 
 export const describeChange = (change: DraftChange): string => {
@@ -334,10 +334,13 @@ export const addedItemDetails = (op: DraftOperation): { location: string | null;
  */
 export const bookingFactsSummary = (op: DraftOperation, currency?: string | null): string | null => {
   const to = (field: string) => op.changes.find((c) => c.field === field)?.to;
+  const opCurrency = typeof to('costCurrency') === 'string' && String(to('costCurrency')).trim() ? String(to('costCurrency')).trim().toUpperCase() : currency;
+  const cancelBy = typeof to('freeCancelBy') === 'string' && String(to('freeCancelBy')).trim() ? `Free cancel by ${String(to('freeCancelBy')).trim()}` : null;
   const parts = [
     to('status') === 'Booked' ? 'Booked' : null,
-    formatCost(to('cost'), currency),
+    formatCost(to('cost'), opCurrency),
     typeof to('reference') === 'string' && String(to('reference')).trim() ? `Confirmation ${String(to('reference')).trim()}` : null,
+    cancelBy,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 };
@@ -368,4 +371,77 @@ export const editItemInPayload = (payload: WbPayload, ref: string, patch: { titl
     unscheduled: (payload.unscheduled ?? []).map(edit),
     ...(payload.bookings ? { bookings: payload.bookings.map(editBooking) } : {}),
   };
+};
+
+/**
+ * Removes one draft item or booking by `ref` to dismiss a single proposal from a private draft.
+ * Returns `null` when removing it would leave the draft with no items, bookings, themes, guide, or removals.
+ */
+export const removeItemFromPayload = (payload: WbPayload, ref: string, latestRevision: number): WbPayload | null => {
+  const days = payload.days
+    .map((day) => ({ ...day, items: day.items.filter((item) => item.ref !== ref) }))
+    .filter((day) => day.items.length > 0 || Boolean(day.theme));
+  const unscheduled = (payload.unscheduled ?? []).filter((item) => item.ref !== ref);
+  const bookings = (payload.bookings ?? []).filter((booking) => booking.ref !== ref);
+  const hasAnything = days.length > 0 || unscheduled.length > 0 || bookings.length > 0
+    || Boolean(payload.tripGuideMarkdown) || (payload.removals?.length ?? 0) > 0;
+  if (!hasAnything) return null;
+  return {
+    ...payload,
+    basedOnRevision: latestRevision,
+    days,
+    ...(unscheduled.length ? { unscheduled } : { unscheduled: undefined }),
+    ...(bookings.length ? { bookings } : { bookings: undefined }),
+  };
+};
+
+export type InlineProposalFilter =
+  | { kind: 'day'; dayNumber: number | null; includeUnscheduled?: boolean }
+  | { kind: 'booking'; bookingKind: WbBookingKind };
+
+export type InlineProposalItem = {
+  draft: DraftSummary;
+  revision: number;
+  payload: WbPayload;
+  op: DraftOperation;
+  sourceLabel: string;
+};
+
+const proposalSourceLabel = (draft: DraftSummary, op: DraftOperation): string => {
+  const agent = draft.source.agentName?.trim();
+  const isBooking = isBookingOperation(op) || op.humanReason === 'booking';
+  if (agent) return isBooking ? `Booking from ${agent}` : `Suggested by ${agent}`;
+  return isBooking ? 'Booking draft' : 'Draft suggestion';
+};
+
+/**
+ * Picks selectable add/update operations from active drafts that belong in the current trip view
+ * (a single day/today view, or a specific booking tab such as Lodging, Transfers, or Car Rentals).
+ */
+export const filterInlineOperations = (views: DraftView[], filter: InlineProposalFilter): InlineProposalItem[] => {
+  const out: InlineProposalItem[] = [];
+  for (const view of views) {
+    if (view.draft.status === 'discarded' || view.draft.status === 'superseded') continue;
+    for (const op of view.diff.operations) {
+      if (!op.selectable || (op.kind !== 'add' && op.kind !== 'update')) continue;
+      if (filter.kind === 'booking') {
+        if (!isBookingOperation(op)) continue;
+        const opKind = isBookingKind(op.itemKind) ? op.itemKind : isBookingKind(op.target?.type) ? op.target!.type : null;
+        if (opKind !== filter.bookingKind) continue;
+      } else {
+        if (isBookingOperation(op)) continue;
+        const matchesDay = filter.dayNumber != null && op.day === filter.dayNumber;
+        const matchesUnscheduled = Boolean(filter.includeUnscheduled) && op.day == null;
+        if (!matchesDay && !matchesUnscheduled) continue;
+      }
+      out.push({
+        draft: view.draft,
+        revision: view.revision.revision,
+        payload: view.revision.payload,
+        op,
+        sourceLabel: proposalSourceLabel(view.draft, op),
+      });
+    }
+  }
+  return out;
 };

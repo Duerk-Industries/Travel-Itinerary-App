@@ -66,15 +66,19 @@ describe('MCP write tools', () => {
     await readOnly.close();
 
     const writer = await connect(owner, [tripId]);
-    expect(await toolNames(writer)).toEqual(expect.arrayContaining(['propose_itinerary', 'save_places_to_draft', 'revise_itinerary', 'fork_itinerary_draft', 'share_draft_with_group', 'get_feedback']));
+    expect(await toolNames(writer)).toEqual(expect.arrayContaining(['propose_itinerary', 'save_places_to_draft', 'save_bookings_to_draft', 'revise_itinerary', 'fork_itinerary_draft', 'share_draft_with_group', 'get_feedback']));
     expect(await toolNames(writer)).not.toContain('create_trip');
-    expect((await writer.listPrompts()).prompts.map((p) => p.name).sort()).toEqual(['fit_around_bookings', 'incorporate_group_feedback', 'plan_trip', 'refine_day', 'save_places']);
+    expect((await writer.listPrompts()).prompts.map((p) => p.name).sort()).toEqual(['fit_around_bookings', 'import_from_email', 'incorporate_group_feedback', 'plan_trip', 'refine_day', 'save_places', 'suggest_for_today']);
     // Descriptions are static text: no trip content ever appears in them.
     const text = JSON.stringify((await writer.listTools()).tools) + JSON.stringify((await writer.listPrompts()).prompts);
     expect(text).not.toContain('Writes trip');
     const prompt = await writer.getPrompt({ name: 'plan_trip', arguments: { tripId } });
     expect(JSON.stringify(prompt)).not.toContain('Writes trip');
     expect(JSON.stringify(prompt)).toContain('propose_itinerary');
+    const emailPrompt = await writer.getPrompt({ name: 'import_from_email', arguments: { tripId } });
+    expect(JSON.stringify(emailPrompt)).toContain('save_bookings_to_draft');
+    const todayPrompt = await writer.getPrompt({ name: 'suggest_for_today', arguments: { tripId } });
+    expect(JSON.stringify(todayPrompt)).toContain('currentDayNumber');
     await writer.close();
   });
 
@@ -412,6 +416,173 @@ describe('MCP write tools', () => {
       places: [{ title: 'Bad Spot', location: { name: 'Bad', mapsUrl: 'https://evil.example.com/maps' } }],
     });
     expect(badUrl.isError).toBe(true);
+    await writer.close();
+  });
+
+  it('saves bookings and activities via save_bookings_to_draft with foreign currency, wbTarget upserts, and replay safety', async () => {
+    const trip = await newTrip('Email imports');
+    const existingLodging = await db.insertLodging({
+      userId: owner.userId,
+      tripId: trip,
+      status: 'Proposed',
+      name: 'Hotel Montmartre',
+      checkInDate: '2027-04-12',
+      checkOutDate: '2027-04-15',
+      rooms: 1,
+      totalCost: 0,
+      costPerNight: 0,
+    });
+    const writer = await connectAssistant(h, owner.token, { scope: `${WRITE_SCOPES} costs:read`, tripIds: [trip] }).then((c) => mcpClient(h, c.accessToken));
+
+    const firstKey = key();
+    const first = await callTool(writer, 'save_bookings_to_draft', {
+      tripId: trip,
+      operationKey: firstKey,
+      title: 'Gmail confirmations',
+      bookings: [
+        {
+          kind: 'lodging',
+          title: 'Hotel Montmartre',
+          wbTarget: { type: 'lodging', id: existingLodging.id },
+          status: 'Booked',
+          checkInDate: '2027-04-12',
+          checkOutDate: '2027-04-15',
+          cost: 600,
+          costCurrency: 'EUR',
+          reference: 'HTL-889',
+          refundBy: '2027-04-05',
+          location: { address: '12 Rue Lepic, Paris', lat: 48.8842, lng: 2.3335, mapsUrl: 'https://maps.google.com/?q=48.8842,2.3335' },
+        },
+        {
+          kind: 'transfer',
+          title: 'AF 22 to Paris',
+          status: 'Booked',
+          transferType: 'Flight',
+          departureDate: '2027-04-12',
+          departureTime: '08:00',
+          from: 'JFK',
+          arrivalDate: '2027-04-12',
+          arrivalTime: '21:15',
+          to: 'CDG',
+          carrier: 'Air France',
+          number: 'AF 22',
+          reference: 'AFPNR9',
+        },
+      ],
+      activities: [
+        {
+          day: { date: '2027-04-13' },
+          title: 'Louvre Timed Entry',
+          status: 'Booked',
+          time: '10:30',
+          cost: 22,
+          costCurrency: 'EUR',
+          reference: 'LVR-42',
+          freeCancelBy: '2027-04-11',
+          bookedOn: '2027-01-15',
+        },
+      ],
+    });
+    expect(first.isError).toBe(false);
+    expect(first.body).toMatchObject({ revision: 1, replayed: false });
+    expect(first.body.addedRefs).toHaveLength(3);
+
+    // Idempotent replay returns same draft & revision.
+    const replay = await callTool(writer, 'save_bookings_to_draft', {
+      tripId: trip,
+      operationKey: firstKey,
+      title: 'Gmail confirmations',
+      bookings: [
+        {
+          kind: 'lodging',
+          title: 'Hotel Montmartre',
+          wbTarget: { type: 'lodging', id: existingLodging.id },
+          status: 'Booked',
+          checkInDate: '2027-04-12',
+          checkOutDate: '2027-04-15',
+          cost: 600,
+          costCurrency: 'EUR',
+          reference: 'HTL-889',
+          refundBy: '2027-04-05',
+          location: { address: '12 Rue Lepic, Paris', lat: 48.8842, lng: 2.3335, mapsUrl: 'https://maps.google.com/?q=48.8842,2.3335' },
+        },
+        {
+          kind: 'transfer',
+          title: 'AF 22 to Paris',
+          status: 'Booked',
+          transferType: 'Flight',
+          departureDate: '2027-04-12',
+          departureTime: '08:00',
+          from: 'JFK',
+          arrivalDate: '2027-04-12',
+          arrivalTime: '21:15',
+          to: 'CDG',
+          carrier: 'Air France',
+          number: 'AF 22',
+          reference: 'AFPNR9',
+        },
+      ],
+      activities: [
+        {
+          day: { date: '2027-04-13' },
+          title: 'Louvre Timed Entry',
+          status: 'Booked',
+          time: '10:30',
+          cost: 22,
+          costCurrency: 'EUR',
+          reference: 'LVR-42',
+          freeCancelBy: '2027-04-11',
+          bookedOn: '2027-01-15',
+        },
+      ],
+    });
+    expect(replay.isError).toBe(false);
+    expect(replay.body).toMatchObject({ draftId: first.body.draftId, revision: 1, replayed: true });
+
+    // Updating the same wbTarget in the same draft revises in place without duplicate wbTarget conflict.
+    const updated = await callTool(writer, 'save_bookings_to_draft', {
+      tripId: trip,
+      draftId: first.body.draftId,
+      operationKey: key(),
+      bookings: [
+        {
+          kind: 'lodging',
+          title: 'Hotel Montmartre',
+          wbTarget: { type: 'lodging', id: existingLodging.id },
+          status: 'Booked',
+          checkInDate: '2027-04-12',
+          checkOutDate: '2027-04-16',
+          cost: 800,
+          costCurrency: 'EUR',
+          reference: 'HTL-889',
+          refundBy: '2027-04-05',
+          location: { address: '12 Rue Lepic, Paris', lat: 48.8842, lng: 2.3335, mapsUrl: 'https://maps.google.com/?q=48.8842,2.3335' },
+        },
+      ],
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.body).toMatchObject({ draftId: first.body.draftId, revision: 2, replayed: false });
+
+    // Apply all operations as owner and verify persisted lodging coordinates, refundBy, and activity fields.
+    const preview = await (await fetch(`${h.origin}/api/trips/${trip}/itinerary-drafts/${first.body.draftId}`, { headers: { authorization: `Bearer ${owner.token}` } })).json();
+    const opIds = preview.diff.operations.filter((o: any) => o.selectable).map((o: any) => o.id);
+    expect(opIds).toHaveLength(3);
+    const applied = await post(owner.token, `/api/trips/${trip}/itinerary-drafts/${first.body.draftId}/apply`, { revision: 2, operationIds: opIds, operationKey: key() });
+    expect(applied.status).toBe(200);
+
+    const lodgings = await db.listLodgings(owner.userId, trip) as any[];
+    const savedLodging = lodgings.find((l) => l.id === existingLodging.id);
+    expect(savedLodging).toMatchObject({ status: 'Booked', address: '12 Rue Lepic, Paris' });
+    expect(savedLodging.lat).toBeCloseTo(48.8842, 4);
+    expect(savedLodging.lng).toBeCloseTo(2.3335, 4);
+    const isoDay = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v ?? '')).slice(0, 10);
+    expect(isoDay(savedLodging.refundBy ?? savedLodging.refund_by)).toBe('2027-04-05');
+
+    const activities = await db.listActivities(owner.userId, trip) as any[];
+    const savedActivity = activities.find((a) => a.name === 'Louvre Timed Entry');
+    expect(savedActivity).toMatchObject({ status: 'Booked', reference: 'LVR-42' });
+    expect(isoDay(savedActivity.freeCancelBy ?? savedActivity.free_cancel_by)).toBe('2027-04-11');
+    expect(isoDay(savedActivity.bookedOn ?? savedActivity.booked_on)).toBe('2027-01-15');
     await writer.close();
   });
 

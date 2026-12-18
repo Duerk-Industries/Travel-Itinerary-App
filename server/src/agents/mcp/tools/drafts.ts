@@ -17,11 +17,11 @@ import { draftReviewPath } from '../../core/draftLinks';
 import { pruneRevisionsAfterWrite } from '../../core/draftRevisionPruning';
 import { addRevision, forkDraft, previewDraft, shareDraft, type DraftActor } from '../../core/itineraryDraftService';
 import {
-  REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, rateLimited, requireOwnDraft, savePlacesToDraftOp, writeResult,
-  type ProposeArgs, type SavePlacesArgs,
+  REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, rateLimited, requireOwnDraft, saveBookingsToDraftOp, savePlacesToDraftOp, writeResult,
+  type ProposeArgs, type SaveBookingsArgs, type SavePlacesArgs,
 } from '../../core/agentOperations';
 import { applyPatchOperations, type PatchOperation } from '../../core/itineraryPatch';
-import { assertItineraryPayloadSize, dayRef, itinerarySchema, patchOperationSchema, savePlaceItemSchema, ITINERARY_LIMITS, tripCalendar } from '../../core/itinerarySchema';
+import { assertItineraryPayloadSize, dayRef, itinerarySchema, patchOperationSchema, saveBookingActivityInputSchema, saveBookingInputSchema, savePlaceItemSchema, ITINERARY_LIMITS, tripCalendar } from '../../core/itinerarySchema';
 import { AgentToolError, jsonResult, mayReadCosts, requireScope, requireTripAccess, toolErrorResult } from '../access';
 
 export { REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, rateLimited, requireOwnDraft };
@@ -69,7 +69,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
 
     server.registerTool('save_places_to_draft', {
       title: 'Save places to a draft',
-      description: 'Saves 1 to 20 discovered places or spots (for example from Google Maps, saved lists, or search results) into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Defaults to unscheduled unless you pass a day.',
+      description: 'Saves 1 to 20 discovered places or spots (for example from Google Maps, saved lists, or search results) into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Can also mark an activity Booked with cost, costCurrency, reference, freeCancelBy, bookedOn, or update an existing activity by wbTarget. Defaults to unscheduled unless you pass a day.',
       inputSchema: z.object({
         tripId: id,
         operationKey,
@@ -82,6 +82,28 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
     }, async (args: SavePlacesArgs) => {
       try {
         return jsonResult(await savePlacesToDraftOp(auth, 'mcp', args));
+      } catch (error) {
+        return toolErrorResult(error);
+      }
+    });
+
+    server.registerTool('save_bookings_to_draft', {
+      title: 'Save bookings or email confirmations to a draft',
+      description: 'Saves 1 to 20 lodging, transfer (flight/train/bus/ferry), car rental, or activity items—such as confirmations from Gmail or proposed options—into a PRIVATE draft without building a full wb-itinerary/v1 payload. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically). Set status "Booked" with real cost, costCurrency (foreign currencies are converted automatically when applied), reference, and refundBy/freeCancelBy for confirmed bookings, or status "Proposed"/"Needs Booking" for suggestions. Pass wbTarget (from get_trip_context) to update an existing booking or activity in place. The traveler reviews and applies booking changes in WanderBunnies.',
+      inputSchema: z.object({
+        tripId: id,
+        operationKey,
+        draftId: id.optional().describe('Optional draftId to append to (must belong to this connection). Omit to append to your latest open draft on this trip or create a new one.'),
+        title: z.string().min(1).max(200).optional().describe('Optional title used only if this call creates a new draft (defaults to "Imported bookings").'),
+        bookings: z.array(saveBookingInputSchema).max(ITINERARY_LIMITS.maxSaveBookings).optional(),
+        activities: z.array(saveBookingActivityInputSchema).max(ITINERARY_LIMITS.maxSaveBookings).optional(),
+      }).strict().refine((v) => ((v.bookings?.length ?? 0) + (v.activities?.length ?? 0)) >= 1 && ((v.bookings?.length ?? 0) + (v.activities?.length ?? 0)) <= ITINERARY_LIMITS.maxSaveBookings, {
+        message: `Provide between 1 and ${ITINERARY_LIMITS.maxSaveBookings} total bookings and activities.`,
+      }),
+      annotations: WRITE,
+    }, async (args: SaveBookingsArgs) => {
+      try {
+        return jsonResult(await saveBookingsToDraftOp(auth, 'mcp', args));
       } catch (error) {
         return toolErrorResult(error);
       }

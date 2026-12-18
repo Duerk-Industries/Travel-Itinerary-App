@@ -89,6 +89,31 @@ describe('trip context DTO', () => {
     expect(textOf(named)).not.toContain(SECRETS.lastName);
   });
 
+  it('reports today, tripPhase, currentDayNumber, and anchor wbTarget for upcoming, in-progress, and past dates', async () => {
+    const start = futureDateString();
+    const day2 = futureDateStringPlusDays(1);
+    const afterEnd = futureDateStringPlusDays(5);
+
+    const upcoming = await buildTripContext(ownerId, tripId, { includeCosts: false, includeTravelerNames: false, today: '2020-01-01' });
+    expect(upcoming.trip.today).toBe('2020-01-01');
+    expect(upcoming.trip.tripPhase).toBe('upcoming');
+    expect(upcoming.trip.currentDayNumber).toBeNull();
+    expect(upcoming.anchors.every((a) => a.wbTarget && typeof a.wbTarget.id === 'string')).toBe(true);
+
+    const inProgress = await buildTripContext(ownerId, tripId, { includeCosts: false, includeTravelerNames: false, today: day2 });
+    expect(inProgress.trip.today).toBe(day2);
+    expect(inProgress.trip.tripPhase).toBe('in_progress');
+    expect(inProgress.trip.currentDayNumber).toBe(2);
+
+    const onDay1 = await buildTripContext(ownerId, tripId, { includeCosts: false, includeTravelerNames: false, today: start });
+    expect(onDay1.trip.tripPhase).toBe('in_progress');
+    expect(onDay1.trip.currentDayNumber).toBe(1);
+
+    const past = await buildTripContext(ownerId, tripId, { includeCosts: false, includeTravelerNames: false, today: afterEnd });
+    expect(past.trip.tripPhase).toBe('past');
+    expect(past.trip.currentDayNumber).toBeNull();
+  });
+
   it('stays under the size bound with a very large itinerary', async () => {
     const context = await buildTripContext(ownerId, tripId, { includeCosts: false, includeTravelerNames: false });
     expect(Buffer.byteLength(JSON.stringify(context))).toBeLessThan(200 * 1024 + 1);

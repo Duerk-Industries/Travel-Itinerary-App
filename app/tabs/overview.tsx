@@ -111,6 +111,7 @@ import NoteInputDialog, { type NoteSubmit } from '../components/NoteInputDialog'
 import ChecklistInputDialog, { type ChecklistSubmit } from '../components/ChecklistInputDialog';
 import ItineraryDocumentImport, { canShowItineraryDocumentImport } from '../components/ItineraryDocumentImport';
 import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
+import InlineDraftProposals from '../components/InlineDraftProposals';
 import { AskAssistantPanel } from './agentAccess';
 // AsyncStorage is loaded lazily (see getAsyncStorage below) so the day-card
 // cache import doesn't add @react-native-async-storage/async-storage to the
@@ -2804,26 +2805,39 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     </View>
   ));
 
-  const renderDraftsPanel = () => (featureItineraryDrafts && trip?.id ? (
+  const refreshAllTripData = useCallback(async () => {
+    setItineraryReload((count) => count + 1);
+    await Promise.all([
+      Promise.resolve(onRefreshTrips()),
+      Promise.resolve(onFlightDataChanged()),
+      Promise.resolve(onLodgingDataChanged()),
+      Promise.resolve(onTourDataChanged()),
+      Promise.resolve(onCarRentalDataChanged?.()),
+    ]);
+  }, [onRefreshTrips, onFlightDataChanged, onLodgingDataChanged, onTourDataChanged, onCarRentalDataChanged]);
+
+  const renderDraftsPanel = (compact = false) => (featureItineraryDrafts && trip?.id ? (
     <>
-    <AskAssistantPanel
-      backendUrl={backendUrl}
-      headers={headers}
-      styles={styles}
-      readOnly={readOnly}
-      trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
-    />
+    {!compact ? (
+      <AskAssistantPanel
+        backendUrl={backendUrl}
+        headers={headers}
+        styles={styles}
+        readOnly={readOnly}
+        trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
+      />
+    ) : null}
     <ItineraryDraftsPanel
       backendUrl={backendUrl}
       headers={headers}
       tripId={trip.id}
       currentUserId={currentUserId}
       readOnly={readOnly}
+      compact={compact}
       openLink={openDraftLink}
       onOpenLinkHandled={onOpenDraftLinkHandled}
       onTripChanged={() => {
-        setItineraryReload((count) => count + 1);
-        void Promise.resolve(onTourDataChanged());
+        void refreshAllTripData();
       }}
     />
     </>
@@ -2844,13 +2858,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
       onExpandedChange={setDocumentImportOpen}
       hideTrigger
       onImported={async () => {
-        await Promise.all([
-          Promise.resolve(onRefreshTrips()),
-          Promise.resolve(onFlightDataChanged()),
-          Promise.resolve(onLodgingDataChanged()),
-          Promise.resolve(onTourDataChanged()),
-          Promise.resolve(onCarRentalDataChanged?.()),
-        ]);
+        await refreshAllTripData();
       }}
     />
   ) : null;
@@ -3200,13 +3208,46 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
               <Text style={styles.sectionTitle}>My itinerary</Text>
               <Text style={styles.flightTitle}>{trip.name}</Text>
               {renderDayBar(selectedDay)}
+              {renderDraftsPanel(true)}
               {renderHeroCard(activeDayCard, heroTitle, false, undefined, 'day-details-hero', heroSubtitle)}
+              {featureItineraryDrafts && trip?.id ? (
+                <InlineDraftProposals
+                  backendUrl={backendUrl}
+                  headers={headers}
+                  tripId={trip.id}
+                  tripCurrency={trip.currency}
+                  currentUserId={currentUserId}
+                  readOnly={readOnly}
+                  filter={{
+                    kind: 'day',
+                    dayNumber: activeDayIndex && activeDayIndex > 0 ? activeDayIndex : null,
+                  }}
+                  onTripChanged={() => {
+                    void refreshAllTripData();
+                  }}
+                />
+              ) : null}
               {dayMapPoints.length && !isUnscheduled ? (
                 <TripDayMap key={activeDayCard.date} onOpenChange={open => setVisibleMapDate(open ? activeDayCard.date : null)} tripId={trip.id} dayDate={activeDayCard.date} points={dayMapPoints} backendUrl={backendUrl} requestHeaders={headers} testID="day-detail-map" />
               ) : null}
               {!readOnly && visibleMapDate === activeDayCard.date && dayMapPoints.length > 0 && <NearbyPlacesPanel tripId={trip.id} date={activeDayCard.date} backendUrl={backendUrl} headers={headers} destination={trip.destination}
                 center={nearbyAnchor ? { lat: nearbyAnchor.lat!, lng: nearbyAnchor.lng! } : undefined} onAdded={onTourDataChanged} />}
               {!readOnly && !isUnscheduled && <TripsLikeThis tripId={trip.id} date={activeDayCard.date} backendUrl={backendUrl} headers={headers} onAdded={onTourDataChanged} />}
+              {featureItineraryDrafts && trip?.id && !readOnly ? (
+                <AskAssistantPanel
+                  backendUrl={backendUrl}
+                  headers={headers}
+                  styles={styles}
+                  readOnly={readOnly}
+                  compact
+                  trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
+                  day={{
+                    date: isUnscheduled ? null : activeDayCard.date,
+                    dayNumber: activeDayIndex && activeDayIndex > 0 ? activeDayIndex : null,
+                    isToday: !isUnscheduled && activeDayCard.date === localIsoDate(),
+                  }}
+                />
+              ) : null}
               {narrativeLines.length ? (
                 <View style={styles.dayNarrativeBox}>
                   {narrativeLines.map((line, idx) => (

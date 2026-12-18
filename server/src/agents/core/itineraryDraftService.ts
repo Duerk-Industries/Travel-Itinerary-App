@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import * as db from '../../db';
 import { logInfo } from '../../logger';
+import { getIo } from '../../socket';
+import { SERVER_EVENTS } from '../../socket/messaging';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
 import { formatDurationMinutes } from '../../utils/duration';
 import { isActivityType } from '../../utils/activityTypes';
@@ -70,6 +72,11 @@ export class DraftValidationError extends PlanningError {
 const store = (): DraftStore => db.itineraryDraftStore();
 const nowIso = (): string => new Date().toISOString();
 const notFound = (): PlanningError => new PlanningError('DRAFT_NOT_FOUND', 404, 'Draft not found.');
+
+/** Pushes a live refresh signal to the author's own open sessions without leaking private drafts to the trip room. */
+const notifyPrivateDraftChanged = (tripId: string, userId: string): void => {
+  getIo()?.to(`user:${userId}`).emit(SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId });
+};
 
 /** A private draft exists only for its author: everyone else gets "not found". */
 export const canViewDraft = (draft: ItineraryDraft, userId: string): boolean =>
@@ -147,7 +154,7 @@ export interface CreateDraftInput {
 export const createDraft = async (actor: DraftActor, tripId: string, input: CreateDraftInput): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision; replayed?: boolean }> => {
   const payload = await validate(tripId, input.payload);
   if (payload.basedOnRevision !== null) throw new PlanningError('REVISION_CONFLICT', 409, 'A new draft must have basedOnRevision: null.');
-  return runTx(async (tx) => {
+  const created = await runTx(async (tx) => {
     const access = await requireMember(tx, tripId, actor.userId);
     if (input.draftId) {
       const existing = await tx.getDraft(input.draftId);
@@ -199,6 +206,8 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
     await tx.createRevision(revision);
     return { draft, revision };
   });
+  if (!created.replayed) notifyPrivateDraftChanged(tripId, actor.userId);
+  return created;
 };
 
 export const addRevision = async (
@@ -209,7 +218,7 @@ export const addRevision = async (
   options: { operationHash?: string } = {},
 ): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision; replayed?: boolean }> => {
   const payload = await validate(tripId, rawPayload);
-  return runTx(async (tx) => {
+  const result = await runTx(async (tx) => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
     if (isClosed(draft)) throw new PlanningError('DRAFT_CLOSED', 409, 'This draft was discarded.');
@@ -245,6 +254,10 @@ export const addRevision = async (
     }
     return { draft: updated, revision };
   });
+  if (!result.replayed && result.draft.visibility === 'private') {
+    notifyPrivateDraftChanged(tripId, actor.userId);
+  }
+  return result;
 };
 
 /** Restoring writes a new revision with an old revision's content; history is never rewritten. */
@@ -299,17 +312,27 @@ export const shareDraft = async (actor: DraftActor, tripId: string, draftId: str
   return shared;
 });
 
-export const discardDraft = async (actor: DraftActor, tripId: string, draftId: string): Promise<ItineraryDraft> => runTx(async (tx) => {
-  const access = await requireMember(tx, tripId, actor.userId);
-  const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
-  const owner = draft.visibility === 'group' ? await tx.groupOwnerId(access.groupId) : null;
-  if (draft.createdBy !== actor.userId && owner !== actor.userId) throw new PlanningError('DRAFT_FORBIDDEN', 403, 'Only the author or the group owner can discard this draft.');
-  if (draft.status === 'discarded') return draft;
-  const discarded: ItineraryDraft = { ...draft, status: 'discarded', updatedAt: nowIso() };
-  await tx.putDraft(discarded);
-  await tx.audit({ actorUserId: actor.userId, action: 'ITINERARY_DRAFT_DISCARDED', afterState: { tripId, draftId } });
-  return discarded;
-});
+export const discardDraft = async (actor: DraftActor, tripId: string, draftId: string): Promise<ItineraryDraft> => {
+  const { draft, changed } = await runTx(async (tx) => {
+    const access = await requireMember(tx, tripId, actor.userId);
+    const current = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
+    const owner = current.visibility === 'group' ? await tx.groupOwnerId(access.groupId) : null;
+    if (current.createdBy !== actor.userId && owner !== actor.userId) throw new PlanningError('DRAFT_FORBIDDEN', 403, 'Only the author or the group owner can discard this draft.');
+    if (current.status === 'discarded') return { draft: current, changed: false };
+    const discarded: ItineraryDraft = { ...current, status: 'discarded', updatedAt: nowIso() };
+    await tx.putDraft(discarded);
+    await tx.audit({ actorUserId: actor.userId, action: 'ITINERARY_DRAFT_DISCARDED', afterState: { tripId, draftId } });
+    return { draft: discarded, changed: true };
+  });
+  if (changed) {
+    if (draft.visibility === 'group') {
+      getIo()?.to(`trip:${tripId}`).emit(SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId });
+    } else {
+      notifyPrivateDraftChanged(tripId, draft.createdBy);
+    }
+  }
+  return draft;
+};
 
 // ---------------------------------------------------------------------------
 // Reading and previewing
@@ -397,7 +420,8 @@ const activityState = (a: Partial<Activity>) => ({
   name: a.name ?? '', date: String(a.date ?? '').slice(0, 10), startTime: a.startTime || null, duration: a.duration || null,
   activityType: a.activityType ?? null, startLocation: a.startLocation || null, lat: a.lat ?? null, lng: a.lng ?? null,
   notes: a.notes || null, estimatedCost: a.estimatedCost == null ? null : Number(a.estimatedCost), estimatedCostCurrency: a.estimatedCostCurrency ?? null,
-  status: normalizeItineraryStatus(a.status), cost: Number(a.cost ?? 0), reference: a.reference || null, bookedOn: a.bookedOn || null,
+  status: normalizeItineraryStatus(a.status), cost: Number(a.cost ?? 0), reference: a.reference || null,
+  freeCancelBy: a.freeCancelBy || null, bookedOn: a.bookedOn || null,
 });
 const detailState = (d: Partial<ItineraryDetail>) => ({
   day: Number(d.day), time: d.time || null, activity: d.activity ?? '', kind: d.kind ?? 'activity', noteBody: d.noteBody || null,
@@ -407,6 +431,7 @@ const detailState = (d: Partial<ItineraryDetail>) => ({
 const bookingState = (b: Partial<BookingRecord>) => ({
   status: normalizeItineraryStatus(b.status), name: b.name ?? '', startDate: b.startDate || null, endDate: b.endDate || null,
   startTime: b.startTime || null, endTime: b.endTime || null, location: b.location || null, endLocation: b.endLocation || null,
+  lat: b.lat ?? null, lng: b.lng ?? null, refundBy: b.refundBy || null,
   provider: b.provider || null, serviceNumber: b.serviceNumber || null, transferType: b.transferType || null, rooms: b.rooms ?? null,
   vehicle: b.vehicle || null, cost: Number(b.cost ?? 0), reference: b.reference || null, notes: b.notes || null,
 });
@@ -414,8 +439,8 @@ const stateHash = (state: unknown): string => canonicalOperationHash(state);
 
 /** The booking fields undo writes back: everything a draft can change. */
 const BOOKING_RESTORE_FIELDS = [
-  'status', 'name', 'startDate', 'endDate', 'startTime', 'endTime', 'location', 'endLocation', 'provider', 'serviceNumber',
-  'transferType', 'rooms', 'vehicle', 'cost', 'costPerNight', 'reference', 'notes',
+  'status', 'name', 'startDate', 'endDate', 'startTime', 'endTime', 'location', 'endLocation', 'lat', 'lng', 'coordinateSource',
+  'refundBy', 'provider', 'serviceNumber', 'transferType', 'rooms', 'vehicle', 'cost', 'costPerNight', 'reference', 'notes',
 ] as const satisfies ReadonlyArray<keyof BookingPatch>;
 
 const nightsBetween = (from: string, to: string): number => {
@@ -443,6 +468,14 @@ const bookingPatch = (kind: WbBookingKind, fields: Partial<DraftItemFields>, cur
   if (fields.status !== undefined) patch.status = normalizeItineraryStatus(fields.status ?? 'Proposed');
   if (fields.cost !== undefined) patch.cost = fields.cost ?? 0;
   if (fields.reference !== undefined) patch.reference = textOf(fields.reference);
+  if (kind === 'lodging' && fields.freeCancelBy !== undefined) patch.refundBy = textOf(fields.freeCancelBy);
+  if (kind === 'lodging' && (fields.lat !== undefined || fields.lng !== undefined)) {
+    const lat = fields.lat !== undefined ? fields.lat : current?.lat ?? null;
+    const lng = fields.lng !== undefined ? fields.lng : current?.lng ?? null;
+    patch.lat = lat;
+    patch.lng = lng;
+    patch.coordinateSource = lat != null && lng != null ? 'agent' : null;
+  }
   if (kind === 'lodging' && (fields.notes !== undefined || fields.reference !== undefined)) {
     // The confirmation number lives in a notes line (lodging has no column for it).
     const now = splitLodgingNotes(current?.notes);
@@ -460,7 +493,8 @@ const bookingPatch = (kind: WbBookingKind, fields: Partial<DraftItemFields>, cur
 const newBooking = (kind: WbBookingKind, tripId: string, userId: string, travelerIds: string[], fields: DraftItemFields): BookingRecord => ({
   kind, id: randomUUID(), tripId, userId, status: 'Proposed', name: '', startDate: '', endDate: '', startTime: '', endTime: '',
   location: '', endLocation: '', provider: '', serviceNumber: '', transferType: kind === 'transfer' ? 'Flight' : '',
-  rooms: kind === 'lodging' ? 1 : 0, vehicle: '', cost: 0, costPerNight: 0, reference: '', notes: '', travelerIds,
+  rooms: kind === 'lodging' ? 1 : 0, vehicle: '', cost: 0, costPerNight: 0, refundBy: '', lat: null, lng: null, coordinateSource: null,
+  reference: '', notes: '', travelerIds,
   ...bookingPatch(kind, fields, null),
 });
 
@@ -490,6 +524,8 @@ const activityPatch = (fields: Partial<DraftItemFields>, current: Activity | nul
   if (fields.status === 'Booked') patch.status = 'Booked';
   if (fields.cost !== undefined) patch.cost = fields.cost ?? 0;
   if (fields.reference !== undefined) patch.reference = fields.reference ?? '';
+  if (fields.freeCancelBy !== undefined) patch.freeCancelBy = fields.freeCancelBy ?? null;
+  if (fields.bookedOn !== undefined) patch.bookedOn = fields.bookedOn ?? '';
   return patch;
 };
 
@@ -534,7 +570,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     .filter((m: any) => m?.id && String(m?.status || 'active') !== 'removed' && !m?.removedAt)
     .map((m: any) => String(m.id));
 
-  const result = await runTx(async (tx): Promise<ApplyResult> => {
+  const result = await runTx(async (tx): Promise<ApplyResult & { currenciesByTarget?: Map<string, string | null> }> => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
     const existing = await tx.getApplication(applicationId);
@@ -587,6 +623,12 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     let themes: Record<string, string> = { ...(raw.itinerary?.dayThemes ?? {}) };
     let themesTouched = false;
     const steps: DraftApplicationStep[] = [];
+    const currenciesByTarget = new Map<string, string | null>();
+    const recordCurrency = (target: WbTarget, costCurrency: string | null | undefined) => {
+      if (typeof costCurrency === 'string' && costCurrency.trim()) {
+        currenciesByTarget.set(`${target.type}:${target.id}`, costCurrency.trim().toUpperCase());
+      }
+    };
 
     for (const op of selected) {
       if (op.kind === 'add') {
@@ -599,11 +641,12 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           await tx.insertBooking(booking);
           bookings.set(booking.id, booking);
           target = { type: op.itemKind, id: booking.id };
+          recordCurrency(target, fields.costCurrency);
           afterHash = stateHash(bookingState(booking));
         } else if (op.itemKind === 'activity') {
           const activity: Activity = {
             id: randomUUID(), userId: actor.userId, tripId, status: 'Proposed', activityType: 'Tour', date: '', name: '',
-            startLocation: '', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '',
+            startLocation: '', startTime: '', duration: '', cost: 0, freeCancelBy: null, bookedOn: '', reference: '', notes: '',
             paidBy: [], travelerIds, createdAt, dayPosition: fields.position ?? null,
             estimatedCost: null, estimatedCostCurrency: null, lat: null, lng: null, coordinateSource: null,
             ...activityPatch(fields, null, calendar),
@@ -611,6 +654,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           if (fields.needsBooking) activity.status = 'Needs Booking';
           await tx.insertActivity(activity);
           target = { type: 'activity', id: activity.id };
+          recordCurrency(target, fields.costCurrency);
           afterHash = stateHash(activityState(activity));
         } else {
           const id = randomUUID();
@@ -637,6 +681,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           await tx.updateBooking(op.target.type, current.id, patch);
           const after = { ...current, ...patch };
           bookings.set(current.id, after);
+          recordCurrency(op.target, fields.costCurrency);
           steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(bookingState(after)) });
         } else if (op.target.type === 'activity') {
           const current = activities.get(op.target.id)!;
@@ -644,6 +689,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           await tx.updateActivity(current.id, patch);
           const after = { ...current, ...patch };
           activities.set(current.id, after);
+          recordCurrency(op.target, fields.costCurrency);
           steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(activityState(after)) });
         } else {
           const current = details.get(op.target.id)!;
@@ -708,13 +754,14 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
       // An assistant applied this on the person's behalf: the notification names both. The name is the client's own label.
       ...(actor.kind === 'agent' ? { viaConnection: draft.source.agentName ?? 'an assistant' } : {}),
     }));
-    return { application, draft: updated, replayed: false, remaining };
+    return { application, draft: updated, replayed: false, remaining, currenciesByTarget };
   });
   if (!result.replayed) {
     logInfo(`[itinerary-drafts] applied ${operationIds.length} change(s) to trip ${tripId} from draft ${draftId}`);
-    if (trip) await syncExpenseMirrors({ tripId, groupId: trip.groupId, userId: actor.userId }, mirrorTargets(result.application.steps), runTx);
+    if (trip) await syncExpenseMirrors({ tripId, groupId: trip.groupId, userId: actor.userId }, mirrorTargets(result.application.steps), runTx, result.currenciesByTarget);
   }
-  return result;
+  const { currenciesByTarget: _ignored, ...publicResult } = result;
+  return publicResult;
 };
 
 // ---------------------------------------------------------------------------

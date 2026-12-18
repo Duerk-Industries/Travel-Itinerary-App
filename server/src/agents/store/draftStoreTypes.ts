@@ -47,10 +47,16 @@ export interface BookingRecord {
   transferType: string;
   rooms: number;
   vehicle: string;
-  /** Real total cost in the trip currency (0 = none). */
+  /** Real total cost (in `costCurrency` or the trip currency; 0 = none). */
   cost: number;
   /** Lodging only: derived from cost and nights. */
   costPerNight: number;
+  /** Lodging only: free-cancellation / refund deadline (YYYY-MM-DD or ''). */
+  refundBy?: string;
+  /** Lodging coordinates when known. */
+  lat?: number | null;
+  lng?: number | null;
+  coordinateSource?: string | null;
   /** Confirmation number (transfers and car rentals). */
   reference: string;
   /** Lodging and car rentals (transfers have no notes). */

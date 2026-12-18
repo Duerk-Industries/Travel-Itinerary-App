@@ -1,6 +1,7 @@
 import * as db from '../../db';
 import { logError } from '../../logger';
-import type { DraftApplicationStep, WbBookingKind } from '../../types';
+import { bookingCurrency } from '../../services/tripMoneyService';
+import type { DraftApplicationStep, TripMoneyMetadata, WbBookingKind } from '../../types';
 import type { DraftTx, LiveTripRaw } from '../store/draftStoreTypes';
 import { isBookingKind } from './liveProjection';
 
@@ -14,6 +15,9 @@ import { isBookingKind } from './liveProjection';
 // the ledger with zero-cost rows; one that already exists is kept current.
 
 export const SOURCE_TYPES: Record<WbBookingKind | 'activity', string> = {
+  lodging: 'lodging', transfer: 'flight', car_rental: 'car_rental', activity: 'activity',
+};
+const MONEY_RECORD_TYPES: Record<WbBookingKind | 'activity', TripMoneyMetadata['recordType']> = {
   lodging: 'lodging', transfer: 'flight', car_rental: 'car_rental', activity: 'activity',
 };
 const CATEGORIES: Record<WbBookingKind | 'activity', string> = {
@@ -43,6 +47,7 @@ export const syncExpenseMirrors = async (
   context: { tripId: string; groupId: string; userId: string },
   targets: MirrorTarget[],
   read: <T>(work: (tx: DraftTx) => Promise<T>) => Promise<T>,
+  currenciesByTarget?: Map<string, string | null>,
 ): Promise<void> => {
   if (!targets.length) return;
   try {
@@ -55,11 +60,36 @@ export const syncExpenseMirrors = async (
     for (const target of targets) {
       const sourceType = SOURCE_TYPES[target.type];
       const mirror = existing.get(target.id) ?? null;
-      const upsert = (expenseDate: string, amount: number, payerIds: string[] | undefined, forIds: string[] | undefined) =>
-        db.upsertExpenseForSource({
-          userId: context.userId, tripId: context.tripId, groupId: context.groupId, expenseDate: expenseDate || today(),
-          category: CATEGORIES[target.type], amount, currency: undefined, payerIds: payerIds ?? [], forIds: forIds ?? [], sourceType, sourceId: target.id,
+      const requestedCurrency = currenciesByTarget?.get(`${target.type}:${target.id}`) ?? undefined;
+      const upsert = async (expenseDate: string, amount: number, payerIds: string[] | undefined, forIds: string[] | undefined) => {
+        const effectiveDate = expenseDate || today();
+        let currency: string | undefined = requestedCurrency ?? undefined;
+        let amountInTripCurrency: number | null | undefined;
+        let exchangeRateToTripCurrency: number | null | undefined;
+        let exchangeRateDate: string | null | undefined;
+        if (requestedCurrency) {
+          const quoted = (await bookingCurrency(
+            MONEY_RECORD_TYPES[target.type],
+            { id: target.id, tripId: context.tripId, cost: amount, date: effectiveDate, currency: requestedCurrency },
+            requestedCurrency,
+          )) as {
+            currency?: string | null;
+            amountInTripCurrency?: number | null;
+            exchangeRateToTripCurrency?: number | null;
+            exchangeRateDate?: string | null;
+          };
+          currency = quoted.currency ?? requestedCurrency;
+          amountInTripCurrency = quoted.amountInTripCurrency ?? null;
+          exchangeRateToTripCurrency = quoted.exchangeRateToTripCurrency ?? null;
+          exchangeRateDate = quoted.exchangeRateDate ?? null;
+        }
+        await db.upsertExpenseForSource({
+          userId: context.userId, tripId: context.tripId, groupId: context.groupId, expenseDate: effectiveDate,
+          category: CATEGORIES[target.type], amount, currency,
+          ...(requestedCurrency ? { amountInTripCurrency, exchangeRateToTripCurrency, exchangeRateDate } : {}),
+          payerIds: payerIds ?? [], forIds: forIds ?? [], sourceType, sourceId: target.id,
         });
+      };
       if (target.type === 'activity') {
         const activity = live.activities.find((a) => a.id === target.id);
         const cost = Number(activity?.cost ?? 0) || 0;

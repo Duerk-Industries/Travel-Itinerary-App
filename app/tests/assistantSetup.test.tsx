@@ -2,7 +2,7 @@ import React from 'react';
 import { Linking } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AskAssistantPanel, AssistantSetupSection } from '../tabs/agentAccess';
-import { assistantOpenUrl, buildAssistantPrompt } from '../utils/connectedAssistantPrompt';
+import { assistantOpenUrl, buildAssistantPrompt, buildDayAssistantPrompt } from '../utils/connectedAssistantPrompt';
 import { buildStyles, getAppTheme } from '../theme/theme';
 
 jest.mock('../utils/clipboard', () => ({ copyToClipboard: jest.fn(async () => 'copied') }));
@@ -33,6 +33,15 @@ describe('connected assistant helpers', () => {
     expect(assistantOpenUrl(catalog[1], 'Hello')).toBe('https://gemini.google.com/app');
     expect(assistantOpenUrl({ ...catalog[0], openUrl: 'javascript:alert(1)' }, 'x')).toBeNull();
     expect(assistantOpenUrl({ ...catalog[0], openUrl: '' }, 'x')).toBeNull();
+  });
+  it('builds a day-aware prompt for today and for a specific trip day', () => {
+    const todayPrompt = buildDayAssistantPrompt(trip, { date: '2027-04-12', dayNumber: 1, isToday: true });
+    expect(todayPrompt).toContain('today');
+    expect(todayPrompt).toContain('2027-04-12');
+    expect(todayPrompt).toContain('trip-1');
+    const day2Prompt = buildDayAssistantPrompt(trip, { date: '2027-04-13', dayNumber: 2, isToday: false });
+    expect(day2Prompt).toContain('Day 2');
+    expect(day2Prompt).toContain('2027-04-13');
   });
 });
 
@@ -97,6 +106,18 @@ describe('AskAssistantPanel (trip)', () => {
     expect(await findByTestId('ask-assistant-prompt')).toBeTruthy();
     // Gemini cannot be pre-filled, so the panel says to paste.
     expect(getByTestId('ask-assistant-open')).toBeTruthy();
+  });
+
+  it('supports compact day mode that expands on tap with a day-specific prompt', async () => {
+    fetchMock().mockResolvedValueOnce(json(200, data('claude')));
+    const { findByTestId, getByTestId, queryByTestId } = panel({
+      compact: true,
+      day: { date: '2027-04-12', dayNumber: 1, isToday: true },
+    });
+    const toggle = await findByTestId('ask-assistant-expand');
+    expect(queryByTestId('ask-assistant-prompt')).not.toBeOnTheScreen();
+    fireEvent.press(toggle);
+    expect((await findByTestId('ask-assistant-prompt')).props.children).toContain('today');
   });
 
   it('is hidden when read-only or when the feature is off', async () => {

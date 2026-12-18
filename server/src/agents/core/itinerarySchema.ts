@@ -23,6 +23,7 @@ export const ITINERARY_LIMITS = {
   maxRemovals: 100,
   maxPatchOperations: 100,
   maxSavePlaces: 20,
+  maxSaveBookings: 20,
   maxMapsUrlBytes: 1024,
   maxPlaceDetailBytes: 512,
   maxCost: 10_000_000,
@@ -161,6 +162,8 @@ export const activityItemSchema = z.strictObject({
   placeDetails: placeDetailsSchema.nullish(),
   estimatedCost: cost.nullish(),
   estimatedCostCurrency: currency.nullish(),
+  freeCancelBy: isoDate.nullish(),
+  bookedOn: boundedText(100).nullish(),
   needsBooking: z.boolean().nullish(),
 });
 
@@ -197,7 +200,9 @@ const lodgingBookingSchema = z.strictObject({
   checkInDate: isoDate,
   checkOutDate: isoDate,
   address: place.nullish(),
+  location: locationSchema.nullish(),
   rooms: z.number().int().min(1).max(ITINERARY_LIMITS.maxRooms).nullish(),
+  refundBy: isoDate.nullish(),
   notes: text.nullish(),
 });
 
@@ -267,6 +272,7 @@ export const dayRef = z.union([
 ]);
 
 export const savePlaceItemSchema = z.strictObject({
+  wbTarget: wbTargetSchema.nullish(),
   title,
   activityType: z.enum(ACTIVITY_TYPES).nullish(),
   time: time.nullish(),
@@ -277,6 +283,58 @@ export const savePlaceItemSchema = z.strictObject({
   estimatedCost: cost.nullish(),
   estimatedCostCurrency: currency.nullish(),
   needsBooking: z.boolean().nullish(),
+  ...bookingFacts,
+  freeCancelBy: isoDate.nullish(),
+  bookedOn: boundedText(100).nullish(),
+});
+
+const saveBookingBase = {
+  ref: key.optional(),
+  wbTarget: wbTargetSchema.nullish(),
+  title,
+  ...bookingFacts,
+};
+
+export const saveBookingInputSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...saveBookingBase,
+    kind: z.literal('lodging'),
+    checkInDate: isoDate,
+    checkOutDate: isoDate,
+    address: place.nullish(),
+    location: locationSchema.nullish(),
+    rooms: z.number().int().min(1).max(ITINERARY_LIMITS.maxRooms).nullish(),
+    refundBy: isoDate.nullish(),
+    notes: text.nullish(),
+  }),
+  z.strictObject({
+    ...saveBookingBase,
+    kind: z.literal('transfer'),
+    transferType: z.enum(WB_TRANSFER_TYPES).nullish(),
+    departureDate: isoDate,
+    departureTime: time.nullish(),
+    arrivalDate: isoDate.nullish(),
+    arrivalTime: time.nullish(),
+    from: place.nullish(),
+    to: place.nullish(),
+    carrier: boundedText(100).nullish(),
+    number: boundedText(40).nullish(),
+  }),
+  z.strictObject({
+    ...saveBookingBase,
+    kind: z.literal('car_rental'),
+    pickupDate: isoDate,
+    dropoffDate: isoDate.nullish(),
+    pickupLocation: place.nullish(),
+    dropoffLocation: place.nullish(),
+    vendor: boundedText(100).nullish(),
+    model: boundedText(100).nullish(),
+    notes: text.nullish(),
+  }),
+]);
+
+export const saveBookingActivityInputSchema = savePlaceItemSchema.extend({
+  day: dayRef.optional(),
 });
 
 export const patchOperationSchema = z.discriminatedUnion('op', [
@@ -445,22 +503,11 @@ export const validateItineraryPayload = (raw: unknown, trip: TripCalendarInput):
     if (item.wbTarget && item.wbTarget.type !== 'activity') issues.push({ path: `unscheduled[${index}].wbTarget`, message: 'an unscheduled item can only be an activity' });
     itemCount += 1;
   });
-  const tripCurrency = (trip.currency || '').toUpperCase() || null;
-  const checkFacts = (facts: { costCurrency?: string | null }, path: string) => {
-    if (facts.costCurrency && tripCurrency && facts.costCurrency !== tripCurrency) {
-      issues.push({ path: `${path}.costCurrency`, message: `must be the trip currency (${tripCurrency}); convert the cost, or leave cost out and mention it in notes` });
-    }
-  };
-  value.days.forEach((day, index) => day.items.forEach((item, itemIndex) => {
-    if (item.kind === 'activity') checkFacts(item, `days[${index}].items[${itemIndex}]`);
-  }));
-  (value.unscheduled ?? []).forEach((item, index) => checkFacts(item, `unscheduled[${index}]`));
   (value.bookings ?? []).forEach((booking, index) => {
     const path = `bookings[${index}]`;
     noteRef(booking.ref, `${path}.ref`);
     noteTarget(booking.wbTarget, `${path}.wbTarget`);
     if (booking.wbTarget && booking.wbTarget.type !== booking.kind) issues.push({ path: `${path}.wbTarget`, message: `must point at a ${booking.kind} record` });
-    checkFacts(booking, path);
     const [start, end, label] = booking.kind === 'lodging' ? [booking.checkInDate, booking.checkOutDate, 'checkOutDate']
       : booking.kind === 'transfer' ? [booking.departureDate, booking.arrivalDate, 'arrivalDate']
         : [booking.pickupDate, booking.dropoffDate, 'dropoffDate'];

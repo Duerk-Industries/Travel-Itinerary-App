@@ -35,7 +35,7 @@ export const DIFF_FIELDS: Array<keyof DraftItemFields> = [
   'title', 'day', 'time', 'durationMinutes', 'activityType', 'locationText', 'lat', 'lng',
   'notes', 'estimatedCost', 'estimatedCostCurrency', 'needsBooking', 'entries',
   'startDate', 'endDate', 'endTime', 'endLocationText', 'provider', 'serviceNumber', 'transferType', 'rooms', 'vehicle',
-  'status', 'cost', 'reference',
+  'status', 'cost', 'costCurrency', 'reference', 'freeCancelBy', 'bookedOn',
 ];
 
 /** Transfers and car rentals have no stored name: their title is a label, never a change. */
@@ -44,7 +44,7 @@ const skipsField = (kind: WbItemKind, field: keyof DraftItemFields): boolean =>
 
 /** A change only a person may apply: anything that records a booking or a real cost. */
 const isBookingFactChange = (change: DraftFieldChange): boolean =>
-  change.field === 'cost' || change.field === 'reference'
+  change.field === 'cost' || change.field === 'costCurrency' || change.field === 'reference'
   || (change.field === 'status' && (change.to === 'Booked' || change.from === 'Booked'));
 
 export type ProposedFields = { [K in keyof DraftItemFields]?: DraftItemFields[K] };
@@ -149,6 +149,8 @@ export const proposedFields = (item: WbItem, day: number | null, position: numbe
     fields.notes = formatNotesWithPlaceInfo(item.notes, item.location, item.placeDetails);
     fields.estimatedCost = item.estimatedCost;
     fields.estimatedCostCurrency = text(item.estimatedCostCurrency)?.toUpperCase() ?? (item.estimatedCostCurrency === undefined ? undefined : null);
+    fields.freeCancelBy = text(item.freeCancelBy);
+    fields.bookedOn = text(item.bookedOn);
     if (!item.status) fields.needsBooking = item.needsBooking;
   }
   if (item.kind === 'place') {
@@ -166,8 +168,12 @@ export const proposedFields = (item: WbItem, day: number | null, position: numbe
 const realCost = (value: number | null | undefined): number | null | undefined => (value === undefined ? undefined : value && value > 0 ? value : null);
 
 /** Booking facts of an item. An activity's status is only diffed for Booked; other statuses use needsBooking. */
-const bookingFacts = (item: { kind: string; status?: string | null; cost?: number | null; reference?: string | null }): ProposedFields => {
-  const fields: ProposedFields = { cost: realCost(item.cost), reference: text(item.reference) };
+const bookingFacts = (item: { kind: string; status?: string | null; cost?: number | null; costCurrency?: string | null; reference?: string | null }): ProposedFields => {
+  const fields: ProposedFields = {
+    cost: realCost(item.cost),
+    costCurrency: text(item.costCurrency)?.toUpperCase() ?? (item.costCurrency === undefined ? undefined : null),
+    reference: text(item.reference),
+  };
   if (item.kind !== 'activity') fields.status = item.status === undefined ? undefined : item.status ?? null;
   else if (item.status === 'Booked') fields.status = 'Booked';
   return fields;
@@ -183,9 +189,17 @@ const place = (value: string | null | undefined): string | null | undefined => {
 export const proposedBookingFields = (booking: WbBooking, position: number): ProposedFields => {
   const common: ProposedFields = { kind: booking.kind, title: booking.title.trim(), day: null, position, ...bookingFacts(booking) };
   if (booking.kind === 'lodging') {
+    const addr = booking.address !== undefined ? text(booking.address) : locationText(booking.location);
     return {
-      ...common, startDate: booking.checkInDate, endDate: booking.checkOutDate, locationText: text(booking.address),
-      rooms: booking.rooms, notes: text(booking.notes),
+      ...common,
+      startDate: booking.checkInDate,
+      endDate: booking.checkOutDate,
+      locationText: addr,
+      lat: booking.location === undefined ? undefined : booking.location?.lat ?? null,
+      lng: booking.location === undefined ? undefined : booking.location?.lng ?? null,
+      rooms: booking.rooms,
+      freeCancelBy: text(booking.refundBy),
+      notes: formatNotesWithPlaceInfo(booking.notes, booking.location, null),
     };
   }
   if (booking.kind === 'transfer') {
@@ -256,7 +270,18 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
   const operations: DraftOperation[] = [];
   const matchedTargets = new Set<string>();
 
+  const tripCurrency = (live.currency || '').toUpperCase() || null;
+  /** Specifying the trip's own currency is equivalent to default (null), so it produces no redundant diff. */
+  const normalizeCostCurrency = (value: unknown): unknown => {
+    if (typeof value !== 'string') return value;
+    const upper = value.trim().toUpperCase();
+    return tripCurrency && upper === tripCurrency ? null : upper || null;
+  };
+
   for (const proposed of proposedItems(revision, calendar)) {
+    if (proposed.fields.costCurrency !== undefined) {
+      proposed.fields = { ...proposed.fields, costCurrency: normalizeCostCurrency(proposed.fields.costCurrency) as string | null };
+    }
     const fromLineage = proposed.lineageKey ? lineageTargets.get(proposed.lineageKey) ?? null : null;
     const target = proposed.wbTarget ?? fromLineage;
     const common = {
