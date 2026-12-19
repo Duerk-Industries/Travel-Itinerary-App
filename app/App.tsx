@@ -3807,6 +3807,20 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
           {activePage === 'tours'
             ? renderSharedPageScroll(
+                <>
+                {featureItineraryDrafts && !offlineReadOnly && (activeTripForHome ?? activeTrip)?.id ? (
+                  <InlineDraftProposals
+                    backendUrl={backendUrl}
+                    headers={headers}
+                    tripId={(activeTripForHome ?? activeTrip)!.id}
+                    tripCurrency={(activeTripForHome ?? activeTrip)?.currency}
+                    currentUserId={userId ?? null}
+                    readOnly={isFollowingMode || offlineReadOnly}
+                    filter={{ kind: 'day', dayNumber: null, includeUnscheduled: true }}
+                    heading="Ideas without a day"
+                    onTripChanged={handleToursDataChanged}
+                  />
+                ) : null}
                 <ActivityTab
                   backendUrl={backendUrl}
                   userToken={userToken}
@@ -3843,6 +3857,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   compactActivityCards={showBottomTabs}
                   showSuggestions
                 />
+                </>
               )
             : null}
 

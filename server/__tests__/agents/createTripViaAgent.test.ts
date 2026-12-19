@@ -76,10 +76,10 @@ describe('create_trip through an assistant', () => {
     const mine = await connect(person);
     const other = await connect(person); // a second connection with the same anchor trip
     const groupsBefore = (await db.listGroupsForUser(person.userId)).length;
-    const result = await callTool(mine, 'create_trip', { groupId, name: 'Lisbon', operationKey: key(), startDate: '2027-04-12', endDate: '2027-04-14', destinations: ['Atlantis'] });
+    const result = await callTool(mine, 'create_trip', { groupId, name: 'Lisbon', operationKey: key(), startDate: '2027-04-12', endDate: '2027-04-14', destinations: ['Zzyzxville'] });
     expect(result).toMatchObject({ isError: false });
     expect(result.body.tripUrl).toContain(`/app/trips/${result.body.tripId}`);
-    expect(result.body.unresolvedDestinations).toEqual(['Atlantis']);
+    expect(result.body.unresolvedDestinations).toEqual(['Zzyzxville']);
 
     const trip = await db.getTripById(result.body.tripId);
     expect(trip).toMatchObject({ name: 'Lisbon', groupId, createdBy: person.userId });

@@ -111,6 +111,9 @@ app.set('trust proxy', 1);
 app.use('/api/ingestion/webhooks', ingestionWebhookRoutes);
 app.use('/api/billing/webhooks', express.raw({ type: 'application/json' }), stripeWebhookRoutes);
 
+// No other site may show WanderBunnies in a frame, where a person could be tricked into pressing Allow.
+app.use((_req, res, next) => { res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
+
 // Outside-assistant protocols (OAuth server, MCP): own CORS, body limits and logging, so they go
 // ahead of the global cors() and express.json() below.
 mountAgentEndpoints(app);

@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../../src/app';
 import * as db from '../../src/db';
 import {
+  addRevision,
   applyDraft,
   createDraft,
   previewDraft,
@@ -34,19 +35,20 @@ const payload = (tripId: string, bookings: WbBooking[], extra: Partial<WbItinera
   schema: 'wb-itinerary/v1', tripId, basedOnRevision: null, days: [], bookings, ...extra,
 });
 
+const told = { kind: 'user' as const, evidence: 'confirmation' as const };
 /** What a confirmation email says, as an assistant would write it. */
 const confirmedLodging = (over: Partial<WbBooking> = {}): WbBooking => ({
   ref: 'signal-mountain', kind: 'lodging', title: 'Signal Mountain Lodge', checkInDate: '2027-07-06', checkOutDate: '2027-07-09',
-  address: 'Inner Park Rd, Moran, WY', checkInTime: '16:00', checkOutTime: '10:00', rooms: 1, status: 'Booked', cost: 900, reference: 'SML-4471', notes: 'Lakeview room', ...over,
+  address: 'Inner Park Rd, Moran, WY', checkInTime: '16:00', checkOutTime: '10:00', rooms: 1, status: 'Booked', cost: 900, reference: 'SML-4471', notes: 'Lakeview room', source: told, ...over,
 } as WbBooking);
 const confirmedFlight: WbBooking = {
   ref: 'ua-1234', kind: 'transfer', title: 'United 1234', transferType: 'Flight', departureDate: '2027-07-06', departureTime: '08:15',
   arrivalDate: '2027-07-06', arrivalTime: '11:40', from: 'den', to: 'JAC', carrier: 'United', number: 'UA 1234',
-  status: 'Booked', cost: 420, reference: 'K7Q2ZP',
+  status: 'Booked', cost: 420, reference: 'K7Q2ZP', source: told,
 };
 const confirmedCar: WbBooking = {
   ref: 'hertz', kind: 'car_rental', title: 'Hertz', pickupDate: '2027-07-06', dropoffDate: '2027-07-15',
-  pickupLocation: 'Jackson Hole Airport', dropoffLocation: 'Jackson Hole Airport', pickupTime: '12:30', dropoffTime: '09:15', model: 'Jeep Wrangler', status: 'Booked', cost: 610, reference: 'H-99812',
+  pickupLocation: 'Jackson Hole Airport', dropoffLocation: 'Jackson Hole Airport', pickupTime: '12:30', dropoffTime: '09:15', model: 'Jeep Wrangler', status: 'Booked', cost: 610, reference: 'H-99812', source: told,
 };
 
 describe('itinerary drafts: bookings', () => {
@@ -197,7 +199,7 @@ describe('itinerary drafts: bookings', () => {
     const tripId = await newTrip();
     const p: WbItinerary = {
       schema: 'wb-itinerary/v1', tripId, basedOnRevision: null,
-      days: [{ date: '2027-07-07', items: [{ ref: 'float', kind: 'activity', title: 'Snake River float', time: '09:00', status: 'Booked', cost: 180, reference: 'SRF-22' }] }],
+      days: [{ date: '2027-07-07', items: [{ ref: 'float', kind: 'activity', title: 'Snake River float', time: '09:00', status: 'Booked', cost: 180, reference: 'SRF-22', source: told }] }],
     };
     const { draft } = await createDraft(agent(owner), tripId, { payload: p, source });
     const { diff } = await previewDraft(human(owner), tripId, draft.id);
@@ -286,5 +288,24 @@ describe('itinerary drafts: bookings', () => {
     const stripped = stripEstimates(payload(tripId, [confirmedLodging()]));
     expect(stripped.bookings?.[0]).not.toHaveProperty('cost');
     expect(stripped.bookings?.[0]).toMatchObject({ status: 'Booked', reference: 'SML-4471' });
+  });
+
+  it('needs an assistant to say what confirms a newly Booked item, and lets existing bookings pass', async () => {
+    const tripId = await newTrip();
+    const make = (actor: DraftActor, over: Record<string, unknown>) => createDraft(actor, tripId, { payload: payload(tripId, [confirmedLodging(over as Partial<WbBooking>)]), source });
+    await expectCode(make(agent(owner), { source: undefined }), 'CONFIRMATION_REQUIRED');
+    await expectCode(make(agent(owner), { source: { kind: 'ai', evidence: 'confirmation' } }), 'CONFIRMATION_REQUIRED');
+    await expectCode(make(agent(owner), { source: { kind: 'email', evidence: 'confirmation' } }), 'EMAIL_ID_REQUIRED');
+    await make(agent(owner), { source: { kind: 'email', evidence: 'confirmation', messageId: 'msg-1' } });
+    const { draft } = await make(human(owner), { source: undefined }); // a person needs no evidence
+
+    // A revision may carry the already Booked item along, but not book another one unexplained.
+    const carried = confirmedLodging({ source: undefined, notes: 'Quiet room' } as Partial<WbBooking>);
+    await addRevision(agent(owner), tripId, draft.id, payload(tripId, [carried], { basedOnRevision: 1 }));
+    await expectCode(addRevision(agent(owner), tripId, draft.id, payload(tripId, [carried, { ...confirmedCar, source: undefined }], { basedOnRevision: 2 })), 'CONFIRMATION_REQUIRED');
+
+    // An item already Booked in the trip is echoed back by get_itinerary without its source.
+    const live = await db.insertLodging({ userId: owner, tripId, status: 'Booked', name: 'Jenny Lake Lodge', checkInDate: '2027-07-09', checkOutDate: '2027-07-11', rooms: 1, totalCost: 500, costPerNight: 250 });
+    await make(agent(owner), { source: undefined, ref: 'jenny', title: 'Jenny Lake Lodge', checkInDate: '2027-07-09', checkOutDate: '2027-07-11', wbTarget: { type: 'lodging', id: live.id } });
   });
 });

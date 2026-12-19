@@ -7994,13 +7994,13 @@ export const searchLocations = async (
             source_row_hash as "sourceRowHash",
             updated_at as "updatedAt"
        FROM locations
-      WHERE ($1::text[] IS NULL OR source_type = ANY($1::text[]))
-        AND (LOWER(search_name) LIKE $2 OR LOWER(name) LIKE $2 OR LOWER(COALESCE(address, '')) LIKE $2)
+      WHERE (LOWER(search_name) LIKE $1 OR LOWER(name) LIKE $1 OR LOWER(COALESCE(address, '')) LIKE $1)
+        ${types.length ? `AND source_type IN (${types.map((_, i) => `$${i + 4}`).join(', ')})` : ''}
       ORDER BY
-        CASE WHEN LOWER(name) = $3 THEN 0 ELSE 1 END,
+        CASE WHEN LOWER(name) = $2 THEN 0 ELSE 1 END,
         name ASC
-      LIMIT $4`,
-    [types.length ? types : null, pattern, trimmed, safeLimit]
+      LIMIT $3`,
+    [pattern, trimmed, safeLimit, ...types]
   );
   return rows.map(toLocationRecord);
 };
@@ -8020,8 +8020,8 @@ export const getLocationsByIds = async (_userId: string, ids: string[]): Promise
             source_row_hash as "sourceRowHash",
             updated_at as "updatedAt"
        FROM locations
-      WHERE id = ANY($1::text[])`,
-    [normalized]
+      WHERE id IN (${normalized.map((_, i) => `$${i + 1}`).join(', ')})`,
+    normalized
   );
   const byId = new Map(rows.map((row: any) => [row.id, toLocationRecord(row)]));
   return normalized.map((id) => byId.get(id)).filter(Boolean) as LocationRecord[];

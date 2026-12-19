@@ -9,7 +9,8 @@ import * as db from '../../src/db';
 import { makeAdminUser, seedTiersForTest } from '../helpers';
 import { getTripReview, runTripReviews, setTripReview } from '../../src/services/tripReviewService';
 import { generateDailyTripReview } from '../../src/apis/openaiCallers';
-import { previewDraft } from '../../src/agents/core/itineraryDraftService';
+import { createDraft, previewDraft, shareDraft } from '../../src/agents/core/itineraryDraftService';
+import { decideProposal } from '../../src/agents/core/proposalDecisions';
 import { notify } from '../../src/services/notificationService';
 import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
 
@@ -17,9 +18,9 @@ describe('daily trip reviews', () => {
   let owner: string; let token: string;
   const now = Date.parse('2027-04-12T10:00:00Z');
   const auth = () => ({ Authorization: `Bearer ${token}` });
-  const trip = async () => {
+  const trip = async (endDate = '2027-04-14') => {
     const group = await request(app).post('/api/groups').set(auth()).send({ name: randomUUID() }).expect(201);
-    const created = await request(app).post('/api/trips').set(auth()).send({ groupId: group.body.id, name: 'Paris', destination: 'Paris', startDate: '2027-04-12', endDate: '2027-04-14' }).expect(201);
+    const created = await request(app).post('/api/trips').set(auth()).send({ groupId: group.body.id, name: 'Paris', destination: 'Paris', startDate: '2027-04-12', endDate }).expect(201);
     return created.body.id as string;
   };
   beforeAll(async () => {
@@ -91,5 +92,76 @@ describe('daily trip reviews', () => {
     await runTripReviews(Date.parse('2027-04-15T10:00:00Z'));
     expect((await getTripReview(tripId, owner))?.enabled).toBe(false);
     expect(generateDailyTripReview).toHaveBeenCalledTimes(1);
+  });
+
+  const runDay = async (tripId: string, day: number) => {
+    const at = now + day * 86400_000;
+    const schedule = (await getTripReview(tripId, owner))!;
+    await db.saveTripReviewSchedule({ ...schedule, enabled: true, nextRunAt: at - 1 });
+    (generateDailyTripReview as jest.Mock).mockResolvedValue({ text: JSON.stringify({ summary: 'Ideas', suggestions: [
+      { date: new Date(at).toISOString().slice(0, 10), title: `Idea ${day}`, time: '18:00', reason: 'Nearby' },
+    ] }) });
+    const result = await runTripReviews(at);
+    return { ...result, schedule: (await getTripReview(tripId, owner))! };
+  };
+  const open = async (tripId: string) => (await db.itineraryDraftStore().runItineraryDraftTransaction(tx => tx.listActiveDrafts(tripId))).map(draft => draft.id);
+
+  it('replaces the previous review each day, so a long trip never reaches the draft cap', async () => {
+    const tripId = await trip('2027-04-21');
+    await setTripReview(tripId, owner, { enabled: true, time: '07:00', timezone: 'Europe/Paris' });
+    const ids: string[] = [];
+    for (let day = 0; day < 8; day++) {
+      const run = await runDay(tripId, day);
+      expect(run).toMatchObject({ reviewed: 1, failed: 0 });
+      ids.push(run.schedule.lastDraftId!);
+      expect(await open(tripId)).toEqual([run.schedule.lastDraftId]);
+      if (day === 6) await shareDraft({ userId: owner, kind: 'human' }, tripId, run.schedule.lastDraftId!);
+      if (day === 6) { // A shared review belongs to the group now and stays.
+        await runDay(tripId, 7);
+        expect(await open(tripId)).toHaveLength(2);
+        break;
+      }
+    }
+    expect((await previewDraft({ userId: owner, kind: 'human' }, tripId, ids[0])).draft.status).toBe('superseded');
+  });
+
+  it('does not bring back an idea the traveler dismissed, until they restore it', async () => {
+    const tripId = await trip('2027-04-21');
+    await setTripReview(tripId, owner, { enabled: true, time: '07:00', timezone: 'Europe/Paris' });
+    const suggest = async (day: number) => {
+      const at = now + day * 86400_000;
+      await db.saveTripReviewSchedule({ ...(await getTripReview(tripId, owner))!, enabled: true, nextRunAt: at - 1 });
+      const date = new Date(at).toISOString().slice(0, 10);
+      (generateDailyTripReview as jest.Mock).mockResolvedValue({ text: JSON.stringify({ summary: 'Ideas', suggestions: [
+        { date, title: 'Musée Rodin', time: '18:00', reason: 'Nearby' }, { date, title: `Walk ${day}`, time: '19:00', reason: 'Nearby' },
+      ] }) });
+      await runTripReviews(at);
+      const draftId = (await getTripReview(tripId, owner))!.lastDraftId!;
+      return previewDraft({ userId: owner, kind: 'human' }, tripId, draftId);
+    };
+    const titles = (view: Awaited<ReturnType<typeof suggest>>) => view.diff.operations.map(op => op.title);
+    const decide = (view: Awaited<ReturnType<typeof suggest>>, decision: 'dismissed' | 'restored') =>
+      decideProposal({ userId: owner, kind: 'human' }, tripId, view.draft.id, 1, view.diff.operations.find(op => op.title === 'Musée Rodin')!.id, decision);
+    const first = await suggest(0);
+    expect(titles(first)).toEqual(['Musée Rodin', 'Walk 0']);
+    await decide(first, 'dismissed');
+    expect(titles(await suggest(1))).toEqual(['Walk 1']);
+    expect(titles(await suggest(2))).toEqual(['Walk 2']); // the dismissed draft was replaced two days ago
+    expect((generateDailyTripReview as jest.Mock).mock.calls.at(-1)[1].dismissedIdeas).toEqual(['Musée Rodin']);
+    await decide(first, 'restored');
+    expect(titles(await suggest(3))).toEqual(['Musée Rodin', 'Walk 3']);
+  });
+
+  it('stops before the AI call when the traveler is at the draft cap', async () => {
+    const tripId = await trip('2027-04-21');
+    await setTripReview(tripId, owner, { enabled: true, time: '07:00', timezone: 'Europe/Paris' });
+    for (let i = 0; i < 5; i++) {
+      await createDraft({ userId: owner, kind: 'human' }, tripId, { source: { kind: 'human' }, payload: { schema: 'wb-itinerary/v1', tripId, basedOnRevision: null, days: [{ date: '2027-04-13', items: [{ kind: 'activity', ref: `own-${i}`, title: `Own ${i}` }] }] } });
+    }
+    const run = await runDay(tripId, 0);
+    expect(run.failed).toBe(1);
+    expect(run.schedule.lastError).toContain('too many open drafts');
+    expect(generateDailyTripReview).not.toHaveBeenCalled();
+    expect(await open(tripId)).toHaveLength(5);
   });
 });

@@ -2659,7 +2659,7 @@ export const createTrip = async (
 export const updateTripDetails = async (
   userId: string,
   tripId: string,
-  updates: Partial<Trip>
+  updates: Partial<Trip> & { dateMode?: 'range' | 'month' }
 ): Promise<Trip> => {
   const db = getDb();
   const tripDoc = await db.collection('trips').doc(tripId).get();
@@ -2669,6 +2669,12 @@ export const updateTripDetails = async (
   if (!allowed) throw new Error('Not authorized to update trip');
   const hasDescription = Object.prototype.hasOwnProperty.call(updates, 'description');
   const hasNotes = Object.prototype.hasOwnProperty.call(updates, 'notes');
+  // Same rule as Postgres: the mode says which set of date fields the trip has; without one, dates stay.
+  const dates = updates.dateMode === 'range'
+    ? { startDate: updates.startDate ?? null, endDate: updates.endDate ?? null, startMonth: null, startYear: null, durationDays: null }
+    : updates.dateMode === 'month'
+      ? { startDate: null, endDate: null, startMonth: updates.startMonth ?? null, startYear: updates.startYear ?? null, durationDays: updates.durationDays ?? null }
+      : {};
   await db
     .collection('trips')
     .doc(tripId)
@@ -2678,11 +2684,7 @@ export const updateTripDetails = async (
       destination: updates.destination ?? data.destination ?? null,
       locationIds: Array.isArray(updates.locationIds) ? updates.locationIds : (Array.isArray(data.locationIds) ? data.locationIds : []),
       mustSeeAttractions: Array.isArray(updates.mustSeeAttractions) ? updates.mustSeeAttractions : (Array.isArray(data.mustSeeAttractions) ? data.mustSeeAttractions : []),
-      startDate: updates.startDate ?? data.startDate ?? null,
-      endDate: updates.endDate ?? data.endDate ?? null,
-      startMonth: updates.startMonth ?? data.startMonth ?? null,
-      startYear: updates.startYear ?? data.startYear ?? null,
-      durationDays: updates.durationDays ?? data.durationDays ?? null,
+      ...dates,
       currency: updates.currency ?? data.currency ?? 'USD',
       name: updates.name ?? data.name,
     });

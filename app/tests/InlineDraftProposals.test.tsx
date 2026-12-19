@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import InlineDraftProposals from '../components/InlineDraftProposals';
-import type { DraftSummary, DraftView } from '../tabs/itineraryDrafts';
+import { defaultSelection, toggleSelection, type DraftSummary, type DraftView } from '../tabs/itineraryDrafts';
 
 jest.mock('../utils/socket', () => ({
   SERVER_EVENTS: { ITINERARY_DRAFTS_CHANGED: 'itinerary_drafts_changed' },
@@ -23,6 +23,17 @@ const draft: DraftSummary = {
   createdAt: '2026-12-01T00:00:00Z',
   updatedAt: '2026-12-01T00:00:00Z',
   sharedAt: null,
+};
+
+/** A draft that proposes new trip dates, as the server sends it. */
+const tripChange: DraftView = {
+  draft: { ...draft, id: 'draft-2', title: 'Trip change' },
+  revision: { revision: 1, payload: { schema: 'wb-itinerary/v1', tripId: 'trip-1', basedOnRevision: null, days: [], tripChanges: { startDate: '2027-04-12', endDate: '2027-04-20', reason: 'Your return flight is on 20 April' } }, suggestions: [], summary: null, author: { kind: 'agent', userId: 'user-1' }, createdAt: '2026-12-01T00:00:00Z' },
+  diff: { revision: 1, planningRevision: 'lp1_x', summary: { added: 0, updated: 0, moved: 0, removed: 0, conflicts: 0, other: 1 }, operations: [{
+    id: 'op-dates', kind: 'update_trip', ref: null, target: null, itemKind: null, title: 'Trip dates: 2027-04-12 to 2027-04-20', day: null, moved: false, requiresHuman: true, humanReason: 'trip', tripField: 'dates',
+    note: '1 item already in the trip would fall outside these dates. It stays as it is.', selectable: true, conflict: null, possibleDuplicateOf: null,
+    changes: [{ field: 'startDate', from: '2027-04-12', to: '2027-04-12' }, { field: 'endDate', from: '2027-04-14', to: '2027-04-20' }],
+  }] },
 };
 
 const view: DraftView = {
@@ -133,7 +144,7 @@ describe('InlineDraftProposals', () => {
     expect(screen.getByText('Booking from Gemini')).toBeTruthy();
     expect(screen.getByText('Hotel Montmartre')).toBeTruthy();
     expect(screen.getByText('Booked after acceptance')).toBeTruthy();
-    expect(screen.getByText('Email confirmation · Your stay is confirmed')).toBeTruthy();
+    expect(screen.getByText('Email confirmation (as reported by the assistant) · Your stay is confirmed')).toBeTruthy();
     expect(screen.getByText('Why: Confirmed hotel near your arrival station')).toBeTruthy();
     expect(screen.getByText('Accept booking')).toBeTruthy();
 
@@ -187,5 +198,61 @@ describe('InlineDraftProposals', () => {
     fireEvent.press(screen.getByText('Restore'));
     await waitFor(() => expect(dismissed).toBe(false));
     expect(fetchMock.mock.calls.some(([url]: [string]) => url.endsWith('/revisions'))).toBe(false);
+  });
+
+  it('shows saved places without a day under their own heading', async () => {
+    const [cafe, hotel] = view.diff.operations;
+    const unscheduled = { ...view, dismissedOperationIds: ['op-hotel'], diff: { ...view.diff, operations: [{ ...cafe, id: 'op-idea', title: 'Canal walk', day: null }, cafe, hotel] } };
+    ((global as any).fetch as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/itinerary-drafts') ? json(200, { drafts: [draft] }) : json(200, unscheduled));
+    const screen = render(
+      <InlineDraftProposals backendUrl="https://api.test" headers={{}} tripId="trip-1" currentUserId="user-1"
+        filter={{ kind: 'day', dayNumber: null, includeUnscheduled: true }} heading="Ideas without a day" onTripChanged={jest.fn()} />
+    );
+    expect(await screen.findByTestId('inline-proposal-card-op-idea')).toBeTruthy();
+    expect(screen.getByText('Ideas without a day (1)')).toBeTruthy();
+    expect(screen.queryByTestId('inline-proposal-card-op-cafe')).toBeNull();
+    // The dismissed hotel belongs to the lodging page, so this view does not offer to restore it.
+    expect(screen.queryByTestId('inline-show-dismissed')).toBeNull();
+  });
+});
+
+describe('trip change proposals', () => {
+  const fetchMock = () => jest.fn(async (url: string, init?: { method?: string }) => {
+    if (init?.method === 'POST') return json(200, { application: { id: 'app-1' }, draft: tripChange.draft, diff: tripChange.diff });
+    return json(200, String(url).includes('/draft-2') ? tripChange : { drafts: [tripChange.draft], nextCursor: null });
+  });
+  const show = (filter: React.ComponentProps<typeof InlineDraftProposals>['filter']) => render(
+    <InlineDraftProposals backendUrl="http://x" headers={{}} tripId="trip-1" currentUserId="user-1" filter={filter} heading="Suggested trip changes" onTripChanged={jest.fn()} />,
+  );
+
+  it('shows why, what changes and what it affects, and applies it', async () => {
+    const mock = fetchMock();
+    global.fetch = mock as unknown as typeof fetch;
+    const screen = show({ kind: 'trip' });
+    await waitFor(() => screen.getByText('Suggested trip changes (1)'));
+    screen.getByText('Why: Your return flight is on 20 April');
+    screen.getByText('Trip ends: 2027-04-14 → 2027-04-20');
+    expect(screen.queryByText(/Trip starts|From:/)).toBeNull();
+    screen.getByText(/1 item already in the trip would fall outside/);
+    fireEvent.press(screen.getByTestId('inline-proposal-accept-op-dates'));
+    await waitFor(() => expect(mock.mock.calls.some(([url, init]) => init?.method === 'POST' && String(url).endsWith('/draft-2/apply'))).toBe(true));
+  });
+
+  it('stays out of the list of ideas without a day', async () => {
+    const mock = fetchMock();
+    global.fetch = mock as unknown as typeof fetch;
+    const screen = show({ kind: 'day', dayNumber: null, includeUnscheduled: true });
+    await waitFor(() => expect(mock.mock.calls.some(([url]) => String(url).includes('/draft-2'))).toBe(true));
+    expect(screen.queryAllByText(/Trip dates/)).toHaveLength(0);
+  });
+
+  it('keeps new dates apart from item changes in a selection', () => {
+    const dates = tripChange.diff.operations[0];
+    const item = { ...dates, id: 'op-item', kind: 'add' as const, tripField: null, requiresHuman: false, humanReason: null };
+    expect(defaultSelection([dates, item])).toEqual(['op-item']);
+    expect([...toggleSelection([dates, item], new Set(['op-item']), dates)]).toEqual(['op-dates']);
+    expect([...toggleSelection([dates, item], new Set(['op-dates']), item)]).toEqual(['op-item']);
+    expect([...toggleSelection([dates, item], new Set(['op-item']), item)]).toEqual([]);
   });
 });

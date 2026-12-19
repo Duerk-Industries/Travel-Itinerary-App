@@ -68,6 +68,7 @@ export type WbPayload = {
   unscheduled?: WbItem[];
   bookings?: WbBooking[];
   removals?: Array<{ wbTarget: { type: string; id: string }; reason?: string | null }>;
+  tripChanges?: { startDate?: string | null; endDate?: string | null; destinations?: Array<{ locationId: string; name: string }> | null; reason?: string | null } | null;
   assumptions?: string[];
   openQuestions?: Array<{ id: string; text: string }>;
 };
@@ -85,7 +86,7 @@ export type DraftChange = { field: string; from: unknown; to: unknown; base?: un
 
 export type DraftOperation = {
   id: string;
-  kind: 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'conflict';
+  kind: 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'update_trip' | 'conflict';
   ref: string | null;
   target: { type: string; id: string } | null;
   itemKind: WbItem['kind'] | WbBookingKind | null;
@@ -94,7 +95,10 @@ export type DraftOperation = {
   moved: boolean;
   requiresHuman: boolean;
   /** Why a person must apply it: it removes an item, or records a booking (Booked, a real cost, a confirmation number). */
-  humanReason?: 'removal' | 'booking' | null;
+  humanReason?: 'removal' | 'booking' | 'trip' | null;
+  /** Set when the change is to the trip's own dates or destinations. */
+  tripField?: 'dates' | 'destinations' | null;
+  note?: string | null;
   selectable: boolean;
   conflict: { reason: 'PROTECTED' | 'CONCURRENT_EDIT' | 'DELETED_IN_LIVE' | 'UNKNOWN_TARGET' | 'KIND_MISMATCH'; fields?: string[] } | null;
   possibleDuplicateOf: { type: string; id: string } | null;
@@ -263,6 +267,7 @@ export const OPERATION_LABELS: Record<DraftOperation['kind'], string> = {
   remove: 'Remove',
   set_theme: 'Day theme',
   set_guide: 'Trip guide',
+  update_trip: 'Trip change',
   conflict: 'Conflict',
 };
 
@@ -294,13 +299,28 @@ export const groupOperationsByDay = (operations: DraftOperation[]): Array<{ day:
 export const isRemoval = (op: DraftOperation): boolean =>
   op.requiresHuman && (op.humanReason === 'removal' || (op.humanReason == null && op.kind === 'remove'));
 
+/** New trip dates renumber the days every other change was placed on, so they are applied on their own. */
+export const isTripDates = (op: DraftOperation): boolean => op.tripField === 'dates';
+
+/** Adds or removes one change from a selection, keeping new trip dates apart from item changes. */
+export const toggleSelection = (operations: DraftOperation[], selected: ReadonlySet<string>, op: DraftOperation): Set<string> => {
+  const next = new Set(selected);
+  if (next.delete(op.id)) return next;
+  const byId = new Map(operations.map((candidate) => [candidate.id, candidate]));
+  for (const id of selected) {
+    const other = byId.get(id);
+    if (other && ((isTripDates(op) && !other.tripField) || (!op.tripField && isTripDates(other)))) next.delete(id);
+  }
+  return next.add(op.id);
+};
+
 /**
- * Selectable operation ids. A concurrent-edit conflict is opt-in ("use draft value") and so is a
+ * Selectable operation ids. New trip dates are opt-in. A concurrent-edit conflict is opt-in ("use draft value") and so is a
  * removal; a booking (Booked, a cost, a confirmation number) is preselected, since the person
  * reviewing it is the one accepting it.
  */
 export const defaultSelection = (operations: DraftOperation[]): string[] =>
-  operations.filter((op) => op.selectable && op.kind !== 'conflict' && !isRemoval(op)).map((op) => op.id);
+  operations.filter((op) => op.selectable && op.kind !== 'conflict' && !isRemoval(op) && !isTripDates(op)).map((op) => op.id);
 
 // A Map rather than an object literal: the theme check reads `position: '…'` as a style.
 const FIELD_LABELS = new Map<string, string>([
@@ -310,6 +330,7 @@ const FIELD_LABELS = new Map<string, string>([
   ['startDate', 'From'], ['endDate', 'To'], ['endTime', 'Arrives'], ['endLocationText', 'To place'], ['provider', 'Company'],
   ['serviceNumber', 'Number'], ['transferType', 'Type'], ['rooms', 'Rooms'], ['vehicle', 'Vehicle'], ['status', 'Status'],
   ['cost', 'Cost'], ['costCurrency', 'Currency'], ['reference', 'Confirmation'], ['freeCancelBy', 'Free cancel by'], ['bookedOn', 'Booked on'],
+  ['destinations', 'Destinations'],
 ]);
 
 export const describeChange = (change: DraftChange): string => {
@@ -321,6 +342,12 @@ export const describeChange = (change: DraftChange): string => {
   };
   return `${FIELD_LABELS.get(change.field) ?? change.field}: ${show(change.from)} → ${show(change.to)}`;
 };
+
+/** The lines that say what a change does. New trip dates show only the date that moves, as the trip's start or end. */
+export const describeChanges = (op: DraftOperation): string[] =>
+  op.tripField === 'dates'
+    ? op.changes.filter((c) => c.from !== c.to).map((c) => describeChange(c).replace(/^[^:]+/, c.field === 'startDate' ? 'Trip starts' : 'Trip ends'))
+    : op.changes.map(describeChange);
 
 /**
  * Filled-in details for a new (`add`) draft operation; omits blank/unfilled fields. For a booking,
@@ -404,7 +431,7 @@ export const removeItemFromPayload = (payload: WbPayload, ref: string, latestRev
   const unscheduled = (payload.unscheduled ?? []).filter((item) => item.ref !== ref);
   const bookings = (payload.bookings ?? []).filter((booking) => booking.ref !== ref);
   const hasAnything = days.length > 0 || unscheduled.length > 0 || bookings.length > 0
-    || Boolean(payload.tripGuideMarkdown) || (payload.removals?.length ?? 0) > 0;
+    || Boolean(payload.tripGuideMarkdown) || Boolean(payload.tripChanges) || (payload.removals?.length ?? 0) > 0;
   if (!hasAnything) return null;
   return {
     ...payload,
@@ -417,7 +444,8 @@ export const removeItemFromPayload = (payload: WbPayload, ref: string, latestRev
 
 export type InlineProposalFilter =
   | { kind: 'day'; dayNumber: number | null; includeUnscheduled?: boolean }
-  | { kind: 'booking'; bookingKind: WbBookingKind };
+  | { kind: 'booking'; bookingKind: WbBookingKind }
+  | { kind: 'trip' };
 
 export type InlineProposalItem = {
   draft: DraftSummary;
@@ -434,6 +462,7 @@ export const inlineProposalEvidence = (item: InlineProposalItem) => {
 
 export const inlineProposalStatus = (item: InlineProposalItem): string => {
   const status = item.op.changes.find(change => change.field === 'status')?.to;
+  if (item.op.tripField) return 'Trip change awaiting acceptance';
   if (status === 'Booked') return 'Booked after acceptance';
   if (status === 'Needs Booking') return 'Needs booking';
   return item.op.kind === 'update' ? 'Update awaiting acceptance' : 'Proposed';
@@ -456,12 +485,13 @@ export const filterInlineOperations = (views: DraftView[], filter: InlineProposa
     if (view.draft.status !== 'open' && view.draft.status !== 'partially_applied') continue;
     for (const op of view.diff.operations) {
       if (view.dismissedOperationIds?.includes(op.id)) continue;
-      if (!op.selectable || (op.kind !== 'add' && op.kind !== 'update')) continue;
+      if (!op.selectable || (op.kind !== 'add' && op.kind !== 'update' && op.kind !== 'update_trip')) continue;
+      if ((filter.kind === 'trip') !== Boolean(op.tripField)) continue;
       if (filter.kind === 'booking') {
         if (!isBookingOperation(op)) continue;
         const opKind = isBookingKind(op.itemKind) ? op.itemKind : isBookingKind(op.target?.type) ? op.target!.type : null;
         if (opKind !== filter.bookingKind) continue;
-      } else {
+      } else if (filter.kind === 'day') {
         if (isBookingOperation(op)) continue;
         const matchesDay = filter.dayNumber != null && op.day === filter.dayNumber;
         const matchesUnscheduled = Boolean(filter.includeUnscheduled) && op.day == null;

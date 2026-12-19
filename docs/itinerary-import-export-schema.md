@@ -937,6 +937,7 @@ Tests: `server/__tests__/itineraryDocumentImportService*.test.ts`, `document-imp
 | `unscheduled[]` (≤ 100) | Activities with no day and no time |
 | `bookings[]` (≤ 100) | Lodging, transfers and car rentals, new or (with `wbTarget`) already in the trip; see below |
 | `removals[]` (≤ 100) | `{wbTarget, reason?}`, for activities and day-plan items only. Removing a live item always needs a person to apply it. Bookings are never removed by a draft |
+| `tripChanges` | New trip dates and/or destinations: `{startDate?, endDate?, destinations?[{locationId, name}], reason?}`. Dates come together, in order, at most 60 days. `name` is replaced by the real name of `locationId`; an unknown id is a validation error. Always needs a person |
 
 Each item has `ref` (a stable key, 1–64 characters `[A-Za-z0-9_.:-]`, unique within the payload), `kind` (`activity`, `place`, `note`, `checklist`), `title` (≤ 300 characters), and optional `time` (`HH:mm`), `notes` (≤ 2 KiB) and `wbTarget` (`{type: activity|itinerary_detail, id}`). The `wbTarget` links the item to an existing trip item. Kind-specific fields:
 
@@ -977,8 +978,8 @@ Objects are strict: unknown keys are rejected. The whole payload is limited to 2
 `GET /api/trips/:id/itinerary-drafts/:draftId?rev=n` returns `{draft, revision, diff}`. The `diff.operations[]` describe changes against the live trip. Each one has:
 
 - an `id`: a hash of the change, recomputed on every read;
-- a `kind`: `add`, `update`, `remove`, `set_theme`, `set_guide` or `conflict`;
-- `selectable` and `requiresHuman` flags, and `humanReason` (`removal` or `booking`) saying why a person must apply it. A `booking` change marks something Booked, sets a real cost or confirmation number, or changes an item that is already Booked. A person can apply it in the review screen (it is preselected there; removals are not); an assistant cannot;
+- a `kind`: `add`, `update`, `remove`, `set_theme`, `set_guide`, `update_trip` (with `tripField`: `dates` or `destinations`) or `conflict`;
+- `selectable` and `requiresHuman` flags, and `humanReason` (`removal`, `booking` or `trip`) saying why a person must apply it. A `booking` change marks something Booked, sets a real cost or confirmation number, or changes an item that is already Booked. A person can apply it in the review screen (it is preselected there; removals are not); an assistant cannot;
 - an optional `conflict.reason`:
   - `PROTECTED`: the item is Completed or Cancelled (or Booked, for a removal), so it cannot be selected;
   - `CONCURRENT_EDIT`: both the trip and the draft changed the field. Selecting it applies the draft value;
@@ -990,7 +991,7 @@ Leaving an item out of the payload never removes it from the trip; only `removal
 
 - **Retries.** Repeating the same key and selection returns the first result (`replayed: true`). Reusing a key for a different selection returns `409 IDEMPOTENCY_CONFLICT`.
 - **Stale ids.** If the operation ids no longer match a fresh diff, the call returns `409 OPERATIONS_STALE` and writes nothing.
-- **Other errors.** `OPERATION_NOT_APPLICABLE`, `HUMAN_REVIEW_REQUIRED`, `ITEM_HAS_SHARED_STATE` (the item has expenses or ratings), `APPLY_SELECTION_TOO_LARGE` (more than 120 changes or 400 writes), `NOTHING_SELECTED`.
+- **Other errors.** `OPERATION_NOT_APPLICABLE`, `HUMAN_REVIEW_REQUIRED`, `ITEM_HAS_SHARED_STATE` (the item has expenses or ratings), `APPLY_SELECTION_TOO_LARGE` (more than 120 changes or 400 writes), `NOTHING_SELECTED`, `TRIP_DATES_FIRST` (apply new trip dates on their own, then the items), `PAST_TRIP_DATE`.
 - **Result.** The response includes the refreshed diff. Applied items are created as `Proposed`, `Needs Booking` when `needsBooking` is set, or the `status` they carry. New bookings get the trip's travelers (passengers, for a transfer) and no payers; people add who paid in the app.
 
 `POST …/applications/:applicationId/undo` restores what the apply changed:

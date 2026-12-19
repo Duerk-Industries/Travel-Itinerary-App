@@ -14,7 +14,7 @@ import type {
   WbPlaceDetails,
   WbTarget,
 } from '../../types';
-import { dayNumberOf, type TripCalendar } from './itinerarySchema';
+import { addDaysIso, dayNumberOf, daysBetweenIso, type TripCalendar } from './itinerarySchema';
 import { emptyFields, isBookingKind, normalizeName, targetKey } from './liveProjection';
 
 // Three-way diff between a draft revision, the live trip it was written against (its base) and
@@ -262,11 +262,17 @@ export interface DiffInput {
   live: LiveProjection;
   calendar: TripCalendar;
   lineageTargets: LineageTargets;
+  /** Names of the trip's current destinations, for showing what a change replaces. */
+  destinationNames?: string[];
 }
 
-export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTargets }: DiffInput): DraftDiff => {
+export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTargets, destinationNames }: DiffInput): DraftDiff => {
   const liveByKey = new Map(live.items.map((item) => [targetKey(item.target), item]));
-  const baseByKey = new Map((revision.baseSnapshot?.items ?? []).map((item) => [targetKey(item.target), item]));
+  // Activities and their dates stay put when a trip's dates move, so the base day is renumbered like the live one.
+  const base0 = revision.baseSnapshot;
+  const dayShift = base0?.mode === 'dated' && live.mode === 'dated' && base0.startDate && live.startDate ? daysBetweenIso(live.startDate, base0.startDate) : 0;
+  const baseByKey = new Map((base0?.items ?? []).map((item) => [targetKey(item.target), dayShift && item.target.type === 'activity' && item.fields.day != null
+    ? { ...item, fields: { ...item.fields, day: item.fields.day + dayShift } } : item]));
   const operations: DraftOperation[] = [];
   const matchedTargets = new Set<string>();
 
@@ -384,6 +390,8 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
     if (op) operations.push(finish(draftId, op));
   }
 
+  operations.push(...tripOperations(draftId, revision, live, destinationNames ?? []));
+
   const summary = { added: 0, updated: 0, moved: 0, removed: 0, conflicts: 0, other: 0 };
   for (const op of operations) {
     if (op.kind === 'add') summary.added += 1;
@@ -393,6 +401,49 @@ export const diffAgainstLive = ({ draftId, revision, live, calendar, lineageTarg
     else summary.other += 1;
   }
   return { draftId, revision: revision.revision, planningRevision: live.planningRevision, operations, summary };
+};
+
+const listed = (names: string[]): string | null => names.join('; ') || null;
+
+/** New dates or destinations for the trip itself: always for a person to accept. */
+const tripOperations = (draftId: string, revision: DiffInput['revision'], live: LiveProjection, currentNames: string[]): DraftOperation[] => {
+  const proposed = revision.payload.tripChanges;
+  const now = live.trip;
+  if (!proposed || !now) return [];
+  const base = revision.baseSnapshot?.trip ?? now;
+  const common = { ref: null, target: null, itemKind: null, day: null, moved: false, requiresHuman: true, humanReason: 'trip' as const, possibleDuplicateOf: null, selectable: true };
+  const build = (op: Pick<DraftOperation, 'title' | 'changes' | 'tripField'>, contested: boolean, note: string | null): DraftOperation =>
+    ({ ...finish(draftId, { ...common, ...op, kind: contested ? 'conflict' : 'update_trip', ...(contested ? { conflict: { reason: 'CONCURRENT_EDIT' as const } } : {}) }), note });
+  const out: DraftOperation[] = [];
+  const { startDate, endDate } = proposed;
+  if (startDate && endDate && (startDate !== now.startDate || endDate !== now.endDate)) {
+    out.push(build({
+      title: `Trip dates: ${startDate} to ${endDate}`, tripField: 'dates',
+      changes: [{ field: 'startDate', from: now.startDate, to: startDate }, { field: 'endDate', from: now.endDate, to: endDate }],
+    }, base.startDate !== now.startDate || base.endDate !== now.endDate, outsideNote(live, startDate, endDate)));
+  }
+  const ids = proposed.destinations?.map((d) => d.locationId);
+  if (ids?.length && ids.join() !== now.locationIds.join()) {
+    out.push(build({
+      title: `Destinations: ${proposed.destinations!.map((d) => d.name).join('; ')}`, tripField: 'destinations',
+      changes: [{ field: 'destinations', from: listed(currentNames) ?? now.destination, to: listed(proposed.destinations!.map((d) => d.name)) }],
+    }, base.locationIds.join() !== now.locationIds.join(), null));
+  }
+  return out;
+};
+
+/** Items keep their own dates when the trip's change, so say how many would end up outside it. */
+const outsideNote = (live: LiveProjection, startDate: string, endDate: string): string | null => {
+  if (live.mode !== 'dated' || !live.startDate) return null;
+  const newLength = daysBetweenIso(startDate, endDate) + 1;
+  const count = live.items.filter((item) => {
+    if (item.status === 'Cancelled') return false;
+    if (item.target.type === 'itinerary_detail') return (item.fields.day ?? 0) > newLength; // day-plan items follow their day number
+    if (item.target.type !== 'activity') return [item.fields.startDate, item.fields.endDate].some((d) => d && (d < startDate || d > endDate));
+    const date = item.fields.day == null ? null : addDaysIso(live.startDate!, item.fields.day - 1);
+    return Boolean(date && (date < startDate || date > endDate));
+  }).length;
+  return count ? `${count} item${count === 1 ? '' : 's'} already in the trip would fall outside these dates. ${count === 1 ? 'It stays' : 'They stay'} as ${count === 1 ? 'it is' : 'they are'}.` : null;
 };
 
 const threeWay = (

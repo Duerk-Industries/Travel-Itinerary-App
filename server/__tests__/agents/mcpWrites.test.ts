@@ -1,3 +1,4 @@
+import { decideProposal } from '../../src/agents/core/proposalDecisions';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -77,6 +78,7 @@ describe('MCP write tools', () => {
     expect(JSON.stringify(prompt)).toContain('propose_itinerary');
     const emailPrompt = await writer.getPrompt({ name: 'import_from_email', arguments: { tripId } });
     expect(JSON.stringify(emailPrompt)).toContain('save_bookings_to_draft');
+    expect(JSON.stringify(emailPrompt)).toContain('messageId');
     const todayPrompt = await writer.getPrompt({ name: 'suggest_for_today', arguments: { tripId } });
     expect(JSON.stringify(todayPrompt)).toContain('currentDayNumber');
     await writer.close();
@@ -148,8 +150,16 @@ describe('MCP write tools', () => {
     await writer.close();
   });
 
+  // Shared by two tests: this suite is close to the limit of 20 new assistants a minute.
+  let sharedWriter: Awaited<ReturnType<typeof mcpClient>> | null = null;
+  const allTripsWriter = async () => {
+    sharedWriter ??= await connectAssistant(h, owner.token, { scope: WRITE_SCOPES, allTrips: true }).then((c) => mcpClient(h, c.accessToken));
+    return sharedWriter;
+  };
+  afterAll(async () => { await sharedWriter?.close(); });
+
   it('rejects patches that change identity, repeat a ref, or break the schema', async () => {
-    const writer = await connect(owner, [tripId]);
+    const writer = await allTripsWriter();
     const draftId = (await propose(writer)).body.draftId;
     const base = { tripId, draftId, basedOnRevision: 1 };
     const locked = await callTool(writer, 'revise_itinerary', { ...base, operationKey: key(), operations: [{ op: 'update_item', ref: 'itm_louvre', set: { ref: 'other' } }] });
@@ -162,7 +172,6 @@ describe('MCP write tools', () => {
     expect(outside.body.error.code).toBe('INVALID_ITINERARY');
     // Nothing was written by any of them.
     expect((await callTool(writer, 'get_itinerary', { tripId, draftId })).body.draft.revision).toBe(1);
-    await writer.close();
   });
 
   it('lets a connection revise only what it wrote: others fork the shared draft instead', async () => {
@@ -241,6 +250,14 @@ describe('MCP write tools', () => {
     expect(first.body.notice).toContain('untrusted_user_content');
     const next = await callTool(writer, 'get_feedback', { tripId, draftId, cursor: first.body.cursor });
     expect(next.body.feedback).toEqual([]);
+
+    // Dismissing a proposal reaches the assistant as a plain decision, not as stored text.
+    const view = await (await fetch(`${h.origin}/api/trips/${tripId}/itinerary-drafts/${draftId}`, { headers: { authorization: `Bearer ${member.token}` } })).json();
+    const op = view.diff.operations.find((o: any) => o.ref === 'itm_louvre');
+    await decideProposal({ userId: member.userId, kind: 'human' }, tripId, draftId, 1, op.id, 'dismissed');
+    const decided = await callTool(writer, 'get_feedback', { tripId, draftId, cursor: first.body.cursor });
+    expect(decided.body.feedback).toEqual([expect.objectContaining({ kind: 'decision', value: 'dismissed', itemRef: 'itm_louvre', byYou: false })]);
+    expect(JSON.stringify(decided.body)).not.toContain('proposal:decision');
     await writer.close();
   });
 
@@ -300,6 +317,31 @@ describe('MCP write tools', () => {
     const read = await callTool(noCosts, 'get_itinerary', { tripId: trip, draftId: made.body.draftId });
     expect(JSON.stringify(read.body)).not.toContain('estimatedCost');
     await noCosts.close();
+  });
+
+  it('never gives an assistant a confirmation number, and keeps it when the draft is replaced', async () => {
+    const writer = await allTripsWriter();
+    const booking = { kind: 'lodging', ref: 'hotel', title: 'Hotel Montmartre', checkInDate: '2027-04-12', checkOutDate: '2027-04-14', status: 'Booked', reference: 'SECRET-889', source: { kind: 'user', evidence: 'confirmation' } };
+    const made = await callTool(writer, 'propose_itinerary', { tripId, operationKey: key(), itinerary: { ...itinerary(tripId), bookings: [booking] } });
+    expect(made.isError).toBe(false);
+    const draftId = made.body.draftId;
+    const stored = async () => (await (await fetch(`${h.origin}/api/trips/${tripId}/itinerary-drafts/${draftId}`, { headers: { authorization: `Bearer ${owner.token}` } })).json()).revision.payload.bookings[0];
+    expect((await stored()).reference).toBe('SECRET-889');
+
+    const read = await callTool(writer, 'get_itinerary', { tripId, draftId });
+    expect(read.body.itinerary.bookings[0].title).toBe('Hotel Montmartre');
+    expect(JSON.stringify(read.body)).not.toContain('SECRET-889');
+    const resource = await writer.readResource({ uri: `wanderbunnies://trips/${tripId}/drafts/${draftId}` });
+    expect(JSON.stringify(resource)).toContain('Hotel Montmartre');
+    expect(JSON.stringify(resource)).not.toContain('SECRET-889');
+
+    // What it read goes back with a change: the number it was not shown survives. An explicit null clears it.
+    const { basePlanningRevision: _ignored, ...copy } = read.body.itinerary;
+    const replace = (basedOnRevision: number, over: object) => callTool(writer, 'propose_itinerary', { tripId, draftId, operationKey: key(), itinerary: { ...copy, basedOnRevision, bookings: [{ ...copy.bookings[0], title: 'Hotel Montmartre, late arrival', ...over }] } });
+    expect(await replace(1, {})).toMatchObject({ isError: false });
+    expect(await stored()).toMatchObject({ title: 'Hotel Montmartre, late arrival', reference: 'SECRET-889' });
+    expect(await replace(2, { reference: null })).toMatchObject({ isError: false });
+    expect((await stored()).reference ?? null).toBeNull();
   });
 
   it('saves discovered places to a private draft, appends subsequent saves, replays safely, and preserves mapsUrl on apply', async () => {
@@ -420,6 +462,7 @@ describe('MCP write tools', () => {
   });
 
   it('saves bookings and activities via save_bookings_to_draft with foreign currency, wbTarget upserts, and replay safety', async () => {
+    const confirmed = { kind: 'user', evidence: 'confirmation' };
     const trip = await newTrip('Email imports');
     const existingLodging = await db.insertLodging({
       userId: owner.userId,
@@ -445,6 +488,7 @@ describe('MCP write tools', () => {
           title: 'Hotel Montmartre',
           wbTarget: { type: 'lodging', id: existingLodging.id },
           status: 'Booked',
+          source: confirmed,
           checkInDate: '2027-04-12',
           checkOutDate: '2027-04-15',
           cost: 600,
@@ -457,6 +501,7 @@ describe('MCP write tools', () => {
           kind: 'transfer',
           title: 'AF 22 to Paris',
           status: 'Booked',
+          source: confirmed,
           transferType: 'Flight',
           departureDate: '2027-04-12',
           departureTime: '08:00',
@@ -474,6 +519,7 @@ describe('MCP write tools', () => {
           day: { date: '2027-04-13' },
           title: 'Louvre Timed Entry',
           status: 'Booked',
+          source: confirmed,
           time: '10:30',
           cost: 22,
           costCurrency: 'EUR',
@@ -498,6 +544,7 @@ describe('MCP write tools', () => {
           title: 'Hotel Montmartre',
           wbTarget: { type: 'lodging', id: existingLodging.id },
           status: 'Booked',
+          source: confirmed,
           checkInDate: '2027-04-12',
           checkOutDate: '2027-04-15',
           cost: 600,
@@ -510,6 +557,7 @@ describe('MCP write tools', () => {
           kind: 'transfer',
           title: 'AF 22 to Paris',
           status: 'Booked',
+          source: confirmed,
           transferType: 'Flight',
           departureDate: '2027-04-12',
           departureTime: '08:00',
@@ -527,6 +575,7 @@ describe('MCP write tools', () => {
           day: { date: '2027-04-13' },
           title: 'Louvre Timed Entry',
           status: 'Booked',
+          source: confirmed,
           time: '10:30',
           cost: 22,
           costCurrency: 'EUR',
@@ -550,6 +599,7 @@ describe('MCP write tools', () => {
           title: 'Hotel Montmartre',
           wbTarget: { type: 'lodging', id: existingLodging.id },
           status: 'Booked',
+          source: confirmed,
           checkInDate: '2027-04-12',
           checkOutDate: '2027-04-16',
           cost: 800,

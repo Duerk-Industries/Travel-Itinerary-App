@@ -320,6 +320,13 @@ const pgTx = (client: PoolClient, options: { lock?: boolean } = {}): DraftTx => 
       }
       return { trip, itinerary, activities, details, bookings };
     },
+    async updateTrip(tripId, patch) {
+      const columns = { startDate: 'start_date', endDate: 'end_date', startMonth: 'start_month', startYear: 'start_year', durationDays: 'duration_days', locationIds: 'location_ids' };
+      for (const [field, column] of Object.entries(columns)) {
+        const value = patch[field as keyof typeof columns];
+        if (value !== undefined) await q(`UPDATE trips SET ${column} = $2 WHERE id = $1`, [tripId, Array.isArray(value) ? json(value) : value]);
+      }
+    },
     async createItinerary(itinerary) {
       await q(
         `INSERT INTO itineraries (id, trip_id, destination, days, budget, plan_markdown, day_themes, created_at)
@@ -426,7 +433,7 @@ export const postgresDraftStore: DraftStore = {
     }
     const { rows } = await postgres.queryBlog(
       `SELECT data FROM itinerary_drafts
-       WHERE trip_id = $1 AND status <> 'discarded' AND (visibility = 'group' OR created_by = $2) ${cursorSql}
+       WHERE trip_id = $1 AND status NOT IN ('discarded', 'superseded') AND (visibility = 'group' OR created_by = $2) ${cursorSql}
        ORDER BY updated_at DESC, id DESC LIMIT $3`, params);
     const drafts = rows.map(mapDraftRow);
     const page = drafts.slice(0, limit);

@@ -266,6 +266,12 @@ export const itinerarySchema = z.strictObject({
   unscheduled: z.array(activityItemSchema.extend({ time: z.null().optional() })).max(ITINERARY_LIMITS.maxUnscheduled).optional(),
   bookings: z.array(bookingSchema).max(ITINERARY_LIMITS.maxBookings).optional(),
   removals: z.array(z.strictObject({ wbTarget: removalTargetSchema, reason: text.nullish() })).max(ITINERARY_LIMITS.maxRemovals).optional(),
+  tripChanges: z.strictObject({
+    startDate: isoDate.nullish(),
+    endDate: isoDate.nullish(),
+    destinations: z.array(z.strictObject({ locationId: z.string().min(1).max(200), name: z.string().min(1).max(300) })).min(1).max(10).nullish(),
+    reason: boundedText(500).nullish(),
+  }).nullish(),
   assumptions: z.array(text).max(ITINERARY_LIMITS.maxAssumptions).optional(),
   openQuestions: z.array(z.strictObject({ id: key, text })).max(ITINERARY_LIMITS.maxOpenQuestions).optional(),
 });
@@ -395,7 +401,7 @@ export interface TripCalendar {
 }
 
 const DAY_MS = 86_400_000;
-const toIsoDay = (value: string | Date | null | undefined): string | null => {
+export const toIsoDay = (value: string | Date | null | undefined): string | null => {
   if (!value) return null;
   const text = value instanceof Date ? value.toISOString() : String(value);
   const day = text.slice(0, 10);
@@ -538,6 +544,12 @@ export const validateItineraryPayload = (raw: unknown, trip: TripCalendarInput):
     if (targets.has(k)) issues.push({ path: `removals[${index}]`, message: 'an item cannot be both kept and removed' });
     noteTarget(removal.wbTarget, `removals[${index}].wbTarget`);
   });
+  if (value.tripChanges) {
+    const { startDate: from, endDate: to } = value.tripChanges;
+    if (Boolean(from) !== Boolean(to)) issues.push({ path: 'tripChanges', message: 'startDate and endDate go together' });
+    else if (from && to && to < from) issues.push({ path: 'tripChanges.endDate', message: 'must not be before startDate' });
+    else if (from && to && daysBetweenIso(from, to) + 1 > ITINERARY_LIMITS.maxDays) issues.push({ path: 'tripChanges.endDate', message: `a trip can be at most ${ITINERARY_LIMITS.maxDays} days long` });
+  }
   const questionIds = new Set<string>();
   (value.openQuestions ?? []).forEach((question, index) => {
     if (questionIds.has(question.id)) issues.push({ path: `openQuestions[${index}].id`, message: `question id "${question.id}" is used more than once` });

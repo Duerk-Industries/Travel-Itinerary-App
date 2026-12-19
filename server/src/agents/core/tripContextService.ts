@@ -11,6 +11,7 @@ import type { CarRental, Flight, Lodging, WbItem, WbItinerary, WbTarget } from '
 import { addDaysIso, daysBetweenIso, tripCalendar } from './itinerarySchema';
 import { liveToWbItinerary, PROTECTED_STATUSES, projectLive } from './liveProjection';
 import { tripClock } from './tripClock';
+import { tripDestinationNames } from '../../services/tripPlaceCatalog';
 
 export const TRIP_CONTEXT_SCHEMA = 'wb-trip-context/v1';
 
@@ -160,11 +161,12 @@ const withoutEstimates = (item: WbItem): WbItem => {
 
 const withoutNotes = (item: WbItem): WbItem => ({ ...item, notes: null } as WbItem);
 
-/** The live itinerary as wb-itinerary/v1, with estimates only when costs may be shown. */
+/** An itinerary as an assistant may read it: no confirmation codes or mailbox evidence, and costs only when allowed. */
 export const redactItinerary = (itinerary: WbItinerary, includeCosts: boolean): WbItinerary => {
   const clean = <T extends WbItem | import('../../types').WbBooking>(item: T): T => {
     const copy = { ...item };
     delete copy.source; // Mailbox ids/subjects are review evidence, not external trip context.
+    delete (copy as { reference?: unknown }).reference; // Confirmation codes are never given to an assistant.
     if (!includeCosts) {
       for (const key of ['estimatedCost', 'estimatedCostCurrency', 'cost', 'costCurrency']) delete (copy as unknown as Record<string, unknown>)[key];
     }
@@ -241,7 +243,7 @@ export const buildTripContext = async (userId: string, tripId: string, options: 
       id: trip.id,
       name: text(trip.name, 200) ?? 'Trip',
       description: text(trip.description, 1000),
-      destinations: (trip.destination ?? '').split(/[;\n]/).map((d) => text(d, 120)).filter((d): d is string => Boolean(d)).slice(0, 20),
+      destinations: (await tripDestinationNames(userId, trip)).map((d) => text(d, 120)).filter((d): d is string => Boolean(d)).slice(0, 20),
       mode: calendar.mode,
       startDate,
       endDate,

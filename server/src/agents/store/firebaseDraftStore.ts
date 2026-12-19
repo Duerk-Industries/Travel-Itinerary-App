@@ -224,7 +224,7 @@ const fbTx = (db: Firestore, tx: Transaction) => {
       return snap.docs.map((doc) => stripListed(doc.data()));
     },
     async putDraft(draft) {
-      set(col(DRAFT_COLLECTIONS.drafts).doc(draft.id), { ...draft, listed: draft.status !== 'discarded' });
+      set(col(DRAFT_COLLECTIONS.drafts).doc(draft.id), { ...draft, listed: draft.status !== 'discarded' && draft.status !== 'superseded' });
     },
     async getRevision(draftId, revision) {
       const data = await read(col(DRAFT_COLLECTIONS.revisions).doc(revisionDocId(draftId, revision)));
@@ -322,6 +322,9 @@ const fbTx = (db: Firestore, tx: Transaction) => {
         bookings.push(...snap.docs.map((doc) => normalizeBooking(kind, doc.id, doc.data())));
       }
       return { trip, itinerary, activities, details, bookings };
+    },
+    async updateTrip(tripId, patch) {
+      set(col('trips').doc(tripId), patch, true);
     },
     async createItinerary(itinerary) {
       set(col('itineraries').doc(itinerary.id), itinerary as unknown as Record<string, unknown>);

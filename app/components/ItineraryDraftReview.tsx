@@ -10,7 +10,7 @@ import {
   bookingFactsSummary,
   CONFLICT_LABELS,
   defaultSelection,
-  describeChange,
+  describeChanges,
   discardDraft,
   DraftApiError,
   editItemInPayload,
@@ -22,6 +22,8 @@ import {
   formatEstimate,
   groupOperationsByDay,
   isRemoval,
+  isTripDates,
+  toggleSelection,
   newOperationKey,
   OPERATION_LABELS,
   payloadItemsByRef,
@@ -107,11 +109,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
 
   const toggle = (op: DraftOperation) => {
     if (!op.selectable) return;
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(op.id)) next.delete(op.id); else next.add(op.id);
-      return next;
-    });
+    setSelected((prev) => toggleSelection(ops, prev, op));
   };
 
   const apply = (ids: string[]) => run('apply', async () => {
@@ -182,7 +180,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
 
   const suggestionCount = view.revision.suggestions.length;
   const selectedCount = ops.filter((op) => selected.has(op.id)).length;
-  const allSelectable = ops.filter((op) => op.selectable && op.kind !== 'conflict').map((op) => op.id);
+  const allSelectable = ops.filter((op) => op.selectable && op.kind !== 'conflict' && !isTripDates(op)).map((op) => op.id);
 
   return (
     <View style={s.screen} testID="draft-review">
@@ -246,6 +244,8 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                           {CONFLICT_LABELS[op.conflict.reason]}{op.conflict.reason === 'CONCURRENT_EDIT' ? ' — tick to use the draft value, leave it to keep the trip value' : ''}
                         </Text>
                       ) : null}
+                      {op.note ? <Text style={s.conflict}>{op.note}</Text> : null}
+                      {isTripDates(op) ? <Text style={s.muted}>New dates are applied on their own. Review the other changes afterwards.</Text> : null}
                       {isRemoval(op) ? <Text style={s.muted}>Removes an item from the trip.</Text> : null}
                       {op.humanReason === 'booking' ? (
                         <Text style={s.muted} testID={`draft-op-booking-${op.id}`}>
@@ -253,8 +253,8 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                         </Text>
                       ) : null}
                       {op.possibleDuplicateOf ? <Text style={s.muted}>Looks like something already in the trip.</Text> : null}
-                      {op.kind !== 'add' ? op.changes.slice(0, 6).map((change) => (
-                        <Text key={change.field} style={s.change}>{describeChange(change)}</Text>
+                      {op.kind !== 'add' ? describeChanges(op).slice(0, 6).map((line) => (
+                        <Text key={line} style={s.change}>{line}</Text>
                       )) : null}
                     </View>
                   </TouchableOpacity>

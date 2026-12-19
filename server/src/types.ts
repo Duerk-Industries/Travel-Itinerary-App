@@ -1777,6 +1777,16 @@ export interface WbRemoval {
   reason?: string | null;
 }
 
+/** New real dates or a new list of destinations for the trip itself. Only a person can accept it. */
+export interface WbTripChanges {
+  /** Both or neither. */
+  startDate?: string | null;
+  endDate?: string | null;
+  /** The full new list. The server sets each name from the location id. */
+  destinations?: Array<{ locationId: string; name: string }> | null;
+  reason?: string | null;
+}
+
 export interface WbItinerary {
   schema: typeof WB_ITINERARY_SCHEMA;
   tripId: string;
@@ -1792,6 +1802,7 @@ export interface WbItinerary {
   /** Lodging, transfers and car rentals to add, or to change when they carry a wbTarget. */
   bookings?: WbBooking[];
   removals?: WbRemoval[];
+  tripChanges?: WbTripChanges | null;
   assumptions?: string[];
   openQuestions?: WbOpenQuestion[];
 }
@@ -1825,6 +1836,8 @@ export interface DraftSource {
   kind: DraftSourceKind;
   grantId?: string | null;
   clientId?: string | null;
+  /** A draft that only proposes new trip dates or destinations; items are never appended to it. */
+  purpose?: 'trip_changes' | null;
   /** Display label only; never a verified claim about which model wrote it. */
   agentName?: string | null;
 }
@@ -1921,6 +1934,8 @@ export interface LiveProjection {
   dayThemes: Record<string, string>;
   guideMarkdown: string | null;
   planningRevision: string;
+  /** The trip's own dates (null while it has only a month) and destinations. Not part of planningRevision. */
+  trip?: { startDate: string | null; endDate: string | null; locationIds: string[]; destination: string | null };
 }
 
 export interface ItineraryDraftRevision {
@@ -1940,7 +1955,7 @@ export interface ItineraryDraftRevision {
   createdAt: string;
 }
 
-export type DraftOperationKind = 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'conflict';
+export type DraftOperationKind = 'add' | 'update' | 'remove' | 'set_theme' | 'set_guide' | 'update_trip' | 'conflict';
 
 export type DraftConflictReason =
   | 'PROTECTED'          // the live item is Completed or Cancelled (or, for a removal, Booked)
@@ -1950,7 +1965,7 @@ export type DraftConflictReason =
   | 'KIND_MISMATCH';     // the draft item's kind cannot be stored on the record it targets
 
 export interface DraftFieldChange {
-  field: keyof DraftItemFields | 'theme' | 'guide';
+  field: keyof DraftItemFields | 'theme' | 'guide' | 'destinations';
   /** The live value. */
   from: unknown;
   /** The draft's value. */
@@ -1973,7 +1988,11 @@ export interface DraftOperation {
   /** Only a person in the app may apply it (live removals, booking status, real costs, booked items). */
   requiresHuman: boolean;
   /** Why a person must apply it: a removal is never preselected; booking facts are. */
-  humanReason?: 'removal' | 'booking' | null;
+  humanReason?: 'removal' | 'booking' | 'trip' | null;
+  /** Set when the change is to the trip itself rather than to an item. */
+  tripField?: 'dates' | 'destinations' | null;
+  /** A consequence the person accepting it should know. */
+  note?: string | null;
   /** Can be chosen for apply. A concurrent-edit conflict is selectable ("use the draft's value"). */
   selectable: boolean;
   conflict?: { reason: DraftConflictReason; fields?: Array<keyof DraftItemFields> } | null;
@@ -1991,7 +2010,7 @@ export interface DraftDiff {
 export interface DraftApplicationStep {
   operationId: string;
   kind: Exclude<DraftOperationKind, 'conflict'>;
-  target: WbTarget | { type: 'itinerary'; id: string };
+  target: WbTarget | { type: 'itinerary' | 'trip'; id: string };
   ref: string | null;
   lineageKey: string | null;
   /** Raw stored fields before the change (null for an add). Server-only evidence. */

@@ -2827,6 +2827,25 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
         trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
       />
     ) : null}
+    {!compact ? ([
+      { filter: { kind: 'trip' as const }, heading: 'Suggested trip changes' },
+      { filter: { kind: 'day' as const, dayNumber: null, includeUnscheduled: true }, heading: 'Ideas without a day' },
+    ].map(({ filter, heading }) => (
+      <InlineDraftProposals
+        key={heading}
+        backendUrl={backendUrl}
+        headers={headers}
+        tripId={trip.id}
+        tripCurrency={trip.currency}
+        currentUserId={currentUserId}
+        readOnly={readOnly}
+        filter={filter}
+        heading={heading}
+        onTripChanged={() => {
+          void refreshAllTripData();
+        }}
+      />
+    ))) : null}
     <ItineraryDraftsPanel
       backendUrl={backendUrl}
       headers={headers}

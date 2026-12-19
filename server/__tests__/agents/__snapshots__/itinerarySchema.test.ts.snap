@@ -50,8 +50,30 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
               "checkInDate": {
                 "type": "string",
               },
+              "checkInTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
               "checkOutDate": {
                 "type": "string",
+              },
+              "checkOutTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
               },
               "cost": {
                 "anyOf": [
@@ -169,6 +191,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                     "maximum": 50,
                     "minimum": 1,
                     "type": "integer",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "evidence": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "confirmation",
+                              "quote",
+                              "cancellation",
+                              "suggestion",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "itemKey": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "kind": {
+                        "enum": [
+                          "email",
+                          "web",
+                          "user",
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "messageId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "receivedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "subject": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "kind",
+                    ],
+                    "type": "object",
                   },
                   {
                     "type": "null",
@@ -332,6 +449,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   },
                 ],
               },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "evidence": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "confirmation",
+                              "quote",
+                              "cancellation",
+                              "suggestion",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "itemKey": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "kind": {
+                        "enum": [
+                          "email",
+                          "web",
+                          "user",
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "messageId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "receivedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "subject": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "kind",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
               "status": {
                 "anyOf": [
                   {
@@ -456,6 +668,17 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   "null",
                 ],
               },
+              "dropoffTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
               "kind": {
                 "const": "car_rental",
                 "type": "string",
@@ -481,6 +704,17 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   "null",
                 ],
               },
+              "pickupTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
               "ref": {
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                 "type": "string",
@@ -491,6 +725,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                     "maxLength": 100,
                     "minLength": 1,
                     "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "evidence": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "confirmation",
+                              "quote",
+                              "cancellation",
+                              "suggestion",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "itemKey": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "kind": {
+                        "enum": [
+                          "email",
+                          "web",
+                          "user",
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "messageId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "receivedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "subject": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "kind",
+                    ],
+                    "type": "object",
                   },
                   {
                     "type": "null",
@@ -891,6 +1220,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         },
                       ],
                     },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "status": {
                       "anyOf": [
                         {
@@ -1165,6 +1589,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
                     },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "time": {
                       "anyOf": [
                         {
@@ -1237,6 +1756,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                     "ref": {
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
                     },
                     "time": {
                       "anyOf": [
@@ -1326,6 +1940,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                     "ref": {
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
                     },
                     "time": {
                       "anyOf": [
@@ -1473,6 +2182,69 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
       "type": [
         "string",
         "null",
+      ],
+    },
+    "tripChanges": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "destinations": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "locationId": {
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "name": {
+                        "maxLength": 300,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "locationId",
+                      "name",
+                    ],
+                    "type": "object",
+                  },
+                  "maxItems": 10,
+                  "minItems": 1,
+                  "type": "array",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "endDate": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+            "startDate": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+          },
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
       ],
     },
     "tripGuideMarkdown": {
@@ -1778,6 +2550,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                 "maxLength": 100,
                 "minLength": 1,
                 "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "evidence": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "confirmation",
+                          "quote",
+                          "cancellation",
+                          "suggestion",
+                        ],
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "itemKey": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "kind": {
+                    "enum": [
+                      "email",
+                      "web",
+                      "user",
+                      "ai",
+                    ],
+                    "type": "string",
+                  },
+                  "messageId": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "provider": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "receivedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "subject": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                },
+                "required": [
+                  "kind",
+                ],
+                "type": "object",
               },
               {
                 "type": "null",

@@ -71,6 +71,19 @@ const ipLimit = (name: string, limit: number): RequestHandler => async (req, res
   }
 };
 
+/**
+ * Hands a request to the OAuth server as if it had arrived at the configured issuer. oidc-provider
+ * builds absolute URLs (its metadata, and where the browser returns after consent) from the request's
+ * host, which the caller controls: a forged X-Forwarded-Host would send the approval code elsewhere.
+ */
+const toOidcProvider = (req: Request, res: Response): void => {
+  const issuer = new URL(getAgentConfig().issuer);
+  req.headers.host = issuer.host;
+  req.headers['x-forwarded-host'] = issuer.host;
+  req.headers['x-forwarded-proto'] = issuer.protocol.replace(':', '');
+  getOidcProvider().callback()(req, res);
+};
+
 export const protectedResourceMetadata = () => {
   const config = getAgentConfig();
   return {
@@ -98,7 +111,7 @@ export const mountAgentEndpoints = (app: express.Express): void => {
     req.baseUrl = base;
     req.url = '/.well-known/openid-configuration';
     req.originalUrl = `${base}/.well-known/openid-configuration`;
-    getOidcProvider().callback()(req, res);
+    toOidcProvider(req, res);
   });
 
   // --- the authorization server ---
@@ -119,7 +132,7 @@ export const mountAgentEndpoints = (app: express.Express): void => {
       next();
     } catch (error) { next(error); }
   });
-  oauth.use((req, res) => { getOidcProvider().callback()(req, res); });
+  oauth.use(toOidcProvider);
   app.use(base, ...common, oauth);
 
   // --- MCP ---

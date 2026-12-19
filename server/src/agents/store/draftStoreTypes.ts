@@ -80,6 +80,8 @@ export interface LiveTripRaw {
   bookings: BookingRecord[];
 }
 
+export type TripPatch = Partial<{ startDate: string | null; endDate: string | null; startMonth: number | null; startYear: number | null; durationDays: number | null; locationIds: string[] }>;
+
 export interface DraftLineageRecord {
   tripId: string;
   lineageKey: string;
@@ -146,6 +148,8 @@ export interface DraftTx {
   feed(entry: DraftFeedEntry): Promise<void>;
 
   loadLive(tripId: string): Promise<LiveTripRaw>;
+  /** Sets exactly the fields given; null clears a date field. */
+  updateTrip(tripId: string, patch: TripPatch): Promise<void>;
   createItinerary(itinerary: Itinerary): Promise<void>;
   updateItinerary(itineraryId: string, patch: { dayThemes?: Record<string, string> | null; planMarkdown?: string | null }): Promise<void>;
   insertActivity(activity: Activity): Promise<void>;

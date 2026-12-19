@@ -7,7 +7,7 @@ import { logError } from '../../logger';
 import { assertCanUseFeature } from '../../services/entitlementService';
 import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../services/httpRateLimitService';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
-import { restoreRedactedEstimates } from '../../routes/itineraryDraftDtos';
+import { restoreRedactedEstimates, restoreRedactedReferences } from '../../routes/itineraryDraftDtos';
 import { WB_ITINERARY_SCHEMA, type ActivityType, type ItineraryDraft, type WbActivityItem, type WbBooking, type WbItinerary, type WbLocation, type WbPlaceDetails, type WbProposedStatus, type WbTarget } from '../../types';
 import { getAgentConfig } from '../config';
 import { applicationIdForHash } from '../store/draftStoreTypes';
@@ -20,8 +20,11 @@ import { draftReviewPath } from './draftLinks';
 import { pruneRevisionsAfterWrite } from './draftRevisionPruning';
 import { addRevision, createDraft, previewDraft, type DraftActor } from './itineraryDraftService';
 import { applyPatchOperations, type PatchOperation } from './itineraryPatch';
-import { addDaysIso, assertItineraryPayloadSize, tripCalendar } from './itinerarySchema';
-import { buildTripContext } from './tripContextService';
+import { addDaysIso, assertItineraryPayloadSize, isIsoDate, tripCalendar, validateItineraryPayload } from './itinerarySchema';
+import { isPastUtcDate } from '../../services/tripCreationChecks';
+import { resolveTripPlaces, tripPlacesByIds } from '../../services/tripPlaceCatalog';
+import { buildTripContext, loadLiveItinerary } from './tripContextService';
+import { parseDecision } from './proposalDecisions';
 import { emailLineage, sourcedItems } from './sourceEvidence';
 
 export const REVISIONS_PER_TRIP_PER_HOUR = 20;
@@ -126,6 +129,7 @@ export const proposeItineraryOp = async (auth: AgentAuth, channel: AgentChannel,
     const current = await previewDraft(actor, args.tripId, args.draftId, null);
     requireOwnDraft(auth, current.draft);
     if (!allowEstimates) payload = restoreRedactedEstimates(payload, current.revision.payload) as WbItinerary;
+    payload = restoreRedactedReferences(payload, current.revision.payload) as WbItinerary;
     const { draft, revision, replayed } = await addRevision(actor, args.tripId, args.draftId, payload, { operationHash });
     finishWrite(auth, args.tripId, draft.id, revision.revision, 'propose');
     return writeResult(actor, args.tripId, draft, revision.revision, Boolean(replayed));
@@ -208,13 +212,11 @@ const buildActivityItem = (
   targetDay: SavePlacesDayRef,
   allowEstimates: boolean,
 ): WbActivityItem => {
-  const item: WbActivityItem = {
-    kind: 'activity',
-    ref,
-    title: input.title,
-    activityType: input.activityType ?? 'Other',
-    time: targetDay === 'unscheduled' ? null : (input.time ?? null),
-  };
+  const item: WbActivityItem = { kind: 'activity', ref, title: input.title };
+  // An update leaves out what the caller did not say, so the live item's type and time stay as they are.
+  if (!input.wbTarget || input.activityType !== undefined) item.activityType = input.activityType ?? 'Other';
+  if (targetDay === 'unscheduled') item.time = null;
+  else if (!input.wbTarget || input.time !== undefined) item.time = input.time ?? null;
   if (input.wbTarget !== undefined) item.wbTarget = input.wbTarget;
   if (input.source !== undefined) item.source = input.source;
   if (input.durationMinutes !== undefined) item.durationMinutes = input.durationMinutes;
@@ -233,6 +235,29 @@ const buildActivityItem = (
     if (input.costCurrency !== undefined) item.costCurrency = input.costCurrency;
   }
   return item;
+};
+
+/** The day a live item is on now, so an update that names no day leaves it there. */
+const liveDayFinder = async (tripId: string, inputs: Array<{ wbTarget?: WbTarget | null; day?: SavePlacesDayRef }>) => {
+  const live = inputs.some((input) => input.wbTarget && input.day === undefined) ? await loadLiveItinerary(tripId) : null;
+  return (target: WbTarget): SavePlacesDayRef => {
+    const day = live?.days.find((d) => d.items.some((item) => item.wbTarget?.type === target.type && item.wbTarget.id === target.id));
+    if (!day) return 'unscheduled';
+    return day.date ? { date: day.date } : { dayNumber: day.dayNumber! };
+  };
+};
+
+/** This connection's latest open draft that can still take items. One written for dates the trip no longer has cannot. */
+const appendableDraft = async (auth: AgentAuth, tripId: string): Promise<ItineraryDraft | null> => {
+  const { drafts } = await db.itineraryDraftStore().listItineraryDraftsForTrip(tripId, auth.userId, { limit: 25 });
+  const trip = await db.getTripById(tripId);
+  for (const draft of drafts) {
+    if (draft.status !== 'open' && draft.status !== 'partially_applied') continue;
+    if (draft.createdBy !== auth.userId || draft.source.grantId !== auth.grantId || draft.source.purpose === 'trip_changes') continue;
+    const latest = await db.itineraryDraftStore().getItineraryDraftRevision(draft.id, draft.latestRevision);
+    if (trip && latest && validateItineraryPayload(latest.payload, trip).ok) return draft;
+  }
+  return null;
 };
 
 const findExistingRefByTarget = (payload: WbItinerary, target: WbTarget | null | undefined): string | null => {
@@ -255,13 +280,15 @@ const buildUpsertActivityOps = (
   payload: WbItinerary,
   item: WbActivityItem,
   resolvedDay: SavePlacesDayRef,
+  dayGiven: boolean,
 ): PatchOperation[] => {
   const identity = emailLineage(item, payload.tripId, '');
   const existingRef = findExistingRefByTarget(payload, item.wbTarget) ?? (identity ? sourcedItems(payload).find(candidate => emailLineage(candidate, payload.tripId, '') === identity)?.ref : null);
   if (!existingRef) return [{ op: 'add_item', day: resolvedDay, item }];
   const { ref: _ref, kind: _kind, wbTarget: _target, ...set } = item;
+  if (!dayGiven && !set.time) delete set.time; // no day was named: leave it where and when it is
   const ops: PatchOperation[] = [{ op: 'update_item', ref: existingRef, set }];
-  ops.push({ op: 'move_item', ref: existingRef, toDay: resolvedDay });
+  if (dayGiven) ops.push({ op: 'move_item', ref: existingRef, toDay: resolvedDay });
   return ops;
 };
 
@@ -285,16 +312,19 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
   const requestedDay: SavePlacesDayRef = args.day ?? 'unscheduled';
 
   const refPrefix = `plc_${canonicalOperationHash({ savePlacesKey: auth.grantId, tripId: args.tripId, operationKey: args.operationKey }).slice(0, 12)}_`;
-  const items: WbActivityItem[] = args.places.map((place, index) =>
-    buildActivityItem(place, `${refPrefix}${index + 1}`, requestedDay, allowEstimates),
-  );
-  const addedRefs = items.map((item) => item.ref);
+  const liveDay = await liveDayFinder(args.tripId, args.places.map((place) => ({ wbTarget: place.wbTarget, day: args.day })));
+  const specs = args.places.map((place, index) => {
+    const targetDay = args.day ?? (place.wbTarget ? liveDay(place.wbTarget) : 'unscheduled');
+    return { item: buildActivityItem(place, `${refPrefix}${index + 1}`, targetDay, allowEstimates), targetDay };
+  });
+  const addedRefs = specs.map(({ item }) => item.ref);
   const operationHash = canonicalOperationHash({
     savePlaces: args.operationKey,
     tripId: args.tripId,
     draftId: args.draftId ?? null,
     day: requestedDay,
-    items,
+    places: args.places,
+    allowEstimates,
   });
 
   const checkExistingDraftReplay = async (draft: ItineraryDraft): Promise<number | null> => {
@@ -318,8 +348,7 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
     const trip = await db.getTripById(args.tripId);
     if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
     const calendar = tripCalendar(trip);
-    const resolvedDay = resolveTargetDay(requestedDay, calendar);
-    const ops: PatchOperation[] = items.flatMap((item) => buildUpsertActivityOps(current.revision.payload, item, resolvedDay));
+    const ops: PatchOperation[] = specs.flatMap(({ item, targetDay }) => buildUpsertActivityOps(current.revision.payload, item, resolveTargetDay(targetDay, calendar), args.day !== undefined));
     const next = applyPatchOperations(current.revision.payload, ops, { calendar, allowEstimates });
     next.basedOnRevision = current.draft.latestRevision;
     assertItineraryPayloadSize(next);
@@ -344,12 +373,7 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
     return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
   }
 
-  const { drafts } = await db.itineraryDraftStore().listItineraryDraftsForTrip(args.tripId, auth.userId, { limit: 25 });
-  const target = drafts.find((draft) =>
-    (draft.status === 'open' || draft.status === 'partially_applied')
-    && draft.createdBy === auth.userId
-    && draft.source.grantId === auth.grantId,
-  ) ?? null;
+  const target = await appendableDraft(auth, args.tripId);
   if (target) {
     return appendToDraft(target.id);
   }
@@ -358,7 +382,6 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
   const trip = await db.getTripById(args.tripId);
   if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
   const calendar = tripCalendar(trip);
-  const resolvedDay = resolveTargetDay(requestedDay, calendar);
   const draftTitle = args.title?.trim() || 'Saved places';
   const basePayload: WbItinerary = {
     schema: WB_ITINERARY_SCHEMA,
@@ -368,7 +391,7 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
     days: [],
     unscheduled: [],
   };
-  const ops: PatchOperation[] = items.map((item) => ({ op: 'add_item', day: resolvedDay, item }));
+  const ops: PatchOperation[] = specs.map(({ item, targetDay }) => ({ op: 'add_item', day: resolveTargetDay(targetDay, calendar), item }));
   const payload = applyPatchOperations(basePayload, ops, { calendar, allowEstimates });
   assertItineraryPayloadSize(payload);
   const { draft, revision, replayed } = await createDraft(actor, args.tripId, {
@@ -409,10 +432,11 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
     return copy as WbBooking;
   });
 
+  const liveDay = await liveDayFinder(args.tripId, rawActivities);
   const activitySpecs = rawActivities.map((input, index) => {
-    const targetDay: SavePlacesDayRef = input.day ?? 'unscheduled';
+    const targetDay: SavePlacesDayRef = input.day ?? (input.wbTarget ? liveDay(input.wbTarget) : 'unscheduled');
     const item = buildActivityItem(input, `${activityPrefix}${index + 1}`, targetDay, allowEstimates);
-    return { item, targetDay };
+    return { item, targetDay, dayGiven: input.day !== undefined };
   });
 
   const addedRefs = [...bookings.map((b) => b.ref), ...activitySpecs.map((a) => a.item.ref)];
@@ -421,7 +445,8 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
     tripId: args.tripId,
     draftId: args.draftId ?? null,
     bookings,
-    activities: activitySpecs,
+    activities: rawActivities,
+    allowEstimates,
   });
 
   const checkExistingDraftReplay = async (draft: ItineraryDraft): Promise<number | null> => {
@@ -447,7 +472,7 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
     const calendar = tripCalendar(trip);
     const ops: PatchOperation[] = [
       ...bookings.flatMap((booking) => buildUpsertBookingOps(current.revision.payload, booking)),
-      ...activitySpecs.flatMap(({ item, targetDay }) => buildUpsertActivityOps(current.revision.payload, item, resolveTargetDay(targetDay, calendar))),
+      ...activitySpecs.flatMap(({ item, targetDay, dayGiven }) => buildUpsertActivityOps(current.revision.payload, item, resolveTargetDay(targetDay, calendar), dayGiven)),
     ];
     const next = applyPatchOperations(current.revision.payload, ops, { calendar, allowEstimates });
     next.basedOnRevision = current.draft.latestRevision;
@@ -473,12 +498,7 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
     return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
   }
 
-  const { drafts } = await db.itineraryDraftStore().listItineraryDraftsForTrip(args.tripId, auth.userId, { limit: 25 });
-  const target = drafts.find((draft) =>
-    (draft.status === 'open' || draft.status === 'partially_applied')
-    && draft.createdBy === auth.userId
-    && draft.source.grantId === auth.grantId,
-  ) ?? null;
+  const target = await appendableDraft(auth, args.tripId);
   if (target) {
     return appendToDraft(target.id);
   }
@@ -513,18 +533,66 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
   return { ...(await writeResult(actor, args.tripId, draft, revision.revision, Boolean(replayed))), addedRefs };
 };
 
+export interface TripChangesArgs { tripId: string; operationKey: string; startDate?: string; endDate?: string; destinations?: string[]; reason?: string }
+
+/**
+ * Proposes new real dates and/or the full new destination list. Always its own draft: accepting new
+ * dates renumbers the days every other proposal was written against. A newer one replaces it.
+ */
+export const proposeTripChangesOp = async (auth: AgentAuth, channel: AgentChannel, args: TripChangesArgs) => {
+  await requireDraftAccess(auth, args.tripId, ['itinerary:draft']);
+  const invalid = (message: string) => new PlanningError('INVALID_TRIP', 422, message);
+  if (args.startDate === undefined && args.endDate === undefined && !args.destinations?.length) throw invalid('Give new dates, a new list of destinations, or both.');
+  if ((args.startDate === undefined) !== (args.endDate === undefined)) throw invalid('Give startDate and endDate together.');
+  if ([args.startDate, args.endDate].some((date) => date !== undefined && !isIsoDate(date))) throw invalid('startDate and endDate must be real dates written YYYY-MM-DD.');
+  if (auth.role !== 'admin' && isPastUtcDate(args.endDate)) throw new PlanningError('PAST_TRIP_DATE', 422, 'A trip cannot be moved to end in the past.');
+  const trip = await db.getTripById(args.tripId);
+  if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
+
+  const request = { startDate: args.startDate ?? null, endDate: args.endDate ?? null, destinations: args.destinations ?? null, reason: args.reason ?? null };
+  const known = args.destinations?.length ? await tripPlacesByIds(auth.userId, trip.locationIds ?? []) : [];
+  const { places, unresolved } = await resolveTripPlaces(auth.userId, args.destinations ?? [], known);
+  if (unresolved.length) {
+    throw new AgentToolError('DESTINATION_NOT_FOUND', `No match for: ${unresolved.join(', ')}. Nothing was saved.`, 'Try the nearest larger city or the country, or ask the traveler to add it in WanderBunnies.');
+  }
+  await rateLimited(auth, args.tripId);
+  const dates = args.startDate ? `${args.startDate} to ${args.endDate}` : null;
+  const { draft, replayed } = await createDraft(draftActor(auth), args.tripId, {
+    payload: {
+      schema: WB_ITINERARY_SCHEMA, tripId: args.tripId, basedOnRevision: null, summary: args.reason ?? null, days: [],
+      tripChanges: {
+        ...(dates ? { startDate: args.startDate, endDate: args.endDate } : {}),
+        ...(places.length ? { destinations: places.map((place) => ({ locationId: place.id, name: place.label })) } : {}),
+        ...(args.reason ? { reason: args.reason } : {}),
+      },
+    },
+    title: `Trip change: ${[dates, places.map((place) => place.label).join('; ')].filter(Boolean).join(' · ')}`,
+    source: { ...draftSource(auth, channel), purpose: 'trip_changes' },
+    draftId: applicationIdForHash(canonicalOperationHash({ tripChanges: auth.grantId, tripId: args.tripId, operationKey: args.operationKey })),
+    operationHash: canonicalOperationHash(request),
+    replaces: (old) => old.source.purpose === 'trip_changes' && old.source.grantId === auth.grantId && old.visibility === 'private' && old.latestRevision === 1,
+  });
+  if (!replayed) finishWrite(auth, args.tripId, draft.id, 1, 'trip_changes');
+  const view = await previewDraft(draftActor(auth), args.tripId, draft.id, 1);
+  return {
+    ...(await writeResult(draftActor(auth), args.tripId, draft, 1, Boolean(replayed))),
+    notice: 'The trip has not changed. The traveler must accept this in WanderBunnies. Until they do, keep planning for the current dates; afterwards read get_trip_context again.',
+    proposed: view.diff.operations.map((op) => ({ change: op.title, ...(op.note ? { note: op.note } : {}) })),
+  };
+};
+
 export const getFeedbackOp = async (auth: AgentAuth, args: { tripId: string; draftId: string; cursor?: { sequence?: number; revision?: number } }) => {
   await requireDraftAccess(auth, args.tripId, ['feedback:read']);
   const since = await getFeedbackSince(draftActor(auth), args.tripId, args.draftId, args.cursor ?? {});
   return {
     notice: UNTRUSTED,
     draft: { id: since.draft.id, status: since.draft.status, visibility: since.draft.visibility, latestRevision: since.draft.latestRevision },
-    feedback: since.feedback.map((row) => ({
-      kind: row.kind,
+    feedback: since.feedback.map((row) => ({ row, decision: parseDecision(row) })).map(({ row, decision }) => ({
+      kind: decision ? 'decision' : row.kind,
       revision: row.revision,
       itemRef: row.itemRef,
       questionId: row.questionId,
-      value: row.value,
+      value: decision?.decision ?? row.value,
       // Names and ids of other travelers are not disclosed: only whether it was the connecting person.
       byYou: row.authorUserId === auth.userId,
       outdated: row.outdated,

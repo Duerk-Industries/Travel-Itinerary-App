@@ -110,7 +110,7 @@ export const applyPatchOperations = (base: WbItinerary, operations: PatchOperati
         const located = locate(payload, operation.ref);
         const next: Record<string, unknown> = { ...located.item };
         for (const [field, value] of Object.entries(operation.set)) {
-          if (LOCKED_FIELDS.has(field)) throw bad(`"${field}" cannot be changed with update_item.`);
+          if (LOCKED_FIELDS.has(field) || field in Object.prototype) throw bad(`"${field}" cannot be changed with update_item.`);
           if (!options.allowEstimates && (COST_FIELDS as readonly string[]).includes(field)) continue;
           if (value === null) delete next[field]; else next[field] = value;
         }

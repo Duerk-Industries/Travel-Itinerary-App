@@ -35,7 +35,7 @@ A traveler chooses trips on the consent screen (or opts in separately to all cur
 |---|---|---|
 | `trips:read` | 2 | `list_trips`, `get_trip_context`, `get_itinerary`, `search_attractions` and the matching resources |
 | `costs:read` | 2 | Booking totals and itinerary estimates, only if the traveler's plan also includes cost tracking |
-| `itinerary:draft` | 3 | `propose_itinerary`, `save_places_to_draft`, `revise_itinerary`, `fork_itinerary_draft`, `share_draft_with_group`: private drafts only |
+| `itinerary:draft` | 3 | `propose_itinerary`, `save_places_to_draft`, `save_bookings_to_draft`, `propose_trip_changes`, `revise_itinerary`, `fork_itinerary_draft`, `share_draft_with_group`: private drafts only |
 | `feedback:read` | 3 | `get_feedback`: reactions, comments, answers, human edits and apply outcomes on drafts the traveler can see |
 | `trips:create` | 3 | `list_groups`, `create_trip`: an empty trip in a group the traveler already belongs to. **Everyone in that group can see it.** The consent text says so |
 | `itinerary:apply` | 4 | `apply_draft`. Useful only where the group owner approved this connection for the trip (see Phase 4 below) |
@@ -52,10 +52,12 @@ Trip context includes destination-local `today`, `localTime`, `timezone` and `ti
 - **Drafts are private.** `propose_itinerary` (a whole `wb-itinerary/v1` plan), `save_places_to_draft` (a lightweight batch of 1–20 discovered spots, for example from Google Maps or Search, appended to the connection's latest open draft or a new private draft with optional `location.mapsUrl` and optional `placeDetails` such as hours, neighborhood, transit, rating/review count, price tier, highlights, booking tips, website, phone, accessibility and saved list—unfilled fields are omitted and filled details are formatted into notes, with URLs never fetched server-side) and `revise_itinerary` (patch operations: `add_item`, `update_item`, `move_item`, `remove_item`, `set_day_theme`) write a private draft and return `{ draftId, revision, diffSummary, conflicts, reviewUrl }`. Nothing in the live trip changes. A connection may revise only drafts it created; another connection (even the same person's) calls `fork_itinerary_draft` on a **shared** draft to get its own private copy.
 - **Repeat safety.** Every write takes an `operationKey`. The same key with the same request returns the first result (`replayed: true`); the same key with a different request is `IDEMPOTENCY_CONFLICT`. `revise_itinerary` needs `basedOnRevision`; if people edited the draft meanwhile it returns `REVISION_CONFLICT` naming the current revision.
 - **Removals.** `remove_item` on an item that exists in the live trip becomes an explicit removal request in the draft. Only a person can apply a removal. Lodging, transfers and car rentals are never removed by a draft.
-- **Bookings.** Lodging, flights and other transfers, and car rentals go in the payload's `bookings` (or `revise_itinerary`'s `add_booking`), new or changing one already in the trip by the `wbTarget` that `get_itinerary` returns. From a confirmation (for example an email) an assistant may set `status: "Booked"`, `cost` (the real total, in the trip currency) and `reference` (the confirmation number); activities take the same fields. Each such change is marked `requiresHuman` with `humanReason: "booking"`: the traveler accepts it in the review screen, and `apply_draft` never applies it. A change to an item that is already Booked is marked the same way; Completed and Cancelled items cannot be changed. An assistant never reads booking notes, confirmation numbers or (without `costs:read`) costs back.
+- **Bookings.** Lodging, flights and other transfers, and car rentals go in the payload's `bookings` (or `revise_itinerary`'s `add_booking`), new or changing one already in the trip by the `wbTarget` that `get_itinerary` returns. From a confirmation (for example an email) an assistant may set `status: "Booked"`, `cost` (the real total, in the trip currency) and `reference` (the confirmation number), with a `source` that says what confirms it ([email evidence](daily-trip-reviews.md)); activities take the same fields. Each such change is marked `requiresHuman` with `humanReason: "booking"`: the traveler accepts it in the review screen, and `apply_draft` never applies it. A change to an item that is already Booked is marked the same way; Completed and Cancelled items cannot be changed. An assistant never reads booking notes, confirmation numbers or (without `costs:read`) costs back.
+- **Trip dates and destinations.** `propose_trip_changes(tripId, operationKey, startDate + endDate?, destinations?, reason?)` proposes new real dates (both together, at most 60 days) or the full new destination list, as a private draft of its own. It is always `requiresHuman` with `humanReason: "trip"`, so `apply_draft` never applies it, and date changes are not preselected in the review screen. Items already in the trip keep their own dates; the proposal notes how many would fall outside the new ones. A newer proposal replaces the connection's earlier unshared one. Destination names are matched by `server/src/services/tripPlaceCatalog.ts`, which covers both the catalogs behind the app's own picker and the `locations` store; a name nothing matches returns `DESTINATION_NOT_FOUND`. Other errors: `PAST_TRIP_DATE` (an end date in the past, for non-admins) and, when applying new dates together with item changes, `TRIP_DATES_FIRST`.
+- **Updating by `wbTarget`.** An update from `save_places_to_draft` changes only the fields it gives. The item keeps its day, time and type unless new ones are sent.
 - **Estimates are not expenses.** `estimatedCost` is stored as an estimate and never creates an expense. Without `costs:read` (or without the plan's cost tracking) estimates and costs in a write are dropped, and revising keeps the ones already stored. A real `cost`, once a person applies it, keeps the item's ledger expense in step as saving the item in the app does.
 - **Sharing.** `share_draft_with_group` makes an assistant-written draft visible to the group (one-way) and sends one notification plus one trip-feed entry that names the connection. New revisions of a shared draft reach the in-app inbox only, never push or email. Drafts a traveler wrote themselves are shared in the app.
-- **Feedback.** `get_feedback` returns what other travelers did, with a cursor. It says only whether an entry was the connecting person's own (`byYou`), never another traveler's name or id, and labels the text untrusted.
+- **Feedback.** `get_feedback` returns what other travelers did, with a cursor. A dismissed or restored proposal arrives as `kind: "decision"`. It says only whether an entry was the connecting person's own (`byYou`), never another traveler's name or id, and labels the text untrusted.
 - **Creating trips.** `list_groups` shows the groups where the traveler is an active member (no member lists). `create_trip` runs the same checks as the app (`trip_creation` feature, no end date in the past for non-admins, the plan's active-trip limit) and puts the trip into that group. It never creates groups, invites people, restores a removed member or changes the group's owner; the traveler is recorded as the trip's creator. The new trip is added to **this connection's** selection only. A retry with the same `operationKey` returns the same trip (its id is derived from the grant and the key), and creations by one person are serialized inside a server process so a burst cannot step past the plan limit.
 - **Prompts.** `plan_trip`, `refine_day`, `fit_around_bookings`, `save_places` and `incorporate_group_feedback` carry only what the person typed (ids and a request), never trip text.
 - **Audit.** `AGENT_TRIP_CREATED` and `AGENT_DRAFT_WRITTEN` record grant, client, trip and draft ids, never content.
@@ -104,6 +106,7 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Operating it
 
+- Everything still to do by hand before launch is in the [AI launch punch list](operations/ai-launch-punch-list.md).
 - Switch on with the checklist in the [feature activation guide](operations/feature-activation.md); test through the public Hosting URL ([rollout testing](operations/rollout-testing.md)).
 - Roll back by turning `agent_mcp_server` off. Grants and records stay stored; nothing is deleted.
 - Expired OAuth records are pruned by the daily retention tick. Grant creation, revocation and refresh-token reuse are written to the audit log (`AGENT_GRANT_CREATED`, `AGENT_GRANT_REVOKED`, `AGENT_REFRESH_REUSE_DETECTED`); the audit entries carry grant and client ids, never tokens.
@@ -113,20 +116,45 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Tests
 
-`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. `assistantSetup.test.ts` (the setup endpoints and the saved choice). App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`, `assistantSetup.test.tsx`.
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `tripChanges.test.ts` (new dates and destinations), `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. `assistantSetup.test.ts` (the setup endpoints and the saved choice). App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`, `assistantSetup.test.tsx`.
 
 ## Security review
 
-The plan requires a recorded review of the persistence, authorization server and authentication code before the flag is switched on in production. Record it here when done.
+The plan requires a recorded review of the persistence, authorization server and authentication code before the flag is switched on in production.
+
+The review below was done by Claude, an AI that also wrote part of this code. It is not an independent review: **a person should confirm the high-severity fix and accept the remaining risks before the flag goes on.**
 
 | Area | Files | Reviewer | Date | Result |
 |---|---|---|---|---|
-| OAuth persistence | `server/src/agents/store/*AgentAuthStore.ts`, migration `20261211_agent_oauth.sql`, `firestore.rules` | | | **Pending** |
-| Authorization server and consent | `server/src/agents/auth/provider.ts`, `consentService.ts`, `oidcAdapter.ts`, `server/src/agents/mount.ts` | | | **Pending** |
-| Bearer authentication | `server/src/agents/auth/authenticateAgent.ts`, `server/src/agents/mcp/` | | | **Pending** |
-| Write tools and trip creation | `server/src/agents/mcp/tools/drafts.ts`, `trips.ts`, `server/src/agents/core/agentTripService.ts`, `itineraryPatch.ts` | | | **Pending** |
-| A2A endpoint and task store | `server/src/agents/a2a/`, `core/agentOperations.ts`, `store/*AgentAuthStore.ts` (tasks), migration `20261214_a2a_tasks.sql` | | | **Pending** |
-| Delegated apply and sharing | `server/src/agents/mcp/tools/delegation.ts`, `core/agentDelegationService.ts`, `core/agentShareService.ts`, `routes/agentRoutes.ts` | | | **Pending** |
+| OAuth persistence | `server/src/agents/store/*AgentAuthStore.ts`, migration `20261211_agent_oauth.sql`, `firestore.rules` | Claude (AI) | 2026-12-19 | Passed; see accepted risks 1 and 2 |
+| Authorization server and consent | `server/src/agents/auth/provider.ts`, `consentService.ts`, `oidcAdapter.ts`, `server/src/agents/mount.ts` | Claude (AI) | 2026-12-19 | Passed after fixing findings 1, 3 and 5 |
+| Bearer authentication | `server/src/agents/auth/authenticateAgent.ts`, `server/src/agents/mcp/` | Claude (AI) | 2026-12-19 | Passed after fixing finding 2 |
+| Write tools, trip creation and trip changes | `server/src/agents/mcp/tools/drafts.ts`, `trips.ts`, `server/src/agents/core/agentTripService.ts`, `itineraryPatch.ts`, `agentOperations.ts`, `itineraryDraftService.ts` (trip changes) | Claude (AI) | 2026-12-19 | Passed after fixing findings 2 and 4 |
+| A2A endpoint and task store | `server/src/agents/a2a/`, `core/agentOperations.ts`, `store/*AgentAuthStore.ts` (tasks), migration `20261214_a2a_tasks.sql` | Claude (AI) | 2026-12-19 | Passed after limiting the page size of task lists |
+| Delegated apply and sharing | `server/src/agents/mcp/tools/delegation.ts`, `core/agentDelegationService.ts`, `core/agentShareService.ts`, `routes/agentRoutes.ts` | Claude (AI) | 2026-12-19 | Passed after fixing finding 6 |
+
+### Findings fixed
+
+| # | Severity | Finding | Fix and test |
+|---|---|---|---|
+| 1 | High | **Account takeover.** The address that receives the one-time approval code was built from the request's `X-Forwarded-Host`. An attacker could start a sign-in with a forged host and send the link to a traveler; pressing Allow would deliver the code to the attacker, who could then finish the sign-in as that traveler. | The OAuth server only ever sees the configured issuer as its host (`mount.ts`), and the return address is built from the issuer (`consentService.ts`). `mcpAuth.test.ts` sends the forged header; it failed before the fix. |
+| 2 | Medium | An assistant reading a draft received the confirmation numbers in it, including one saved by another traveler's assistant in a shared draft. | Always removed; a replacement draft that leaves one out keeps the saved one (`mcpWrites.test.ts`). |
+| 3 | Low | The consent page said "It cannot change your trips" even when the request allowed creating trips or applying drafts, and did not say that an assistant can share its own draft. | The text follows the requested scopes (`oauthConsent.test.tsx`). |
+| 4 | Low | `update_item` accepted built-in object names such as `__proto__`. Not exploitable: the input schema already drops it. | Refused in `itineraryPatch.ts` as well. |
+| 5 | Low | Another site could show the consent page in a frame and trick a person into pressing Allow. | `X-Frame-Options` and `frame-ancestors` in Hosting, `X-Frame-Options` from the server. Takes effect on the next deploy. |
+| 6 | Low | A second approval of a share request arriving while the first was still running could send the invitations twice. | Refused for five minutes, then allowed so an approval that stopped halfway can be finished (`shareRequests.test.ts`). |
+
+Also checked by test: no other spelling of the resume address skips the approval code.
+
+### Accepted risks
+
+1. Anyone can register a client (limited to 20 a minute per address) and registrations never expire. A client can do nothing without a traveler's approval, but the records add up.
+2. Session rows keep their own id in readable form, because the library needs it. They are only readable with database access.
+3. A client's name is whatever it claims. A traveler can still be tricked into approving a hostile client, so the consent page shows "Unverified" and the site it returns to.
+4. Changing a password does not disconnect assistants. Disconnect them in Account → Privacy.
+5. `create_trip` has no hourly limit of its own, only the general 60 calls a minute and the plan's trip limit.
+
+Not covered: the live configuration, Google Cloud permissions, real assistants, and penetration testing from outside.
 
 Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; an A2A follow-up on a waiting task builds on the revision that task last returned, so it can replace the draft the task made but never a revision people have edited since; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
 

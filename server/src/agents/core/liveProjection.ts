@@ -17,7 +17,7 @@ import type {
 } from '../../types';
 import { WB_BOOKING_KINDS, WB_ITINERARY_SCHEMA, WB_TRANSFER_TYPES } from '../../types';
 import type { BookingRecord, LiveTripRaw } from '../store/draftStoreTypes';
-import { addDaysIso, daysBetweenIso, tripCalendar } from './itinerarySchema';
+import { addDaysIso, daysBetweenIso, toIsoDay, tripCalendar } from './itinerarySchema';
 
 // Projects the live trip into the shape the draft engine compares against (spec §4, Phase 0
 // record §0.4). Pure: no database access.
@@ -213,7 +213,16 @@ export const projectLive = (raw: LiveTripRaw): LiveProjection => {
     dayThemes,
     guideMarkdown: textOrNull(raw.itinerary?.planMarkdown),
   };
-  return { ...withoutRevision, planningRevision: `lp1_${canonicalOperationHash(withoutRevision).slice(0, 32)}` };
+  return {
+    ...withoutRevision,
+    planningRevision: `lp1_${canonicalOperationHash(withoutRevision).slice(0, 32)}`,
+    trip: {
+      startDate: calendar.mode === 'dated' ? calendar.startDate : null,
+      endDate: calendar.mode === 'dated' ? toIsoDay(raw.trip.endDate) : null,
+      locationIds: Array.isArray(raw.trip.locationIds) ? raw.trip.locationIds.map(String) : [],
+      destination: textOrNull(raw.trip.destination),
+    },
+  };
 };
 
 const compareLiveItems = (a: LiveItem, b: LiveItem): number => {

@@ -1082,9 +1082,10 @@ router.patch('/:id', async (req, res) => {
       mustSeeAttractions: mustSeeAttractions == null ? undefined : normalizeMustSeeAttractions(mustSeeAttractions),
       startDate: typeof startDate === 'string' ? startDate : null,
       endDate: typeof endDate === 'string' ? endDate : null,
-      startMonth: Number.isFinite(Number(startMonth)) ? Number(startMonth) : null,
-      startYear: Number.isFinite(Number(startYear)) ? Number(startYear) : null,
-      durationDays: Number.isFinite(Number(durationDays)) ? Number(durationDays) : null,
+      // Number(null) is 0, and no trip starts in month 0.
+      startMonth: Number(startMonth) || null,
+      startYear: Number(startYear) || null,
+      durationDays: Number(durationDays) || null,
       dateMode: dateMode === 'month' || dateMode === 'range' ? dateMode : undefined,
       currency: typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : null,
     });

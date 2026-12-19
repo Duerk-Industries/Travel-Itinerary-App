@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import * as db from '../db';
-import type { TripReviewSchedule, WbItinerary } from '../types';
+import type { ItineraryDraft, TripReviewSchedule, WbItinerary } from '../types';
 import { PlanningError } from './planningOperations';
 import { assertCanUseFeature, failGenerationUsage, finalizeGenerationUsage, reserveGenerationUsage } from './entitlementService';
 import { digestDueAt, validTimezone } from './notificationTiming';
 import { buildTripContext } from '../agents/core/tripContextService';
 import { localClock } from '../agents/core/tripClock';
-import { createDraft, previewDraft } from '../agents/core/itineraryDraftService';
+import { assertDraftCapacity, createDraft, previewDraft } from '../agents/core/itineraryDraftService';
+import { dismissedTitles } from '../agents/core/proposalDecisions';
+import { normalizeName } from '../agents/core/liveProjection';
 import { generateDailyTripReview } from '../apis/openaiCallers';
 import { isIsoDate } from '../agents/core/itinerarySchema';
 import { logError } from '../logger';
@@ -36,6 +38,11 @@ export const setTripReview = async (tripId: string, userId: string, input: { ena
   return schedule;
 };
 
+const REVIEW_AGENT_NAME = 'WanderBunnies daily review';
+/** An earlier review nobody shared or edited. Today's review takes its place, so they never pile up to the draft cap. */
+const isStaleReview = (draft: ItineraryDraft): boolean => draft.source.kind === 'builtin' && draft.source.agentName === REVIEW_AGENT_NAME
+  && draft.visibility === 'private' && draft.latestRevision === 1;
+
 const reviewSchema = z.object({ summary: z.string().max(1000), suggestions: z.array(z.object({
   date: z.string().refine(isIsoDate), title: z.string().trim().min(1).max(300),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
@@ -63,18 +70,21 @@ export const reviewTrip = async (schedule: TripReviewSchedule, now: number): Pro
     return existing.draft.id;
   }
   catch (error) { if (!(error instanceof PlanningError) || error.code !== 'DRAFT_NOT_FOUND') throw error; }
+  await assertDraftCapacity({ userId: user.id, kind: 'agent' }, schedule.tripId, isStaleReview); // before paying for the AI call
   const reservation = await reserveGenerationUsage({ userId: user.id, tripId: schedule.tripId, role: user.role, windowKey, idempotencyKey });
   if (reservation.status === 'completed') return typeof reservation.responseBody?.draftId === 'string' ? reservation.responseBody.draftId : null;
   if (reservation.status === 'pending') throw new PlanningError('REVIEW_PENDING', 409, 'A review is already running.');
   try {
-    const result = await generateDailyTripReview(user.id, context);
+    const dismissed = await dismissedTitles(schedule.tripId, user.id);
+    const result = await generateDailyTripReview(user.id, { ...context, dismissedIdeas: dismissed });
     const parsed = reviewSchema.parse(JSON.parse((result.text ?? '').replace(/^```(?:json)?\s*|\s*```$/g, '')));
     const first = context.trip.today > (context.trip.startDate ?? '') ? context.trip.today : context.trip.startDate!;
     const last = new Date(Date.parse(`${first}T00:00:00Z`) + 2 * 86400_000).toISOString().slice(0,10);
-    const existing = new Set(context.itinerary.days.flatMap(day => day.items.map(item => `${day.date}:${item.title.trim().toLowerCase()}`)));
+    const existing = new Set(context.itinerary.days.flatMap(day => day.items.map(item => `${day.date}:${normalizeName(item.title)}`)));
+    const refused = new Set(dismissed.map(normalizeName));
     const suggestions = parsed.suggestions.filter(item => {
-      const identity = `${item.date}:${item.title.trim().toLowerCase()}`;
-      if (item.date < first || item.date > last || (context.trip.endDate && item.date > context.trip.endDate) ||
+      const identity = `${item.date}:${normalizeName(item.title)}`;
+      if (refused.has(normalizeName(item.title)) || item.date < first || item.date > last || (context.trip.endDate && item.date > context.trip.endDate) ||
         (item.date === context.trip.today && item.time && item.time <= context.trip.localTime) || existing.has(identity)) return false;
       existing.add(identity);
       return true;
@@ -88,7 +98,7 @@ export const reviewTrip = async (schedule: TripReviewSchedule, now: number): Pro
           source: { kind: 'ai', reason: item.reason, evidence: 'suggestion' },
         })) })) };
       createdId = (await createDraft({ userId: user.id, kind: 'agent' }, schedule.tripId, { payload, draftId,
-        title: `Daily review · ${day}`, source: { kind: 'builtin', agentName: 'WanderBunnies daily review' } })).draft.id;
+        title: `Daily review · ${day}`, source: { kind: 'builtin', agentName: REVIEW_AGENT_NAME }, replaces: isStaleReview })).draft.id;
     }
     await finalizeGenerationUsage({ userId: user.id, windowKey, idempotencyKey, responseBody: { draftId: createdId } });
     return createdId;
@@ -117,9 +127,10 @@ export const runTripReviews = async (now = Date.now()) => {
       reviewed++;
     } catch (error) {
       failed++;
+      const full = error instanceof PlanningError && error.code === 'DRAFT_LIMIT_REACHED';
       const forbidden = error instanceof PlanningError && error.code === 'TRIP_FORBIDDEN';
       next = { ...next, enabled: forbidden ? false : next.enabled,
-        lastError: forbidden ? 'Trip access ended. Review paused.' : 'Review could not finish. Check AI limits and review open drafts. The next daily run will try again.' };
+        lastError: forbidden ? 'Trip access ended. Review paused.' : full ? 'This trip has too many open drafts. Apply or discard one and the next daily run will try again.' : 'Review could not finish. Check your AI limits. The next daily run will try again.' };
       logError('[trip-review] scheduled review failed', error);
     }
     await db.finishTripReviewSchedule(next, token);
