@@ -14312,6 +14312,53 @@ export const clearActivityPhotoOverride = async (activityId: string): Promise<vo
   await getPool().query(`DELETE FROM activity_photo_overrides WHERE activity_id = $1`, [activityId]);
 };
 
+// --- Marketing email signups ---------------------------------------------------------------------
+// Homepage signups for trip-planning tips and launch news. Emails are stored lowercased.
+export type MarketingSignup = { email: string; source: string; consentText: string; unsubscribeToken: string; createdAt: string; unsubscribedAt: string | null };
+
+const signupIso = (value: unknown): string | null => (value ? new Date(value as any).toISOString() : null);
+
+/** Adds an email, or re-subscribes one that had unsubscribed. Returns whether the address is new. */
+export const addMarketingSignup = async (input: { email: string; source: string; consentText: string }): Promise<{ created: boolean }> => {
+  const p = getPool();
+  const email = input.email.trim().toLowerCase();
+  const updated = await p.query(
+    `UPDATE marketing_signups SET unsubscribed_at = NULL, consent_text = $2, updated_at = NOW() WHERE email = $1`,
+    [email, input.consentText]
+  );
+  if (updated.rowCount) return { created: false };
+  await p.query(
+    `INSERT INTO marketing_signups (email, source, consent_text, unsubscribe_token) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING`,
+    [email, input.source, input.consentText, randomBytes(24).toString('base64url')]
+  );
+  return { created: true };
+};
+
+export const listMarketingSignups = async (): Promise<MarketingSignup[]> => {
+  const { rows } = await getPool().query(
+    `SELECT email, source, consent_text, unsubscribe_token, created_at, unsubscribed_at FROM marketing_signups ORDER BY created_at DESC`
+  );
+  return rows.map((row: any) => ({
+    email: String(row.email), source: String(row.source), consentText: String(row.consent_text), unsubscribeToken: String(row.unsubscribe_token),
+    createdAt: signupIso(row.created_at) ?? '', unsubscribedAt: signupIso(row.unsubscribed_at),
+  }));
+};
+
+/** Removes a signup entirely, for a deletion request. Returns false when the email is not on the list. */
+export const deleteMarketingSignup = async (email: string): Promise<boolean> => {
+  const result = await getPool().query(`DELETE FROM marketing_signups WHERE email = $1`, [email.trim().toLowerCase()]);
+  return Boolean(result.rowCount);
+};
+
+/** Marks the signup with this token unsubscribed. Returns false when no signup has the token. */
+export const unsubscribeMarketingSignup = async (token: string): Promise<boolean> => {
+  const result = await getPool().query(
+    `UPDATE marketing_signups SET unsubscribed_at = COALESCE(unsubscribed_at, NOW()), updated_at = NOW() WHERE unsubscribe_token = $1`,
+    [token]
+  );
+  return Boolean(result.rowCount);
+};
+
 // --- Expense receipt images ------------------------------------------------------------------
 // The image bytes are in object storage; expense_receipts records where. Every read is scoped to
 // the caller's trip membership, the same rule listExpenses uses.

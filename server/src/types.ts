@@ -292,7 +292,8 @@ export type AuditAction =
   | 'AGENT_DRAFT_APPLIED'
   | 'AGENT_DIRECT_APPLY_CHANGED'
   | 'AGENT_SHARE_REQUESTED'
-  | 'AGENT_SHARE_DECIDED';
+  | 'AGENT_SHARE_DECIDED'
+  | 'MARKETING_SIGNUP_DELETED';
 
 export interface AuditLogEntry {
   id: string;

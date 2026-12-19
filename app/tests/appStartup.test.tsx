@@ -273,6 +273,8 @@ describe('App startup', () => {
 
     const { getByTestId, getByPlaceholderText, findByTestId, getByText } = render(<App />);
 
+    // Sign-up choices appear after "Plan a trip" on the landing page.
+    fireEvent.press(getByTestId('landing-plan-trip'));
     fireEvent.press(getByTestId('landing-create-account'));
     fireEvent.press(getByTestId('auth-form-mode-register'));
     fireEvent.changeText(getByPlaceholderText('First name'), 'New');
@@ -345,6 +347,8 @@ describe('App startup', () => {
 
     const { getByTestId, getByPlaceholderText, findByTestId, findByText, queryByTestId } = render(<App />);
 
+    // Sign-up choices appear after "Plan a trip" on the landing page.
+    fireEvent.press(getByTestId('landing-plan-trip'));
     fireEvent.press(getByTestId('landing-create-account'));
     fireEvent.press(getByTestId('auth-form-mode-register'));
     fireEvent.changeText(getByPlaceholderText('First name'), 'Plan');
@@ -392,6 +396,8 @@ describe('App startup', () => {
 
     const { getByTestId, getByPlaceholderText, queryByTestId } = render(<App />);
 
+    // Sign-up choices appear after "Plan a trip" on the landing page.
+    fireEvent.press(getByTestId('landing-plan-trip'));
     fireEvent.press(getByTestId('landing-create-account'));
     fireEvent.press(getByTestId('auth-form-mode-register'));
     fireEvent.changeText(getByPlaceholderText('First name'), 'Flag');

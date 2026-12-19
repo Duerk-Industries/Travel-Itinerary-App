@@ -8,7 +8,7 @@ What still has to be done by hand before travelers can connect Claude, ChatGPT o
 
 - [ ] **Review and commit the changes** on the `Update-AI` branch. **Do not merge yet: a push to `main` deploys straight to production**, even when tests fail ([details](../production-deployment-guide.md#automatic-deploy-on-push-to-main)). The new features stay hidden behind flags, but the rest of the code goes live.
 - [ ] **Sign off the security review.** Claude reviewed all six areas on 2026-12-19 and fixed six findings, one of them serious ([record](../agents.md#security-review)). Because Claude also wrote part of the code, have a person confirm the fix for finding 1 and accept the listed risks before step 4. An outside reviewer is worth it for the sign-in code.
-- [ ] **Approve the privacy notice.** Version 3.3 is drafted in `docs/legal/privacy-policy.md`. It adds daily reviews and what an assistant may save in a draft. Read sections 2, 5, 8, 10 and 11, get legal advice if you normally do, and set the effective date (now December 19, 2026) to the day you publish. Then run `npm run build:legal`. **The next production deploy publishes it.**
+- [ ] **Approve the privacy notice.** Version 3.4 is drafted in `docs/legal/privacy-policy.md`. It adds daily reviews and what an assistant may save in a draft. Read sections 2, 5, 8, 10 and 11, get legal advice if you normally do, and set the effective date (now December 19, 2026) to the day you publish. Then run `npm run build:legal`. **The next production deploy publishes it.**
 
 ## 2. Configure production
 

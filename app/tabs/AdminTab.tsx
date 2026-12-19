@@ -6,7 +6,7 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { shadowStyle } from '../utils/shadowStyle';
 import FeatureCohortEditor from '../components/FeatureCohortEditor';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
 import HorizontalTableScroll from '../components/HorizontalTableScroll';
@@ -24,7 +24,7 @@ export type { AiOpsSection } from '../components/admin/aiOps/types';
 // Types
 // ---------------------------------------------------------------------------
 
-type AdminSection = 'overview' | 'users' | 'user-detail' | 'tiers' | 'features' | 'ai-ops' | 'packing-defaults' | 'user-data' | 'audit-log' | 'ingestion' | 'api-limits' | 'cost-estimate' | 'metrics' | 'billing' | 'analytics' | 'privacy-requests' | 'trip-templates';
+type AdminSection = 'overview' | 'users' | 'user-detail' | 'tiers' | 'features' | 'ai-ops' | 'packing-defaults' | 'user-data' | 'audit-log' | 'ingestion' | 'api-limits' | 'cost-estimate' | 'metrics' | 'billing' | 'analytics' | 'privacy-requests' | 'trip-templates' | 'email-signups';
 
 type CacheRatioRow = { namespace: string; hits: number; misses: number; total: number; hitRate: number };
 type MetricsSnapshot = {
@@ -289,6 +289,7 @@ const OverviewSection: React.FC<{ onNav: (s: AdminSection) => void } & ThemedSec
         { label: 'Analytics', section: 'analytics' as AdminSection, desc: 'Feature adoption, cost, reliability, platform mix and trip-phase engagement (consenting users)' },
         { label: 'Privacy Requests', section: 'privacy-requests' as AdminSection, desc: 'Rights requests with statutory due dates, and account/analytics erasure jobs' },
         { label: 'Itinerary Templates', section: 'trip-templates' as AdminSection, desc: 'Download LLM instructions, import sample itineraries, and update the live templates' },
+        { label: 'Email Signups', section: 'email-signups' as AdminSection, desc: 'People who asked for trip tips and launch news on the homepage; export as CSV' },
       ] as { label: string; section: AdminSection; desc: string }[]
     ).map((item) => (
       <TouchableOpacity key={item.section} style={[localStyles((theme ?? _styleTheme)).navCard, getCardStyle(theme, 0.07, 2, 6)]} onPress={() => onNav(item.section)}>
@@ -1863,6 +1864,127 @@ const AuditLogSection: React.FC<{ backendUrl: string; headers: Record<string, st
           </TouchableOpacity>
         </View>
       ) : null}
+    </View>
+  );
+};
+
+type EmailSignup = { email: string; source: string; createdAt: string; unsubscribedAt: string | null };
+
+/** Homepage email signups (see docs/marketing/landing-page-changes.md), with a CSV of the people still subscribed. */
+export const EmailSignupsSection: React.FC<{ backendUrl: string; headers: Record<string, string> } & ThemedSectionProps> = ({
+  backendUrl,
+  headers,
+  theme: _providedTheme,
+}) => {
+  const _styleTheme = useStyleTheme();
+  const theme = resolveStyleTheme(_providedTheme, _styleTheme);
+  const [signups, setSignups] = useState<EmailSignup[]>([]);
+  const [counts, setCounts] = useState<{ total: number; subscribed: number }>({ total: 0, subscribed: 0 });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    apiFetch(backendUrl, headers, '/marketing/signups')
+      .then((data) => {
+        if (cancelled) return;
+        setSignups(data.signups ?? []);
+        setCounts({ total: data.total ?? 0, subscribed: data.subscribed ?? 0 });
+      })
+      .catch((e: any) => { if (!cancelled) setError(e.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [backendUrl, headers, reloadKey]);
+
+  // For a deletion request. The reason goes in the audit log, which keeps only a hash of the address.
+  const removeSignup = async (email: string) => {
+    if (reason.trim().length < 3) {
+      setError('Enter a reason (for example "Privacy request") before deleting.');
+      return;
+    }
+    setError(null);
+    try {
+      await apiFetch(backendUrl, { ...headers, 'Content-Type': 'application/json' }, '/marketing/signups', {
+        method: 'DELETE',
+        body: JSON.stringify({ email, reason: reason.trim() }),
+      });
+      setReloadKey((key) => key + 1);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  // The CSV needs the admin's auth header, so it is fetched and handed to the browser as a file.
+  const downloadCsv = async () => {
+    setError(null);
+    try {
+      const res = await fetch(`${backendUrl}/api/admin/marketing/signups.csv`, { headers });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const csv = await res.text();
+      if (Platform.OS !== 'web') {
+        setError('Download the CSV from the website.');
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'wanderbunnies-email-signups.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const fmt = (s: string) => new Date(s).toLocaleString();
+
+  return (
+    <View style={localStyles((theme ?? _styleTheme)).section} testID="admin-email-signups">
+      <Text style={localStyles((theme ?? _styleTheme)).sectionTitle}>Email Signups</Text>
+      <Text style={localStyles((theme ?? _styleTheme)).cardSub}>{`${counts.subscribed} subscribed · ${counts.total - counts.subscribed} unsubscribed`}</Text>
+      <TouchableOpacity
+        style={[localStyles((theme ?? _styleTheme)).smallButton, counts.subscribed === 0 && localStyles((theme ?? _styleTheme)).buttonDisabled]}
+        disabled={counts.subscribed === 0}
+        onPress={() => { void downloadCsv(); }}
+        accessibilityRole="button"
+        testID="admin-email-signups-csv"
+      >
+        <Text style={localStyles((theme ?? _styleTheme)).smallButtonText}>Download CSV of subscribers</Text>
+      </TouchableOpacity>
+      <Text style={localStyles((theme ?? _styleTheme)).fieldLabel}>Reason for deleting an address (required, kept in the audit log)</Text>
+      <TextInput
+        value={reason}
+        onChangeText={setReason}
+        placeholder="Privacy request"
+        style={[localStyles((theme ?? _styleTheme)).smallInput, getInputStyle(theme)]}
+        testID="admin-email-signups-reason"
+      />
+      {error ? <Text style={localStyles((theme ?? _styleTheme)).errorText}>{error}</Text> : null}
+      {loading ? <Text style={localStyles((theme ?? _styleTheme)).loading}>Loading...</Text> : null}
+      {!loading && signups.length === 0 ? <Text style={localStyles((theme ?? _styleTheme)).emptyText}>No signups yet.</Text> : null}
+      {signups.map((signup) => (
+        <View key={signup.email} style={[localStyles((theme ?? _styleTheme)).card, getCardStyle(theme)]}>
+          <View style={localStyles((theme ?? _styleTheme)).row}>
+            <Text style={[localStyles((theme ?? _styleTheme)).cardTitle, localStyles((theme ?? _styleTheme)).flex]}>{signup.email}</Text>
+            <Text style={localStyles((theme ?? _styleTheme)).cardSub}>{fmt(signup.createdAt)}</Text>
+          </View>
+          <Text style={localStyles((theme ?? _styleTheme)).cardSub}>
+            {signup.unsubscribedAt ? `Unsubscribed ${fmt(signup.unsubscribedAt)}` : `Subscribed · from ${signup.source}`}
+          </Text>
+          <TouchableOpacity
+            style={localStyles((theme ?? _styleTheme)).smallButton}
+            onPress={() => { void removeSignup(signup.email); }}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${signup.email}`}
+            testID={`admin-email-signups-delete-${signup.email}`}
+          >
+            <Text style={localStyles((theme ?? _styleTheme)).smallButtonText}>Delete</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
     </View>
   );
 };
@@ -3588,6 +3710,8 @@ const AdminTab: React.FC<AdminTabProps> = ({
         return <PrivacyRequestsSection backendUrl={backendUrl} headers={headers} theme={theme} />;
       case 'trip-templates':
         return <TripTemplatesSection backendUrl={backendUrl} headers={headers} theme={theme} />;
+      case 'email-signups':
+        return <EmailSignupsSection backendUrl={backendUrl} headers={headers} theme={theme} />;
       case 'metrics':
         return <MetricsSection backendUrl={backendUrl} headers={headers} theme={theme} />;
       case 'billing':
@@ -3614,6 +3738,7 @@ const AdminTab: React.FC<AdminTabProps> = ({
     analytics: 'Analytics',
     'privacy-requests': 'Privacy Requests',
     'trip-templates': 'Itinerary Templates',
+    'email-signups': 'Email Signups',
     billing: 'Billing',
   };
 

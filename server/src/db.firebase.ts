@@ -10366,6 +10366,60 @@ export const clearActivityPhotoOverride = async (activityId: string): Promise<vo
   await getDb().collection('activity_photo_overrides').doc(activityId).delete();
 };
 
+// --- Marketing email signups ---------------------------------------------------------------------
+// Mirrors the Postgres marketing_signups table. Documents are keyed by a hash of the lowercased email.
+export type MarketingSignup = { email: string; source: string; consentText: string; unsubscribeToken: string; createdAt: string; unsubscribedAt: string | null };
+
+const marketingSignupId = (email: string): string => createHash('sha256').update(email).digest('hex');
+
+export const addMarketingSignup = async (input: { email: string; source: string; consentText: string }): Promise<{ created: boolean }> => {
+  const db = getDb();
+  const email = input.email.trim().toLowerCase();
+  const ref = db.collection('marketing_signups').doc(marketingSignupId(email));
+  return db.runTransaction(async (tx) => {
+    const doc = await tx.get(ref);
+    const now = nowIso();
+    if (doc.exists) {
+      tx.update(ref, { unsubscribedAt: null, consentText: input.consentText, updatedAt: now });
+      return { created: false };
+    }
+    tx.create(ref, {
+      email, source: input.source, consentText: input.consentText, unsubscribeToken: randomBytes(24).toString('base64url'),
+      createdAt: now, updatedAt: now, unsubscribedAt: null,
+    });
+    return { created: true };
+  });
+};
+
+export const listMarketingSignups = async (): Promise<MarketingSignup[]> => {
+  const snap = await getDb().collection('marketing_signups').get();
+  return snap.docs
+    .map((doc) => {
+      const data = doc.data() as any;
+      return {
+        email: String(data.email), source: String(data.source ?? 'homepage'), consentText: String(data.consentText ?? ''), unsubscribeToken: String(data.unsubscribeToken),
+        createdAt: String(data.createdAt ?? ''), unsubscribedAt: data.unsubscribedAt ?? null,
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+};
+
+export const deleteMarketingSignup = async (email: string): Promise<boolean> => {
+  const ref = getDb().collection('marketing_signups').doc(marketingSignupId(email.trim().toLowerCase()));
+  const doc = await ref.get();
+  if (!doc.exists) return false;
+  await ref.delete();
+  return true;
+};
+
+export const unsubscribeMarketingSignup = async (token: string): Promise<boolean> => {
+  const snap = await getDb().collection('marketing_signups').where('unsubscribeToken', '==', token).limit(1).get();
+  const doc = snap.docs[0];
+  if (!doc) return false;
+  if (!(doc.data() as any).unsubscribedAt) await doc.ref.update({ unsubscribedAt: nowIso(), updatedAt: nowIso() });
+  return true;
+};
+
 // --- Expense receipt images ------------------------------------------------------------------
 // Mirrors the Postgres expense_receipts table: one document per expense, keyed by the expense id.
 export type ExpenseReceiptRecord = { expenseId: string; tripId: string; objectKey: string; contentType: string };
