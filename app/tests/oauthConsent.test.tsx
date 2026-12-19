@@ -40,6 +40,16 @@ describe('OAuthConsentTab', () => {
     expect(JSON.parse(post[1].body)).toEqual({ tripIds: ['t1'], allTrips: false });
   });
 
+  it('says it cannot change trips only when that is true', async () => {
+    ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, details));
+    const readOnly = renderTab();
+    expect(await readOnly.findByText(/It cannot change your trips, see booking confirmation codes/)).toBeTruthy();
+    readOnly.unmount();
+    ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, { ...details, scopes: [...details.scopes, { scope: 'itinerary:apply', description: 'Apply its own drafts.' }] }));
+    const applies = renderTab();
+    expect(await applies.findByText(/It cannot see booking confirmation codes/)).toBeTruthy();
+  });
+
   it('treats all trips as a separate opt-in with a warning', async () => {
     ((global as any).fetch as jest.Mock)
       .mockResolvedValueOnce(json(200, details))

@@ -1,3 +1,4 @@
+import http from 'http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import * as db from '../../src/db';
 import { getAgentConfig, resetAgentConfigForTesting } from '../../src/agents/config';
@@ -128,6 +129,43 @@ describe('agent OAuth and MCP authentication', () => {
     expect(ok.headers.get('location') ?? '').toContain('code=');
     // The decision was made once.
     expect((await api(owner.token, `/api/agents/consent/${uid}/approve`, { method: 'POST', body: JSON.stringify({ tripIds: [tripId] }) })).status).toBe(404);
+  });
+
+  it('never sends the approval code, or a client, to a host named in a request header', async () => {
+    const forged = { 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'https' };
+    const reg = await (await fetch(`${h.issuer}/reg`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'none' }) })).json();
+    const start = await fetch(`${h.issuer}/auth?${new URLSearchParams({ client_id: reg.client_id, response_type: 'code', redirect_uri: 'http://127.0.0.1:9/cb', scope: 'trips:read', code_challenge: pkce().challenge, code_challenge_method: 'S256', resource: h.mcpUrl })}`, { redirect: 'manual', headers: forged });
+    const uid = new URL(start.headers.get('location')!, h.origin).searchParams.get('interaction')!;
+    const { redirectTo } = await (await api(owner.token, `/api/agents/consent/${uid}/approve`, { method: 'POST', body: JSON.stringify({ tripIds: [tripId] }) })).json();
+    expect(redirectTo).toMatch(new RegExp(`^${h.issuer}/auth/${uid}\\?approval=`));
+
+    const metadata = await (await fetch(`${h.origin}/.well-known/oauth-authorization-server/oauth`, { headers: forged })).json();
+    for (const endpoint of ['authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint']) expect(metadata[endpoint].startsWith(`${h.issuer}/`)).toBe(true);
+  });
+
+  it('refuses every spelling of the resume address without the approval code', async () => {
+    const reg = await (await fetch(`${h.issuer}/reg`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'none' }) })).json();
+    const start = await fetch(`${h.issuer}/auth?${new URLSearchParams({ client_id: reg.client_id, response_type: 'code', redirect_uri: 'http://127.0.0.1:9/cb', scope: 'trips:read', code_challenge: pkce().challenge, code_challenge_method: 'S256', resource: h.mcpUrl })}`, { redirect: 'manual' });
+    const cookie = ((start.headers as any).getSetCookie() as string[]).map((c) => c.split(';')[0]).join('; ');
+    const uid = new URL(start.headers.get('location')!, h.origin).searchParams.get('interaction')!;
+    const { redirectTo } = await (await api(owner.token, `/api/agents/consent/${uid}/approve`, { method: 'POST', body: JSON.stringify({ tripIds: [tripId] }) })).json();
+    const { port } = new URL(h.origin);
+    // http.request, because fetch tidies paths before sending them.
+    const raw = (method: string, path: string) => new Promise<{ status: number; location: string }>((resolve, reject) => {
+      http.request({ host: '127.0.0.1', port, method, path, headers: { cookie } }, (res) => {
+        res.resume();
+        resolve({ status: res.statusCode ?? 0, location: res.headers.location ?? '' });
+      }).on('error', reject).end();
+    });
+    for (const path of [`/oauth/auth/${uid}/`, `/oauth//auth/${uid}`, `/oauth/auth//${uid}`, `/oauth/AUTH/${uid}`, `/OAUTH/auth/${uid}`, `/oauth/%61uth/${uid}`, `/oauth/auth/%${uid.charCodeAt(0).toString(16)}${uid.slice(1)}`, `/oauth/auth/${uid}?approval=`, `/oauth/auth/${uid}?approval=a&approval=b`, `/oauth/auth/${uid};x`, `/oauth/x/../auth/${uid}`, `/oauth/auth/${uid}%2f`]) {
+      for (const method of ['GET', 'HEAD', 'POST']) {
+        const res = await raw(method, path);
+        expect({ method, path, code: /[?&]code=/.test(res.location), refused: res.status >= 400 }).toEqual({ method, path, code: false, refused: true });
+      }
+    }
+    // None of that used the request up: the real link still works.
+    const ok = await fetch(redirectTo, { redirect: 'manual', headers: { cookie } });
+    expect(ok.headers.get('location') ?? '').toContain('code=');
   });
 
   it('lets a person approve only trips they are a traveler on', async () => {

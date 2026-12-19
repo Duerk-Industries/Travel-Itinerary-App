@@ -82,6 +82,7 @@ import { buildItineraryExpenseDescriptions } from './utils/expenseDescription';
 import { rollUpTotals, validateCoveringRules } from './utils/coveredBy';
 import ShareTripModal from './components/ShareTripModal';
 import IncomingShareModal from './components/IncomingShareModal';
+import InlineDraftProposals from './components/InlineDraftProposals';
 import { clearOfflineBlogAccount } from './utils/blogOfflineQueue';
 import AccountTab, { fetchAccountProfile, type AccountPage } from './tabs/account';
 import { usePrivacyConsent } from './hooks/usePrivacyConsent';
@@ -3806,6 +3807,20 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
           {activePage === 'tours'
             ? renderSharedPageScroll(
+                <>
+                {featureItineraryDrafts && !offlineReadOnly && (activeTripForHome ?? activeTrip)?.id ? (
+                  <InlineDraftProposals
+                    backendUrl={backendUrl}
+                    headers={headers}
+                    tripId={(activeTripForHome ?? activeTrip)!.id}
+                    tripCurrency={(activeTripForHome ?? activeTrip)?.currency}
+                    currentUserId={userId ?? null}
+                    readOnly={isFollowingMode || offlineReadOnly}
+                    filter={{ kind: 'day', dayNumber: null, includeUnscheduled: true }}
+                    heading="Ideas without a day"
+                    onTripChanged={handleToursDataChanged}
+                  />
+                ) : null}
                 <ActivityTab
                   backendUrl={backendUrl}
                   userToken={userToken}
@@ -3842,6 +3857,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   compactActivityCards={showBottomTabs}
                   showSuggestions
                 />
+                </>
               )
             : null}
 
@@ -4108,6 +4124,20 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
               featureTapToEditTables={featureTapToEditTables}
               featureActivityLodgingCsvImport={featureActivityLodgingCsvImport}
               featureActivityLodgingCsvExport={featureActivityLodgingCsvExport}
+              headerBanner={
+                featureItineraryDrafts && !offlineReadOnly && (activeTripForHome ?? activeTrip)?.id ? (
+                  <InlineDraftProposals
+                    backendUrl={backendUrl}
+                    headers={headers}
+                    tripId={(activeTripForHome ?? activeTrip)!.id}
+                    tripCurrency={(activeTripForHome ?? activeTrip)?.currency}
+                    currentUserId={userId ?? null}
+                    readOnly={isFollowingMode || offlineReadOnly}
+                    filter={{ kind: 'booking', bookingKind: 'lodging' }}
+                    onTripChanged={handleLodgingsDataChanged}
+                  />
+                ) : null
+              }
             />
           )
         : null}
@@ -4149,35 +4179,52 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         : null}
 
       {activePage === 'car' ? renderSharedPageScroll(
-        <CarRentalsPanel
-          compactCards={showBottomTabs || Platform.OS !== 'web'}
-          carRentals={carRentals}
-          carDraft={carDraft}
-          setCarDraft={setCarDraft}
-          isFollowingMode={isFollowingMode}
-          userMembers={groupMembers}
-          styles={styles}
-          theme={theme}
-          externalEditCarRentalId={externalCarRentalEditId}
-          onExternalEditHandled={handleExternalCarRentalEditHandled}
-          payerName={payerName}
-          formatMemberName={formatMemberName}
-          onAddCarRental={addCarRental}
-          onUpdateCarRental={updateCarRental}
-          onRemoveCarRental={removeCarRental}
-          onRateCarRental={rateOnCarRental}
-          featureTapToEditTables={featureTapToEditTables}
-          csvTransfer={{
-            backendUrl,
-            headers: jsonHeaders,
-            tripId: activeTripId,
-            tripStart: activeTrip?.startDate ?? null,
-            tripEnd: activeTrip?.endDate ?? null,
-            enabledImport: featureCarRentalCsvImport,
-            enabledExport: featureCarRentalCsvExport,
-            onImported: () => { void fetchCarRentals(); },
-          }}
-        />
+        <>
+          {featureItineraryDrafts && !offlineReadOnly && (activeTripForHome ?? activeTrip)?.id ? (
+            <InlineDraftProposals
+              backendUrl={backendUrl}
+              headers={headers}
+              tripId={(activeTripForHome ?? activeTrip)!.id}
+              tripCurrency={(activeTripForHome ?? activeTrip)?.currency}
+              currentUserId={userId ?? null}
+              readOnly={isFollowingMode || offlineReadOnly}
+              filter={{ kind: 'booking', bookingKind: 'car_rental' }}
+              onTripChanged={() => {
+                void fetchCarRentals();
+                void fetchExpenses();
+              }}
+            />
+          ) : null}
+          <CarRentalsPanel
+            compactCards={showBottomTabs || Platform.OS !== 'web'}
+            carRentals={carRentals}
+            carDraft={carDraft}
+            setCarDraft={setCarDraft}
+            isFollowingMode={isFollowingMode}
+            userMembers={groupMembers}
+            styles={styles}
+            theme={theme}
+            externalEditCarRentalId={externalCarRentalEditId}
+            onExternalEditHandled={handleExternalCarRentalEditHandled}
+            payerName={payerName}
+            formatMemberName={formatMemberName}
+            onAddCarRental={addCarRental}
+            onUpdateCarRental={updateCarRental}
+            onRemoveCarRental={removeCarRental}
+            onRateCarRental={rateOnCarRental}
+            featureTapToEditTables={featureTapToEditTables}
+            csvTransfer={{
+              backendUrl,
+              headers: jsonHeaders,
+              tripId: activeTripId,
+              tripStart: activeTrip?.startDate ?? null,
+              tripEnd: activeTrip?.endDate ?? null,
+              enabledImport: featureCarRentalCsvImport,
+              enabledExport: featureCarRentalCsvExport,
+              onImported: () => { void fetchCarRentals(); },
+            }}
+          />
+        </>
       ) : null}
       {activePage !== 'car' && externalCarRentalEditId ? (
         <CarRentalsPanel
@@ -4202,42 +4249,56 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
       {(activePage === 'flights' || activePage === 'ground-transfers')
         ? renderSharedPageScroll(
-            <FlightsTab
-              pasteParsingAllowed={parsingAccess?.pasteParsing === true}
-          activities={tours}
-              key={activePage}
-              lodgings={lodgings}
-              mapApp={mapApp}
-              transferScope={activePage === 'ground-transfers' ? 'ground' : 'flights'}
-              compactTransferCards={showBottomTabs || (activePage === 'ground-transfers' && Platform.OS !== 'web')}
-              backendUrl={backendUrl}
-              userToken={userToken}
-              activeTripId={activeTripId}
-              flights={flights}
-              setFlights={setFlights}
-              groupMembers={groupMembers}
-              defaultPayerId={defaultPayerId}
-              formatMemberName={formatMemberName}
-              payerName={payerName}
-              headers={headers}
-              jsonHeaders={jsonHeaders}
-              findActiveTrip={getActiveTrip}
-              fetchGroupMembersForActiveTrip={async () => {
-                await fetchGroupMembersForActiveTrip();
-              }}
-              styles={styles}
-              theme={theme}
-              airportOptions={flightAirportOptions}
-              onSearchAirports={fetchFlightAirports}
-              externalEditFlightId={externalFlightEditId}
-              onDataChanged={handleFlightsDataChanged}
-              onExternalEditHandled={handleExternalEditHandled}
-              showList={true}
-              readOnly={isFollowingMode || offlineReadOnly}
-              featureTapToEditTables={featureTapToEditTables}
-              featureGroundTransferCsvImport={featureGroundTransferCsvImport}
-              featureGroundTransferCsvExport={featureGroundTransferCsvExport}
-            />
+            <>
+              {featureItineraryDrafts && !offlineReadOnly && (activeTripForHome ?? activeTrip)?.id ? (
+                <InlineDraftProposals
+                  backendUrl={backendUrl}
+                  headers={headers}
+                  tripId={(activeTripForHome ?? activeTrip)!.id}
+                  tripCurrency={(activeTripForHome ?? activeTrip)?.currency}
+                  currentUserId={userId ?? null}
+                  readOnly={isFollowingMode || offlineReadOnly}
+                  filter={{ kind: 'booking', bookingKind: 'transfer' }}
+                  onTripChanged={handleFlightsDataChanged}
+                />
+              ) : null}
+              <FlightsTab
+                pasteParsingAllowed={parsingAccess?.pasteParsing === true}
+                activities={tours}
+                key={activePage}
+                lodgings={lodgings}
+                mapApp={mapApp}
+                transferScope={activePage === 'ground-transfers' ? 'ground' : 'flights'}
+                compactTransferCards={showBottomTabs || (activePage === 'ground-transfers' && Platform.OS !== 'web')}
+                backendUrl={backendUrl}
+                userToken={userToken}
+                activeTripId={activeTripId}
+                flights={flights}
+                setFlights={setFlights}
+                groupMembers={groupMembers}
+                defaultPayerId={defaultPayerId}
+                formatMemberName={formatMemberName}
+                payerName={payerName}
+                headers={headers}
+                jsonHeaders={jsonHeaders}
+                findActiveTrip={getActiveTrip}
+                fetchGroupMembersForActiveTrip={async () => {
+                  await fetchGroupMembersForActiveTrip();
+                }}
+                styles={styles}
+                theme={theme}
+                airportOptions={flightAirportOptions}
+                onSearchAirports={fetchFlightAirports}
+                externalEditFlightId={externalFlightEditId}
+                onDataChanged={handleFlightsDataChanged}
+                onExternalEditHandled={handleExternalEditHandled}
+                showList={true}
+                readOnly={isFollowingMode || offlineReadOnly}
+                featureTapToEditTables={featureTapToEditTables}
+                featureGroundTransferCsvImport={featureGroundTransferCsvImport}
+                featureGroundTransferCsvExport={featureGroundTransferCsvExport}
+              />
+            </>
           )
         : null}
       {activePage !== 'flights' && activePage !== 'ground-transfers' && externalFlightEditId ? (

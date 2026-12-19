@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import KeyboardAwareModal from './KeyboardAwareModal';
 import ItineraryDraftReview from './ItineraryDraftReview';
+import DailyTripReview from './DailyTripReview';
 import { useAppTheme } from '../theme/ThemeContext';
 import { themeStyle } from '../theme/theme';
 import { getSocket, SERVER_EVENTS } from '../utils/socket';
@@ -19,6 +20,8 @@ type Props = {
   tripId: string;
   currentUserId: string | null;
   readOnly?: boolean;
+  /** Compact mode (used in Day/Today view): hides the JSON paste trigger and only shows active drafts + review modal. */
+  compact?: boolean;
   openLink?: DraftReviewLink | null;
   onOpenLinkHandled?: () => void;
   /** Called after an apply or undo changed the live itinerary. */
@@ -27,7 +30,7 @@ type Props = {
 
 const MAX_PASTE_BYTES = 256 * 1024;
 
-export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tripId, currentUserId, readOnly, openLink, onOpenLinkHandled, onTripChanged }) => {
+export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tripId, currentUserId, readOnly, compact = false, openLink, onOpenLinkHandled, onTripChanged }) => {
   const theme = useAppTheme();
   const api: DraftApi = useMemo(() => ({ backendUrl, headers }), [backendUrl, headers]);
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
@@ -78,8 +81,11 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
   const active = drafts.filter((d) => d.status !== 'discarded' && d.status !== 'superseded');
   const s = themeStyle('itineraryDraftsPanel', {}, theme);
 
+  if (compact && !active.length && !open) return null;
+
   return (
     <View testID="itinerary-drafts-panel">
+      {!readOnly && !compact ? <DailyTripReview api={api} tripId={tripId} onOpenDraft={draftId => setOpen({ draftId, revision: null })} /> : null}
       {active.length ? (
         <View style={s.banner} testID="itinerary-drafts-banner">
           <Text style={s.bannerTitle}>{active.length === 1 ? 'An itinerary draft is ready to review' : `${active.length} itinerary drafts are ready to review`}</Text>
@@ -93,7 +99,7 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
         </View>
       ) : null}
 
-      {!readOnly ? (
+      {!readOnly && !compact ? (
         importing ? (
           <View style={s.banner} testID="itinerary-draft-import">
             <Text style={s.bannerTitle}>Import an itinerary as a draft</Text>

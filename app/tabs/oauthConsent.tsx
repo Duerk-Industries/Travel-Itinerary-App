@@ -132,6 +132,7 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
   }
 
   const name = details.client.name ?? 'An assistant';
+  const changesTrips = details.scopes.some(({ scope }) => scope === 'itinerary:apply' || scope === 'trips:create');
   const canApprove = !busy && (allTrips || selected.length > 0);
   return (
     <View style={styles.card} testID="oauth-consent">
@@ -144,7 +145,7 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
       {details.scopes.map((scope) => (
         <Text key={scope.scope} style={styles.cellText} testID={`oauth-consent-scope-${scope.scope}`}>{`• ${scope.description}`}</Text>
       ))}
-      <Text style={styles.helperText}>It cannot change your trips, see booking confirmation codes, passport details or other people's emails. You can disconnect it at any time in Account → Privacy.</Text>
+      <Text style={styles.helperText}>{`It cannot ${changesTrips ? '' : 'change your trips, '}see booking confirmation codes, passport details or other people's emails. You can disconnect it at any time in Account → Privacy.`}</Text>
 
       <Text style={styles.sectionTitle}>Which trips can it use?</Text>
       {details.trips.length === 0 ? <Text style={styles.helperText}>You are not a traveler on any trip yet.</Text> : null}
@@ -243,7 +244,7 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
   return (
     <View style={styles.card} testID="connected-apps">
       <Text style={styles.sectionTitle}>Connected apps and agents</Text>
-      <Text style={styles.helperText}>Assistants you let read your trips. Disconnecting stops them immediately.</Text>
+      <Text style={styles.helperText}>Assistants you let use your trips. Disconnecting stops them immediately.</Text>
       {apps.length === 0 ? <Text style={styles.helperText} testID="connected-apps-empty">Nothing is connected.</Text> : null}
       {apps.map((app) => (
         <View key={app.id} style={styles.row} testID={`connected-app-${app.id}`}>

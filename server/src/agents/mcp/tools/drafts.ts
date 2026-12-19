@@ -17,11 +17,11 @@ import { draftReviewPath } from '../../core/draftLinks';
 import { pruneRevisionsAfterWrite } from '../../core/draftRevisionPruning';
 import { addRevision, forkDraft, previewDraft, shareDraft, type DraftActor } from '../../core/itineraryDraftService';
 import {
-  REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, rateLimited, requireOwnDraft, savePlacesToDraftOp, writeResult,
-  type ProposeArgs, type SavePlacesArgs,
+  REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, proposeTripChangesOp, rateLimited, requireOwnDraft, saveBookingsToDraftOp, savePlacesToDraftOp, writeResult,
+  type ProposeArgs, type SaveBookingsArgs, type SavePlacesArgs, type TripChangesArgs,
 } from '../../core/agentOperations';
 import { applyPatchOperations, type PatchOperation } from '../../core/itineraryPatch';
-import { assertItineraryPayloadSize, dayRef, itinerarySchema, patchOperationSchema, savePlaceItemSchema, ITINERARY_LIMITS, tripCalendar } from '../../core/itinerarySchema';
+import { assertItineraryPayloadSize, dayRef, itinerarySchema, patchOperationSchema, saveBookingActivityInputSchema, saveBookingInputSchema, savePlaceItemSchema, ITINERARY_LIMITS, tripCalendar } from '../../core/itinerarySchema';
 import { AgentToolError, jsonResult, mayReadCosts, requireScope, requireTripAccess, toolErrorResult } from '../access';
 
 export { REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, rateLimited, requireOwnDraft };
@@ -50,7 +50,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
   if (auth.scopes.includes('itinerary:draft')) {
     server.registerTool('propose_itinerary', {
       title: 'Propose an itinerary',
-      description: 'Saves a complete itinerary (wb-itinerary/v1) as a PRIVATE draft for the traveler to review in WanderBunnies. It changes nothing in their trip. Read get_trip_context first. Leave out draftId to start a new draft; pass draftId and basedOnRevision (the draft\'s latest revision) to replace the content of a draft this connection wrote. Estimates are guesses, never real expenses.',
+      description: 'Saves a complete itinerary (wb-itinerary/v1) as a PRIVATE draft for the traveler to review in WanderBunnies. It changes nothing in their trip. Read get_trip_context first. Leave out draftId to start a new draft; pass draftId and basedOnRevision (the draft\'s latest revision) to replace the content of a draft this connection wrote. Lodging, flights and other transfers, and car rentals go in `bookings` (not in days): add new ones, or change one already in the trip by giving its wbTarget from get_trip_context. When the traveler has a confirmation (for example in an email), set status \"Booked\", cost (the real total in the trip currency), reference (the confirmation number) and source (evidence \"confirmation\"; for an email also kind \"email\" and its messageId); activities take the same fields. The traveler must accept those in the app before they apply. Put anything else in notes. Estimates (estimatedCost) are guesses, never real expenses.',
       inputSchema: z.object({
         tripId: id,
         operationKey,
@@ -69,7 +69,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
 
     server.registerTool('save_places_to_draft', {
       title: 'Save places to a draft',
-      description: 'Saves 1 to 20 discovered places or spots (for example from Google Maps, saved lists, or search results) into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Defaults to unscheduled unless you pass a day.',
+      description: 'Saves 1 to 20 discovered places or spots (for example from Google Maps, saved lists, or search results) into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Can also mark an activity Booked with source (evidence "confirmation"), cost, costCurrency, reference, freeCancelBy, bookedOn, or update an existing activity by wbTarget (what you leave out, including its day, stays as it is). New places are unscheduled unless you pass a day.',
       inputSchema: z.object({
         tripId: id,
         operationKey,
@@ -87,9 +87,51 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
       }
     });
 
+    server.registerTool('save_bookings_to_draft', {
+      title: 'Save bookings or email confirmations to a draft',
+      description: 'Saves 1 to 20 lodging, transfer (flight/train/bus/ferry), car rental, or activity items—such as confirmations from Gmail or proposed options—into a PRIVATE draft without building a full wb-itinerary/v1 payload. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically). Set status "Booked" with real cost, costCurrency (foreign currencies are converted automatically when applied), reference, and refundBy/freeCancelBy for confirmed bookings, or status "Proposed"/"Needs Booking" for suggestions. Pass wbTarget (from get_trip_context) to update an existing booking or activity in place. The traveler reviews and applies booking changes in WanderBunnies. Include source evidence for email imports: kind email, provider gmail (the mailbox provider, not the AI), messageId, accountId (opaque mailbox id), itemKey (stable reservation or flight-leg key), subject, receivedAt, evidence confirmation/quote/cancellation/suggestion, url and reason. Every newly Booked item requires source.evidence "confirmation", and an email also its messageId; when the traveler tells you something is booked, use kind user. Quotes and suggestions must remain Proposed; cancellation emails require review rather than a new booking. Stable source keys prevent reimporting the same email item across AI connections. Lodging supports checkInTime/checkOutTime; car rentals support pickupTime/dropoffTime (HH:mm).',
+      inputSchema: z.object({
+        tripId: id,
+        operationKey,
+        draftId: id.optional().describe('Optional draftId to append to (must belong to this connection). Omit to append to your latest open draft on this trip or create a new one.'),
+        title: z.string().min(1).max(200).optional().describe('Optional title used only if this call creates a new draft (defaults to "Imported bookings").'),
+        bookings: z.array(saveBookingInputSchema).max(ITINERARY_LIMITS.maxSaveBookings).optional(),
+        activities: z.array(saveBookingActivityInputSchema).max(ITINERARY_LIMITS.maxSaveBookings).optional(),
+      }).strict().refine((v) => ((v.bookings?.length ?? 0) + (v.activities?.length ?? 0)) >= 1 && ((v.bookings?.length ?? 0) + (v.activities?.length ?? 0)) <= ITINERARY_LIMITS.maxSaveBookings, {
+        message: `Provide between 1 and ${ITINERARY_LIMITS.maxSaveBookings} total bookings and activities.`,
+      }),
+      annotations: WRITE,
+    }, async (args: SaveBookingsArgs) => {
+      try {
+        return jsonResult(await saveBookingsToDraftOp(auth, 'mcp', args));
+      } catch (error) {
+        return toolErrorResult(error);
+      }
+    });
+
+    server.registerTool('propose_trip_changes', {
+      title: 'Propose new trip dates or destinations',
+      description: 'Proposes new real dates and/or a new list of destinations for an existing trip. It changes NOTHING by itself: the traveler accepts it in WanderBunnies. Give startDate and endDate together. destinations is the FULL new list, so repeat the ones to keep (from get_trip_context). Items already in the trip keep their own dates; the result says how many would fall outside the new ones. A newer proposal replaces your earlier one. Wait until it is accepted before you plan days that the current dates do not include.',
+      inputSchema: z.object({
+        tripId: id,
+        operationKey,
+        startDate: z.string().optional().describe('YYYY-MM-DD'),
+        endDate: z.string().optional().describe('YYYY-MM-DD'),
+        destinations: z.array(z.string().min(2).max(120)).min(1).max(10).optional().describe('City, region or country names, for example "Lisbon".'),
+        reason: z.string().min(1).max(500).optional().describe('One sentence the traveler reads, for example "Your return flight is on 20 April".'),
+      }).strict(),
+      annotations: WRITE,
+    }, async (args: TripChangesArgs) => {
+      try {
+        return jsonResult(await proposeTripChangesOp(auth, 'mcp', args));
+      } catch (error) {
+        return toolErrorResult(error);
+      }
+    });
+
     server.registerTool('revise_itinerary', {
       title: 'Revise an itinerary draft',
-      description: 'Makes small changes to a draft this connection wrote: add, update, move or remove items, or set a day theme. Give the draft\'s latest revision as basedOnRevision; if people changed it since, you get a REVISION_CONFLICT with the latest revision: read it with get_itinerary and try again. Removing an item that exists in the live trip only asks the traveler to remove it; they decide.',
+      description: 'Makes small changes to a draft this connection wrote: add, update, move or remove items, add a booking (add_booking: lodging, transfer or car rental), or set a day theme. update_item and remove_item also reach bookings by ref; a booking already in the trip is only removed by the traveler. Give the draft\'s latest revision as basedOnRevision; if people changed it since, you get a REVISION_CONFLICT with the latest revision: read it with get_itinerary and try again. Removing an item that exists in the live trip only asks the traveler to remove it; they decide.',
       inputSchema: z.object({
         tripId: id,
         draftId: id,
@@ -153,7 +195,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
   if (auth.scopes.includes('feedback:read')) {
     server.registerTool('get_feedback', {
       title: 'Get feedback on a draft',
-      description: 'Returns what travelers did with a draft since your last call: reactions, comments, answers to your open questions, revisions people made in the app, and whether changes were applied. Pass the cursor from the previous call (omit it the first time). Feedback on a private draft is only the author\'s own.',
+      description: 'Returns what travelers did with a draft since your last call: reactions, comments, proposals they dismissed or restored (kind "decision"; do not suggest a dismissed item again), answers to your open questions, revisions people made in the app, and whether changes were applied. Pass the cursor from the previous call (omit it the first time). Feedback on a private draft is only the author\'s own.',
       inputSchema: z.object({ tripId: id, draftId: id, cursor: z.object({ sequence: z.number().int().min(0).optional(), revision: z.number().int().min(0).optional() }).strict().optional() }).strict(),
       annotations: READ,
     }, async (args: { tripId: string; draftId: string; cursor?: { sequence?: number; revision?: number } }) => {

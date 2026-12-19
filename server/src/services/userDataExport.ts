@@ -27,6 +27,7 @@ import {
   listItineraryGenerationMetricsForUser,
   listAnalyticsSubjectsForUser,
   listAnalyticsEventsForSubjects,
+  listTripReviewSchedulesForUser,
 } from '../db';
 import { listErasureJobsForUser } from './privacyRightsService';
 
@@ -46,6 +47,7 @@ export const registerExportSection = (name: string, build: ExportSection): void 
 };
 
 export interface UserDataExport {
+  tripReviews: Awaited<ReturnType<typeof listTripReviewSchedulesForUser>>;
   schemaVersion: number;
   exportedAt: string;
   user: {
@@ -197,6 +199,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
 
   return {
     schemaVersion: EXPORT_SCHEMA_VERSION,
+    tripReviews: await listTripReviewSchedulesForUser(userId).catch(() => []),
     exportedAt: new Date().toISOString(),
     user: { id: userId, profile, emails },
     traits,

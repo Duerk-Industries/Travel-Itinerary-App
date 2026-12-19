@@ -10,6 +10,7 @@ Everything an operator does by hand: administering accounts and flags, turning f
 |---|---|
 | Change a user's tier or role, toggle a flag, limit a flag to a cohort, fix AI routing or imports | [Manual administration runbook](manual-administration.md) |
 | Turn on a built feature that is switched off (maps, Nearby, inbox, offline, imports, automatic adding) | [Feature activation guide](feature-activation.md) |
+| Launch the AI assistant connections and daily reviews | [AI launch punch list](ai-launch-punch-list.md) |
 | Look up any flag's default, missing-row behavior or cohort support | [Feature flag inventory](../feature-flag-inventory.md) (generated) |
 | Test a release and decide whether to promote it | [Rollout testing checklist](rollout-testing.md) |
 | Record device, deployment and quality evidence for gap-closing features | [Evidence runbook](gap-closing-evidence.md) (`npm run evidence:gap`) |

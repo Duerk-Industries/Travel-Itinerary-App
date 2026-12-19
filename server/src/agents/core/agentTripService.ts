@@ -4,6 +4,7 @@ import { canonicalOperationHash, PlanningError } from '../../services/planningOp
 import { recordUsage } from '../../services/entitlementService';
 import { assertMayCreateTrip } from '../../services/tripCreationChecks';
 import { defaultTripCurrency } from '../../services/tripCurrencyDefaults';
+import { resolveTripPlaces } from '../../services/tripPlaceCatalog';
 import type { UserRole } from '../../types';
 import { applicationIdForHash } from '../store/draftStoreTypes';
 import { isIsoDate } from './itinerarySchema';
@@ -84,16 +85,6 @@ const validateDates = (input: CreateTripInput) => {
   return { startDate: null, endDate: null, startMonth: null, startYear: null, durationDays: null };
 };
 
-const resolveDestinations = async (userId: string, names: string[]) => {
-  const locationIds: string[] = [];
-  const unresolved: string[] = [];
-  for (const name of names.slice(0, 10)) {
-    const [match] = await db.searchLocations(userId, name, ['city', 'country_region'], 1).catch(() => []);
-    if (match) { if (!locationIds.includes(match.id)) locationIds.push(match.id); } else unresolved.push(name);
-  }
-  return { locationIds, unresolved };
-};
-
 /**
  * Creates the trip with an id derived from the grant and operation key, so a retry finds the trip
  * the first call made instead of creating another (and never spends the usage twice).
@@ -120,8 +111,9 @@ export const createTripForAgent = async (actor: AgentTripActor, input: CreateTri
       throw new PlanningError('GROUP_NOT_FOUND', 404, 'Group not found. Call list_groups to see where you can create a trip.');
     }
     await assertMayCreateTrip(actor.userId, actor.role, dates.endDate);
-    const { locationIds, unresolved } = await resolveDestinations(actor.userId, input.destinations ?? []);
-    const currency = input.currency?.trim().toUpperCase() || await defaultTripCurrency(actor.userId, locationIds);
+    const { places, unresolved } = await resolveTripPlaces(actor.userId, input.destinations ?? []);
+    const locationIds = places.map((place) => place.id);
+    const currency = input.currency?.trim().toUpperCase() || await defaultTripCurrency(actor.userId, locationIds, places[0]?.label);
     try {
       await db.createTrip(actor.userId, input.groupId, name, {
         description: input.description?.trim() || null,

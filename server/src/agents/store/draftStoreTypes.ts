@@ -10,10 +10,63 @@ import type {
   ItineraryDraftApplication,
   ItineraryDraftFeedback,
   ItineraryDraftRevision,
+  ItineraryStatus,
   Trip,
   TripActivityType,
+  WbBookingKind,
   WbTarget,
 } from '../../types';
+
+/**
+ * A lodging, transfer (flights table) or car rental in one shape, so the draft engine is the same
+ * on both stores. Each adapter maps it to and from its own columns or document fields. Fields a
+ * kind does not store are left empty ('' or null) and never written.
+ */
+export interface BookingRecord {
+  kind: WbBookingKind;
+  id: string;
+  tripId: string;
+  userId: string;
+  status: ItineraryStatus;
+  /** Lodging name. */
+  name: string;
+  /** YYYY-MM-DD: check-in, departure or pick-up. */
+  startDate: string;
+  /** YYYY-MM-DD or '': check-out, arrival or drop-off. */
+  endDate: string;
+  /** Check-in/out, departure/arrival or pickup/dropoff wall times (HH:mm or ''). */
+  startTime: string;
+  endTime: string;
+  /** Address, departure place or pick-up place. */
+  location: string;
+  /** Arrival place or drop-off place. */
+  endLocation: string;
+  /** Carrier or rental company. */
+  provider: string;
+  serviceNumber: string;
+  transferType: string;
+  rooms: number;
+  vehicle: string;
+  /** Real total cost (in `costCurrency` or the trip currency; 0 = none). */
+  cost: number;
+  /** Lodging only: derived from cost and nights. */
+  costPerNight: number;
+  /** Lodging only: free-cancellation / refund deadline (YYYY-MM-DD or ''). */
+  refundBy?: string;
+  /** Lodging coordinates when known. */
+  lat?: number | null;
+  lng?: number | null;
+  coordinateSource?: string | null;
+  /** Confirmation number (transfers and car rentals). */
+  reference: string;
+  /** Lodging and car rentals (transfers have no notes). */
+  notes: string;
+  travelerIds: string[];
+  /** Who paid, as the app records it: read only, so the ledger expense can carry it. */
+  paidBy?: string[];
+}
+
+export type BookingPatch = Partial<Omit<BookingRecord, 'kind' | 'id' | 'tripId' | 'userId' | 'travelerIds' | 'paidBy'>>;
 
 /** The live trip rows the draft engine reads, all from inside one transaction. */
 export interface LiveTripRaw {
@@ -23,7 +76,11 @@ export interface LiveTripRaw {
   activities: Activity[];
   /** Details of the canonical itinerary only, each with its checklist entries. */
   details: ItineraryDetail[];
+  /** Lodging, transfers and car rentals of the trip. */
+  bookings: BookingRecord[];
 }
+
+export type TripPatch = Partial<{ startDate: string | null; endDate: string | null; startMonth: number | null; startYear: number | null; durationDays: number | null; locationIds: string[] }>;
 
 export interface DraftLineageRecord {
   tripId: string;
@@ -91,6 +148,8 @@ export interface DraftTx {
   feed(entry: DraftFeedEntry): Promise<void>;
 
   loadLive(tripId: string): Promise<LiveTripRaw>;
+  /** Sets exactly the fields given; null clears a date field. */
+  updateTrip(tripId: string, patch: TripPatch): Promise<void>;
   createItinerary(itinerary: Itinerary): Promise<void>;
   updateItinerary(itineraryId: string, patch: { dayThemes?: Record<string, string> | null; planMarkdown?: string | null }): Promise<void>;
   insertActivity(activity: Activity): Promise<void>;
@@ -100,8 +159,17 @@ export interface DraftTx {
   updateDetail(detailId: string, patch: Partial<ItineraryDetail>): Promise<void>;
   replaceChecklist(detailId: string, items: ItineraryChecklistItem[]): Promise<void>;
   deleteDetail(detailId: string): Promise<void>;
-  /** An expense, vote or rating points at this activity: undo and removal must not delete it. */
-  activityHasSharedState(activityId: string): Promise<boolean>;
+  insertBooking(booking: BookingRecord): Promise<void>;
+  updateBooking(kind: WbBookingKind, id: string, patch: BookingPatch): Promise<void>;
+  deleteBooking(kind: WbBookingKind, id: string): Promise<void>;
+  /**
+   * An expense, vote or rating points at this activity (or booking): undo and removal must not delete it.
+   * With `ownSourceType`, the item's own ledger mirror (that expense type, no one recorded as paying)
+   * does not count: it is part of the item, and goes with it.
+   */
+  activityHasSharedState(activityId: string, ownSourceType?: string): Promise<boolean>;
+  /** The ledger expense the app keeps for one item (`source_type`/`source_id`), if there is one. */
+  sourceExpense(sourceType: string, sourceId: string): Promise<{ amount: number; payerIds: string[] } | null>;
 }
 
 export class DraftStoreConflict extends Error {

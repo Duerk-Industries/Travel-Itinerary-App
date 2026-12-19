@@ -35,6 +35,869 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
         },
       ],
     },
+    "bookings": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "checkInDate": {
+                "type": "string",
+              },
+              "checkInTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "checkOutDate": {
+                "type": "string",
+              },
+              "checkOutTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "costCurrency": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "kind": {
+                "const": "lodging",
+                "type": "string",
+              },
+              "location": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "address": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "lat": {
+                        "anyOf": [
+                          {
+                            "maximum": 90,
+                            "minimum": -90,
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "lng": {
+                        "anyOf": [
+                          {
+                            "maximum": 180,
+                            "minimum": -180,
+                            "type": "number",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "mapsUrl": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "name": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "ref": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string",
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "refundBy": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "rooms": {
+                "anyOf": [
+                  {
+                    "maximum": 50,
+                    "minimum": 1,
+                    "type": "integer",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "evidence": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "confirmation",
+                              "quote",
+                              "cancellation",
+                              "suggestion",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "itemKey": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "kind": {
+                        "enum": [
+                          "email",
+                          "web",
+                          "user",
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "messageId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "receivedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "subject": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "kind",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Proposed",
+                      "Needs Booking",
+                      "Booked",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string",
+              },
+              "wbTarget": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "type": {
+                        "enum": [
+                          "activity",
+                          "itinerary_detail",
+                          "lodging",
+                          "transfer",
+                          "car_rental",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+            },
+            "required": [
+              "ref",
+              "title",
+              "kind",
+              "checkInDate",
+              "checkOutDate",
+            ],
+            "type": "object",
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "arrivalDate": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "arrivalTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "carrier": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "cost": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "costCurrency": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "departureDate": {
+                "type": "string",
+              },
+              "departureTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "kind": {
+                "const": "transfer",
+                "type": "string",
+              },
+              "number": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "ref": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string",
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "evidence": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "confirmation",
+                              "quote",
+                              "cancellation",
+                              "suggestion",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "itemKey": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "kind": {
+                        "enum": [
+                          "email",
+                          "web",
+                          "user",
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "messageId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "receivedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "subject": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "kind",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Proposed",
+                      "Needs Booking",
+                      "Booked",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string",
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "transferType": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Flight",
+                      "Train",
+                      "Bus",
+                      "Ferry",
+                      "Public Transit",
+                      "Private Transfer",
+                      "Other",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "wbTarget": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "type": {
+                        "enum": [
+                          "activity",
+                          "itinerary_detail",
+                          "lodging",
+                          "transfer",
+                          "car_rental",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+            },
+            "required": [
+              "ref",
+              "title",
+              "kind",
+              "departureDate",
+            ],
+            "type": "object",
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "anyOf": [
+                  {
+                    "maximum": 10000000,
+                    "minimum": 0,
+                    "type": "number",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "costCurrency": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "dropoffDate": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "dropoffLocation": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "dropoffTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "kind": {
+                "const": "car_rental",
+                "type": "string",
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "pickupDate": {
+                "type": "string",
+              },
+              "pickupLocation": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "pickupTime": {
+                "anyOf": [
+                  {
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "ref": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
+                "type": "string",
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "evidence": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "confirmation",
+                              "quote",
+                              "cancellation",
+                              "suggestion",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "itemKey": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "kind": {
+                        "enum": [
+                          "email",
+                          "web",
+                          "user",
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "messageId": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "provider": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "reason": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "receivedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "type": "string",
+                          },
+                          {
+                            "type": "null",
+                          },
+                        ],
+                      },
+                      "subject": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null",
+                        ],
+                      },
+                    },
+                    "required": [
+                      "kind",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "Proposed",
+                      "Needs Booking",
+                      "Booked",
+                    ],
+                    "type": "string",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string",
+              },
+              "vendor": {
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "wbTarget": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "type": {
+                        "enum": [
+                          "activity",
+                          "itinerary_detail",
+                          "lodging",
+                          "transfer",
+                          "car_rental",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "type": "null",
+                  },
+                ],
+              },
+            },
+            "required": [
+              "ref",
+              "title",
+              "kind",
+              "pickupDate",
+            ],
+            "type": "object",
+          },
+        ],
+      },
+      "maxItems": 100,
+      "type": "array",
+    },
     "days": {
       "items": {
         "additionalProperties": false,
@@ -92,6 +955,35 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         },
                       ],
                     },
+                    "bookedOn": {
+                      "type": [
+                        "string",
+                        "null",
+                      ],
+                    },
+                    "cost": {
+                      "anyOf": [
+                        {
+                          "maximum": 10000000,
+                          "minimum": 0,
+                          "type": "number",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "costCurrency": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Z]{3}$",
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "durationMinutes": {
                       "anyOf": [
                         {
@@ -125,6 +1017,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         {
                           "type": "null",
                         },
+                      ],
+                    },
+                    "freeCancelBy": {
+                      "type": [
+                        "string",
+                        "null",
                       ],
                     },
                     "kind": {
@@ -310,6 +1208,128 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
                     },
+                    "reference": {
+                      "anyOf": [
+                        {
+                          "maxLength": 100,
+                          "minLength": 1,
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
+                    "status": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "Proposed",
+                            "Needs Booking",
+                            "Booked",
+                          ],
+                          "type": "string",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "time": {
                       "anyOf": [
                         {
@@ -340,6 +1360,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -566,6 +1589,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
                     },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "time": {
                       "anyOf": [
                         {
@@ -596,6 +1714,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -636,6 +1757,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
                     },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "time": {
                       "anyOf": [
                         {
@@ -666,6 +1882,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -722,6 +1941,101 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
                       "type": "string",
                     },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accountId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "evidence": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "confirmation",
+                                    "quote",
+                                    "cancellation",
+                                    "suggestion",
+                                  ],
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "itemKey": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "kind": {
+                              "enum": [
+                                "email",
+                                "web",
+                                "user",
+                                "ai",
+                              ],
+                              "type": "string",
+                            },
+                            "messageId": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "provider": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "receivedAt": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                  "type": "string",
+                                },
+                                {
+                                  "type": "null",
+                                },
+                              ],
+                            },
+                            "subject": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null",
+                              ],
+                            },
+                          },
+                          "required": [
+                            "kind",
+                          ],
+                          "type": "object",
+                        },
+                        {
+                          "type": "null",
+                        },
+                      ],
+                    },
                     "time": {
                       "anyOf": [
                         {
@@ -752,6 +2066,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                               "enum": [
                                 "activity",
                                 "itinerary_detail",
+                                "lodging",
+                                "transfer",
+                                "car_rental",
                               ],
                               "type": "string",
                             },
@@ -867,6 +2184,69 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
         "null",
       ],
     },
+    "tripChanges": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "destinations": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "locationId": {
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                      "name": {
+                        "maxLength": 300,
+                        "minLength": 1,
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "locationId",
+                      "name",
+                    ],
+                    "type": "object",
+                  },
+                  "maxItems": 10,
+                  "minItems": 1,
+                  "type": "array",
+                },
+                {
+                  "type": "null",
+                },
+              ],
+            },
+            "endDate": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+            "startDate": {
+              "type": [
+                "string",
+                "null",
+              ],
+            },
+          },
+          "type": "object",
+        },
+        {
+          "type": "null",
+        },
+      ],
+    },
     "tripGuideMarkdown": {
       "type": [
         "string",
@@ -911,6 +2291,35 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
               },
             ],
           },
+          "bookedOn": {
+            "type": [
+              "string",
+              "null",
+            ],
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "maximum": 10000000,
+                "minimum": 0,
+                "type": "number",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "costCurrency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
           "durationMinutes": {
             "anyOf": [
               {
@@ -944,6 +2353,12 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
               {
                 "type": "null",
               },
+            ],
+          },
+          "freeCancelBy": {
+            "type": [
+              "string",
+              "null",
             ],
           },
           "kind": {
@@ -1129,6 +2544,128 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$",
             "type": "string",
           },
+          "reference": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "evidence": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "confirmation",
+                          "quote",
+                          "cancellation",
+                          "suggestion",
+                        ],
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "itemKey": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "kind": {
+                    "enum": [
+                      "email",
+                      "web",
+                      "user",
+                      "ai",
+                    ],
+                    "type": "string",
+                  },
+                  "messageId": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "provider": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "receivedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "type": "string",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "subject": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null",
+                    ],
+                  },
+                },
+                "required": [
+                  "kind",
+                ],
+                "type": "object",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Proposed",
+                  "Needs Booking",
+                  "Booked",
+                ],
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
           "time": {
             "type": "null",
           },
@@ -1151,6 +2688,9 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                     "enum": [
                       "activity",
                       "itinerary_detail",
+                      "lodging",
+                      "transfer",
+                      "car_rental",
                     ],
                     "type": "string",
                   },

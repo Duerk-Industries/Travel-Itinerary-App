@@ -95,7 +95,8 @@ export class AgentTaskStore implements TaskStore {
 
   async list(params: ListTasksRequest, context: ServerCallContext): Promise<ListTasksResponse> {
     const auth = authOf(context);
-    const pageSize = params.pageSize ?? 50;
+    const requested = params.pageSize ?? 50;
+    const pageSize = Number.isFinite(requested) ? Math.min(100, Math.max(1, Math.floor(requested))) : 50;
     const checked = new Map<string, boolean>();
     const after = params.statusTimestampAfter ? Date.parse(params.statusTimestampAfter) : null;
     let before = params.pageToken ? decodeCursor(params.pageToken) : undefined;

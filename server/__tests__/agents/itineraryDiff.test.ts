@@ -56,7 +56,10 @@ describe('liveProjection', () => {
     const det2 = projection.items.find((item) => item.target.id === 'det_2')!;
     expect(det2.fields.kind).toBe('note');
     expect(det2.legacyActivityLine).toBe(true);
-    expect(projection.items.find((item) => item.target.id === 'act_2')!.protected).toBe(true);
+    // Booked: no longer locked, but every change to it needs a person (see diffAgainstLive below).
+    const act2 = projection.items.find((item) => item.target.id === 'act_2')!;
+    expect(act2.protected).toBe(false);
+    expect(act2.status).toBe('Booked');
     const wb = liveToWbItinerary(projection);
     const text = JSON.stringify(wb);
     for (const secret of ['CONF-123']) expect(text).not.toContain(secret);
@@ -121,8 +124,23 @@ describe('diffAgainstLive', () => {
     expect(op.selectable).toBe(true);
   });
 
-  it.each(['Booked', 'Completed', 'Cancelled'] as const)('never changes a %s item', (status) => {
+  it.each(['Completed', 'Cancelled'] as const)('never changes a %s item', (status) => {
     const [op] = diff(payload(day1([louvreItem({ wbTarget: target(), notes: 'x' })])), raw([activity({ status })])).operations;
+    expect(op.conflict?.reason).toBe('PROTECTED');
+    expect(op.selectable).toBe(false);
+  });
+
+  it('changes a Booked item only when a person applies it', () => {
+    const [op] = diff(payload(day1([louvreItem({ wbTarget: target(), notes: 'x' })])), raw([activity({ status: 'Booked' })])).operations;
+    expect(op.kind).toBe('update');
+    expect(op.selectable).toBe(true);
+    expect(op.requiresHuman).toBe(true);
+    expect(op.humanReason).toBe('booking');
+  });
+
+  it('never removes a Booked item', () => {
+    const p = payload(day1([]), { removals: [{ wbTarget: target() }] });
+    const [op] = diff(p, raw([activity({ status: 'Booked' })])).operations;
     expect(op.conflict?.reason).toBe('PROTECTED');
     expect(op.selectable).toBe(false);
   });

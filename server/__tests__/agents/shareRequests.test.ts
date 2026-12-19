@@ -121,6 +121,21 @@ describe('share requests from assistants', () => {
     await client.close();
   });
 
+  it('does not run an approval twice at once, and lets a stopped one be finished later', async () => {
+    const { client } = await connect(member);
+    const staged = await ask(client, { recipients: [{ email: 'busy@example.com', role: 'follower' }] });
+    const id = staged.body.requestId;
+    const before = (await invitesOf()).length;
+    const store = db.agentAuthStore();
+    await store.updateShareRequestIf(id, ['pending'], { status: 'executing', decidedBy: owner.userId, decidedAt: new Date().toISOString() });
+    const second = await api(owner.token, `/api/agents/share-requests/${id}/approve`, {});
+    expect(second).toMatchObject({ status: 409, body: { code: 'REQUEST_BUSY' } });
+    expect(await invitesOf()).toHaveLength(before);
+    await store.updateShareRequestIf(id, ['executing'], { decidedAt: new Date(Date.now() - 10 * 60_000).toISOString() });
+    expect((await api(owner.token, `/api/agents/share-requests/${id}/approve`, {})).body.request.status).toBe('executed');
+    await client.close();
+  });
+
   it('shows a follow link only to the owner, and never stores it', async () => {
     const { client } = await connect(member);
     const staged = await callTool(client, 'share_itinerary', { tripId, mode: 'follow_link' });

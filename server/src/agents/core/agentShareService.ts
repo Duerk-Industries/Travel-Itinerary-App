@@ -19,6 +19,8 @@ export const MAX_PENDING_PER_TRIP = 5;
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const now = (): string => new Date().toISOString();
+/** How long an approval may take before another one may finish it. */
+const APPROVAL_RUNNING_MS = 5 * 60_000;
 
 export interface StageInput {
   mode: 'follow_link' | 'invites';
@@ -130,6 +132,10 @@ export const approveShareRequest = async (ownerId: string, role: UserRole, reque
   if (request.expiresAt <= now()) {
     await store.updateShareRequestIf(request.id, ['pending'], { status: 'expired' });
     throw fail('REQUEST_EXPIRED', 410, 'This request expired. Ask the assistant to make it again.');
+  }
+  // An approval that stopped halfway may be run again, but not while it may still be running.
+  if (request.status === 'executing' && Date.now() - Date.parse(request.decidedAt ?? '') < APPROVAL_RUNNING_MS) {
+    throw fail('REQUEST_BUSY', 409, 'This request is being approved right now. Try again in a few minutes.');
   }
   await assertCanUseFeature(ownerId, 'trip_sharing', role);
   // The person who connected the assistant must still be on the trip and the connection still live.

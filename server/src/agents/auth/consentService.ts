@@ -32,7 +32,6 @@ type InteractionLike = {
   exp: number;
   params: Record<string, unknown>;
   prompt: { name: string };
-  returnTo: string;
   result?: Record<string, unknown>;
   save(ttl: number): Promise<string>;
 };
@@ -103,12 +102,13 @@ export const getConsentDetails = async (uid: string, userId: string): Promise<Co
   };
 };
 
-const finish = async (interaction: InteractionLike, result: Record<string, unknown>): Promise<string> => {
+const finish = async (uid: string, interaction: InteractionLike, result: Record<string, unknown>): Promise<string> => {
   const approval = randomBytes(24).toString('base64url');
   interaction.result = { ...result, wb: { approvalHash: hashApproval(approval) } };
   const ttl = Math.max(1, interaction.exp - Math.floor(Date.now() / 1000));
   await interaction.save(ttl);
-  const resume = new URL(interaction.returnTo);
+  // Never the stored returnTo: it was built from the host of the request that started the sign-in.
+  const resume = new URL(`${getAgentConfig().issuer}/auth/${encodeURIComponent(uid)}`);
   resume.searchParams.set('approval', approval);
   return resume.toString();
 };
@@ -165,13 +165,13 @@ export const approveConsent = async (
     afterState: { grantId, clientId, scopes, tripCount: agentGrant.tripIds.length, allTrips: agentGrant.allTrips, outcome: 'created' },
   }).catch((err) => logError('[agents.consent] audit write failed', err));
 
-  const redirectTo = await finish(interaction, { login: { accountId: userId }, consent: { grantId } });
+  const redirectTo = await finish(uid, interaction, { login: { accountId: userId }, consent: { grantId } });
   return { redirectTo, grant: agentGrant };
 };
 
 export const denyConsent = async (uid: string): Promise<{ redirectTo: string }> => {
   const interaction = await loadInteraction(uid);
-  const redirectTo = await finish(interaction, { error: 'access_denied', error_description: 'The traveler declined the request.' });
+  const redirectTo = await finish(uid, interaction, { error: 'access_denied', error_description: 'The traveler declined the request.' });
   return { redirectTo };
 };
 

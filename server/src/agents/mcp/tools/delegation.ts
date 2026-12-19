@@ -31,7 +31,7 @@ export const registerDelegationTools = (server: McpServer, auth: AgentAuth): voi
   if (auth.scopes.includes('itinerary:apply')) {
     server.registerTool('apply_draft', {
       title: 'Apply your draft to the trip',
-      description: 'Applies changes from a draft THIS connection wrote to the live trip, but only when the group owner has turned this on for the trip and approved this connection. Otherwise it returns requiresHumanApproval with a link the traveler uses to review and apply it themselves. New items arrive as Proposed or Needs Booking, never Booked. It cannot remove live items, change booked, completed or cancelled items, or touch real costs; those are left for a person. Omit operationIds to apply everything allowed.',
+      description: 'Applies changes from a draft THIS connection wrote to the live trip, but only when the group owner has turned this on for the trip and approved this connection. Otherwise it returns requiresHumanApproval with a link the traveler uses to review and apply it themselves. New items arrive as Proposed or Needs Booking, never Booked. It cannot remove live items, change booked, completed or cancelled items, mark anything booked, or set real costs or confirmation numbers; those are left for a person. Omit operationIds to apply everything allowed.',
       inputSchema: z.object({
         tripId: id,
         draftId: id,

@@ -1,4 +1,5 @@
 import { runPlanningNotifications } from '../services/planningNotificationScheduler';
+import { runTripReviews } from '../services/tripReviewService';
 import { drainNotificationOutbox } from '../services/notificationOutboxWorker';
 import { Router } from 'express';
 import bodyParser from 'body-parser';
@@ -41,6 +42,13 @@ router.post('/notifications/run', authenticateWorker, async (_req, res) => {
     await drainNotificationOutbox();
     res.status(result.failed ? 503 : 200).json(result);
   } catch { res.status(503).json({ error: 'Notification processing unavailable' }); }
+});
+
+router.post('/trip-reviews/run', authenticateWorker, async (_req, res) => {
+  try {
+    const result = await runTripReviews();
+    res.status(result.failed ? 503 : 200).json(result);
+  } catch { res.status(503).json({ error: 'Trip review processing unavailable' }); }
 });
 
 router.post('/mail-receipts/drain', authenticateWorker, async (_req, res) => {

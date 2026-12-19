@@ -1,7 +1,13 @@
 import { randomUUID } from 'crypto';
+import { emailLineage, requireBookedEvidence, sourcedItems, validateSourceEvidence } from './sourceEvidence';
 import * as db from '../../db';
+import type { EstimatedItemType } from '../../db';
 import { logInfo } from '../../logger';
+import { getIo } from '../../socket';
+import { SERVER_EVENTS } from '../../socket/messaging';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
+import { isPastUtcDate } from '../../services/tripCreationChecks';
+import { tripPlacesByIds } from '../../services/tripPlaceCatalog';
 import { formatDurationMinutes } from '../../utils/duration';
 import { isActivityType } from '../../utils/activityTypes';
 import { normalizeItineraryStatus } from '../../utils/itineraryStatus';
@@ -22,19 +28,24 @@ import type {
   ItineraryDraftApplication,
   ItineraryDraftRevision,
   LiveProjection,
+  WbBookingKind,
   WbItinerary,
   WbTarget,
 } from '../../types';
 import {
   applicationIdForHash,
   DraftStoreConflict,
+  type BookingPatch,
+  type BookingRecord,
   type DraftStore,
   type DraftTx,
   type LiveTripRaw,
+  type TripPatch,
 } from '../store/draftStoreTypes';
 import { diffAgainstLive, fieldsForAdd } from './itineraryDiff';
-import { storedDateForDay, tripCalendar, validateItineraryPayload, type TripCalendar, type ValidationIssue } from './itinerarySchema';
-import { PROTECTED_STATUSES, projectLive, targetKey } from './liveProjection';
+import { addDaysIso, daysBetweenIso, storedDateForDay, toIsoDay, tripCalendar, validateItineraryPayload, type TripCalendar, type ValidationIssue } from './itinerarySchema';
+import { mirrorTargets, SOURCE_TYPES, syncExpenseMirrors } from './bookingExpenses';
+import { isBookingKind, joinLodgingNotes, LOCKED_STATUSES, projectLive, splitLodgingNotes, targetKey } from './liveProjection';
 
 // The draft service (spec §5, plan tasks 1.13, 1.15–1.17). All business rules live here and run
 // against the adapter-owned DraftTx, so Postgres and Firestore behave the same.
@@ -66,6 +77,11 @@ export class DraftValidationError extends PlanningError {
 const store = (): DraftStore => db.itineraryDraftStore();
 const nowIso = (): string => new Date().toISOString();
 const notFound = (): PlanningError => new PlanningError('DRAFT_NOT_FOUND', 404, 'Draft not found.');
+
+/** Pushes a live refresh signal to the author's own open sessions without leaking private drafts to the trip room. */
+const notifyPrivateDraftChanged = (tripId: string, userId: string): void => {
+  getIo()?.to(`user:${userId}`).emit(SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId });
+};
 
 /** A private draft exists only for its author: everyone else gets "not found". */
 export const canViewDraft = (draft: ItineraryDraft, userId: string): boolean =>
@@ -102,17 +118,25 @@ const validate = async (tripId: string, payload: unknown): Promise<WbItinerary> 
   if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
   const result = validateItineraryPayload(payload, trip);
   if (!result.ok) throw new DraftValidationError(result.issues);
-  return result.value;
+  validateSourceEvidence(result.value);
+  const destinations = result.value.tripChanges?.destinations;
+  if (!destinations?.length) return result.value;
+  // The name a person reads must be the place the id stands for, whoever wrote the payload.
+  const names = new Map((await tripPlacesByIds('', destinations.map((d) => d.locationId))).map((place) => [place.id, place.label]));
+  const unknown = destinations.findIndex((d) => !names.has(d.locationId));
+  if (unknown >= 0) throw new DraftValidationError([{ path: `tripChanges.destinations[${unknown}].locationId`, message: 'is not a known place; use propose_trip_changes with place names' }]);
+  return { ...result.value, tripChanges: { ...result.value.tripChanges, destinations: destinations.map((d) => ({ locationId: d.locationId, name: names.get(d.locationId)! })) } };
 };
 
 const itemRefs = (payload: WbItinerary): string[] => [
   ...payload.days.flatMap((day) => day.items.map((item) => item.ref)),
   ...(payload.unscheduled ?? []).map((item) => item.ref),
+  ...(payload.bookings ?? []).map((booking) => booking.ref),
 ];
 
 /** Keeps each ref's server lineage key across revisions; new refs get a new key. */
-export const assignLineage = (payload: WbItinerary, previous: Record<string, string> | null): Record<string, string> =>
-  Object.fromEntries(itemRefs(payload).map((ref) => [ref, previous?.[ref] ?? `lin_${randomUUID()}`]));
+export const assignLineage = (payload: WbItinerary, previous: Record<string, string> | null, userId = ''): Record<string, string> =>
+  Object.fromEntries(sourcedItems(payload).map(item => [item.ref, previous?.[item.ref] ?? emailLineage(item, payload.tripId, userId) ?? `lin_${randomUUID()}`]));
 
 const event = (kind: DomainEventKind, tripId: string, actorUserId: string, dedupeKey: string, payload: Record<string, unknown>): DomainEvent => {
   const createdAt = nowIso();
@@ -137,12 +161,30 @@ export interface CreateDraftInput {
   draftId?: string;
   /** With draftId: the request hash, so the same key used for a different request is a conflict. */
   operationHash?: string;
+  /** Open drafts of the same author this one takes the place of: closed in the same transaction. */
+  replaces?: (draft: ItineraryDraft) => boolean;
 }
+
+/** The author's open drafts a new one would close, after checking the caps as they will stand without them. */
+const replacedDrafts = (active: ItineraryDraft[], userId: string, replaces?: CreateDraftInput['replaces']): ItineraryDraft[] => {
+  const replaced = replaces ? active.filter((draft) => draft.createdBy === userId && replaces(draft)) : [];
+  const remaining = active.filter((draft) => !replaced.includes(draft));
+  if (remaining.length >= DRAFT_LIMITS.openPerTrip || remaining.filter((d) => d.createdBy === userId).length >= DRAFT_LIMITS.openPerAuthorPerTrip) {
+    throw new PlanningError('DRAFT_LIMIT_REACHED', 409, 'This trip has too many open drafts. Apply or discard one first.');
+  }
+  return replaced;
+};
+
+/** Fails with DRAFT_LIMIT_REACHED when createDraft would, so a caller can check before paid work. */
+export const assertDraftCapacity = async (actor: DraftActor, tripId: string, replaces?: CreateDraftInput['replaces']): Promise<void> => runTx(async (tx) => {
+  await requireMember(tx, tripId, actor.userId);
+  replacedDrafts(await tx.listActiveDrafts(tripId), actor.userId, replaces);
+});
 
 export const createDraft = async (actor: DraftActor, tripId: string, input: CreateDraftInput): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision; replayed?: boolean }> => {
   const payload = await validate(tripId, input.payload);
   if (payload.basedOnRevision !== null) throw new PlanningError('REVISION_CONFLICT', 409, 'A new draft must have basedOnRevision: null.');
-  return runTx(async (tx) => {
+  const created = await runTx(async (tx) => {
     const access = await requireMember(tx, tripId, actor.userId);
     if (input.draftId) {
       const existing = await tx.getDraft(input.draftId);
@@ -154,11 +196,10 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
         return { draft: existing, revision: first, replayed: true };
       }
     }
-    const active = await tx.listActiveDrafts(tripId);
-    if (active.length >= DRAFT_LIMITS.openPerTrip || active.filter((d) => d.createdBy === actor.userId).length >= DRAFT_LIMITS.openPerAuthorPerTrip) {
-      throw new PlanningError('DRAFT_LIMIT_REACHED', 409, 'This trip has too many open drafts. Apply or discard one first.');
-    }
+    const replaced = replacedDrafts(await tx.listActiveDrafts(tripId), actor.userId, input.replaces);
     const live = projectLive(await tx.loadLive(tripId));
+    // A fork copies what the group already reviewed; its own later changes are checked by addRevision.
+    if (actor.kind === 'agent' && !input.forkedFrom) requireBookedEvidence(payload, null, live);
     const createdAt = nowIso();
     const draft: ItineraryDraft = {
       id: input.draftId ?? randomUUID(),
@@ -181,7 +222,7 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
       draftId: draft.id,
       revision: 1,
       payload: { ...payload, basedOnRevision: null },
-      lineage: assignLineage(payload, input.lineage ?? null),
+      lineage: assignLineage(payload, input.lineage ?? null, actor.userId),
       baseSnapshot: live,
       basePlanningRevision: live.planningRevision,
       suggestions: (input.suggestions ?? []).slice(0, 50),
@@ -190,10 +231,13 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
       operationHash: input.operationHash ?? null,
       createdAt,
     };
+    for (const old of replaced) await tx.putDraft({ ...old, status: 'superseded', updatedAt: createdAt });
     await tx.putDraft(draft);
     await tx.createRevision(revision);
     return { draft, revision };
   });
+  if (!created.replayed) notifyPrivateDraftChanged(tripId, actor.userId);
+  return created;
 };
 
 export const addRevision = async (
@@ -204,7 +248,7 @@ export const addRevision = async (
   options: { operationHash?: string } = {},
 ): Promise<{ draft: ItineraryDraft; revision: ItineraryDraftRevision; replayed?: boolean }> => {
   const payload = await validate(tripId, rawPayload);
-  return runTx(async (tx) => {
+  const result = await runTx(async (tx) => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
     if (isClosed(draft)) throw new PlanningError('DRAFT_CLOSED', 409, 'This draft was discarded.');
@@ -218,12 +262,13 @@ export const addRevision = async (
     }
     const previous = await tx.getRevision(draftId, draft.latestRevision);
     const live = projectLive(await tx.loadLive(tripId));
+    if (actor.kind === 'agent') requireBookedEvidence(payload, previous?.payload ?? null, live);
     const createdAt = nowIso();
     const revision: ItineraryDraftRevision = {
       draftId,
       revision: draft.latestRevision + 1,
       payload,
-      lineage: assignLineage(payload, previous?.lineage ?? null),
+      lineage: assignLineage(payload, previous?.lineage ?? null, draft.createdBy),
       baseSnapshot: live,
       basePlanningRevision: live.planningRevision,
       suggestions: previous?.suggestions ?? [],
@@ -240,6 +285,10 @@ export const addRevision = async (
     }
     return { draft: updated, revision };
   });
+  if (!result.replayed && result.draft.visibility === 'private') {
+    notifyPrivateDraftChanged(tripId, actor.userId);
+  }
+  return result;
 };
 
 /** Restoring writes a new revision with an old revision's content; history is never rewritten. */
@@ -294,17 +343,27 @@ export const shareDraft = async (actor: DraftActor, tripId: string, draftId: str
   return shared;
 });
 
-export const discardDraft = async (actor: DraftActor, tripId: string, draftId: string): Promise<ItineraryDraft> => runTx(async (tx) => {
-  const access = await requireMember(tx, tripId, actor.userId);
-  const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
-  const owner = draft.visibility === 'group' ? await tx.groupOwnerId(access.groupId) : null;
-  if (draft.createdBy !== actor.userId && owner !== actor.userId) throw new PlanningError('DRAFT_FORBIDDEN', 403, 'Only the author or the group owner can discard this draft.');
-  if (draft.status === 'discarded') return draft;
-  const discarded: ItineraryDraft = { ...draft, status: 'discarded', updatedAt: nowIso() };
-  await tx.putDraft(discarded);
-  await tx.audit({ actorUserId: actor.userId, action: 'ITINERARY_DRAFT_DISCARDED', afterState: { tripId, draftId } });
-  return discarded;
-});
+export const discardDraft = async (actor: DraftActor, tripId: string, draftId: string): Promise<ItineraryDraft> => {
+  const { draft, changed } = await runTx(async (tx) => {
+    const access = await requireMember(tx, tripId, actor.userId);
+    const current = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
+    const owner = current.visibility === 'group' ? await tx.groupOwnerId(access.groupId) : null;
+    if (current.createdBy !== actor.userId && owner !== actor.userId) throw new PlanningError('DRAFT_FORBIDDEN', 403, 'Only the author or the group owner can discard this draft.');
+    if (current.status === 'discarded') return { draft: current, changed: false };
+    const discarded: ItineraryDraft = { ...current, status: 'discarded', updatedAt: nowIso() };
+    await tx.putDraft(discarded);
+    await tx.audit({ actorUserId: actor.userId, action: 'ITINERARY_DRAFT_DISCARDED', afterState: { tripId, draftId } });
+    return { draft: discarded, changed: true };
+  });
+  if (changed) {
+    if (draft.visibility === 'group') {
+      getIo()?.to(`trip:${tripId}`).emit(SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId });
+    } else {
+      notifyPrivateDraftChanged(tripId, draft.createdBy);
+    }
+  }
+  return draft;
+};
 
 // ---------------------------------------------------------------------------
 // Reading and previewing
@@ -325,7 +384,9 @@ const computeDiff = async (tx: DraftTx, draft: ItineraryDraft, revision: Itinera
   const records = await Promise.all(keys.map((key) => tx.getLineage(draft.tripId, key)));
   const lineageTargets = new Map<string, WbTarget>();
   records.forEach((record) => { if (record) lineageTargets.set(record.lineageKey, record.target); });
-  const diff = diffAgainstLive({ draftId: draft.id, revision, live, calendar, lineageTargets });
+  const destinationNames = revision.payload.tripChanges?.destinations?.length && live.trip?.locationIds.length
+    ? (await tripPlacesByIds('', live.trip.locationIds)).map((place) => place.label) : [];
+  const diff = diffAgainstLive({ draftId: draft.id, revision, live, calendar, lineageTargets, destinationNames });
   return { raw, live, calendar, diff };
 };
 
@@ -378,7 +439,8 @@ const writesFor = (op: DraftOperation, raw: LiveTripRaw): number => {
       return 2 + (detail?.checklistItems?.length ?? 0);
     }
     case 'set_theme':
-    case 'set_guide': return 1;
+    case 'set_guide':
+    case 'update_trip': return 1;
     default: {
       const entryChange = op.changes.find((c) => c.field === 'entries');
       return 1 + (entryChange ? entries(entryChange.from) + entries(entryChange.to) : 0);
@@ -392,14 +454,105 @@ const activityState = (a: Partial<Activity>) => ({
   name: a.name ?? '', date: String(a.date ?? '').slice(0, 10), startTime: a.startTime || null, duration: a.duration || null,
   activityType: a.activityType ?? null, startLocation: a.startLocation || null, lat: a.lat ?? null, lng: a.lng ?? null,
   notes: a.notes || null, estimatedCost: a.estimatedCost == null ? null : Number(a.estimatedCost), estimatedCostCurrency: a.estimatedCostCurrency ?? null,
-  status: normalizeItineraryStatus(a.status), cost: Number(a.cost ?? 0), reference: a.reference || null, bookedOn: a.bookedOn || null,
+  status: normalizeItineraryStatus(a.status), cost: Number(a.cost ?? 0), reference: a.reference || null,
+  freeCancelBy: a.freeCancelBy || null, bookedOn: a.bookedOn || null,
 });
 const detailState = (d: Partial<ItineraryDetail>) => ({
   day: Number(d.day), time: d.time || null, activity: d.activity ?? '', kind: d.kind ?? 'activity', noteBody: d.noteBody || null,
   estimatedCost: d.estimatedCost == null ? null : Number(d.estimatedCost), estimatedCostCurrency: d.estimatedCostCurrency ?? null,
   entries: (d.checklistItems ?? []).slice().sort((a, b) => a.position - b.position).map((c) => [c.label, c.checkedBy ?? null]),
 });
+const bookingState = (b: Partial<BookingRecord>) => ({
+  status: normalizeItineraryStatus(b.status), name: b.name ?? '', startDate: b.startDate || null, endDate: b.endDate || null,
+  startTime: b.startTime || null, endTime: b.endTime || null, location: b.location || null, endLocation: b.endLocation || null,
+  lat: b.lat ?? null, lng: b.lng ?? null, refundBy: b.refundBy || null,
+  provider: b.provider || null, serviceNumber: b.serviceNumber || null, transferType: b.transferType || null, rooms: b.rooms ?? null,
+  vehicle: b.vehicle || null, cost: Number(b.cost ?? 0), reference: b.reference || null, notes: b.notes || null,
+});
 const stateHash = (state: unknown): string => canonicalOperationHash(state);
+
+/** The trip's own fields a draft can change, as undo writes them back. */
+const tripDates = (trip: LiveTripRaw['trip']) => ({
+  startDate: toIsoDay(trip.startDate), endDate: toIsoDay(trip.endDate), startMonth: trip.startMonth ?? null, startYear: trip.startYear ?? null, durationDays: trip.durationDays ?? null,
+});
+const tripPlaces = (trip: LiveTripRaw['trip']) => ({ locationIds: Array.isArray(trip.locationIds) ? trip.locationIds.map(String) : [] });
+
+/** An item placed against a month-only trip's placeholder start, moved with it when real dates arrive. */
+interface MovedItem { type: EstimatedItemType; id: string; from: { startDate: string; endDate: string }; to: { startDate: string; endDate: string } }
+const movedDates = (item: { startDate: string; endDate: string }, days: number) => ({
+  startDate: item.startDate ? addDaysIso(item.startDate, days) : '', endDate: item.endDate ? addDaysIso(item.endDate, days) : '',
+});
+const datesOf = (raw: LiveTripRaw, type: EstimatedItemType, id: string): { startDate: string; endDate: string } | null => {
+  if (type === 'activity') {
+    const activity = raw.activities.find((a) => a.id === id);
+    return activity ? { startDate: String(activity.date ?? '').slice(0, 10), endDate: '' } : null;
+  }
+  const booking = (raw.bookings ?? []).find((b) => b.kind === type && b.id === id);
+  return booking ? { startDate: booking.startDate, endDate: booking.endDate } : null;
+};
+const writeDates = (tx: DraftTx, type: EstimatedItemType, id: string, dates: { startDate: string; endDate: string }) =>
+  type === 'activity' ? tx.updateActivity(id, { date: dates.startDate }) : tx.updateBooking(type, id, dates);
+
+/** The booking fields undo writes back: everything a draft can change. */
+const BOOKING_RESTORE_FIELDS = [
+  'status', 'name', 'startDate', 'endDate', 'startTime', 'endTime', 'location', 'endLocation', 'lat', 'lng', 'coordinateSource',
+  'refundBy', 'provider', 'serviceNumber', 'transferType', 'rooms', 'vehicle', 'cost', 'costPerNight', 'reference', 'notes',
+] as const satisfies ReadonlyArray<keyof BookingPatch>;
+
+const nightsBetween = (from: string, to: string): number => {
+  const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+  return Number.isFinite(ms) ? Math.round(ms / 86_400_000) : 0;
+};
+
+/** The stored booking fields a draft change sets, from DraftItemFields values. */
+const bookingPatch = (kind: WbBookingKind, fields: Partial<DraftItemFields>, current: BookingRecord | null): BookingPatch => {
+  const patch: BookingPatch = {};
+  const textOf = (value: unknown) => (value == null ? '' : String(value));
+  if (kind === 'lodging' && fields.title !== undefined) patch.name = textOf(fields.title);
+  if (fields.startDate !== undefined) patch.startDate = textOf(fields.startDate);
+  if (fields.endDate !== undefined) patch.endDate = textOf(fields.endDate);
+  if (fields.time !== undefined) patch.startTime = textOf(fields.time);
+  if (fields.endTime !== undefined) patch.endTime = textOf(fields.endTime);
+  if (fields.locationText !== undefined) patch.location = textOf(fields.locationText);
+  if (fields.endLocationText !== undefined) patch.endLocation = textOf(fields.endLocationText);
+  if (fields.provider !== undefined) patch.provider = textOf(fields.provider);
+  if (fields.serviceNumber !== undefined) patch.serviceNumber = textOf(fields.serviceNumber);
+  if (fields.transferType !== undefined) patch.transferType = textOf(fields.transferType) || 'Flight';
+  if (fields.rooms !== undefined) patch.rooms = fields.rooms ?? 1;
+  if (fields.vehicle !== undefined) patch.vehicle = textOf(fields.vehicle);
+  if (fields.notes !== undefined) patch.notes = textOf(fields.notes);
+  if (fields.status !== undefined) patch.status = normalizeItineraryStatus(fields.status ?? 'Proposed');
+  if (fields.cost !== undefined) patch.cost = fields.cost ?? 0;
+  if (fields.reference !== undefined) patch.reference = textOf(fields.reference);
+  if (kind === 'lodging' && fields.freeCancelBy !== undefined) patch.refundBy = textOf(fields.freeCancelBy);
+  if (kind === 'lodging' && (fields.lat !== undefined || fields.lng !== undefined)) {
+    const lat = fields.lat !== undefined ? fields.lat : current?.lat ?? null;
+    const lng = fields.lng !== undefined ? fields.lng : current?.lng ?? null;
+    patch.lat = lat;
+    patch.lng = lng;
+    patch.coordinateSource = lat != null && lng != null ? 'agent' : null;
+  }
+  if (kind === 'lodging' && (fields.notes !== undefined || fields.reference !== undefined)) {
+    // The confirmation number lives in a notes line (lodging has no column for it).
+    const now = splitLodgingNotes(current?.notes);
+    patch.notes = joinLodgingNotes(fields.notes !== undefined ? fields.notes ?? null : now.notes, fields.reference !== undefined ? fields.reference ?? null : now.reference);
+    delete patch.reference;
+  }
+  if (kind === 'lodging' && (patch.cost !== undefined || patch.startDate !== undefined || patch.endDate !== undefined)) {
+    const total = patch.cost ?? current?.cost ?? 0;
+    const nights = nightsBetween(patch.startDate ?? current?.startDate ?? '', patch.endDate ?? current?.endDate ?? '');
+    patch.costPerNight = nights > 0 ? Math.round((total / nights) * 100) / 100 : total;
+  }
+  return patch;
+};
+
+const newBooking = (kind: WbBookingKind, tripId: string, userId: string, travelerIds: string[], fields: DraftItemFields): BookingRecord => ({
+  kind, id: randomUUID(), tripId, userId, status: 'Proposed', name: '', startDate: '', endDate: '', startTime: '', endTime: '',
+  location: '', endLocation: '', provider: '', serviceNumber: '', transferType: kind === 'transfer' ? 'Flight' : '',
+  rooms: kind === 'lodging' ? 1 : 0, vehicle: '', cost: 0, costPerNight: 0, refundBy: '', lat: null, lng: null, coordinateSource: null,
+  reference: '', notes: '', travelerIds,
+  ...bookingPatch(kind, fields, null),
+});
 
 /** The Activity fields a draft change sets, from DraftItemFields values. */
 const activityPatch = (fields: Partial<DraftItemFields>, current: Activity | null, calendar: TripCalendar): Partial<Activity> => {
@@ -421,9 +574,14 @@ const activityPatch = (fields: Partial<DraftItemFields>, current: Activity | nul
   if (fields.estimatedCostCurrency !== undefined) patch.estimatedCostCurrency = fields.estimatedCostCurrency;
   if (fields.needsBooking !== undefined && fields.needsBooking !== null) {
     const status = current ? normalizeItineraryStatus(current.status) : 'Proposed';
-    // Only Proposed ⇄ Needs Booking; nothing else ever touches status.
+    // Only Proposed ⇄ Needs Booking here; Booked comes only from an explicit status a person applies.
     if (status === 'Proposed' || status === 'Needs Booking') patch.status = fields.needsBooking ? 'Needs Booking' : 'Proposed';
   }
+  if (fields.status === 'Booked') patch.status = 'Booked';
+  if (fields.cost !== undefined) patch.cost = fields.cost ?? 0;
+  if (fields.reference !== undefined) patch.reference = fields.reference ?? '';
+  if (fields.freeCancelBy !== undefined) patch.freeCancelBy = fields.freeCancelBy ?? null;
+  if (fields.bookedOn !== undefined) patch.bookedOn = fields.bookedOn ?? '';
   return patch;
 };
 
@@ -453,6 +611,8 @@ const mergeChecklist = (detailId: string, labels: string[], current: ItineraryCh
 const changeMap = (op: DraftOperation): Partial<DraftItemFields> =>
   Object.fromEntries(op.changes.filter((c) => c.field !== 'theme' && c.field !== 'guide').map((c) => [c.field, c.to])) as Partial<DraftItemFields>;
 
+const isDateStep = (step: DraftApplicationStep): boolean => step.kind === 'update_trip' && Boolean(step.before && 'startDate' in step.before);
+
 export const applyDraft = async (actor: DraftActor, tripId: string, draftId: string, request: ApplyRequest): Promise<ApplyResult> => {
   const operationIds = [...new Set(request.operationIds)].sort();
   if (!operationIds.length) throw new PlanningError('NOTHING_SELECTED', 422, 'Choose at least one change to apply.');
@@ -468,7 +628,11 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     .filter((m: any) => m?.id && String(m?.status || 'active') !== 'removed' && !m?.removedAt)
     .map((m: any) => String(m.id));
 
-  const result = await runTx(async (tx): Promise<ApplyResult> => {
+  // Only a month-only trip has these; read here because they live outside the draft transaction.
+  const estimated = await db.listTripEstimatedItems(tripId);
+  const isAdmin = (await db.getUserById(actor.userId))?.role === 'admin';
+
+  const result = await runTx(async (tx): Promise<ApplyResult & { currenciesByTarget?: Map<string, string | null> }> => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
     const existing = await tx.getApplication(applicationId);
@@ -489,9 +653,15 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     const selected = operationIds.map((id) => byId.get(id)!);
     if (selected.some((op) => !op.selectable)) throw new PlanningError('OPERATION_NOT_APPLICABLE', 409, 'A selected change cannot be applied (it conflicts with a booked or deleted item).');
     if (actor.kind !== 'human' && selected.some((op) => op.requiresHuman)) {
-      throw new PlanningError('HUMAN_REVIEW_REQUIRED', 403, 'Removing live items needs a person to review and apply it in the app.');
+      throw new PlanningError('HUMAN_REVIEW_REQUIRED', 403, 'Removals, bookings, real costs and changes to booked items need a person to review and apply them in the app.');
     }
-    const writes = FIXED_WRITES_PER_APPLY + selected.reduce((sum, op) => sum + writesFor(op, raw), 0);
+    const newDates = selected.some((op) => op.tripField === 'dates') ? revision.payload.tripChanges : null;
+    if (newDates) {
+      // Every other change in the draft was placed against the old dates.
+      if (selected.some((op) => !op.tripField)) throw new PlanningError('TRIP_DATES_FIRST', 409, 'Apply the new trip dates on their own, then review the other changes again.');
+      if (!isAdmin && isPastUtcDate(newDates.endDate)) throw new PlanningError('PAST_TRIP_DATE', 403, 'A trip cannot be moved to end in the past.');
+    }
+    const writes = FIXED_WRITES_PER_APPLY + (newDates ? estimated.length : 0) + selected.reduce((sum, op) => sum + writesFor(op, raw), 0);
     const bytes = Buffer.byteLength(JSON.stringify(selected), 'utf8') * 2;
     if (writes > DRAFT_LIMITS.maxWritesPerApply || bytes > DRAFT_LIMITS.maxApplyBytes) {
       throw new PlanningError('APPLY_SELECTION_TOO_LARGE', 413, 'This selection is too large to apply at once. Apply a few days at a time.');
@@ -499,6 +669,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
 
     const activities = new Map(raw.activities.map((a) => [a.id, a]));
     const details = new Map(raw.details.map((d) => [d.id, d]));
+    const bookings = new Map((raw.bookings ?? []).map((b) => [b.id, b]));
     // Every read happens before the first write (Firestore transactions require it).
     for (const op of selected) {
       if (op.kind === 'remove' && op.target?.type === 'activity' && await tx.activityHasSharedState(op.target.id)) {
@@ -509,7 +680,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     const createdAt = nowIso();
     let itinerary: Itinerary | null = raw.itinerary;
     const needsItinerary = selected.some((op) => op.kind === 'set_theme' || op.kind === 'set_guide'
-      || (op.kind === 'add' && op.itemKind !== 'activity'));
+      || (op.kind === 'add' && op.itemKind !== 'activity' && !isBookingKind(op.itemKind)));
     if (!itinerary && needsItinerary) {
       itinerary = {
         id: randomUUID(), userId: actor.userId, tripId, destination: raw.trip.destination || raw.trip.name || 'Trip',
@@ -520,17 +691,53 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
     let themes: Record<string, string> = { ...(raw.itinerary?.dayThemes ?? {}) };
     let themesTouched = false;
     const steps: DraftApplicationStep[] = [];
+    const currenciesByTarget = new Map<string, string | null>();
+    const recordCurrency = (target: WbTarget, costCurrency: string | null | undefined) => {
+      if (typeof costCurrency === 'string' && costCurrency.trim()) {
+        currenciesByTarget.set(`${target.type}:${target.id}`, costCurrency.trim().toUpperCase());
+      }
+    };
 
     for (const op of selected) {
+      if (op.tripField) {
+        const proposed = revision.payload.tripChanges!;
+        const target = { type: 'trip' as const, id: tripId };
+        if (op.tripField === 'destinations') {
+          const patch = { locationIds: proposed.destinations!.map((d) => d.locationId) };
+          await tx.updateTrip(tripId, patch);
+          steps.push({ operationId: op.id, kind: 'update_trip', target, ref: null, lineageKey: null, before: tripPlaces(raw.trip), afterHash: stateHash(patch) });
+          continue;
+        }
+        const after = { startDate: proposed.startDate!, endDate: proposed.endDate!, startMonth: null, startYear: null, durationDays: null };
+        await tx.updateTrip(tripId, after);
+        const days = calendar.mode === 'month' && calendar.startDate ? daysBetweenIso(calendar.startDate, after.startDate) : 0;
+        const moved: MovedItem[] = [];
+        for (const { type, id } of days ? estimated : []) {
+          const from = datesOf(raw, type, id);
+          if (!from?.startDate) continue;
+          const to = movedDates(from, days);
+          await writeDates(tx, type, id, to);
+          moved.push({ type, id, from, to });
+        }
+        steps.push({ operationId: op.id, kind: 'update_trip', target, ref: null, lineageKey: null, before: { ...tripDates(raw.trip), moved, estimated }, afterHash: stateHash(after) });
+        continue;
+      }
       if (op.kind === 'add') {
         const fields = fieldsForAdd(op);
         const lineageKey = op.ref ? revision.lineage[op.ref] ?? null : null;
         let target: WbTarget;
         let afterHash: string;
-        if (op.itemKind === 'activity') {
+        if (isBookingKind(op.itemKind)) {
+          const booking = newBooking(op.itemKind, tripId, actor.userId, travelerIds, fields);
+          await tx.insertBooking(booking);
+          bookings.set(booking.id, booking);
+          target = { type: op.itemKind, id: booking.id };
+          recordCurrency(target, fields.costCurrency);
+          afterHash = stateHash(bookingState(booking));
+        } else if (op.itemKind === 'activity') {
           const activity: Activity = {
             id: randomUUID(), userId: actor.userId, tripId, status: 'Proposed', activityType: 'Tour', date: '', name: '',
-            startLocation: '', startTime: '', duration: '', cost: 0, bookedOn: '', reference: '', notes: '',
+            startLocation: '', startTime: '', duration: '', cost: 0, freeCancelBy: null, bookedOn: '', reference: '', notes: '',
             paidBy: [], travelerIds, createdAt, dayPosition: fields.position ?? null,
             estimatedCost: null, estimatedCostCurrency: null, lat: null, lng: null, coordinateSource: null,
             ...activityPatch(fields, null, calendar),
@@ -538,6 +745,7 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           if (fields.needsBooking) activity.status = 'Needs Booking';
           await tx.insertActivity(activity);
           target = { type: 'activity', id: activity.id };
+          recordCurrency(target, fields.costCurrency);
           afterHash = stateHash(activityState(activity));
         } else {
           const id = randomUUID();
@@ -558,12 +766,21 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
         steps.push({ operationId: op.id, kind: 'add', target, ref: op.ref, lineageKey, before: null, afterHash });
       } else if ((op.kind === 'update' || op.kind === 'conflict') && op.target) {
         const fields = changeMap(op);
-        if (op.target.type === 'activity') {
+        if (isBookingKind(op.target.type)) {
+          const current = bookings.get(op.target.id)!;
+          const patch = bookingPatch(op.target.type, fields, current);
+          await tx.updateBooking(op.target.type, current.id, patch);
+          const after = { ...current, ...patch };
+          bookings.set(current.id, after);
+          recordCurrency(op.target, fields.costCurrency);
+          steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(bookingState(after)) });
+        } else if (op.target.type === 'activity') {
           const current = activities.get(op.target.id)!;
           const patch = activityPatch(fields, current, calendar);
           await tx.updateActivity(current.id, patch);
           const after = { ...current, ...patch };
           activities.set(current.id, after);
+          recordCurrency(op.target, fields.costCurrency);
           steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(activityState(after)) });
         } else {
           const current = details.get(op.target.id)!;
@@ -579,7 +796,9 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
           steps.push({ operationId: op.id, kind: 'update', target: op.target, ref: op.ref, lineageKey: null, before: { ...current }, afterHash: stateHash(detailState(after)) });
         }
       } else if (op.kind === 'remove' && op.target) {
-        if (op.target.type === 'activity') {
+        if (isBookingKind(op.target.type)) {
+          throw new PlanningError('OPERATION_NOT_APPLICABLE', 409, 'Remove lodging, transfers and car rentals from the trip page.');
+        } else if (op.target.type === 'activity') {
           const current = activities.get(op.target.id)!;
           await tx.deleteActivity(current.id);
           steps.push({ operationId: op.id, kind: 'remove', target: op.target, ref: null, lineageKey: null, before: { ...current }, afterHash: stateHash(null) });
@@ -626,10 +845,16 @@ export const applyDraft = async (actor: DraftActor, tripId: string, draftId: str
       // An assistant applied this on the person's behalf: the notification names both. The name is the client's own label.
       ...(actor.kind === 'agent' ? { viaConnection: draft.source.agentName ?? 'an assistant' } : {}),
     }));
-    return { application, draft: updated, replayed: false, remaining };
+    return { application, draft: updated, replayed: false, remaining, currenciesByTarget };
   });
-  if (!result.replayed) logInfo(`[itinerary-drafts] applied ${operationIds.length} change(s) to trip ${tripId} from draft ${draftId}`);
-  return result;
+  if (!result.replayed) {
+    logInfo(`[itinerary-drafts] applied ${operationIds.length} change(s) to trip ${tripId} from draft ${draftId}`);
+    if (trip) await syncExpenseMirrors({ tripId, groupId: trip.groupId, userId: actor.userId }, mirrorTargets(result.application.steps), runTx, result.currenciesByTarget);
+    // The dates are real now, so nothing is waiting to move with them.
+    if (estimated.length && result.application.steps.some(isDateStep)) await db.clearTripEstimatedItems(tripId);
+  }
+  const { currenciesByTarget: _ignored, ...publicResult } = result;
+  return publicResult;
 };
 
 // ---------------------------------------------------------------------------
@@ -648,7 +873,16 @@ export class UndoConflictError extends PlanningError {
   }
 }
 
-export const undoApplication = async (actor: DraftActor, tripId: string, draftId: string, applicationId: string): Promise<ItineraryDraftApplication> =>
+export const undoApplication = async (actor: DraftActor, tripId: string, draftId: string, applicationId: string): Promise<ItineraryDraftApplication> => {
+  const undone = await undoInTransaction(actor, tripId, draftId, applicationId);
+  const estimated = undone.steps.find(isDateStep)?.before?.estimated as Array<{ type: EstimatedItemType; id: string }> | undefined;
+  if (estimated?.length) await db.addTripEstimatedItems(tripId, estimated);
+  const trip = await db.getTripById(tripId);
+  if (trip) await syncExpenseMirrors({ tripId, groupId: trip.groupId, userId: actor.userId }, mirrorTargets(undone.steps), runTx);
+  return undone;
+};
+
+const undoInTransaction = async (actor: DraftActor, tripId: string, draftId: string, applicationId: string): Promise<ItineraryDraftApplication> =>
   runTx(async (tx) => {
     await requireMember(tx, tripId, actor.userId);
     const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
@@ -661,11 +895,14 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
     const raw = await tx.loadLive(tripId);
     const activities = new Map(raw.activities.map((a) => [a.id, a]));
     const details = new Map(raw.details.map((d) => [d.id, d]));
+    const bookings = new Map((raw.bookings ?? []).map((b) => [b.id, b]));
     const blockers: UndoBlocker[] = [];
     const currentHash = (step: DraftApplicationStep): string => {
+      if (step.kind === 'update_trip') return stateHash(isDateStep(step) ? tripDates(raw.trip) : tripPlaces(raw.trip));
       if (step.kind === 'set_theme') return stateHash(raw.itinerary?.dayThemes?.[String((step.before as { day: number }).day)] ?? null);
       if (step.kind === 'set_guide') return stateHash(raw.itinerary?.planMarkdown ?? null);
       if (step.target.type === 'activity') { const a = activities.get(step.target.id); return stateHash(a ? activityState(a) : null); }
+      if (isBookingKind(step.target.type)) { const b = bookings.get(step.target.id); return stateHash(b ? bookingState(b) : null); }
       const d = details.get(step.target.id); return stateHash(d ? detailState(d) : null);
     };
     for (const step of application.steps) {
@@ -676,11 +913,12 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
         continue;
       }
       if (currentHash(step) !== step.afterHash) { blockers.push({ operationId: step.operationId, target: step.target, reason: 'CHANGED_SINCE' }); continue; }
-      if (step.target.type === 'activity') {
-        const current = activities.get(step.target.id);
-        if (current && PROTECTED_STATUSES.has(normalizeItineraryStatus(current.status))) {
+      if (step.target.type === 'activity' || isBookingKind(step.target.type)) {
+        // Unchanged since the apply (checked above), so a Booked status here is the one the apply set.
+        const current = step.target.type === 'activity' ? activities.get(step.target.id) : bookings.get(step.target.id);
+        if (current && LOCKED_STATUSES.has(normalizeItineraryStatus(current.status))) {
           blockers.push({ operationId: step.operationId, target: step.target, reason: 'PROTECTED' });
-        } else if (step.kind === 'add' && await tx.activityHasSharedState(step.target.id)) {
+        } else if (step.kind === 'add' && await tx.activityHasSharedState(step.target.id, SOURCE_TYPES[step.target.type])) {
           blockers.push({ operationId: step.operationId, target: step.target, reason: 'HAS_SHARED_STATE' });
         }
       }
@@ -692,7 +930,15 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
     for (const step of application.steps.slice().reverse()) {
       if (step.kind === 'add') {
         if (step.target.type === 'activity') await tx.deleteActivity(step.target.id);
-        else await tx.deleteDetail(step.target.id);
+        else if (isBookingKind(step.target.type)) {
+          if (step.target.type === 'lodging') {
+            // Activities planned near this lodging lose the link (Postgres does this by foreign key).
+            for (const activity of raw.activities) {
+              if (activity.nearLodgingId === step.target.id) await tx.updateActivity(activity.id, { nearLodgingId: null });
+            }
+          }
+          await tx.deleteBooking(step.target.type, step.target.id);
+        } else await tx.deleteDetail(step.target.id);
         if (step.lineageKey) await tx.deleteLineage(tripId, step.lineageKey);
       } else if (step.kind === 'update' && step.before) {
         if (step.target.type === 'activity') {
@@ -701,7 +947,11 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
             name: before.name, date: before.date, startTime: before.startTime, duration: before.duration, activityType: before.activityType,
             startLocation: before.startLocation, lat: before.lat ?? null, lng: before.lng ?? null, coordinateSource: before.coordinateSource ?? null,
             notes: before.notes ?? '', estimatedCost: before.estimatedCost ?? null, estimatedCostCurrency: before.estimatedCostCurrency ?? null, status: before.status,
+            cost: Number(before.cost ?? 0), reference: before.reference ?? '',
           });
+        } else if (isBookingKind(step.target.type)) {
+          const before = step.before as unknown as BookingRecord;
+          await tx.updateBooking(step.target.type, step.target.id, Object.fromEntries(BOOKING_RESTORE_FIELDS.map((field) => [field, before[field]])) as BookingPatch);
         } else {
           const before = step.before as unknown as ItineraryDetail;
           await tx.updateDetail(step.target.id, {
@@ -718,6 +968,14 @@ export const undoApplication = async (actor: DraftActor, tripId: string, draftId
         themes = { ...themes };
         if (theme) themes[String(day)] = theme; else delete themes[String(day)];
         themesTouched = true;
+      } else if (step.kind === 'update_trip' && step.before) {
+        const { moved, estimated: _marked, ...before } = step.before as TripPatch & { moved?: MovedItem[]; estimated?: unknown };
+        await tx.updateTrip(tripId, before);
+        for (const item of moved ?? []) {
+          const now = datesOf(raw, item.type, item.id);
+          // Someone who has since moved the item chose that date; leave it.
+          if (now && now.startDate === item.to.startDate && now.endDate === item.to.endDate) await writeDates(tx, item.type, item.id, item.from);
+        }
       } else if (step.kind === 'set_guide' && step.before) {
         await tx.updateItinerary(step.target.id, { planMarkdown: (step.before as { planMarkdown: string | null }).planMarkdown });
       }

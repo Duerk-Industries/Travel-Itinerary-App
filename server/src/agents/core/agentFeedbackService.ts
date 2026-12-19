@@ -9,6 +9,7 @@ import type {
   ItineraryDraftFeedback,
   ItineraryDraftRevision,
   WbItem,
+  WbBooking,
 } from '../../types';
 import { DraftStoreConflict } from '../store/draftStoreTypes';
 import { canViewDraft, type DraftActor } from './itineraryDraftService';
@@ -28,11 +29,12 @@ export interface FeedbackInput {
   value: string | ItineraryDetailReactionValue;
 }
 
-const itemsOf = (revision: Pick<ItineraryDraftRevision, 'payload'>): WbItem[] => [
+const itemsOf = (revision: Pick<ItineraryDraftRevision, 'payload'>): Array<WbItem | WbBooking> => [
   ...revision.payload.days.flatMap((day) => day.items),
   ...(revision.payload.unscheduled ?? []),
+  ...(revision.payload.bookings ?? []),
 ];
-const itemHash = (item: WbItem | undefined): string | null => (item ? canonicalOperationHash(item).slice(0, 24) : null);
+const itemHash = (item: WbItem | WbBooking | undefined): string | null => (item ? canonicalOperationHash(item).slice(0, 24) : null);
 
 export const addFeedback = async (actor: DraftActor, tripId: string, draftId: string, input: FeedbackInput): Promise<ItineraryDraftFeedback> => {
   let value: string;

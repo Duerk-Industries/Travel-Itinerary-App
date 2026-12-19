@@ -182,6 +182,7 @@ function New-HostingConfig([string]$OutputFile, [string]$Site, [string]$PublicDi
     "frame-src 'self' https://www.google.com https://recaptcha.google.com https://www.openstreetmap.org"
     "worker-src 'self' blob:"
     "base-uri 'self'"
+    "frame-ancestors 'self'"
     "form-action 'self'"
   ) -join '; '
   $csp += ';'
@@ -192,7 +193,7 @@ function New-HostingConfig([string]$OutputFile, [string]$Site, [string]$PublicDi
       ignore = @('firebase.json', '**/.*', '**/node_modules/**')
       headers = @(
         @{ source = '/index.html'; headers = @(@{ key = 'Cache-Control'; value = 'no-store, max-age=0' }) }
-        @{ source = '**'; headers = @(@{ key = 'Content-Security-Policy'; value = $csp }) }
+        @{ source = '**'; headers = @(@{ key = 'Content-Security-Policy'; value = $csp }, @{ key = 'X-Frame-Options'; value = 'SAMEORIGIN' }) }
       )
       rewrites = @(
         @{ source = '/public/blog/**'; run = @{ serviceId = $ServiceName; region = $Region } }

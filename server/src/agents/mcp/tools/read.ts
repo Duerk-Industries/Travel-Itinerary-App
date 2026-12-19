@@ -6,6 +6,7 @@ import * as db from '../../../db';
 import { getAttractionShortlistForDestinations } from '../../../services/attractionsCatalogService';
 import { buildTripContext, loadLiveItinerary, redactItinerary } from '../../core/tripContextService';
 import { previewDraft, listDrafts } from '../../core/itineraryDraftService';
+import { tripDestinationNames } from '../../../services/tripPlaceCatalog';
 import { getTripContextOp } from '../../core/agentOperations';
 import type { AgentAuth } from '../../auth/authenticateAgent';
 import { grantAllowsTrip, jsonResult, mayReadCosts, requireScope, requireTripAccess, toolErrorResult } from '../access';
@@ -39,7 +40,7 @@ export const registerReadTools = (server: McpServer, auth: AgentAuth): void => {
       out.push({
         id: trip.id,
         name: String(trip.name ?? '').slice(0, 200),
-        destination: String(trip.destination ?? '').slice(0, 300) || null,
+        destination: (await tripDestinationNames(auth.userId, trip)).join('; ').slice(0, 300) || null,
         startDate: trip.startDate ? String(trip.startDate).slice(0, 10) : null,
         endDate: trip.endDate ? String(trip.endDate).slice(0, 10) : null,
         hasDraft: drafts.drafts.length > 0,
@@ -59,7 +60,7 @@ export const registerReadTools = (server: McpServer, auth: AgentAuth): void => {
 
   server.registerTool('get_itinerary', {
     title: 'Get itinerary',
-    description: 'Returns the trip\'s current itinerary, or one of its drafts you can see (pass draftId, and optionally a revision number), as wb-itinerary/v1.',
+    description: 'Returns the trip\'s current itinerary, or one of its drafts you can see (pass draftId, and optionally a revision number), as wb-itinerary/v1. Confirmation numbers are never returned: leave `reference` out when you send an item back and the saved one is kept.',
     inputSchema: z.object({ tripId, draftId: z.string().min(1).max(100).optional(), revision: z.number().int().min(1).optional() }).strict(),
     annotations: READ_ONLY,
   }, guarded(auth, async ({ tripId: id, draftId, revision }: { tripId: string; draftId?: string; revision?: number }) => {

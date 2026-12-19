@@ -21,7 +21,7 @@ Four formats move trip data in or out of the app. They share no code path, so ea
 | B | **Itinerary document import** (pasted text, PDF, markdown, image) | Import | Everything in §2.1 | `POST /api/trips/:tripId/import-document` | feature flag `itinerary_document_import` + Premium/Pro tier |
 | C | **CSV import** | Import | Activities, lodging, ground transfers, car rentals, day-plan items **[Spec 2026-10-26]** (the last three) | `POST /api/activities/import`, `/api/lodgings/import`, `/api/transfers/import`, `/api/car-rentals/import`, `/api/itineraries/details/import` | `activity_lodging_csv_import`, plus one flag per new entity (§8) |
 | D | **CSV export** | Export | Same entities as C | `CsvTransferControls` → `shareCsvFile` (client only) | `csv_export` and `activity_lodging_csv_export`, plus one flag per new entity |
-| E | **`wb-itinerary/v1` draft** (JSON) | Import, as a reviewable draft | Day-plan activities, places, notes, checklists, day themes, trip guide; transfers, lodging and car rentals only as suggestions | `POST /api/trips/:id/itinerary-drafts`; the built-in generator | `itinerary_drafts` (fail-closed); see [§13](#13-format-e--wb-itineraryv1-drafts) |
+| E | **`wb-itinerary/v1` draft** (JSON) | Import, as a reviewable draft | Day-plan activities, places, notes, checklists, day themes, trip guide; lodging, flights and other transfers, car rentals (`bookings`), with Booked status, cost and confirmation number applied only by a person | `POST /api/trips/:id/itinerary-drafts`; the built-in generator | `itinerary_drafts` (fail-closed); see [§13](#13-format-e--wb-itineraryv1-drafts) |
 
 A and B form a **round trip** for the whole itinerary: B detects A's output and reads it deterministically (no AI call). C and D form a second round trip for tabular entities. Use A/B to move a whole trip; use C/D to edit one list in a spreadsheet.
 
@@ -935,7 +935,9 @@ Tests: `server/__tests__/itineraryDocumentImportService*.test.ts`, `document-imp
 | `tripGuideMarkdown` | ≤ 32 KiB |
 | `days[]` (≤ 60) | `{dayNumber?, date?, theme?, items[] (≤ 40)}`. Dated trips use `date` (`YYYY-MM-DD`, inside the trip). Month-only trips use `dayNumber` |
 | `unscheduled[]` (≤ 100) | Activities with no day and no time |
-| `removals[]` (≤ 100) | `{wbTarget, reason?}`. Removing a live item always needs a person to apply it |
+| `bookings[]` (≤ 100) | Lodging, transfers and car rentals, new or (with `wbTarget`) already in the trip; see below |
+| `removals[]` (≤ 100) | `{wbTarget, reason?}`, for activities and day-plan items only. Removing a live item always needs a person to apply it. Bookings are never removed by a draft |
+| `tripChanges` | New trip dates and/or destinations: `{startDate?, endDate?, destinations?[{locationId, name}], reason?}`. Dates come together, in order, at most 60 days. `name` is replaced by the real name of `locationId`; an unknown id is a validation error. Always needs a person |
 
 Each item has `ref` (a stable key, 1–64 characters `[A-Za-z0-9_.:-]`, unique within the payload), `kind` (`activity`, `place`, `note`, `checklist`), `title` (≤ 300 characters), and optional `time` (`HH:mm`), `notes` (≤ 2 KiB) and `wbTarget` (`{type: activity|itinerary_detail, id}`). The `wbTarget` links the item to an existing trip item. Kind-specific fields:
 
@@ -943,9 +945,19 @@ Each item has `ref` (a stable key, 1–64 characters `[A-Za-z0-9_.:-]`, unique w
 - `place`: `location` and an estimate.
 - `checklist`: `entries[]` (≤ 100).
 
+An `activity` also takes the **booking facts** below (`status`, `cost`, `costCurrency`, `reference`).
+
+**Bookings** (added 2026-12-18). Each has `ref`, `kind`, `title` (≤ 300), the booking facts and an optional `wbTarget` (`{type: lodging|transfer|car_rental, id}`, of the same kind) that changes a booking already in the trip:
+
+- `lodging`: `checkInDate`, `checkOutDate` (after check-in), `address`, `rooms` (1–50), `notes`.
+- `transfer`: `transferType` (`Flight`, `Train`, `Bus`, `Ferry`, …), `departureDate`, `departureTime`, `arrivalDate`, `arrivalTime`, `from`, `to`, `carrier`, `number`. A three-letter `from`/`to` is stored as an airport code, upper-cased. A transfer has no notes.
+- `car_rental`: `pickupDate`, `dropoffDate`, `pickupLocation`, `dropoffLocation`, `vendor` (else the title), `model`, `notes`.
+
+Booking facts: `status` (`Proposed`, `Needs Booking` or `Booked`), `cost` (the real total, ≥ 0), `costCurrency` (must be the trip currency when given) and `reference` (the confirmation number, ≤ 100 characters). End dates may not be before start dates. A lodging stores the confirmation number as a `Confirmation: …` line of its notes, since it has no column for one; the draft engine reads it back from there.
+
 Objects are strict: unknown keys are rejected. The whole payload is limited to 256 KiB (`413 PAYLOAD_TOO_LARGE`) and 1,000 items. Validation errors return `422 INVALID_ITINERARY` with `issues[{path, message}]`.
 
-**Estimates are not costs.** `estimatedCost` is stored on the activity or day-plan row as an estimate, the item's `cost` stays 0, and no ledger expense is created. Viewers without cost tracking never receive estimate fields. When such a viewer saves an edit, the server copies the estimates over from the previous revision.
+**Estimates are not costs.** `estimatedCost` is stored on the activity or day-plan row as an estimate, and never creates a ledger expense. A real `cost` is different: it is what a confirmation says, it is stored as the item's cost (a lodging's `totalCost`, with `costPerNight` derived from the nights), and applying it keeps the item's ledger expense in step, as saving the item in the app does (every lodging, transfer and car rental has one; an activity gets one when it has a date and a cost). Viewers without cost tracking never receive estimate or cost fields. When such a viewer saves an edit, the server copies them over from the previous revision.
 
 **Place location** is shown in the review but is not stored on apply, because there is no column for it yet.
 
@@ -966,10 +978,10 @@ Objects are strict: unknown keys are rejected. The whole payload is limited to 2
 `GET /api/trips/:id/itinerary-drafts/:draftId?rev=n` returns `{draft, revision, diff}`. The `diff.operations[]` describe changes against the live trip. Each one has:
 
 - an `id`: a hash of the change, recomputed on every read;
-- a `kind`: `add`, `update`, `remove`, `set_theme`, `set_guide` or `conflict`;
-- `selectable` and `requiresHuman` flags;
+- a `kind`: `add`, `update`, `remove`, `set_theme`, `set_guide`, `update_trip` (with `tripField`: `dates` or `destinations`) or `conflict`;
+- `selectable` and `requiresHuman` flags, and `humanReason` (`removal`, `booking` or `trip`) saying why a person must apply it. A `booking` change marks something Booked, sets a real cost or confirmation number, or changes an item that is already Booked. A person can apply it in the review screen (it is preselected there; removals are not); an assistant cannot;
 - an optional `conflict.reason`:
-  - `PROTECTED`: the item is Booked, Completed or Cancelled, so it cannot be selected;
+  - `PROTECTED`: the item is Completed or Cancelled (or Booked, for a removal), so it cannot be selected;
   - `CONCURRENT_EDIT`: both the trip and the draft changed the field. Selecting it applies the draft value;
   - `DELETED_IN_LIVE`, `UNKNOWN_TARGET` or `KIND_MISMATCH`.
 
@@ -979,13 +991,13 @@ Leaving an item out of the payload never removes it from the trip; only `removal
 
 - **Retries.** Repeating the same key and selection returns the first result (`replayed: true`). Reusing a key for a different selection returns `409 IDEMPOTENCY_CONFLICT`.
 - **Stale ids.** If the operation ids no longer match a fresh diff, the call returns `409 OPERATIONS_STALE` and writes nothing.
-- **Other errors.** `OPERATION_NOT_APPLICABLE`, `HUMAN_REVIEW_REQUIRED`, `ITEM_HAS_SHARED_STATE` (the item has expenses or ratings), `APPLY_SELECTION_TOO_LARGE` (more than 120 changes or 400 writes), `NOTHING_SELECTED`.
-- **Result.** The response includes the refreshed diff. Applied items are created as `Proposed`, or `Needs Booking` when `needsBooking` is set.
+- **Other errors.** `OPERATION_NOT_APPLICABLE`, `HUMAN_REVIEW_REQUIRED`, `ITEM_HAS_SHARED_STATE` (the item has expenses or ratings), `APPLY_SELECTION_TOO_LARGE` (more than 120 changes or 400 writes), `NOTHING_SELECTED`, `TRIP_DATES_FIRST` (apply new trip dates on their own, then the items), `PAST_TRIP_DATE`.
+- **Result.** The response includes the refreshed diff. Applied items are created as `Proposed`, `Needs Booking` when `needsBooking` is set, or the `status` they carry. New bookings get the trip's travelers (passengers, for a transfer) and no payers; people add who paid in the app.
 
 `POST …/applications/:applicationId/undo` restores what the apply changed:
 
 - It works within 30 days.
-- It works only while nothing the apply touched has changed since. Otherwise it returns `409 UNDO_CONFLICT` with `blockers[]`.
+- It works only while nothing the apply touched has changed since. Otherwise it returns `409 UNDO_CONFLICT` with `blockers[]`. An item the apply added is not deleted once it has votes, ratings or other expenses, or once someone recorded who paid its own ledger expense (`HAS_SHARED_STATE`); otherwise its ledger expense goes with it.
 - After 30 days it returns `UNDO_EXPIRED`.
 
 ### 13.4 Endpoints

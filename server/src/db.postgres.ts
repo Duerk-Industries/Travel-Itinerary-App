@@ -4519,7 +4519,7 @@ export const listLodgings = async (userId: string, tripId?: string | null): Prom
              l.trip_id as "tripId",
              l.status,
              l.name,
-             l.check_in_date as "checkInDate",
+             l.check_in_date as "checkInDate", l.check_in_time as "checkInTime", l.check_out_time as "checkOutTime",
              l.check_out_date as "checkOutDate",
              l.rooms,
              l.refund_by as "refundBy",
@@ -4570,7 +4570,7 @@ export const getLodgingById = async (lodgingId: string): Promise<(Lodging & { tr
              l.trip_id as "tripId",
              l.status,
              l.name,
-             l.check_in_date as "checkInDate",
+             l.check_in_date as "checkInDate", l.check_in_time as "checkInTime", l.check_out_time as "checkOutTime",
              l.check_out_date as "checkOutDate",
              l.rooms,
              l.refund_by as "refundBy",
@@ -4642,7 +4642,7 @@ export const insertLodging = async (lodging: {
                 trip_id as "tripId",
                 status,
                 name,
-                check_in_date as "checkInDate",
+                check_in_date as "checkInDate", check_in_time as "checkInTime", check_out_time as "checkOutTime",
                 check_out_date as "checkOutDate",
                 rooms,
                 refund_by as "refundBy",
@@ -4791,7 +4791,7 @@ export const updateLodging = async (
           trip_id as "tripId",
           status,
           name,
-          check_in_date as "checkInDate",
+          check_in_date as "checkInDate", check_in_time as "checkInTime", check_out_time as "checkOutTime",
           check_out_date as "checkOutDate",
           rooms,
           refund_by as "refundBy",
@@ -4839,7 +4839,7 @@ export const updateLodging = async (
           l.trip_id as "tripId",
           l.status,
           l.name,
-          l.check_in_date as "checkInDate",
+          l.check_in_date as "checkInDate", l.check_in_time as "checkInTime", l.check_out_time as "checkOutTime",
           l.check_out_date as "checkOutDate",
           l.rooms,
           l.refund_by as "refundBy",
@@ -5185,7 +5185,7 @@ export const listCarRentals = async (userId: string, tripId?: string): Promise<C
              c.status,
              c.lat, c.lng, c.dropoff_lat as "dropoffLat", c.dropoff_lng as "dropoffLng", c.geo_city as "geoCity", c.coordinate_source as "coordinateSource",
              c.pickup_location as "pickupLocation",
-             to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate",
+             to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate", c.pickup_time as "pickupTime", c.dropoff_time as "dropoffTime",
              c.dropoff_location as "dropoffLocation",
              to_char(c.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
              c.reference,
@@ -5229,7 +5229,7 @@ export const getCarRentalById = async (id: string): Promise<CarRental | null> =>
              c.status,
              c.lat, c.lng, c.dropoff_lat as "dropoffLat", c.dropoff_lng as "dropoffLng", c.geo_city as "geoCity", c.coordinate_source as "coordinateSource",
              c.pickup_location as "pickupLocation",
-             to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate",
+             to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate", c.pickup_time as "pickupTime", c.dropoff_time as "dropoffTime",
              c.dropoff_location as "dropoffLocation",
              to_char(c.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
              c.reference,
@@ -5311,7 +5311,7 @@ export const insertCarRental = async (rental: Omit<CarRental, 'id' | 'createdAt'
                 trip_id as "tripId",
                 status,
                 pickup_location as "pickupLocation",
-                to_char(pickup_date, 'YYYY-MM-DD') as "pickupDate",
+                to_char(pickup_date, 'YYYY-MM-DD') as "pickupDate", pickup_time as "pickupTime", dropoff_time as "dropoffTime",
                 dropoff_location as "dropoffLocation",
                 to_char(dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
                 reference,
@@ -5389,7 +5389,7 @@ export const updateCarRental = async (id: string, userId: string, updates: Parti
                 c.status,
                 c.lat, c.lng, c.dropoff_lat as "dropoffLat", c.dropoff_lng as "dropoffLng", c.geo_city as "geoCity", c.coordinate_source as "coordinateSource",
              c.pickup_location as "pickupLocation",
-                to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate",
+                to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate", c.pickup_time as "pickupTime", c.dropoff_time as "dropoffTime",
                 c.dropoff_location as "dropoffLocation",
                 to_char(c.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
                 c.reference,
@@ -7994,13 +7994,13 @@ export const searchLocations = async (
             source_row_hash as "sourceRowHash",
             updated_at as "updatedAt"
        FROM locations
-      WHERE ($1::text[] IS NULL OR source_type = ANY($1::text[]))
-        AND (LOWER(search_name) LIKE $2 OR LOWER(name) LIKE $2 OR LOWER(COALESCE(address, '')) LIKE $2)
+      WHERE (LOWER(search_name) LIKE $1 OR LOWER(name) LIKE $1 OR LOWER(COALESCE(address, '')) LIKE $1)
+        ${types.length ? `AND source_type IN (${types.map((_, i) => `$${i + 4}`).join(', ')})` : ''}
       ORDER BY
-        CASE WHEN LOWER(name) = $3 THEN 0 ELSE 1 END,
+        CASE WHEN LOWER(name) = $2 THEN 0 ELSE 1 END,
         name ASC
-      LIMIT $4`,
-    [types.length ? types : null, pattern, trimmed, safeLimit]
+      LIMIT $3`,
+    [pattern, trimmed, safeLimit, ...types]
   );
   return rows.map(toLocationRecord);
 };
@@ -8020,8 +8020,8 @@ export const getLocationsByIds = async (_userId: string, ids: string[]): Promise
             source_row_hash as "sourceRowHash",
             updated_at as "updatedAt"
        FROM locations
-      WHERE id = ANY($1::text[])`,
-    [normalized]
+      WHERE id IN (${normalized.map((_, i) => `$${i + 1}`).join(', ')})`,
+    normalized
   );
   const byId = new Map(rows.map((row: any) => [row.id, toLocationRecord(row)]));
   return normalized.map((id) => byId.get(id)).filter(Boolean) as LocationRecord[];
@@ -12759,7 +12759,7 @@ export const listUserAuthoredItems = async (
     ),
     p.query(
       `SELECT id, user_id as "userId", trip_id as "tripId", status, name,
-              check_in_date as "checkInDate", check_out_date as "checkOutDate",
+              check_in_date as "checkInDate", check_in_time as "checkInTime", check_out_time as "checkOutTime", check_out_date as "checkOutDate",
               rooms, total_cost as "totalCost", address, created_at as "createdAt"
        FROM lodgings
        WHERE user_id = $1
@@ -14594,3 +14594,19 @@ export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, se
 // Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
 export { postgresDraftStore as itineraryDraftStore } from './agents/store/postgresDraftStore';
 export { postgresAgentAuthStore as agentAuthStore } from './agents/store/postgresAgentAuthStore';
+
+// Daily reviews use fenced leases so overlapping Cloud Scheduler requests cannot both run.
+export const getTripReviewSchedule = async (id: string): Promise<import('./types').TripReviewSchedule | null> =>
+  (await queryBlog('SELECT data FROM trip_review_schedules WHERE id=$1', [id])).rows[0]?.data ?? null;
+export const saveTripReviewSchedule = async (schedule: import('./types').TripReviewSchedule): Promise<void> => {
+  await queryBlog('INSERT INTO trip_review_schedules(id,trip_id,user_id,enabled,due_at,data) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET enabled=$4,due_at=$5,data=$6,lease_token=NULL,lease_until=0', [schedule.id,schedule.tripId,schedule.userId,schedule.enabled,schedule.nextRunAt,JSON.stringify(schedule)]);
+};
+export const dueTripReviewSchedules = async (now: number): Promise<import('./types').TripReviewSchedule[]> =>
+  (await queryBlog('SELECT data FROM trip_review_schedules WHERE enabled=true AND due_at <= $1 AND lease_until <= $1 ORDER BY due_at LIMIT 10', [now])).rows.map(row => row.data);
+export const claimTripReviewSchedule = async (id: string, now: number, token: string): Promise<boolean> =>
+  (await queryBlog('UPDATE trip_review_schedules SET lease_token=$3,lease_until=$2+600000 WHERE id=$1 AND enabled=true AND due_at <= $2 AND lease_until <= $2 RETURNING id', [id,now,token])).rows.length > 0;
+export const finishTripReviewSchedule = async (schedule: import('./types').TripReviewSchedule, token: string): Promise<boolean> =>
+  (await queryBlog('UPDATE trip_review_schedules SET enabled=$3,due_at=$4,data=$5,lease_token=NULL,lease_until=0 WHERE id=$1 AND lease_token=$2 RETURNING id', [schedule.id,token,schedule.enabled,schedule.nextRunAt,JSON.stringify(schedule)])).rows.length > 0;
+
+export const listTripReviewSchedulesForUser = async (userId: string): Promise<import('./types').TripReviewSchedule[]> =>
+  (await queryBlog('SELECT data FROM trip_review_schedules WHERE user_id=$1', [userId])).rows.map(row => row.data);

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Text, TouchableOpacity, View } from 'react-native';
 import IconText from '../components/IconText';
 import { copyToClipboard } from '../utils/clipboard';
-import { assistantOpenUrl, buildAssistantPrompt, type AssistantOption, type PromptTrip } from '../utils/connectedAssistantPrompt';
+import { assistantOpenUrl, buildAssistantPrompt, buildDayAssistantPrompt, type AssistantOption, type PromptDay, type PromptTrip } from '../utils/connectedAssistantPrompt';
 import { AgentApiError, agentApi } from './oauthConsent';
 
 type Headers = Record<string, string>;
@@ -176,7 +176,7 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
   return (
     <View style={styles.card} testID="trip-assistants">
       <Text style={styles.sectionTitle}>Assistants on this trip</Text>
-      <Text style={styles.helperText}>Connected assistants normally only write drafts that travelers review. You can let an assistant apply its own drafts directly. It can then add and change planned items (they arrive as Proposed or Needs Booking), but it can never remove items, change bookings or touch costs.</Text>
+      <Text style={styles.helperText}>Connected assistants normally save drafts that appear for one-tap review in your trip. Turning this on lets an approved assistant add Proposed or Needs Booking suggestions directly to the trip — while Booked confirmations, real costs, confirmation numbers, and removals still always require a person to review and accept them.</Text>
       {!data.isOwner ? <Text style={styles.helperText} testID="trip-assistants-not-owner">Only the group owner can change this. Direct apply is currently {data.allowDirectApply ? 'on' : 'off'}.</Text> : null}
       {data.isOwner && !data.featureOn ? <Text style={styles.warningText}>This feature isn't switched on yet.</Text> : null}
       {data.isOwner ? (
@@ -314,21 +314,42 @@ export const AssistantSetupSection: React.FC<SetupProps> = ({ backendUrl, header
   );
 };
 
-type AskProps = SetupProps & { trip: PromptTrip; readOnly?: boolean };
+type AskProps = SetupProps & { trip: PromptTrip; readOnly?: boolean; day?: PromptDay | null; compact?: boolean };
 
-/** On a trip: ask your assistant to plan it. Results arrive as drafts in the drafts panel; nothing changes until you apply. */
-export const AskAssistantPanel: React.FC<AskProps> = ({ backendUrl, headers, styles, trip, readOnly }) => {
+/** On a trip or a single day: ask your assistant to plan or suggest ideas. Results arrive as drafts/inline suggestions; nothing changes until you apply. */
+export const AskAssistantPanel: React.FC<AskProps> = ({ backendUrl, headers, styles, trip, readOnly, day, compact = false }) => {
   const { data, error, choose } = useAssistants(backendUrl, headers);
   const [changing, setChanging] = useState(false);
+  const [expanded, setExpanded] = useState(!compact);
   const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   if (readOnly || !data) return null;
   const assistant = data.assistants.find((item) => item.id === data.preferred) ?? null;
-  const prompt = buildAssistantPrompt(trip);
+  const prompt = day ? buildDayAssistantPrompt(trip, day) : buildAssistantPrompt(trip);
   const openUrl = assistant ? assistantOpenUrl(assistant, prompt) : null;
   const copyPrompt = async () => setCopied((await copyToClipboard(prompt)) === 'copied' ? 'copied' : 'failed');
+  const subject = day ? (day.isToday ? 'today' : day.dayNumber ? `Day ${day.dayNumber}` : 'this day') : 'this trip';
+  const heading = assistant ? `Ask ${assistant.name} about ${subject}` : (day ? `Ask your AI assistant about ${subject}` : 'Ask your AI assistant');
+
+  if (compact && !expanded) {
+    return (
+      <View testID="ask-assistant-compact">
+        <TouchableOpacity style={[styles.button, styles.smallButton]} onPress={() => setExpanded(true)} accessibilityRole="button" testID="ask-assistant-expand">
+          <Text style={styles.buttonText}>{heading}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.card} testID="ask-assistant">
-      <Text style={styles.sectionTitle}>{assistant ? `Ask ${assistant.name} about this trip` : 'Ask your AI assistant'}</Text>
+      <View style={styles.row}>
+        <Text style={styles.sectionTitle}>{heading}</Text>
+        {compact ? (
+          <TouchableOpacity onPress={() => setExpanded(false)} accessibilityRole="button" testID="ask-assistant-collapse">
+            <Text style={styles.linkText ?? styles.buttonText}>Hide</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
       <Text style={styles.helperText}>Your assistant reads this trip and saves suggestions as a private draft. Nothing changes until you review the draft and choose what to apply.</Text>
       {assistant && !changing ? (
         <View>

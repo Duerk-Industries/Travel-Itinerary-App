@@ -3,7 +3,7 @@
 // READ, against the caller's current rights, not when it was written.
 import type { Task } from '@a2a-js/sdk';
 
-const MONEY_KEYS = new Set(['estimatedCost', 'estimatedCostCurrency', 'costs']);
+const MONEY_KEYS = new Set(['estimatedCost', 'estimatedCostCurrency', 'cost', 'costCurrency', 'costs']);
 
 const strip = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(strip);

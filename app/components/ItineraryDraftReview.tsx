@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import IconText from './IconText';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -7,9 +7,10 @@ import { themeStyle } from '../theme/theme';
 import {
   addedItemDetails,
   applyDraftOperations,
+  bookingFactsSummary,
   CONFLICT_LABELS,
   defaultSelection,
-  describeChange,
+  describeChanges,
   discardDraft,
   DraftApiError,
   editItemInPayload,
@@ -20,8 +21,12 @@ import {
   forkDraft,
   formatEstimate,
   groupOperationsByDay,
+  isRemoval,
+  isTripDates,
+  toggleSelection,
   newOperationKey,
   OPERATION_LABELS,
+  payloadItemsByRef,
   postDraftFeedback,
   restoreDraftRevision,
   saveDraftRevision,
@@ -32,7 +37,6 @@ import {
   type DraftFeedback,
   type DraftOperation,
   type DraftView,
-  type WbItem,
 } from '../tabs/itineraryDrafts';
 
 // Review screen for one itinerary draft (plan tasks 1.27 and 1.34): the differences against the
@@ -52,15 +56,10 @@ type Props = {
   onOpenDraft?: (draftId: string) => void;
 };
 
-const dayLabel = (day: number | null): string => (day == null ? 'Unscheduled and trip-wide' : `Day ${day}`);
+const groupLabel = (group: { day: number | null; bookings?: boolean }): string =>
+  group.bookings ? 'Lodging, transfers and car rentals' : group.day == null ? 'Unscheduled and trip-wide' : `Day ${group.day}`;
 
-const itemsByRef = (view: DraftView | null): Map<string, WbItem> => {
-  const map = new Map<string, WbItem>();
-  if (!view) return map;
-  for (const day of view.revision.payload.days) for (const item of day.items) map.set(item.ref, item);
-  for (const item of view.revision.payload.unscheduled ?? []) map.set(item.ref, item);
-  return map;
-};
+const itemsByRef = (view: DraftView | null) => payloadItemsByRef(view?.revision.payload);
 
 export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, currentUserId, initialRevision, onClose, onTripChanged, onOpenDraft }) => {
   const theme = useAppTheme();
@@ -110,11 +109,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
 
   const toggle = (op: DraftOperation) => {
     if (!op.selectable) return;
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(op.id)) next.delete(op.id); else next.add(op.id);
-      return next;
-    });
+    setSelected((prev) => toggleSelection(ops, prev, op));
   };
 
   const apply = (ids: string[]) => run('apply', async () => {
@@ -185,7 +180,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
 
   const suggestionCount = view.revision.suggestions.length;
   const selectedCount = ops.filter((op) => selected.has(op.id)).length;
-  const allSelectable = ops.filter((op) => op.selectable && op.kind !== 'conflict').map((op) => op.id);
+  const allSelectable = ops.filter((op) => op.selectable && op.kind !== 'conflict' && !isTripDates(op)).map((op) => op.id);
 
   return (
     <View style={s.screen} testID="draft-review">
@@ -214,12 +209,13 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
         {ops.length === 0 ? <Text style={s.muted} testID="draft-review-empty">Everything in this draft is already in the trip.</Text> : null}
 
         {groups.map((group) => (
-          <View key={String(group.day)} style={s.section}>
-            <Text style={s.sectionTitle}>{dayLabel(group.day)}</Text>
+          <View key={group.bookings ? 'bookings' : String(group.day)} style={s.section} testID={group.bookings ? 'draft-review-bookings' : undefined}>
+            <Text style={s.sectionTitle}>{groupLabel(group)}</Text>
             {group.operations.map((op) => {
               const item = op.ref ? refs.get(op.ref) : undefined;
-              const estimate = item ? formatEstimate(item.estimatedCost, item.estimatedCostCurrency) : null;
+              const estimate = item ? formatEstimate(item.estimatedCost, item.estimatedCostCurrency as string | null | undefined) : null;
               const addedDetails = addedItemDetails(op);
+              const facts = op.humanReason === 'booking' ? bookingFactsSummary(op, item?.costCurrency as string | null | undefined) : null;
               const checked = selected.has(op.id);
               const reactions = feedback.filter((f) => f.kind === 'reaction' && f.itemRef === op.ref);
               return (
@@ -238,20 +234,31 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                         <Text style={s.badge}>{OPERATION_LABELS[op.kind]}</Text> {op.title}
                         {estimate ? <Text style={s.estimate} testID={`draft-op-estimate-${op.id}`}>  {estimate}</Text> : null}
                       </Text>
+                      {addedDetails.when ? <Text style={s.muted} testID={`draft-op-when-${op.id}`}>{addedDetails.when}</Text> : null}
                       {addedDetails.location ? <Text style={s.muted} testID={`draft-op-location-${op.id}`}>{addedDetails.location}</Text> : null}
                       {addedDetails.notes ? <Text style={s.change} testID={`draft-op-notes-${op.id}`}>{addedDetails.notes}</Text> : null}
+                      {item?.source ? <Text style={s.muted}>{item.source.kind === 'email' ? `Email ${item.source.evidence ?? 'source'}` : item.source.kind === 'web' ? 'Web source' : item.source.kind === 'user' ? 'Traveler supplied' : 'Assistant suggestion'}{item.source.subject ? ` · ${item.source.subject}` : ''}</Text> : null}
+                      {item?.source?.reason ? <Text style={s.change}>Why: {item.source.reason}</Text> : null}
                       {op.conflict ? (
                         <Text style={s.conflict} testID={`draft-op-conflict-${op.id}`}>
                           {CONFLICT_LABELS[op.conflict.reason]}{op.conflict.reason === 'CONCURRENT_EDIT' ? ' — tick to use the draft value, leave it to keep the trip value' : ''}
                         </Text>
                       ) : null}
-                      {op.requiresHuman ? <Text style={s.muted}>Removes an item from the trip.</Text> : null}
+                      {op.note ? <Text style={s.conflict}>{op.note}</Text> : null}
+                      {isTripDates(op) ? <Text style={s.muted}>New dates are applied on their own. Review the other changes afterwards.</Text> : null}
+                      {isRemoval(op) ? <Text style={s.muted}>Removes an item from the trip.</Text> : null}
+                      {op.humanReason === 'booking' ? (
+                        <Text style={s.muted} testID={`draft-op-booking-${op.id}`}>
+                          {facts ? `Records the booking: ${facts}.` : 'Changes a booked item.'} Only you can accept this, not the assistant.
+                        </Text>
+                      ) : null}
                       {op.possibleDuplicateOf ? <Text style={s.muted}>Looks like something already in the trip.</Text> : null}
-                      {op.kind !== 'add' ? op.changes.slice(0, 6).map((change) => (
-                        <Text key={change.field} style={s.change}>{describeChange(change)}</Text>
+                      {op.kind !== 'add' ? describeChanges(op).slice(0, 6).map((line) => (
+                        <Text key={line} style={s.change}>{line}</Text>
                       )) : null}
                     </View>
                   </TouchableOpacity>
+                  {item?.source?.url?.startsWith('https://') ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(item.source!.url!)}><Text style={s.link}>Open source</Text></TouchableOpacity> : null}
                   {item && !closed ? (
                     <View style={s.opActions}>
                       <TouchableOpacity onPress={() => react(item.ref, 1)} testID={`draft-op-like-${op.id}`}><IconText style={s.link}>👍 {reactions.filter((r) => r.value === 'up').length || ''}</IconText></TouchableOpacity>
@@ -262,7 +269,9 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                   {editing && item && editing.ref === item.ref ? (
                     <View style={s.editor}>
                       <TextInput style={s.input} value={editing.title} onChangeText={(title) => setEditing({ ...editing, title })} accessibilityLabel="Name" testID="draft-edit-title" />
-                      <TextInput style={s.inputTall} multiline value={editing.notes} onChangeText={(notes) => setEditing({ ...editing, notes })} accessibilityLabel="Notes" testID="draft-edit-notes" />
+                      {item.kind !== 'transfer' ? (
+                        <TextInput style={s.inputTall} multiline value={editing.notes} onChangeText={(notes) => setEditing({ ...editing, notes })} accessibilityLabel="Notes" testID="draft-edit-notes" />
+                      ) : null}
                       <View style={s.row}>
                         <TouchableOpacity onPress={saveEdit} disabled={Boolean(busy)} testID="draft-edit-save"><Text style={s.link}>Save as new revision</Text></TouchableOpacity>
                         <TouchableOpacity onPress={() => setEditing(null)}><Text style={s.link}>Cancel</Text></TouchableOpacity>
@@ -316,7 +325,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
 
         <View style={s.section}>
           <Text style={s.sectionTitle}>Comments</Text>
-          {feedback.filter((f) => f.kind === 'comment').map((f) => <Text key={f.id} style={s.change}>• {f.value}{f.outdated ? ' (earlier revision)' : ''}</Text>)}
+          {feedback.filter((f) => f.kind === 'comment' && !f.value.startsWith('proposal:decision:')).map((f) => <Text key={f.id} style={s.change}>• {f.value}{f.outdated ? ' (earlier revision)' : ''}</Text>)}
           {!closed ? (
             <View style={s.row}>
               <TextInput style={s.inputFill} value={comment} onChangeText={setComment} placeholder="Comment on this draft" accessibilityLabel="Comment" testID="draft-comment" />

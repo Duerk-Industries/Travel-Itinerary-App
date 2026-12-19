@@ -1,0 +1,4 @@
+ALTER TABLE car_rentals ADD COLUMN IF NOT EXISTS pickup_time TEXT;
+ALTER TABLE car_rentals ADD COLUMN IF NOT EXISTS dropoff_time TEXT;
+ALTER TABLE lodgings ADD COLUMN IF NOT EXISTS check_in_time TEXT;
+ALTER TABLE lodgings ADD COLUMN IF NOT EXISTS check_out_time TEXT;

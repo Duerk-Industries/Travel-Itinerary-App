@@ -1,4 +1,4 @@
-import type { WbDay, WbItem, WbItinerary } from '../../types';
+import type { WbBooking, WbDay, WbItem, WbItinerary } from '../../types';
 import { PlanningError } from '../../services/planningOperations';
 import { dayNumberOf, type TripCalendar } from './itinerarySchema';
 
@@ -10,6 +10,7 @@ type DayRef = { dayNumber: number } | { date: string } | 'unscheduled';
 
 export type PatchOperation =
   | { op: 'add_item'; day: DayRef; item: WbItem; position?: number }
+  | { op: 'add_booking'; booking: WbBooking }
   | { op: 'update_item'; ref: string; set: Record<string, unknown> }
   | { op: 'move_item'; ref: string; toDay: DayRef; position?: number }
   | { op: 'remove_item'; ref: string }
@@ -22,9 +23,12 @@ const LOCKED_FIELDS = new Set(['ref', 'kind', 'wbTarget']);
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-interface Located { item: WbItem; list: WbItem[]; index: number; day: WbDay | null }
+interface Located { item: WbItem; list: WbItem[]; index: number; day: WbDay | null; booking?: boolean }
 
 const locate = (payload: WbItinerary, ref: string): Located => {
+  const bookings = payload.bookings ?? [];
+  const bookingIndex = bookings.findIndex((booking) => booking.ref === ref);
+  if (bookingIndex >= 0) return { item: bookings[bookingIndex] as unknown as WbItem, list: bookings as unknown as WbItem[], index: bookingIndex, day: null, booking: true };
   for (const day of payload.days) {
     const index = day.items.findIndex((item) => item.ref === ref);
     if (index >= 0) return { item: day.items[index], list: day.items, index, day };
@@ -58,6 +62,7 @@ const insertAt = <T>(list: T[], value: T, position?: number): void => {
 const allRefs = (payload: WbItinerary): Set<string> => new Set([
   ...payload.days.flatMap((day) => day.items.map((item) => item.ref)),
   ...(payload.unscheduled ?? []).map((item) => item.ref),
+  ...(payload.bookings ?? []).map((booking) => booking.ref),
 ]);
 
 const unscheduledItem = (item: WbItem): WbItem => {
@@ -71,7 +76,8 @@ export interface PatchOptions {
   allowEstimates: boolean;
 }
 
-const COST_FIELDS = ['estimatedCost', 'estimatedCostCurrency'] as const;
+/** Estimates and real costs: both need costs:read and the plan's cost tracking. */
+const COST_FIELDS = ['estimatedCost', 'estimatedCostCurrency', 'cost', 'costCurrency'] as const;
 
 export const applyPatchOperations = (base: WbItinerary, operations: PatchOperation[], options: PatchOptions): WbItinerary => {
   const payload = clone(base);
@@ -93,20 +99,28 @@ export const applyPatchOperations = (base: WbItinerary, operations: PatchOperati
         }
         break;
       }
+      case 'add_booking': {
+        if (allRefs(payload).has(operation.booking.ref)) throw bad(`The ref "${operation.booking.ref}" is already used. Refs must be unique in the draft.`);
+        const booking = clone(operation.booking) as WbBooking & Record<string, unknown>;
+        if (!options.allowEstimates) COST_FIELDS.forEach((field) => { delete booking[field]; });
+        payload.bookings = [...(payload.bookings ?? []), booking as WbBooking];
+        break;
+      }
       case 'update_item': {
         const located = locate(payload, operation.ref);
         const next: Record<string, unknown> = { ...located.item };
         for (const [field, value] of Object.entries(operation.set)) {
-          if (LOCKED_FIELDS.has(field)) throw bad(`"${field}" cannot be changed with update_item.`);
+          if (LOCKED_FIELDS.has(field) || field in Object.prototype) throw bad(`"${field}" cannot be changed with update_item.`);
           if (!options.allowEstimates && (COST_FIELDS as readonly string[]).includes(field)) continue;
           if (value === null) delete next[field]; else next[field] = value;
         }
-        if (!located.day && next.time) next.time = null; // an unscheduled item has no time
+        if (!located.day && !located.booking && next.time) next.time = null; // an unscheduled item has no time
         located.list[located.index] = next as unknown as WbItem;
         break;
       }
       case 'move_item': {
         const located = locate(payload, operation.ref);
+        if (located.booking) throw bad('A booking has no day to move; change its dates with update_item.');
         located.list.splice(located.index, 1);
         if (operation.toDay === 'unscheduled') {
           insertAt(payload.unscheduled, unscheduledItem(located.item), operation.position);
@@ -117,6 +131,7 @@ export const applyPatchOperations = (base: WbItinerary, operations: PatchOperati
       }
       case 'remove_item': {
         const located = locate(payload, operation.ref);
+        if (located.booking && located.item.wbTarget) throw bad('A draft cannot remove a booking that is already in the trip. The traveler removes it in the app.');
         located.list.splice(located.index, 1);
         // An item that mirrors a live record is an explicit removal (a person must approve it);
         // an item only the draft knows about simply goes away.
@@ -137,5 +152,6 @@ export const applyPatchOperations = (base: WbItinerary, operations: PatchOperati
   payload.days = payload.days.filter((day) => day.items.length > 0 || day.theme || base.days.some((d) => d.date === day.date && d.dayNumber === day.dayNumber));
   if (!payload.unscheduled.length) delete payload.unscheduled;
   if (!payload.removals.length) delete payload.removals;
+  if (payload.bookings && !payload.bookings.length) delete payload.bookings;
   return payload;
 };

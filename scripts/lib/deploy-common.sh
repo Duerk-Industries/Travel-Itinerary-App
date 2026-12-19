@@ -190,6 +190,7 @@ const csp = [
   `frame-src 'self' https://www.google.com https://recaptcha.google.com https://www.openstreetmap.org`,
   `worker-src 'self' blob:`,
   `base-uri 'self'`,
+  `frame-ancestors 'self'`,
   `form-action 'self'`,
 ].join('; ') + ';';
 const config = {
@@ -204,7 +205,7 @@ const config = {
       },
       {
         source: '**',
-        headers: [{ key: 'Content-Security-Policy', value: csp }],
+        headers: [{ key: 'Content-Security-Policy', value: csp }, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
       },
     ],
     rewrites: [

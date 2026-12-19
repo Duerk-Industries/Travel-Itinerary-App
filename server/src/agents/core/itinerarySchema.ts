@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { PlanningError } from '../../services/planningOperations';
 import { ACTIVITY_TYPES } from '../../utils/activityTypes';
-import { PRICE_TIERS, WB_ITINERARY_SCHEMA, type WbDay, type WbItinerary } from '../../types';
+import { PRICE_TIERS, WB_BOOKING_KINDS, WB_ITINERARY_SCHEMA, WB_TRANSFER_TYPES, type WbDay, type WbItinerary } from '../../types';
 
 export const ITINERARY_LIMITS = {
   maxDays: 60,
@@ -23,9 +23,13 @@ export const ITINERARY_LIMITS = {
   maxRemovals: 100,
   maxPatchOperations: 100,
   maxSavePlaces: 20,
+  maxSaveBookings: 20,
   maxMapsUrlBytes: 1024,
   maxPlaceDetailBytes: 512,
   maxCost: 10_000_000,
+  maxBookings: 100,
+  maxReferenceChars: 100,
+  maxRooms: 50,
 } as const;
 
 const utf8Bytes = (value: string): number => Buffer.byteLength(value, 'utf8');
@@ -56,6 +60,12 @@ export const isIsoDate = (value: string): boolean => {
 const isoDate = z.string().refine(isIsoDate, { message: 'must be a real date written YYYY-MM-DD' });
 
 export const wbTargetSchema = z.strictObject({
+  type: z.enum(['activity', 'itinerary_detail', ...WB_BOOKING_KINDS]),
+  id: z.string().min(1).max(128),
+});
+
+/** Removals reach only activities and day-plan items; bookings are removed in the app. */
+const removalTargetSchema = z.strictObject({
   type: z.enum(['activity', 'itinerary_detail']),
   id: z.string().min(1).max(128),
 });
@@ -126,16 +136,36 @@ export const placeDetailsSchema = z.strictObject({
   savedList: placeDetailText.nullish(),
 });
 
+export const sourceEvidenceSchema = z.strictObject({
+  kind: z.enum(['email', 'web', 'user', 'ai']),
+  provider: boundedText(100).nullish(), messageId: boundedText(500).nullish(),
+  accountId: boundedText(200).nullish(), itemKey: boundedText(200).nullish(),
+  subject: boundedText(300).nullish(), url: httpsUrl.nullish(),
+  receivedAt: z.string().datetime({ offset: true }).nullish(),
+  evidence: z.enum(['confirmation', 'quote', 'cancellation', 'suggestion']).nullish(),
+  reason: boundedText(500).nullish(),
+});
+
 const itemBase = {
   ref: key,
   wbTarget: wbTargetSchema.nullish(),
   title,
   time: time.nullish(),
   notes: text.nullish(),
+  source: sourceEvidenceSchema.nullish(),
+};
+
+/** Booking facts: a person applies them (§ booked items and real costs). */
+const bookingFacts = {
+  status: z.enum(['Proposed', 'Needs Booking', 'Booked']).nullish(),
+  cost: cost.nullish(),
+  costCurrency: currency.nullish(),
+  reference: z.string().trim().min(1).max(ITINERARY_LIMITS.maxReferenceChars).nullish(),
 };
 
 export const activityItemSchema = z.strictObject({
   ...itemBase,
+  ...bookingFacts,
   kind: z.literal('activity'),
   activityType: z.enum(ACTIVITY_TYPES).nullish(),
   durationMinutes: z.number().int().min(0).max(24 * 60).nullish(),
@@ -143,6 +173,8 @@ export const activityItemSchema = z.strictObject({
   placeDetails: placeDetailsSchema.nullish(),
   estimatedCost: cost.nullish(),
   estimatedCostCurrency: currency.nullish(),
+  freeCancelBy: isoDate.nullish(),
+  bookedOn: boundedText(100).nullish(),
   needsBooking: z.boolean().nullish(),
 });
 
@@ -165,6 +197,57 @@ const checklistItemSchema = z.strictObject({
 
 export const itemSchema = z.discriminatedUnion('kind', [activityItemSchema, placeItemSchema, noteItemSchema, checklistItemSchema]);
 
+const bookingBase = {
+  ref: key,
+  wbTarget: wbTargetSchema.nullish(),
+  title,
+  ...bookingFacts,
+  source: sourceEvidenceSchema.nullish(),
+};
+const place = boundedText(300);
+
+const lodgingBookingSchema = z.strictObject({
+  ...bookingBase,
+  kind: z.literal('lodging'),
+    checkInTime: time.nullish(), checkOutTime: time.nullish(),
+  checkInDate: isoDate,
+  checkOutDate: isoDate,
+  address: place.nullish(),
+  location: locationSchema.nullish(),
+  rooms: z.number().int().min(1).max(ITINERARY_LIMITS.maxRooms).nullish(),
+  refundBy: isoDate.nullish(),
+  notes: text.nullish(),
+});
+
+const transferBookingSchema = z.strictObject({
+  ...bookingBase,
+  kind: z.literal('transfer'),
+  transferType: z.enum(WB_TRANSFER_TYPES).nullish(),
+  departureDate: isoDate,
+  departureTime: time.nullish(),
+  arrivalDate: isoDate.nullish(),
+  arrivalTime: time.nullish(),
+  from: place.nullish(),
+  to: place.nullish(),
+  carrier: boundedText(100).nullish(),
+  number: boundedText(40).nullish(),
+});
+
+const carRentalBookingSchema = z.strictObject({
+  ...bookingBase,
+  kind: z.literal('car_rental'),
+    pickupTime: time.nullish(), dropoffTime: time.nullish(),
+  pickupDate: isoDate,
+  dropoffDate: isoDate.nullish(),
+  pickupLocation: place.nullish(),
+  dropoffLocation: place.nullish(),
+  vendor: boundedText(100).nullish(),
+  model: boundedText(100).nullish(),
+  notes: text.nullish(),
+});
+
+export const bookingSchema = z.discriminatedUnion('kind', [lodgingBookingSchema, transferBookingSchema, carRentalBookingSchema]);
+
 const daySchema = z.strictObject({
   dayNumber: z.number().int().min(1).max(ITINERARY_LIMITS.maxDays).nullish(),
   date: isoDate.nullish(),
@@ -181,7 +264,14 @@ export const itinerarySchema = z.strictObject({
   tripGuideMarkdown: boundedText(ITINERARY_LIMITS.maxGuideBytes).nullish(),
   days: z.array(daySchema).max(ITINERARY_LIMITS.maxDays),
   unscheduled: z.array(activityItemSchema.extend({ time: z.null().optional() })).max(ITINERARY_LIMITS.maxUnscheduled).optional(),
-  removals: z.array(z.strictObject({ wbTarget: wbTargetSchema, reason: text.nullish() })).max(ITINERARY_LIMITS.maxRemovals).optional(),
+  bookings: z.array(bookingSchema).max(ITINERARY_LIMITS.maxBookings).optional(),
+  removals: z.array(z.strictObject({ wbTarget: removalTargetSchema, reason: text.nullish() })).max(ITINERARY_LIMITS.maxRemovals).optional(),
+  tripChanges: z.strictObject({
+    startDate: isoDate.nullish(),
+    endDate: isoDate.nullish(),
+    destinations: z.array(z.strictObject({ locationId: z.string().min(1).max(200), name: z.string().min(1).max(300) })).min(1).max(10).nullish(),
+    reason: boundedText(500).nullish(),
+  }).nullish(),
   assumptions: z.array(text).max(ITINERARY_LIMITS.maxAssumptions).optional(),
   openQuestions: z.array(z.strictObject({ id: key, text })).max(ITINERARY_LIMITS.maxOpenQuestions).optional(),
 });
@@ -202,6 +292,8 @@ export const dayRef = z.union([
 ]);
 
 export const savePlaceItemSchema = z.strictObject({
+  source: sourceEvidenceSchema.nullish(),
+  wbTarget: wbTargetSchema.nullish(),
   title,
   activityType: z.enum(ACTIVITY_TYPES).nullish(),
   time: time.nullish(),
@@ -212,10 +304,66 @@ export const savePlaceItemSchema = z.strictObject({
   estimatedCost: cost.nullish(),
   estimatedCostCurrency: currency.nullish(),
   needsBooking: z.boolean().nullish(),
+  ...bookingFacts,
+  freeCancelBy: isoDate.nullish(),
+  bookedOn: boundedText(100).nullish(),
+});
+
+const saveBookingBase = {
+  source: sourceEvidenceSchema.nullish(),
+  ref: key.optional(),
+  wbTarget: wbTargetSchema.nullish(),
+  title,
+  ...bookingFacts,
+};
+
+export const saveBookingInputSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...saveBookingBase,
+    kind: z.literal('lodging'),
+    checkInTime: time.nullish(), checkOutTime: time.nullish(),
+    checkInDate: isoDate,
+    checkOutDate: isoDate,
+    address: place.nullish(),
+    location: locationSchema.nullish(),
+    rooms: z.number().int().min(1).max(ITINERARY_LIMITS.maxRooms).nullish(),
+    refundBy: isoDate.nullish(),
+    notes: text.nullish(),
+  }),
+  z.strictObject({
+    ...saveBookingBase,
+    kind: z.literal('transfer'),
+    transferType: z.enum(WB_TRANSFER_TYPES).nullish(),
+    departureDate: isoDate,
+    departureTime: time.nullish(),
+    arrivalDate: isoDate.nullish(),
+    arrivalTime: time.nullish(),
+    from: place.nullish(),
+    to: place.nullish(),
+    carrier: boundedText(100).nullish(),
+    number: boundedText(40).nullish(),
+  }),
+  z.strictObject({
+    ...saveBookingBase,
+    kind: z.literal('car_rental'),
+    pickupTime: time.nullish(), dropoffTime: time.nullish(),
+    pickupDate: isoDate,
+    dropoffDate: isoDate.nullish(),
+    pickupLocation: place.nullish(),
+    dropoffLocation: place.nullish(),
+    vendor: boundedText(100).nullish(),
+    model: boundedText(100).nullish(),
+    notes: text.nullish(),
+  }),
+]);
+
+export const saveBookingActivityInputSchema = savePlaceItemSchema.extend({
+  day: dayRef.optional(),
 });
 
 export const patchOperationSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('add_item'), day: dayRef, item: itemSchema, position: z.number().int().min(0).max(ITINERARY_LIMITS.maxItemsPerDay).optional() }),
+  z.strictObject({ op: z.literal('add_booking'), booking: bookingSchema }),
   z.strictObject({ op: z.literal('update_item'), ref: key, set: z.record(z.string(), z.unknown()) }),
   z.strictObject({ op: z.literal('move_item'), ref: key, toDay: dayRef, position: z.number().int().min(0).max(ITINERARY_LIMITS.maxItemsPerDay).optional() }),
   z.strictObject({ op: z.literal('remove_item'), ref: key }),
@@ -241,6 +389,8 @@ export interface TripCalendarInput {
   startMonth?: number | null;
   startYear?: number | null;
   durationDays?: number | null;
+  /** The trip currency: a booking's real cost must be in it. */
+  currency?: string | null;
 }
 
 export interface TripCalendar {
@@ -251,7 +401,7 @@ export interface TripCalendar {
 }
 
 const DAY_MS = 86_400_000;
-const toIsoDay = (value: string | Date | null | undefined): string | null => {
+export const toIsoDay = (value: string | Date | null | undefined): string | null => {
   if (!value) return null;
   const text = value instanceof Date ? value.toISOString() : String(value);
   const day = text.slice(0, 10);
@@ -377,11 +527,29 @@ export const validateItineraryPayload = (raw: unknown, trip: TripCalendarInput):
     if (item.wbTarget && item.wbTarget.type !== 'activity') issues.push({ path: `unscheduled[${index}].wbTarget`, message: 'an unscheduled item can only be an activity' });
     itemCount += 1;
   });
+  (value.bookings ?? []).forEach((booking, index) => {
+    const path = `bookings[${index}]`;
+    noteRef(booking.ref, `${path}.ref`);
+    noteTarget(booking.wbTarget, `${path}.wbTarget`);
+    if (booking.wbTarget && booking.wbTarget.type !== booking.kind) issues.push({ path: `${path}.wbTarget`, message: `must point at a ${booking.kind} record` });
+    const [start, end, label] = booking.kind === 'lodging' ? [booking.checkInDate, booking.checkOutDate, 'checkOutDate']
+      : booking.kind === 'transfer' ? [booking.departureDate, booking.arrivalDate, 'arrivalDate']
+        : [booking.pickupDate, booking.dropoffDate, 'dropoffDate'];
+    if (end && end < start) issues.push({ path: `${path}.${label}`, message: 'must not be before the start date' });
+    if (booking.kind === 'lodging' && booking.checkOutDate === booking.checkInDate) issues.push({ path: `${path}.checkOutDate`, message: 'must be after checkInDate' });
+    itemCount += 1;
+  });
   (value.removals ?? []).forEach((removal, index) => {
     const k = `${removal.wbTarget.type}:${removal.wbTarget.id}`;
     if (targets.has(k)) issues.push({ path: `removals[${index}]`, message: 'an item cannot be both kept and removed' });
     noteTarget(removal.wbTarget, `removals[${index}].wbTarget`);
   });
+  if (value.tripChanges) {
+    const { startDate: from, endDate: to } = value.tripChanges;
+    if (Boolean(from) !== Boolean(to)) issues.push({ path: 'tripChanges', message: 'startDate and endDate go together' });
+    else if (from && to && to < from) issues.push({ path: 'tripChanges.endDate', message: 'must not be before startDate' });
+    else if (from && to && daysBetweenIso(from, to) + 1 > ITINERARY_LIMITS.maxDays) issues.push({ path: 'tripChanges.endDate', message: `a trip can be at most ${ITINERARY_LIMITS.maxDays} days long` });
+  }
   const questionIds = new Set<string>();
   (value.openQuestions ?? []).forEach((question, index) => {
     if (questionIds.has(question.id)) issues.push({ path: `openQuestions[${index}].id`, message: `question id "${question.id}" is used more than once` });
