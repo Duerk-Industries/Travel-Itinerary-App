@@ -34,7 +34,7 @@ const view: DraftView = {
       tripId: 'trip-1',
       basedOnRevision: null,
       days: [{ dayNumber: 1, date: '2027-04-12', items: [{ ref: 'cafe', kind: 'activity', title: 'Cafe de Flore' }] }],
-      bookings: [{ ref: 'hotel', kind: 'lodging', title: 'Hotel Montmartre', status: 'Booked', cost: 600, costCurrency: 'EUR', reference: 'HTL-889' }],
+      bookings: [{ ref: 'hotel', kind: 'lodging', title: 'Hotel Montmartre', status: 'Booked', cost: 600, costCurrency: 'EUR', reference: 'HTL-889', source: { kind: 'email', evidence: 'confirmation', subject: 'Your stay is confirmed', reason: 'Confirmed hotel near your arrival station', url: 'https://example.com/confirmation' } }],
     },
     suggestions: [],
     summary: null,
@@ -132,6 +132,10 @@ describe('InlineDraftProposals', () => {
     expect(screen.queryByTestId('inline-proposal-card-op-cafe')).toBeNull();
     expect(screen.getByText('Booking from Gemini')).toBeTruthy();
     expect(screen.getByText('Hotel Montmartre')).toBeTruthy();
+    expect(screen.getByText('Booked after acceptance')).toBeTruthy();
+    expect(screen.getByText('Email confirmation · Your stay is confirmed')).toBeTruthy();
+    expect(screen.getByText('Why: Confirmed hotel near your arrival station')).toBeTruthy();
+    expect(screen.getByText('Accept booking')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('inline-proposal-accept-op-hotel'));
     await waitFor(() => expect(onTripChanged).toHaveBeenCalledTimes(1));
@@ -142,17 +146,17 @@ describe('InlineDraftProposals', () => {
     expect(await screen.findByTestId('inline-proposal-card-op-hotel')).toBeTruthy();
   });
 
-  it('dismisses a single item from the author private draft via a new revision', async () => {
+  it('persists dismissal per traveler and can restore it without rewriting the draft', async () => {
     const fetchMock = (global as any).fetch as jest.Mock;
     let dismissed = false;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/itinerary-drafts')) return json(200, { drafts: [draft] });
       if (url.endsWith('/draft-1')) {
-        return json(200, dismissed ? { ...view, diff: { ...view.diff, operations: [view.diff.operations[1]] } } : view);
+        return json(200, { ...view, dismissedOperationIds: dismissed ? ['op-cafe'] : [] });
       }
-      if (url.endsWith('/revisions') && init?.method === 'POST') {
-        dismissed = true;
-        return json(201, { draft: { ...draft, latestRevision: 2 }, revision: { ...view.revision, revision: 2 } });
+      if (url.endsWith('/decisions') && init?.method === 'POST') {
+        dismissed = JSON.parse(String(init.body)).decision === 'dismissed';
+        return json(200, { dismissedOperationIds: dismissed ? ['op-cafe'] : [] });
       }
       return json(404, {});
     });
@@ -172,13 +176,16 @@ describe('InlineDraftProposals', () => {
     expect(await screen.findByTestId('inline-proposal-card-op-cafe')).toBeTruthy();
     fireEvent.press(screen.getByTestId('inline-proposal-dismiss-op-cafe'));
     await waitFor(() => {
-      const revCall = fetchMock.mock.calls.find(([url, init]: [string, RequestInit]) => url.endsWith('/revisions') && init?.method === 'POST');
+      const revCall = fetchMock.mock.calls.find(([url, init]: [string, RequestInit]) => url.endsWith('/decisions') && init?.method === 'POST');
       expect(revCall).toBeTruthy();
     }, { timeout: 2000 });
     await waitFor(() => expect(screen.queryByTestId('inline-proposal-card-op-cafe')).toBeNull(), { timeout: 2000 });
-    const revCall = fetchMock.mock.calls.find(([url, init]: [string, RequestInit]) => url.endsWith('/revisions') && init?.method === 'POST');
-    const sentPayload = JSON.parse(String(revCall[1].body)).payload;
-    expect(sentPayload.days).toEqual([]);
-    expect(sentPayload.bookings).toHaveLength(1);
+    const revCall = fetchMock.mock.calls.find(([url, init]: [string, RequestInit]) => url.endsWith('/decisions') && init?.method === 'POST');
+    expect(JSON.parse(String(revCall[1].body))).toEqual({ revision: 1, operationId: 'op-cafe', decision: 'dismissed' });
+    fireEvent.press(screen.getByTestId('inline-show-dismissed'));
+    expect(await screen.findByTestId('inline-proposal-card-op-cafe')).toBeTruthy();
+    fireEvent.press(screen.getByText('Restore'));
+    await waitFor(() => expect(dismissed).toBe(false));
+    expect(fetchMock.mock.calls.some(([url]: [string]) => url.endsWith('/revisions'))).toBe(false);
   });
 });

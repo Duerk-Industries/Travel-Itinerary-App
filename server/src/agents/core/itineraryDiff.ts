@@ -192,7 +192,7 @@ export const proposedBookingFields = (booking: WbBooking, position: number): Pro
     const addr = booking.address !== undefined ? text(booking.address) : locationText(booking.location);
     return {
       ...common,
-      startDate: booking.checkInDate,
+      startDate: booking.checkInDate, time: text(booking.checkInTime), endTime: text(booking.checkOutTime),
       endDate: booking.checkOutDate,
       locationText: addr,
       lat: booking.location === undefined ? undefined : booking.location?.lat ?? null,
@@ -212,7 +212,7 @@ export const proposedBookingFields = (booking: WbBooking, position: number): Pro
   // A new rental takes its company from the title when no vendor is given; a change never does.
   const vendor = booking.vendor !== undefined ? text(booking.vendor) : booking.wbTarget ? undefined : text(booking.title);
   return {
-    ...common, startDate: booking.pickupDate, endDate: text(booking.dropoffDate), locationText: text(booking.pickupLocation),
+    ...common, time: text(booking.pickupTime), endTime: text(booking.dropoffTime), startDate: booking.pickupDate, endDate: text(booking.dropoffDate), locationText: text(booking.pickupLocation),
     endLocationText: text(booking.dropoffLocation), provider: vendor, vehicle: text(booking.model), notes: text(booking.notes),
   };
 };

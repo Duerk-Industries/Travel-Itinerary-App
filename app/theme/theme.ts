@@ -6637,6 +6637,7 @@ const styleFactories = {
   spinner: { color: c.onCta },
   }),
   itineraryDraftsPanel: ({ colors: c }: AppTheme, {}: ThemeStyleValues): any => ({
+  reviewInput: { borderWidth: 1, borderColor: c.border, borderRadius: 6, padding: 8, minHeight: 44, color: c.text, backgroundColor: c.background },
   banner: { borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, marginVertical: 8, backgroundColor: c.surface, gap: 4 },
   bannerTitle: { fontSize: 15, fontWeight: '600', color: c.text },
   muted: { color: c.textMuted, fontSize: 13 },

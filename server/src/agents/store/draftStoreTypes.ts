@@ -34,7 +34,7 @@ export interface BookingRecord {
   startDate: string;
   /** YYYY-MM-DD or '': check-out, arrival or drop-off. */
   endDate: string;
-  /** Transfers only: departure and arrival times (HH:mm or ''). */
+  /** Check-in/out, departure/arrival or pickup/dropoff wall times (HH:mm or ''). */
   startTime: string;
   endTime: string;
   /** Address, departure place or pick-up place. */

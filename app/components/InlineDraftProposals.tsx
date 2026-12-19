@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import { Linking, Text, TouchableOpacity, View } from 'react-native';
 import KeyboardAwareModal from './KeyboardAwareModal';
 import ItineraryDraftReview from './ItineraryDraftReview';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -10,14 +10,14 @@ import {
   applyDraftOperations,
   bookingFactsSummary,
   describeChange,
-  discardDraft,
+  decideDraftProposal,
   fetchDrafts,
   fetchDraftView,
   filterInlineOperations,
+  inlineProposalEvidence,
+  inlineProposalStatus,
   newOperationKey,
   OPERATION_LABELS,
-  removeItemFromPayload,
-  saveDraftRevision,
   undoDraftApplication,
   type DraftApi,
   type DraftView,
@@ -42,8 +42,6 @@ type LastApplied = {
   title: string;
 };
 
-const MAX_INLINE_DRAFTS = 5;
-
 export const InlineDraftProposals: React.FC<Props> = ({
   backendUrl,
   headers,
@@ -62,15 +60,14 @@ export const InlineDraftProposals: React.FC<Props> = ({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastApplied, setLastApplied] = useState<LastApplied | null>(null);
-  const [dismissedKeys, setDismissedKeys] = useState<Record<string, boolean>>({});
+  const [showDismissed, setShowDismissed] = useState(false);
   const [openReview, setOpenReview] = useState<{ draftId: string } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const drafts = await fetchDrafts(api, tripId);
       const active = drafts
-        .filter((d) => d.status !== 'discarded' && d.status !== 'superseded')
-        .slice(0, MAX_INLINE_DRAFTS);
+        .filter((d) => d.status === 'open' || d.status === 'partially_applied');
       if (!active.length) {
         setViews([]);
         return;
@@ -90,8 +87,7 @@ export const InlineDraftProposals: React.FC<Props> = ({
       try {
         const drafts = await fetchDrafts(api, tripId);
         const openDrafts = drafts
-          .filter((d) => d.status !== 'discarded' && d.status !== 'superseded')
-          .slice(0, MAX_INLINE_DRAFTS);
+          .filter((d) => d.status === 'open' || d.status === 'partially_applied');
         if (!openDrafts.length) {
           if (active) setViews([]);
           return;
@@ -126,9 +122,9 @@ export const InlineDraftProposals: React.FC<Props> = ({
   }, [refresh, tripId]);
 
   const items = useMemo(() => {
-    const matched = filterInlineOperations(views, filter);
-    return matched.filter((item) => !dismissedKeys[`${item.draft.id}:${item.op.id}`]);
-  }, [views, filter, dismissedKeys]);
+    return filterInlineOperations(showDismissed ? views.map(view => ({ ...view, dismissedOperationIds: [] })) : views, filter);
+  }, [views, filter, showDismissed]);
+  const dismissedCount = views.reduce((sum, view) => sum + (view.dismissedOperationIds?.length ?? 0), 0);
 
   const handleAccept = async (item: InlineProposalItem) => {
     const key = `${item.draft.id}:${item.op.id}`;
@@ -177,26 +173,11 @@ export const InlineDraftProposals: React.FC<Props> = ({
   const handleDismiss = async (item: InlineProposalItem) => {
     const key = `${item.draft.id}:${item.op.id}`;
     if (busyKey) return;
-    const canEditPrivate =
-      item.draft.visibility === 'private' &&
-      Boolean(currentUserId) &&
-      item.draft.createdBy === currentUserId &&
-      Boolean(item.op.ref);
-
-    if (!canEditPrivate || !item.op.ref) {
-      setDismissedKeys((prev) => ({ ...prev, [key]: true }));
-      return;
-    }
-
     setBusyKey(key);
     setError(null);
     try {
-      const nextPayload = removeItemFromPayload(item.payload, item.op.ref, item.draft.latestRevision);
-      if (nextPayload) {
-        await saveDraftRevision(api, tripId, item.draft.id, nextPayload);
-      } else {
-        await discardDraft(api, tripId, item.draft.id);
-      }
+      const isDismissed = views.some(view => view.draft.id === item.draft.id && view.dismissedOperationIds?.includes(item.op.id));
+      await decideDraftProposal(api, tripId, item.draft.id, item.revision, item.op.id, isDismissed ? 'restored' : 'dismissed');
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not dismiss this proposal.');
@@ -205,7 +186,7 @@ export const InlineDraftProposals: React.FC<Props> = ({
     }
   };
 
-  if (!items.length && !lastApplied && !openReview) return null;
+  if (!items.length && !dismissedCount && !lastApplied && !openReview && !error) return null;
 
   return (
     <View style={s.container} testID="inline-draft-proposals">
@@ -231,6 +212,8 @@ export const InlineDraftProposals: React.FC<Props> = ({
         </Text>
       ) : null}
 
+      {dismissedCount ? <TouchableOpacity accessibilityRole="button" onPress={() => setShowDismissed(value => !value)} testID="inline-show-dismissed"><Text style={s.secondaryText}>{showDismissed ? 'Hide dismissed proposals' : `Show dismissed proposals (${dismissedCount})`}</Text></TouchableOpacity> : null}
+
       {items.length ? (
         <View style={s.headerRow}>
           <Text style={s.heading}>
@@ -245,6 +228,10 @@ export const InlineDraftProposals: React.FC<Props> = ({
         const facts = bookingFactsSummary(item.op, tripCurrency);
         const added = addedItemDetails(item.op);
         const updateChanges = item.op.kind === 'update' ? item.op.changes.slice(0, 4) : [];
+        const evidence = inlineProposalEvidence(item);
+        const isDismissed = views.some(view => view.draft.id === item.draft.id && view.dismissedOperationIds?.includes(item.op.id));
+        const sourceUrl = evidence?.url?.startsWith('https://') ? evidence.url : null;
+        const proposalDate = item.payload.days.find(day => day.items.some(entry => entry.ref === item.op.ref))?.date;
 
         return (
           <View key={key} style={s.card} testID={`inline-proposal-card-${item.op.id}`}>
@@ -253,6 +240,13 @@ export const InlineDraftProposals: React.FC<Props> = ({
               <Text style={s.kindBadge}>{OPERATION_LABELS[item.op.kind]}</Text>
             </View>
             <Text style={s.title}>{item.op.title}</Text>
+            <Text style={s.meta}>{inlineProposalStatus(item)}</Text>
+            {item.op.day ? <Text style={s.meta}>Day {item.op.day}{proposalDate ? ` · ${proposalDate}` : ''}</Text> : null}
+            {evidence ? <Text style={s.meta}>{evidence.kind === 'email' ? `Email ${evidence.evidence ?? 'source'}` : evidence.kind === 'web' ? 'Web source' : evidence.kind === 'user' ? 'Traveler supplied' : 'Assistant suggestion'}{evidence.subject ? ` · ${evidence.subject}` : ''}</Text> : null}
+            {evidence?.reason ? <Text style={s.meta}>Why: {evidence.reason}</Text> : null}
+            {evidence?.receivedAt ? <Text style={s.meta}>Source received: {new Date(evidence.receivedAt).toLocaleString()}</Text> : null}
+            {sourceUrl ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(sourceUrl)}><Text style={s.secondaryText}>Open source</Text></TouchableOpacity> : null}
+            {item.op.possibleDuplicateOf ? <Text style={s.meta}>Possible existing booking. Review before adding.</Text> : null}
             {facts ? <Text style={s.facts}>{facts}</Text> : null}
             {item.op.kind === 'add' ? (
               <>
@@ -281,7 +275,7 @@ export const InlineDraftProposals: React.FC<Props> = ({
                   testID={`inline-proposal-accept-${item.op.id}`}
                 >
                   <Text style={s.acceptText}>
-                    {isBusy ? 'Saving...' : item.op.kind === 'update' ? 'Apply update' : 'Add to trip'}
+                    {isBusy ? 'Saving...' : item.op.kind === 'update' ? 'Apply update' : item.op.changes.some(change => change.field === 'status' && change.to === 'Booked') ? 'Accept booking' : 'Add to trip'}
                   </Text>
                 </TouchableOpacity>
 
@@ -301,7 +295,7 @@ export const InlineDraftProposals: React.FC<Props> = ({
                   accessibilityRole="button"
                   testID={`inline-proposal-dismiss-${item.op.id}`}
                 >
-                  <Text style={s.dismissText}>Dismiss</Text>
+                  <Text style={s.dismissText}>{isDismissed ? 'Restore' : 'Dismiss'}</Text>
                 </TouchableOpacity>
               </View>
             ) : null}

@@ -136,12 +136,23 @@ export const placeDetailsSchema = z.strictObject({
   savedList: placeDetailText.nullish(),
 });
 
+export const sourceEvidenceSchema = z.strictObject({
+  kind: z.enum(['email', 'web', 'user', 'ai']),
+  provider: boundedText(100).nullish(), messageId: boundedText(500).nullish(),
+  accountId: boundedText(200).nullish(), itemKey: boundedText(200).nullish(),
+  subject: boundedText(300).nullish(), url: httpsUrl.nullish(),
+  receivedAt: z.string().datetime({ offset: true }).nullish(),
+  evidence: z.enum(['confirmation', 'quote', 'cancellation', 'suggestion']).nullish(),
+  reason: boundedText(500).nullish(),
+});
+
 const itemBase = {
   ref: key,
   wbTarget: wbTargetSchema.nullish(),
   title,
   time: time.nullish(),
   notes: text.nullish(),
+  source: sourceEvidenceSchema.nullish(),
 };
 
 /** Booking facts: a person applies them (§ booked items and real costs). */
@@ -191,12 +202,14 @@ const bookingBase = {
   wbTarget: wbTargetSchema.nullish(),
   title,
   ...bookingFacts,
+  source: sourceEvidenceSchema.nullish(),
 };
 const place = boundedText(300);
 
 const lodgingBookingSchema = z.strictObject({
   ...bookingBase,
   kind: z.literal('lodging'),
+    checkInTime: time.nullish(), checkOutTime: time.nullish(),
   checkInDate: isoDate,
   checkOutDate: isoDate,
   address: place.nullish(),
@@ -223,6 +236,7 @@ const transferBookingSchema = z.strictObject({
 const carRentalBookingSchema = z.strictObject({
   ...bookingBase,
   kind: z.literal('car_rental'),
+    pickupTime: time.nullish(), dropoffTime: time.nullish(),
   pickupDate: isoDate,
   dropoffDate: isoDate.nullish(),
   pickupLocation: place.nullish(),
@@ -272,6 +286,7 @@ export const dayRef = z.union([
 ]);
 
 export const savePlaceItemSchema = z.strictObject({
+  source: sourceEvidenceSchema.nullish(),
   wbTarget: wbTargetSchema.nullish(),
   title,
   activityType: z.enum(ACTIVITY_TYPES).nullish(),
@@ -289,6 +304,7 @@ export const savePlaceItemSchema = z.strictObject({
 });
 
 const saveBookingBase = {
+  source: sourceEvidenceSchema.nullish(),
   ref: key.optional(),
   wbTarget: wbTargetSchema.nullish(),
   title,
@@ -299,6 +315,7 @@ export const saveBookingInputSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     ...saveBookingBase,
     kind: z.literal('lodging'),
+    checkInTime: time.nullish(), checkOutTime: time.nullish(),
     checkInDate: isoDate,
     checkOutDate: isoDate,
     address: place.nullish(),
@@ -323,6 +340,7 @@ export const saveBookingInputSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     ...saveBookingBase,
     kind: z.literal('car_rental'),
+    pickupTime: time.nullish(), dropoffTime: time.nullish(),
     pickupDate: isoDate,
     dropoffDate: isoDate.nullish(),
     pickupLocation: place.nullish(),

@@ -120,14 +120,14 @@ export const joinLodgingNotes = (notes: string | null, reference: string | null)
 export const bookingFields = (b: BookingRecord): DraftItemFields => ({
   ...emptyFields(b.kind),
   title: bookingLabel(b),
-  time: b.kind === 'transfer' ? textOrNull(b.startTime) : null,
+  time: textOrNull(b.startTime),
   locationText: textOrNull(b.location),
   lat: b.kind === 'lodging' ? numberOrNull(b.lat) : null,
   lng: b.kind === 'lodging' ? numberOrNull(b.lng) : null,
   notes: b.kind === 'transfer' ? null : b.kind === 'lodging' ? splitLodgingNotes(b.notes).notes : textOrNull(b.notes),
   startDate: textOrNull(b.startDate),
   endDate: textOrNull(b.endDate),
-  endTime: b.kind === 'transfer' ? textOrNull(b.endTime) : null,
+  endTime: textOrNull(b.endTime),
   endLocationText: b.kind === 'lodging' ? null : textOrNull(b.endLocation),
   provider: b.kind === 'lodging' ? null : textOrNull(b.provider),
   serviceNumber: b.kind === 'transfer' ? textOrNull(b.serviceNumber) : null,
@@ -260,7 +260,7 @@ const bookingFromFields = (item: LiveItem): WbBooking => {
   const common = { ref: targetKey(item.target), wbTarget: item.target, title: f.title, status };
   if (f.kind === 'lodging') {
     return {
-      ...common, kind: 'lodging', checkInDate: f.startDate ?? '', checkOutDate: f.endDate ?? '', address: f.locationText, rooms: f.rooms ?? null,
+      ...common, kind: 'lodging', checkInTime: f.time, checkOutTime: f.endTime, checkInDate: f.startDate ?? '', checkOutDate: f.endDate ?? '', address: f.locationText, rooms: f.rooms ?? null,
       ...(f.freeCancelBy ? { refundBy: f.freeCancelBy } : {}),
       ...(f.lat != null && f.lng != null ? { location: { lat: f.lat, lng: f.lng } } : {}),
     };
@@ -273,7 +273,7 @@ const bookingFromFields = (item: LiveItem): WbBooking => {
     };
   }
   return {
-    ...common, kind: 'car_rental', pickupDate: f.startDate ?? '', dropoffDate: f.endDate ?? null, pickupLocation: f.locationText,
+    ...common, kind: 'car_rental', pickupTime: f.time, dropoffTime: f.endTime, pickupDate: f.startDate ?? '', dropoffDate: f.endDate ?? null, pickupLocation: f.locationText,
     dropoffLocation: f.endLocationText ?? null, vendor: f.provider ?? null, model: f.vehicle ?? null,
   };
 };

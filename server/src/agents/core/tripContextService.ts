@@ -10,6 +10,7 @@ import * as db from '../../db';
 import type { CarRental, Flight, Lodging, WbItem, WbItinerary, WbTarget } from '../../types';
 import { addDaysIso, daysBetweenIso, tripCalendar } from './itinerarySchema';
 import { liveToWbItinerary, PROTECTED_STATUSES, projectLive } from './liveProjection';
+import { tripClock } from './tripClock';
 
 export const TRIP_CONTEXT_SCHEMA = 'wb-trip-context/v1';
 
@@ -26,8 +27,10 @@ export interface TripContextOptions {
   includeCosts: boolean;
   /** Include travelers' first names (never last names or emails). */
   includeTravelerNames: boolean;
-  /** Override for today's ISO date (YYYY-MM-DD), used in tests. Defaults to current UTC date. */
+  /** Override for today's ISO date (YYYY-MM-DD), used in tests. Defaults to destination-local date. */
   today?: string;
+  now?: Date;
+  timezone?: string;
 }
 
 export type TripPhase = 'upcoming' | 'in_progress' | 'past' | 'undated';
@@ -35,7 +38,7 @@ export type TripPhase = 'upcoming' | 'in_progress' | 'past' | 'undated';
 type Place = { date: string | null; time: string | null; place: string | null; code: string | null };
 export type TripAnchor =
   | { kind: 'transfer'; wbTarget: { type: 'transfer'; id: string }; mode: string; status: string; fixed: boolean; carrier: string | null; departure: Place; arrival: Place }
-  | { kind: 'lodging'; wbTarget: { type: 'lodging'; id: string }; status: string; fixed: boolean; name: string; address: string | null; lat: number | null; lng: number | null; checkIn: string | null; checkOut: string | null }
+  | { kind: 'lodging'; wbTarget: { type: 'lodging'; id: string }; status: string; fixed: boolean; name: string; address: string | null; lat: number | null; lng: number | null; checkIn: string | null; checkOut: string | null; checkInTime: string | null; checkOutTime: string | null }
   | { kind: 'car_rental'; wbTarget: { type: 'car_rental'; id: string }; status: string; fixed: boolean; pickup: Place; dropoff: Place };
 
 export interface TripContext {
@@ -53,6 +56,9 @@ export interface TripContext {
     startYear: number | null;
     durationDays: number;
     today: string;
+    localTime: string;
+    timezone: string;
+    timezoneSource: string;
     tripPhase: TripPhase;
     currentDayNumber: number | null;
     currency?: string | null;
@@ -132,6 +138,8 @@ const lodgingAnchor = (lodging: Lodging): TripAnchor => ({
   lng: coord(lodging.lng),
   checkIn: day(lodgingField(lodging, 'checkInDate', 'check_in_date')),
   checkOut: day(lodgingField(lodging, 'checkOutDate', 'check_out_date')),
+  checkInTime: time(lodgingField(lodging, 'checkInTime', 'check_in_time')),
+  checkOutTime: time(lodgingField(lodging, 'checkOutTime', 'check_out_time')),
 });
 
 const rentalAnchor = (rental: CarRental): TripAnchor => ({
@@ -139,8 +147,8 @@ const rentalAnchor = (rental: CarRental): TripAnchor => ({
   wbTarget: { type: 'car_rental', id: rental.id },
   status: String(rental.status),
   fixed: isFixed(rental.status),
-  pickup: { date: day(pick(rental, 'pickupDate', 'pickup_date')), time: null, place: text(pick(rental, 'pickupLocation', 'pickup_location'), 200), code: null },
-  dropoff: { date: day(pick(rental, 'dropoffDate', 'dropoff_date')), time: null, place: text(pick(rental, 'dropoffLocation', 'dropoff_location'), 200), code: null },
+  pickup: { date: day(pick(rental, 'pickupDate', 'pickup_date')), time: time(pick(rental, 'pickupTime', 'pickup_time')), place: text(pick(rental, 'pickupLocation', 'pickup_location'), 200), code: null },
+  dropoff: { date: day(pick(rental, 'dropoffDate', 'dropoff_date')), time: time(pick(rental, 'dropoffTime', 'dropoff_time')), place: text(pick(rental, 'dropoffLocation', 'dropoff_location'), 200), code: null },
 });
 
 const withoutEstimates = (item: WbItem): WbItem => {
@@ -153,11 +161,18 @@ const withoutEstimates = (item: WbItem): WbItem => {
 const withoutNotes = (item: WbItem): WbItem => ({ ...item, notes: null } as WbItem);
 
 /** The live itinerary as wb-itinerary/v1, with estimates only when costs may be shown. */
-export const redactItinerary = (itinerary: WbItinerary, includeCosts: boolean): WbItinerary => (includeCosts ? itinerary : {
-  ...itinerary,
-  days: itinerary.days.map((d) => ({ ...d, items: d.items.map(withoutEstimates) })),
-  unscheduled: (itinerary.unscheduled ?? []).map((item) => withoutEstimates(item) as typeof item),
-});
+export const redactItinerary = (itinerary: WbItinerary, includeCosts: boolean): WbItinerary => {
+  const clean = <T extends WbItem | import('../../types').WbBooking>(item: T): T => {
+    const copy = { ...item };
+    delete copy.source; // Mailbox ids/subjects are review evidence, not external trip context.
+    if (!includeCosts) {
+      for (const key of ['estimatedCost', 'estimatedCostCurrency', 'cost', 'costCurrency']) delete (copy as unknown as Record<string, unknown>)[key];
+    }
+    return copy;
+  };
+  return { ...itinerary, days: itinerary.days.map(d => ({ ...d, items: d.items.map(clean) })),
+    unscheduled: itinerary.unscheduled?.map(clean), bookings: itinerary.bookings?.map(clean) };
+};
 
 /** The live itinerary of a trip, read without locking, plus its revision and protected items. */
 export const loadLiveItinerary = async (tripId: string): Promise<WbItinerary & { protectedTargets: WbTarget[] }> => {
@@ -202,7 +217,8 @@ export const buildTripContext = async (userId: string, tripId: string, options: 
     ...rentals.filter((r) => String(r.status) !== 'Cancelled').map(rentalAnchor),
   ].slice(0, MAX_ANCHORS);
 
-  const todayIso = day(options.today) ?? new Date().toISOString().slice(0, 10);
+  const clock = await tripClock(tripId, userId, flights, options.now, options.timezone);
+  const todayIso = day(options.today) ?? clock.date;
   const startDate = calendar.mode === 'dated' ? calendar.startDate : null;
   const endDate = calendar.mode === 'dated'
     ? (day(trip.endDate) ?? (startDate ? addDaysIso(startDate, Math.max(0, calendar.durationDays - 1)) : null))
@@ -233,6 +249,9 @@ export const buildTripContext = async (userId: string, tripId: string, options: 
       startYear: trip.startYear ?? null,
       durationDays: calendar.durationDays,
       today: todayIso,
+      localTime: clock.time,
+      timezone: clock.timezone,
+      timezoneSource: clock.timezoneSource,
       tripPhase,
       currentDayNumber,
       ...(options.includeCosts ? { currency: trip.currency ?? null } : {}),

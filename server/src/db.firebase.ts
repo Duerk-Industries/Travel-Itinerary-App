@@ -2062,7 +2062,7 @@ export const deleteWebUserAndCleanup = async (userId: string): Promise<void> => 
     db.collection('billing_subscriptions').where('userId', '==', userId).get(),
     db.collection('privacy_choice_events').where('userId', '==', userId).get(),
   ]);
-  for (const [collection, field] of [['trip_blog_privacy_choices', 'userId'], ['operation_receipts', 'userId'], ['notification_work', 'data.userId'], ['notification_work', 'data.ownerId']]) {
+  for (const [collection, field] of [['trip_review_schedules', 'userId'], ['trip_blog_privacy_choices', 'userId'], ['operation_receipts', 'userId'], ['notification_work', 'data.userId'], ['notification_work', 'data.ownerId']]) {
     for (;;) {
       const page = await db.collection(collection).where(field, '==', userId).limit(200).get();
       if (page.empty) break;
@@ -2721,7 +2721,7 @@ export const updateTripCovering = async (
 const deleteAllTripArtifacts = async (tripId: string): Promise<void> => {
   const db = getDb();
   // Itinerary drafts and everything hanging off them (Phase 0 record §0.6: trip deletion cascades).
-  for (const collection of ['trip_blog_privacy_choices', 'blog_visibility_transitions', 'itinerary_draft_feedback', 'itinerary_draft_applications',
+  for (const collection of ['trip_review_schedules', 'trip_blog_privacy_choices', 'blog_visibility_transitions', 'itinerary_draft_feedback', 'itinerary_draft_applications',
     'itinerary_draft_bases', 'itinerary_draft_revisions', 'itinerary_draft_lineage', 'domain_event_outbox', 'itinerary_drafts']) {
     for (;;) {
       const page = await db.collection(collection).where('tripId', '==', tripId).limit(200).get();
@@ -10600,3 +10600,26 @@ export { getTripMoneyMetadata, saveTripMoneyMetadata, getLastExpenseCurrency, se
 // Itinerary drafts (agents/store): one store object per adapter, shared business logic in agents/core.
 export { firebaseDraftStore as itineraryDraftStore } from './agents/store/firebaseDraftStore';
 export { firebaseAgentAuthStore as agentAuthStore } from './agents/store/firebaseAgentAuthStore';
+
+export const getTripReviewSchedule = async (id: string): Promise<import('./types').TripReviewSchedule | null> =>
+  (await getDb().collection('trip_review_schedules').doc(id).get()).data()?.data ?? null;
+export const saveTripReviewSchedule = async (schedule: import('./types').TripReviewSchedule): Promise<void> => {
+  await getDb().collection('trip_review_schedules').doc(schedule.id).set({ data: schedule, userId: schedule.userId, tripId: schedule.tripId, enabled: schedule.enabled, dueAt: schedule.nextRunAt, leaseToken: null, leaseUntil: 0 });
+};
+export const dueTripReviewSchedules = async (now: number): Promise<import('./types').TripReviewSchedule[]> => {
+  const page = await getDb().collection('trip_review_schedules').where('enabled', '==', true).where('dueAt', '<=', now).orderBy('dueAt').limit(50).get();
+  return page.docs.map(doc => doc.data()).filter(row => row.leaseUntil <= now).slice(0,10).map(row => row.data);
+};
+export const claimTripReviewSchedule = async (id: string, now: number, token: string): Promise<boolean> => getDb().runTransaction(async tx => {
+  const ref=getDb().collection('trip_review_schedules').doc(id); const row=(await tx.get(ref)).data();
+  if (!row || !row.enabled || row.dueAt > now || row.leaseUntil > now) return false;
+  tx.update(ref,{leaseToken:token,leaseUntil:now+600000}); return true;
+});
+export const finishTripReviewSchedule = async (schedule: import('./types').TripReviewSchedule, token: string): Promise<boolean> => getDb().runTransaction(async tx => {
+  const ref=getDb().collection('trip_review_schedules').doc(schedule.id); const row=(await tx.get(ref)).data();
+  if (!row || row.leaseToken !== token) return false;
+  tx.update(ref,{data:schedule,enabled:schedule.enabled,dueAt:schedule.nextRunAt,leaseToken:null,leaseUntil:0}); return true;
+});
+
+export const listTripReviewSchedulesForUser = async (userId: string): Promise<import('./types').TripReviewSchedule[]> =>
+  (await getDb().collection('trip_review_schedules').where('userId', '==', userId).get()).docs.map(doc => doc.data().data);

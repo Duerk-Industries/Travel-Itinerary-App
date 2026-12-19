@@ -979,3 +979,15 @@ export const listDismissedActivitySuggestions = async (...args: Parameters<Retur
   adapter().listDismissedActivitySuggestions(...args);
 export const restoreDismissedActivitySuggestions = async (...args: Parameters<ReturnType<typeof adapter>['restoreDismissedActivitySuggestions']>) =>
   adapter().restoreDismissedActivitySuggestions(...args);
+
+export const getTripReviewSchedule = async (...args: Parameters<ReturnType<typeof adapter>['getTripReviewSchedule']>) => adapter().getTripReviewSchedule(...args);
+
+export const saveTripReviewSchedule = async (...args: Parameters<ReturnType<typeof adapter>['saveTripReviewSchedule']>) => adapter().saveTripReviewSchedule(...args);
+
+export const dueTripReviewSchedules = async (...args: Parameters<ReturnType<typeof adapter>['dueTripReviewSchedules']>) => adapter().dueTripReviewSchedules(...args);
+
+export const claimTripReviewSchedule = async (...args: Parameters<ReturnType<typeof adapter>['claimTripReviewSchedule']>) => adapter().claimTripReviewSchedule(...args);
+
+export const finishTripReviewSchedule = async (...args: Parameters<ReturnType<typeof adapter>['finishTripReviewSchedule']>) => adapter().finishTripReviewSchedule(...args);
+
+export const listTripReviewSchedulesForUser = async (...args: Parameters<ReturnType<typeof adapter>['listTripReviewSchedulesForUser']>) => adapter().listTripReviewSchedulesForUser(...args);

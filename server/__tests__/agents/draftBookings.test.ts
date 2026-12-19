@@ -14,6 +14,7 @@ import { loadLiveItinerary } from '../../src/agents/core/tripContextService';
 import type { DraftOperation, WbBooking, WbItinerary } from '../../src/types';
 import { makeAdminUser, seedTiersForTest } from '../helpers';
 import { docs, isFirebase, sql } from '../providerRows';
+import { decideProposal, dismissedProposals } from '../../src/agents/core/proposalDecisions';
 
 // Drafts that add and change lodging, transfers and car rentals, and record what a confirmation
 // says (Booked, real cost, confirmation number) once a person accepts it. Runs on pg-mem by
@@ -36,7 +37,7 @@ const payload = (tripId: string, bookings: WbBooking[], extra: Partial<WbItinera
 /** What a confirmation email says, as an assistant would write it. */
 const confirmedLodging = (over: Partial<WbBooking> = {}): WbBooking => ({
   ref: 'signal-mountain', kind: 'lodging', title: 'Signal Mountain Lodge', checkInDate: '2027-07-06', checkOutDate: '2027-07-09',
-  address: 'Inner Park Rd, Moran, WY', rooms: 1, status: 'Booked', cost: 900, reference: 'SML-4471', notes: 'Lakeview room', ...over,
+  address: 'Inner Park Rd, Moran, WY', checkInTime: '16:00', checkOutTime: '10:00', rooms: 1, status: 'Booked', cost: 900, reference: 'SML-4471', notes: 'Lakeview room', ...over,
 } as WbBooking);
 const confirmedFlight: WbBooking = {
   ref: 'ua-1234', kind: 'transfer', title: 'United 1234', transferType: 'Flight', departureDate: '2027-07-06', departureTime: '08:15',
@@ -45,7 +46,7 @@ const confirmedFlight: WbBooking = {
 };
 const confirmedCar: WbBooking = {
   ref: 'hertz', kind: 'car_rental', title: 'Hertz', pickupDate: '2027-07-06', dropoffDate: '2027-07-15',
-  pickupLocation: 'Jackson Hole Airport', dropoffLocation: 'Jackson Hole Airport', model: 'Jeep Wrangler', status: 'Booked', cost: 610, reference: 'H-99812',
+  pickupLocation: 'Jackson Hole Airport', dropoffLocation: 'Jackson Hole Airport', pickupTime: '12:30', dropoffTime: '09:15', model: 'Jeep Wrangler', status: 'Booked', cost: 610, reference: 'H-99812',
 };
 
 describe('itinerary drafts: bookings', () => {
@@ -93,6 +94,9 @@ describe('itinerary drafts: bookings', () => {
     // Lodging has no confirmation-number column: it is kept as a notes line the engine reads back.
     expect(lodging.notes).toBe('Lakeview room\nConfirmation: SML-4471');
     expect(isoDay(lodging.checkInDate ?? lodging.check_in_date)).toBe('2027-07-06');
+    const liveWithTimes = await loadLiveItinerary(tripId);
+    expect(liveWithTimes.bookings?.find(b => b.kind === 'lodging')).toMatchObject({ checkInTime: '16:00', checkOutTime: '10:00' });
+    expect(liveWithTimes.bookings?.find(b => b.kind === 'car_rental')).toMatchObject({ pickupTime: '12:30', dropoffTime: '09:15' });
     expect(isoDay(lodging.checkOutDate ?? lodging.check_out_date)).toBe('2027-07-09');
     expect(Number(lodging.totalCost ?? lodging.total_cost)).toBe(900);
     expect(Number(lodging.costPerNight ?? lodging.cost_per_night)).toBe(300);
@@ -171,7 +175,7 @@ describe('itinerary drafts: bookings', () => {
     const [op] = diff.operations;
     expect(op.kind).toBe('update');
     expect(op.requiresHuman).toBe(true);
-    expect(op.changes.map((c) => c.field).sort()).toEqual(['cost', 'endDate', 'reference', 'status']);
+    expect(op.changes.map((c) => c.field).sort()).toEqual(['cost', 'endDate', 'endTime', 'reference', 'status', 'time']);
     const applied = await applyDraft(human(owner), tripId, draft.id, { revision: 1, operationIds: [op.id], operationKey: 'accept-change' });
 
     let [lodging] = await db.listLodgings(owner, tripId) as any[];
@@ -233,6 +237,43 @@ describe('itinerary drafts: bookings', () => {
     expect(lodgingExpense).toBeTruthy();
     expect(Number(lodgingExpense.amount)).toBe(900);
     expect(lodgingExpense.currency).toBe('EUR');
+  });
+
+  it('deduplicates the same email reservation across independent AI connections', async () => {
+    const tripId = await newTrip();
+    const booking = confirmedLodging({ source: { kind: 'email', provider: 'gmail', messageId: 'opaque-message', itemKey: 'hotel-1', evidence: 'confirmation' } });
+    const first = await createDraft(agent(owner), tripId, { payload: payload(tripId, [booking]), source });
+    const other = await createDraft({ ...agent(owner), grantId: 'another-ai' }, tripId, {
+      payload: payload(tripId, [{ ...booking, ref: 'another-ref' }]), source: { ...source, grantId: 'another-ai' },
+    });
+    expect(first.revision.lineage[booking.ref]).toBe(other.revision.lineage['another-ref']);
+    const preview = await previewDraft(human(owner), tripId, first.draft.id);
+    await applyDraft(human(owner), tripId, first.draft.id, { revision: 1, operationIds: all(preview.diff.operations), operationKey: 'first-email-accept' });
+    const remaining = await previewDraft(human(owner), tripId, other.draft.id);
+    expect(remaining.diff.operations.filter(op => op.kind === 'add')).toEqual([]);
+    expect(await db.listLodgings(owner, tripId)).toHaveLength(1);
+  });
+
+  it('keeps dismissals durable and personal, validates stale revisions, and restores a booking proposal', async () => {
+    const tripId = await newTrip();
+    const { draft } = await createDraft(agent(owner), tripId, { payload: payload(tripId, [confirmedLodging()]), source });
+    const { diff } = await previewDraft(human(owner), tripId, draft.id);
+    const operationId = diff.operations[0].id;
+    await decideProposal(human(owner), tripId, draft.id, 1, operationId, 'dismissed');
+    expect(await dismissedProposals(draft.id, owner)).toEqual([operationId]);
+    expect(await dismissedProposals(draft.id, 'someone-else')).toEqual([]);
+    await expectCode(decideProposal(human(owner), tripId, draft.id, 2, operationId, 'restored'), 'REVISION_CONFLICT');
+    await decideProposal(human(owner), tripId, draft.id, 1, operationId, 'restored');
+    expect(await dismissedProposals(draft.id, owner)).toEqual([]);
+    expect((await previewDraft(human(owner), tripId, draft.id)).revision.revision).toBe(1);
+  });
+
+  it('requires confirmation evidence for booked email items and rejects repeated source keys in one draft', async () => {
+    const tripId = await newTrip();
+    const quote = confirmedLodging({ source: { kind: 'email', messageId: 'email', evidence: 'quote', itemKey: 'hotel' } });
+    await expectCode(createDraft(agent(owner), tripId, { payload: payload(tripId, [quote]), source }), 'CONFIRMATION_REQUIRED');
+    const proposed = { ...quote, status: 'Proposed' as const };
+    await expectCode(createDraft(agent(owner), tripId, { payload: payload(tripId, [proposed, { ...proposed, ref: 'copy' }]), source }), 'DUPLICATE_EMAIL_ITEM');
   });
 
   it('refuses removals of bookings, invalid date ranges, and strips costs from an assistant without cost access', async () => {

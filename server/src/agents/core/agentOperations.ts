@@ -22,6 +22,7 @@ import { addRevision, createDraft, previewDraft, type DraftActor } from './itine
 import { applyPatchOperations, type PatchOperation } from './itineraryPatch';
 import { addDaysIso, assertItineraryPayloadSize, tripCalendar } from './itinerarySchema';
 import { buildTripContext } from './tripContextService';
+import { emailLineage, sourcedItems } from './sourceEvidence';
 
 export const REVISIONS_PER_TRIP_PER_HOUR = 20;
 export const REVISIONS_PER_USER_PER_DAY = 200;
@@ -153,6 +154,7 @@ export interface SavePlaceInput {
   reference?: string | null;
   freeCancelBy?: string | null;
   bookedOn?: string | null;
+  source?: import('../../types').WbSourceEvidence | null;
 }
 
 export type SavePlacesDayRef = { dayNumber: number } | { date: string } | 'unscheduled';
@@ -214,6 +216,7 @@ const buildActivityItem = (
     time: targetDay === 'unscheduled' ? null : (input.time ?? null),
   };
   if (input.wbTarget !== undefined) item.wbTarget = input.wbTarget;
+  if (input.source !== undefined) item.source = input.source;
   if (input.durationMinutes !== undefined) item.durationMinutes = input.durationMinutes;
   if (input.location !== undefined) item.location = input.location;
   if (input.placeDetails !== undefined) item.placeDetails = input.placeDetails;
@@ -253,7 +256,8 @@ const buildUpsertActivityOps = (
   item: WbActivityItem,
   resolvedDay: SavePlacesDayRef,
 ): PatchOperation[] => {
-  const existingRef = findExistingRefByTarget(payload, item.wbTarget);
+  const identity = emailLineage(item, payload.tripId, '');
+  const existingRef = findExistingRefByTarget(payload, item.wbTarget) ?? (identity ? sourcedItems(payload).find(candidate => emailLineage(candidate, payload.tripId, '') === identity)?.ref : null);
   if (!existingRef) return [{ op: 'add_item', day: resolvedDay, item }];
   const { ref: _ref, kind: _kind, wbTarget: _target, ...set } = item;
   const ops: PatchOperation[] = [{ op: 'update_item', ref: existingRef, set }];
@@ -262,7 +266,8 @@ const buildUpsertActivityOps = (
 };
 
 const buildUpsertBookingOps = (payload: WbItinerary, booking: WbBooking): PatchOperation[] => {
-  const existingRef = findExistingRefByTarget(payload, booking.wbTarget);
+  const identity = emailLineage(booking, payload.tripId, '');
+  const existingRef = findExistingRefByTarget(payload, booking.wbTarget) ?? (identity ? sourcedItems(payload).find(candidate => emailLineage(candidate, payload.tripId, '') === identity)?.ref : null);
   if (!existingRef) return [{ op: 'add_booking', booking }];
   const { ref: _ref, kind: _kind, wbTarget: _target, ...set } = booking;
   return [{ op: 'update_item', ref: existingRef, set }];

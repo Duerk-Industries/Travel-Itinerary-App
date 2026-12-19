@@ -1,4 +1,6 @@
 // Itinerary drafts: API helpers and types for the review screen, banner and paste import.
+import type { WbSourceEvidence } from '../../server/src/types';
+import type { TripReviewSchedule } from '../../server/src/types';
 // Server: server/src/routes/itineraryDraftRoutes.ts (/api/trips/:id/itinerary-drafts).
 
 export type DraftVisibility = 'private' | 'group';
@@ -20,6 +22,7 @@ export type DraftSummary = {
 };
 
 export type WbItem = {
+  source?: WbSourceEvidence | null;
   ref: string;
   kind: 'activity' | 'place' | 'note' | 'checklist';
   title: string;
@@ -40,6 +43,7 @@ export type WbBookingKind = (typeof BOOKING_KINDS)[number];
 export const isBookingKind = (kind: unknown): kind is WbBookingKind => (BOOKING_KINDS as readonly unknown[]).includes(kind);
 
 export type WbBooking = {
+  source?: WbSourceEvidence | null;
   ref: string;
   kind: WbBookingKind;
   title: string;
@@ -104,7 +108,7 @@ export type DraftDiff = {
   operations: DraftOperation[];
 };
 
-export type DraftView = { draft: DraftSummary; revision: DraftRevision; diff: DraftDiff };
+export type DraftView = { draft: DraftSummary; revision: DraftRevision; diff: DraftDiff; dismissedOperationIds?: string[] };
 
 export type DraftApplication = {
   id: string;
@@ -157,7 +161,15 @@ const call = async <T>(api: DraftApi, url: string, init?: { method?: string; bod
 /** Drafts of a trip this person may see. Resolves to [] when the feature is off (404). */
 export const fetchDrafts = async (api: DraftApi, tripId: string): Promise<DraftSummary[]> => {
   try {
-    return (await call<{ drafts: DraftSummary[] }>(api, base(api, tripId))).drafts;
+    const drafts: DraftSummary[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { drafts: DraftSummary[]; nextCursor?: string | null } = await call(api, `${base(api, tripId)}${cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      drafts.push(...page.drafts);
+      if (page.nextCursor === cursor) break;
+      cursor = page.nextCursor ?? null;
+    } while (cursor);
+    return drafts;
   } catch (error) {
     if (error instanceof DraftApiError && error.status === 404) return [];
     throw error;
@@ -166,6 +178,14 @@ export const fetchDrafts = async (api: DraftApi, tripId: string): Promise<DraftS
 
 export const fetchDraftView = (api: DraftApi, tripId: string, draftId: string, revision?: number | null) =>
   call<DraftView>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}${revision ? `?rev=${revision}` : ''}`);
+
+export const decideDraftProposal = (api: DraftApi, tripId: string, draftId: string, revision: number, operationId: string, decision: 'dismissed' | 'restored') =>
+  call(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/decisions`, { method: 'POST', body: { revision, operationId, decision } });
+
+export const fetchDailyReview = (api: DraftApi, tripId: string) =>
+  call<{ schedule: TripReviewSchedule | null }>(api, `${base(api, tripId)}/daily-review`);
+export const saveDailyReview = (api: DraftApi, tripId: string, body: Pick<TripReviewSchedule, 'enabled' | 'time' | 'timezone'>) =>
+  call<{ schedule: TripReviewSchedule }>(api, `${base(api, tripId)}/daily-review`, { method: 'PUT', body });
 
 export const importDraftJson = (api: DraftApi, tripId: string, payload: unknown, title?: string) =>
   call<{ draft: DraftSummary; revision: DraftRevision }>(api, base(api, tripId), { method: 'POST', body: { payload, ...(title ? { title } : {}) } });
@@ -315,7 +335,7 @@ export const addedItemDetails = (op: DraftOperation): { location: string | null;
     const trimmed = raw.trim();
     return trimmed ? trimmed : null;
   };
-  if (!isBookingOperation(op)) return { location: valueOf('locationText'), notes: valueOf('notes'), when: null };
+  if (!isBookingOperation(op)) return { location: valueOf('locationText'), notes: valueOf('notes'), when: valueOf('time') };
   const at = (date: string | null, time: string | null) => [date, time].filter(Boolean).join(' ') || null;
   const start = at(valueOf('startDate'), valueOf('time'));
   const end = at(valueOf('endDate'), valueOf('endTime'));
@@ -407,6 +427,18 @@ export type InlineProposalItem = {
   sourceLabel: string;
 };
 
+export const inlineProposalEvidence = (item: InlineProposalItem) => {
+  const payloadItems = [...item.payload.days.flatMap(day => day.items), ...(item.payload.unscheduled ?? []), ...(item.payload.bookings ?? [])];
+  return payloadItems.find(candidate => candidate.ref === item.op.ref)?.source ?? null;
+};
+
+export const inlineProposalStatus = (item: InlineProposalItem): string => {
+  const status = item.op.changes.find(change => change.field === 'status')?.to;
+  if (status === 'Booked') return 'Booked after acceptance';
+  if (status === 'Needs Booking') return 'Needs booking';
+  return item.op.kind === 'update' ? 'Update awaiting acceptance' : 'Proposed';
+};
+
 const proposalSourceLabel = (draft: DraftSummary, op: DraftOperation): string => {
   const agent = draft.source.agentName?.trim();
   const isBooking = isBookingOperation(op) || op.humanReason === 'booking';
@@ -421,8 +453,9 @@ const proposalSourceLabel = (draft: DraftSummary, op: DraftOperation): string =>
 export const filterInlineOperations = (views: DraftView[], filter: InlineProposalFilter): InlineProposalItem[] => {
   const out: InlineProposalItem[] = [];
   for (const view of views) {
-    if (view.draft.status === 'discarded' || view.draft.status === 'superseded') continue;
+    if (view.draft.status !== 'open' && view.draft.status !== 'partially_applied') continue;
     for (const op of view.diff.operations) {
+      if (view.dismissedOperationIds?.includes(op.id)) continue;
       if (!op.selectable || (op.kind !== 'add' && op.kind !== 'update')) continue;
       if (filter.kind === 'booking') {
         if (!isBookingOperation(op)) continue;

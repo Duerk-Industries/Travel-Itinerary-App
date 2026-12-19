@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import KeyboardAwareModal from './KeyboardAwareModal';
 import ItineraryDraftReview from './ItineraryDraftReview';
+import DailyTripReview from './DailyTripReview';
 import { useAppTheme } from '../theme/ThemeContext';
 import { themeStyle } from '../theme/theme';
 import { getSocket, SERVER_EVENTS } from '../utils/socket';
@@ -84,6 +85,7 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
 
   return (
     <View testID="itinerary-drafts-panel">
+      {!readOnly && !compact ? <DailyTripReview api={api} tripId={tripId} onOpenDraft={draftId => setOpen({ draftId, revision: null })} /> : null}
       {active.length ? (
         <View style={s.banner} testID="itinerary-drafts-banner">
           <Text style={s.bannerTitle}>{active.length === 1 ? 'An itinerary draft is ready to review' : `${active.length} itinerary drafts are ready to review`}</Text>

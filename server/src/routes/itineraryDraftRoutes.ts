@@ -28,6 +28,8 @@ import {
 import { addFeedback, getFeedbackSince } from '../agents/core/agentFeedbackService';
 import { kickDraftOutbox } from '../agents/core/draftOutboxDispatcher';
 import { pruneRevisionsAfterWrite } from '../agents/core/draftRevisionPruning';
+import { decideProposal, dismissedProposals } from '../agents/core/proposalDecisions';
+import { getTripReview, setTripReview } from '../services/tripReviewService';
 import { applicationDto, diffDto, draftDto, revisionDto, restoreRedactedEstimates, revisionSummaryDto, type DtoOptions } from './itineraryDraftDtos';
 
 // /api/trips/:id/itinerary-drafts (plan task 1.23). Mounted with its own 320 KiB JSON parser
@@ -83,6 +85,15 @@ const assertPayloadSize = assertItineraryPayloadSize;
 const id = z.string().min(1).max(100);
 const cursorSchema = z.object({ updatedAt: z.string().max(40), id: z.string().max(100) });
 
+router.get('/daily-review', safe(async (req, res) => {
+  res.json({ schedule: await getTripReview(tripIdOf(req), actorOf(req).userId) });
+}));
+router.put('/daily-review', safe(async (req, res) => {
+  const input = parse(z.strictObject({ enabled: z.boolean(), timezone: z.string().min(1).max(100), time: z.string().max(5) }), req.body, res);
+  if (!input) return;
+  res.json({ schedule: await setTripReview(tripIdOf(req), actorOf(req).userId, input) });
+}));
+
 router.get('/', safe(async (req, res) => {
   const query = parse(z.object({ cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query, res);
   if (!query) return;
@@ -112,7 +123,15 @@ router.get('/:draftId', safe(async (req, res) => {
   if (!query) return;
   const view = await previewDraft(actorOf(req), tripIdOf(req), draftIdOf(req), query.rev ?? null);
   const options = await dtoOptions(req);
-  res.json({ draft: draftDto(view.draft), revision: revisionDto(view.revision, options), diff: diffDto(view.diff, options) });
+  res.json({ draft: draftDto(view.draft), revision: revisionDto(view.revision, options), diff: diffDto(view.diff, options),
+    dismissedOperationIds: await dismissedProposals(view.draft.id, actorOf(req).userId) });
+}));
+
+router.post('/:draftId/decisions', safe(async (req, res) => {
+  const body = parse(z.object({ revision: z.number().int().min(1), operationId: z.string().min(1).max(200), decision: z.enum(['dismissed', 'restored']) }).strict(), req.body, res);
+  if (!body) return;
+  await decideProposal(actorOf(req), tripIdOf(req), draftIdOf(req), body.revision, body.operationId, body.decision);
+  res.json({ dismissedOperationIds: await dismissedProposals(draftIdOf(req), actorOf(req).userId) });
 }));
 
 router.get('/:draftId/revisions', safe(async (req, res) => {

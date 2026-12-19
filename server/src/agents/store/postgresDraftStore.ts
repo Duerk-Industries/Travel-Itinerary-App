@@ -81,7 +81,7 @@ const ACTIVITY_FIELD_COLUMNS: Partial<Record<keyof Activity, string>> = {
 const BOOKING_TABLES: Record<WbBookingKind, string> = { lodging: 'lodgings', transfer: 'flights', car_rental: 'car_rentals' };
 const BOOKING_COLUMNS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, string>>> = {
   lodging: {
-    status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', location: 'address', rooms: 'rooms',
+    status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', startTime: 'check_in_time', endTime: 'check_out_time', location: 'address', rooms: 'rooms',
     cost: 'total_cost', costPerNight: 'cost_per_night', refundBy: 'refund_by', lat: 'lat', lng: 'lng', coordinateSource: 'coordinate_source', notes: 'notes',
   },
   transfer: {
@@ -90,7 +90,7 @@ const BOOKING_COLUMNS: Record<WbBookingKind, Partial<Record<keyof BookingRecord,
     transferType: 'transfer_type', cost: 'cost', reference: 'booking_reference',
   },
   car_rental: {
-    status: 'status', startDate: 'pickup_date', endDate: 'dropoff_date', location: 'pickup_location', endLocation: 'dropoff_location',
+    status: 'status', startDate: 'pickup_date', endDate: 'dropoff_date', startTime: 'pickup_time', endTime: 'dropoff_time', location: 'pickup_location', endLocation: 'dropoff_location',
     provider: 'vendor', vehicle: 'model', cost: 'cost', reference: 'reference', notes: 'notes',
   },
 };
@@ -123,8 +123,8 @@ const mapBookingRow = (kind: WbBookingKind, row: any): BookingRecord => ({
   name: kind === 'lodging' ? row.name ?? '' : '',
   startDate: day(row.start_day),
   endDate: day(row.end_day),
-  startTime: kind === 'transfer' ? row.departure_time ?? '' : '',
-  endTime: kind === 'transfer' ? row.arrival_time ?? '' : '',
+  startTime: (kind === 'transfer' ? row.departure_time : kind === 'lodging' ? row.check_in_time : row.pickup_time) ?? '',
+  endTime: (kind === 'transfer' ? row.arrival_time : kind === 'lodging' ? row.check_out_time : row.dropoff_time) ?? '',
   location: (kind === 'lodging' ? row.address : kind === 'transfer' ? row.departure_location ?? row.departure_airport_code : row.pickup_location) ?? '',
   endLocation: (kind === 'transfer' ? row.arrival_location ?? row.arrival_airport_code : kind === 'car_rental' ? row.dropoff_location : '') ?? '',
   provider: (kind === 'transfer' ? row.carrier : kind === 'car_rental' ? row.vendor : '') ?? '',

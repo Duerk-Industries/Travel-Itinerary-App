@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { emailLineage, sourcedItems, validateSourceEvidence } from './sourceEvidence';
 import * as db from '../../db';
 import { logInfo } from '../../logger';
 import { getIo } from '../../socket';
@@ -113,6 +114,7 @@ const validate = async (tripId: string, payload: unknown): Promise<WbItinerary> 
   if (!trip) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
   const result = validateItineraryPayload(payload, trip);
   if (!result.ok) throw new DraftValidationError(result.issues);
+  validateSourceEvidence(result.value);
   return result.value;
 };
 
@@ -123,8 +125,8 @@ const itemRefs = (payload: WbItinerary): string[] => [
 ];
 
 /** Keeps each ref's server lineage key across revisions; new refs get a new key. */
-export const assignLineage = (payload: WbItinerary, previous: Record<string, string> | null): Record<string, string> =>
-  Object.fromEntries(itemRefs(payload).map((ref) => [ref, previous?.[ref] ?? `lin_${randomUUID()}`]));
+export const assignLineage = (payload: WbItinerary, previous: Record<string, string> | null, userId = ''): Record<string, string> =>
+  Object.fromEntries(sourcedItems(payload).map(item => [item.ref, previous?.[item.ref] ?? emailLineage(item, payload.tripId, userId) ?? `lin_${randomUUID()}`]));
 
 const event = (kind: DomainEventKind, tripId: string, actorUserId: string, dedupeKey: string, payload: Record<string, unknown>): DomainEvent => {
   const createdAt = nowIso();
@@ -193,7 +195,7 @@ export const createDraft = async (actor: DraftActor, tripId: string, input: Crea
       draftId: draft.id,
       revision: 1,
       payload: { ...payload, basedOnRevision: null },
-      lineage: assignLineage(payload, input.lineage ?? null),
+      lineage: assignLineage(payload, input.lineage ?? null, actor.userId),
       baseSnapshot: live,
       basePlanningRevision: live.planningRevision,
       suggestions: (input.suggestions ?? []).slice(0, 50),
@@ -237,7 +239,7 @@ export const addRevision = async (
       draftId,
       revision: draft.latestRevision + 1,
       payload,
-      lineage: assignLineage(payload, previous?.lineage ?? null),
+      lineage: assignLineage(payload, previous?.lineage ?? null, draft.createdBy),
       baseSnapshot: live,
       basePlanningRevision: live.planningRevision,
       suggestions: previous?.suggestions ?? [],

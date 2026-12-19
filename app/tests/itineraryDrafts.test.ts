@@ -164,10 +164,19 @@ describe('itinerary draft helpers', () => {
     expect(lodgings[0].sourceLabel).toBe('Booking from Gemini');
 
     expect(filterInlineOperations([{ ...view, draft: { ...baseDraft, status: 'discarded' } }], { kind: 'day', dayNumber: 1 })).toEqual([]);
+    expect(filterInlineOperations([{ ...view, draft: { ...baseDraft, status: 'applied' } }], { kind: 'day', dayNumber: 1 })).toEqual([]);
   });
 });
 
 describe('itinerary draft API helpers', () => {
+  it('loads every cursor page, including drafts beyond the first five', async () => {
+    const first = Array.from({ length: 6 }, (_, index) => ({ id: `draft-${index}` }));
+    const fetcher = jest.fn().mockResolvedValueOnce(response(200, { drafts: first, nextCursor: 'cursor+1' }))
+      .mockResolvedValueOnce(response(200, { drafts: [{ id: 'draft-6' }], nextCursor: null }));
+    const drafts = await fetchDrafts({ backendUrl: 'https://api.test', headers: {}, fetcher }, 'trip-1');
+    expect(drafts.map(draft => draft.id)).toEqual([...first.map(draft => draft.id), 'draft-6']);
+    expect(fetcher.mock.calls[1][0]).toContain('cursor=cursor%2B1');
+  });
   it('treats a 404 (feature off or a follower) as no drafts', async () => {
     const fetcher = jest.fn(async () => response(404, { error: 'Not found' }));
     await expect(fetchDrafts({ backendUrl: 'https://api.test', headers: {}, fetcher }, 'trip-1')).resolves.toEqual([]);

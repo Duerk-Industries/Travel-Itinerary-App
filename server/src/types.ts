@@ -658,6 +658,8 @@ export type ImportReviewSuggestion = {
 };
 
 export interface Lodging extends PlanningCoordinates {
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
   amountInTripCurrency?: number | null;
@@ -750,6 +752,8 @@ export type PublicActivityCopy = {
 export type Tour = Activity;
 
 export interface CarRental extends PlanningCoordinates {
+  pickupTime?: string | null;
+  dropoffTime?: string | null;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
   amountInTripCurrency?: number | null;
@@ -1622,6 +1626,19 @@ export interface WbPlaceDetails {
  * Field convention for every item: `undefined` (omitted) means "no change" to a live record,
  * `null` means "clear this value". Omitting a whole item never removes it.
  */
+export interface WbSourceEvidence {
+  kind: 'email' | 'web' | 'user' | 'ai';
+  provider?: string | null;
+  messageId?: string | null;
+  accountId?: string | null;
+  itemKey?: string | null;
+  subject?: string | null;
+  url?: string | null;
+  receivedAt?: string | null;
+  evidence?: 'confirmation' | 'quote' | 'cancellation' | 'suggestion' | null;
+  reason?: string | null;
+}
+
 interface WbItemBase {
   /** Model-chosen key, unique within the draft and stable across its revisions. */
   ref: string;
@@ -1629,6 +1646,7 @@ interface WbItemBase {
   title: string;
   time?: string | null;
   notes?: string | null;
+  source?: WbSourceEvidence | null;
 }
 
 /** Statuses a draft may propose. Booked is applied only by a person. */
@@ -1688,9 +1706,12 @@ interface WbBookingBase extends WbBookingFacts {
   wbTarget?: WbTarget | null;
   /** Shown to people. A lodging stores it as its name; a transfer or car rental only displays it. */
   title: string;
+  source?: WbSourceEvidence | null;
 }
 
 export interface WbLodgingBooking extends WbBookingBase {
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
   kind: 'lodging';
   checkInDate: string;
   checkOutDate: string;
@@ -1720,6 +1741,8 @@ export interface WbTransferBooking extends WbBookingBase {
 }
 
 export interface WbCarRentalBooking extends WbBookingBase {
+  pickupTime?: string | null;
+  dropoffTime?: string | null;
   kind: 'car_rental';
   pickupDate: string;
   dropoffDate?: string | null;
@@ -1783,6 +1806,20 @@ export interface DraftSuggestion {
 export type DraftVisibility = 'private' | 'group';
 export type DraftStatus = 'open' | 'partially_applied' | 'applied' | 'discarded' | 'superseded';
 export type DraftSourceKind = 'mcp' | 'a2a' | 'builtin' | 'import' | 'human';
+
+/** A traveler opts in independently; generated reviews remain private drafts. */
+export interface TripReviewSchedule {
+  id: string;
+  tripId: string;
+  userId: string;
+  enabled: boolean;
+  timezone: string;
+  time: string;
+  nextRunAt: number;
+  lastRunAt: number | null;
+  lastDraftId: string | null;
+  lastError: string | null;
+}
 
 export interface DraftSource {
   kind: DraftSourceKind;

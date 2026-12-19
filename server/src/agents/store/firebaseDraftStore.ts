@@ -80,7 +80,7 @@ const BOOKING_COLLECTIONS: Record<WbBookingKind, { collection: string; tripField
 };
 const BOOKING_FIELDS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, string>>> = {
   lodging: {
-    status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', location: 'address', rooms: 'rooms',
+    status: 'status', name: 'name', startDate: 'check_in_date', endDate: 'check_out_date', startTime: 'check_in_time', endTime: 'check_out_time', location: 'address', rooms: 'rooms',
     cost: 'total_cost', costPerNight: 'cost_per_night', refundBy: 'refund_by', lat: 'lat', lng: 'lng', coordinateSource: 'coordinateSource', notes: 'notes',
   },
   transfer: {
@@ -89,7 +89,7 @@ const BOOKING_FIELDS: Record<WbBookingKind, Partial<Record<keyof BookingRecord, 
     transferType: 'transferType', cost: 'cost', reference: 'bookingReference',
   },
   car_rental: {
-    status: 'status', startDate: 'pickupDate', endDate: 'dropoffDate', location: 'pickupLocation', endLocation: 'dropoffLocation',
+    status: 'status', startDate: 'pickupDate', endDate: 'dropoffDate', startTime: 'pickupTime', endTime: 'dropoffTime', location: 'pickupLocation', endLocation: 'dropoffLocation',
     provider: 'vendor', vehicle: 'model', cost: 'cost', reference: 'reference', notes: 'notes',
   },
 };
@@ -123,8 +123,8 @@ const normalizeBooking = (kind: WbBookingKind, id: string, d: any): BookingRecor
   name: kind === 'lodging' ? firstText(d.name) : '',
   startDate: firstText(kind === 'lodging' ? d.checkInDate ?? d.check_in_date : kind === 'transfer' ? d.departureDate : d.pickupDate).slice(0, 10),
   endDate: firstText(kind === 'lodging' ? d.checkOutDate ?? d.check_out_date : kind === 'transfer' ? d.arrivalDate : d.dropoffDate).slice(0, 10),
-  startTime: kind === 'transfer' ? firstText(d.departureTime) : '',
-  endTime: kind === 'transfer' ? firstText(d.arrivalTime) : '',
+  startTime: firstText(kind === 'transfer' ? d.departureTime : kind === 'lodging' ? d.checkInTime ?? d.check_in_time : d.pickupTime),
+  endTime: firstText(kind === 'transfer' ? d.arrivalTime : kind === 'lodging' ? d.checkOutTime ?? d.check_out_time : d.dropoffTime),
   location: kind === 'lodging' ? firstText(d.address) : kind === 'transfer' ? firstText(d.departureLocation, d.departureAirportCode) : firstText(d.pickupLocation),
   endLocation: kind === 'transfer' ? firstText(d.arrivalLocation, d.arrivalAirportCode) : kind === 'car_rental' ? firstText(d.dropoffLocation) : '',
   provider: kind === 'transfer' ? firstText(d.carrier) : kind === 'car_rental' ? firstText(d.vendor) : '',

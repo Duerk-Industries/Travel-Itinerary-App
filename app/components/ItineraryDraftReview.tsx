@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import IconText from './IconText';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -239,6 +239,8 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                       {addedDetails.when ? <Text style={s.muted} testID={`draft-op-when-${op.id}`}>{addedDetails.when}</Text> : null}
                       {addedDetails.location ? <Text style={s.muted} testID={`draft-op-location-${op.id}`}>{addedDetails.location}</Text> : null}
                       {addedDetails.notes ? <Text style={s.change} testID={`draft-op-notes-${op.id}`}>{addedDetails.notes}</Text> : null}
+                      {item?.source ? <Text style={s.muted}>{item.source.kind === 'email' ? `Email ${item.source.evidence ?? 'source'}` : item.source.kind === 'web' ? 'Web source' : item.source.kind === 'user' ? 'Traveler supplied' : 'Assistant suggestion'}{item.source.subject ? ` · ${item.source.subject}` : ''}</Text> : null}
+                      {item?.source?.reason ? <Text style={s.change}>Why: {item.source.reason}</Text> : null}
                       {op.conflict ? (
                         <Text style={s.conflict} testID={`draft-op-conflict-${op.id}`}>
                           {CONFLICT_LABELS[op.conflict.reason]}{op.conflict.reason === 'CONCURRENT_EDIT' ? ' — tick to use the draft value, leave it to keep the trip value' : ''}
@@ -256,6 +258,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
                       )) : null}
                     </View>
                   </TouchableOpacity>
+                  {item?.source?.url?.startsWith('https://') ? <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(item.source!.url!)}><Text style={s.link}>Open source</Text></TouchableOpacity> : null}
                   {item && !closed ? (
                     <View style={s.opActions}>
                       <TouchableOpacity onPress={() => react(item.ref, 1)} testID={`draft-op-like-${op.id}`}><IconText style={s.link}>👍 {reactions.filter((r) => r.value === 'up').length || ''}</IconText></TouchableOpacity>
@@ -322,7 +325,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
 
         <View style={s.section}>
           <Text style={s.sectionTitle}>Comments</Text>
-          {feedback.filter((f) => f.kind === 'comment').map((f) => <Text key={f.id} style={s.change}>• {f.value}{f.outdated ? ' (earlier revision)' : ''}</Text>)}
+          {feedback.filter((f) => f.kind === 'comment' && !f.value.startsWith('proposal:decision:')).map((f) => <Text key={f.id} style={s.change}>• {f.value}{f.outdated ? ' (earlier revision)' : ''}</Text>)}
           {!closed ? (
             <View style={s.row}>
               <TextInput style={s.inputFill} value={comment} onChangeText={setComment} placeholder="Comment on this draft" accessibilityLabel="Comment" testID="draft-comment" />
