@@ -62,6 +62,8 @@ export interface AgentGrantSummary {
   id: string;
   clientId: string;
   clientName: string | null;
+  clientVerified: boolean;
+  redirectHost: string | null;
   scopes: string[];
   tripIds: string[];
   allTrips: boolean;
@@ -75,6 +77,8 @@ export const summarizeGrant = (grant: AgentGrant): AgentGrantSummary => ({
   id: grant.id,
   clientId: grant.clientId,
   clientName: grant.clientName,
+  clientVerified: Boolean(grant.clientVerified),
+  redirectHost: grant.redirectHost ?? null,
   scopes: [...grant.scopes],
   tripIds: grant.allTrips ? [] : [...grant.tripIds],
   allTrips: grant.allTrips,

@@ -142,6 +142,10 @@ export const mountAgentEndpoints = (app: express.Express): void => {
 
   // --- the authorization server ---
   const oauth = express.Router();
+  oauth.use((_req, res, next) => {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   oauth.use(agentCors());
   oauth.post('/reg', ipLimit('oauth-register', 'OAUTH_REGISTER_PER_MINUTE_LIMIT', 120));
   oauth.get('/auth', ipLimit('oauth-authorize', 'OAUTH_AUTHORIZE_PER_MINUTE_LIMIT', 120));
@@ -163,7 +167,7 @@ export const mountAgentEndpoints = (app: express.Express): void => {
 
   // --- MCP ---
   app.options(mcpPath(), ...common, agentCors());
-  app.use(mcpPath(), ...common, agentCors(), mcpRouter());
+  app.use(mcpPath(), ...common, agentCors(), ipLimit('mcp-ip', 'MCP_IP_PER_MINUTE_LIMIT', 1200), mcpRouter());
 
   // --- A2A ---
   app.get(a2aProtectedResourceMetadataPath(), logging, noStore, a2aGate, agentCors(), (_req, res, next) => {
@@ -178,5 +182,5 @@ export const mountAgentEndpoints = (app: express.Express): void => {
     res.json(itineraryJsonSchema());
   });
   app.options(a2aPath(), logging, noStore, a2aGate, agentCors());
-  app.use(a2aPath(), logging, noStore, a2aGate, agentCors(), a2aRouter());
+  app.use(a2aPath(), logging, noStore, a2aGate, agentCors(), ipLimit('a2a-ip', 'A2A_IP_PER_MINUTE_LIMIT', 1200), a2aRouter());
 };

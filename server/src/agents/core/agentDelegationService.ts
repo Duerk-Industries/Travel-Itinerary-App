@@ -55,6 +55,8 @@ const audit = (actorUserId: string, action: AuditAction, afterState: Record<stri
 export interface ConnectionView {
   grantId: string;
   clientName: string | null;
+  clientVerified: boolean;
+  redirectHost: string | null;
   /** The traveler who connected it. */
   person: string;
   approved: boolean;
@@ -70,7 +72,10 @@ export interface DirectApplyOverview {
 }
 
 const featureOn = async (userId: string, role: UserRole): Promise<boolean> =>
-  assertCanUseFeature(userId, DIRECT_APPLY_FLAG, role).then(() => true).catch(() => false);
+  Promise.all([
+    assertCanUseFeature(userId, 'agent_mcp_server', role),
+    assertCanUseFeature(userId, DIRECT_APPLY_FLAG, role),
+  ]).then(() => true).catch(() => false);
 
 /** Connections that could be approved: live grants of active travelers that hold itinerary:apply and cover this trip. */
 const candidateGrants = async (tripId: string, groupId: string, ownerId: string): Promise<AgentGrant[]> => {
@@ -99,6 +104,8 @@ export const getDirectApplyOverview = async (userId: string, role: UserRole, tri
     connections.push({
       grantId: grant.id,
       clientName: grant.clientName,
+      clientVerified: Boolean(grant.clientVerified),
+      redirectHost: grant.redirectHost ?? null,
       person: await travelerName(ownership.groupId, grant.userId),
       approved: Boolean(approval),
       approvedAt: approval?.approvedAt ?? null,

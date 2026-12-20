@@ -26,8 +26,12 @@ export interface AgentGrant {
   id: string;
   userId: string;
   clientId: string;
-  /** Client name as the client registered it: a label, never a verified identity. */
+  /** Client name: WanderBunnies's verified vendor name when clientVerified is true, otherwise the client's self-claimed label. */
   clientName: string | null;
+  /** True only when WanderBunnies vouched for the client at consent time (knownClients.ts). */
+  clientVerified?: boolean;
+  /** Host the client redirects back to (shown to owners when unverified). */
+  redirectHost?: string | null;
   /** The one canonical resource (e.g. https://wander-bunnies.com/mcp) its tokens are bound to. */
   resource: string;
   scopes: AgentScope[];
@@ -53,6 +57,8 @@ export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {
   revokeOAuthRecordsByGrant(model: OAuthModel, grantHash: string): Promise<number>;
   /** Deletes records whose expiry passed. Returns how many were deleted (at most `limit`). */
   pruneExpiredOAuthRecords(models: OAuthModel[], before: string, limit: number): Promise<number>;
+  /** Deletes dynamically registered OAuth clients created before `before` that have no active grants. */
+  pruneUnusedOAuthClients(before: string, limit: number): Promise<number>;
 
   // --- agent grants ---
   /** Creates or replaces the grant row for an oidc-provider grant id. */
@@ -75,6 +81,9 @@ export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {
 
 /** Security troubleshooting only; access ends immediately on revocation. */
 export const REVOKED_AGENT_GRANT_RETENTION_DAYS = 30;
+
+/** Dynamically registered clients with no active grants are pruned after this many days. */
+export const UNUSED_OAUTH_CLIENT_RETENTION_DAYS = 90;
 
 /** The oidc-provider models whose records are pruned after they expire. */
 export const EXPIRING_OAUTH_MODELS = ['Session', 'Interaction', 'AuthorizationCode', 'AccessToken', 'RefreshToken', 'Grant', 'ReplayDetection', 'PushedAuthorizationRequest', 'RegistrationAccessToken'];
@@ -116,8 +125,10 @@ export interface AgentShareRequest {
   groupId: string;
   grantId: string;
   clientId: string;
-  /** The label the client registered: not a verified identity. */
+  /** Client name (verified vendor name when clientVerified is true, otherwise self-claimed). */
   clientName: string | null;
+  clientVerified?: boolean;
+  redirectHost?: string | null;
   requestedBy: string;
   mode: 'follow_link' | 'invites';
   recipients: ShareRecipient[];
@@ -160,6 +171,8 @@ export interface A2aTaskStore {
   listA2aTasks(grantId: string, options: { contextId?: string; before?: string; limit: number }): Promise<A2aTaskRecord[]>;
   /** Tasks of any grant in this context: a context must never be shared across grants or trips. */
   listA2aTasksByContext(contextId: string, limit: number): Promise<A2aTaskRecord[]>;
+  /** All tasks belonging to one user (for GDPR data export). */
+  listA2aTasksForUser(userId: string, limit: number): Promise<A2aTaskRecord[]>;
   /** Deletes tasks whose expiry has passed. Returns how many. */
   pruneA2aTasks(now: string, limit: number): Promise<number>;
   deleteA2aTasksForUser(userId: string): Promise<number>;
@@ -180,6 +193,8 @@ export interface AgentDelegationStore {
   /** A pending request with this hash that has not expired. */
   findOpenShareRequest(tripId: string, requestHash: string, now: string): Promise<AgentShareRequest | null>;
   listShareRequestsForTrip(tripId: string, limit: number): Promise<AgentShareRequest[]>;
+  /** All share requests initiated by one user (for GDPR data export). */
+  listShareRequestsForUser(userId: string, limit: number): Promise<AgentShareRequest[]>;
   /** Applies `patch` only if the request is still in one of `expected` statuses. Returns the stored request, or null when it was not. */
   updateShareRequestIf(id: string, expected: ShareRequestStatus[], patch: Partial<AgentShareRequest>): Promise<AgentShareRequest | null>;
   /** Deletes requests (any status) created before `before`. Returns how many. */

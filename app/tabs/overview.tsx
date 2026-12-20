@@ -2318,11 +2318,12 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   };
 
   const openDetailLink = (url?: string | null) => {
-    if (!url) return;
+    const trimmed = String(url ?? '').trim();
+    if (!/^https?:\/\//i.test(trimmed)) return;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
+      window.open(trimmed, '_blank', 'noopener,noreferrer');
     } else {
-      Linking.openURL(url).catch((err) => Alert.alert('Could not open link', err?.message ?? String(err)));
+      Linking.openURL(trimmed).catch((err) => Alert.alert('Could not open link', err?.message ?? String(err)));
     }
   };
 

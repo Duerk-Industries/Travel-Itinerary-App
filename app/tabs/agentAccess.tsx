@@ -16,6 +16,8 @@ export type ShareRequestView = {
   recipients: Array<{ email: string; role: 'member' | 'follower' }>;
   status: 'pending' | 'executing' | 'executed' | 'rejected' | 'expired';
   clientName: string | null;
+  clientVerified?: boolean;
+  redirectHost?: string | null;
   planningRevision: string;
   expiresAt: string;
   receipt: null | { kind: 'follow_link'; revealed: true } | { kind: 'invites'; results: Array<{ email: string; role: string; inviteId: string | null; error: string | null }> };
@@ -25,7 +27,7 @@ export type DirectApplyOverview = {
   isOwner: boolean;
   allowDirectApply: boolean;
   featureOn: boolean;
-  connections: Array<{ grantId: string; clientName: string | null; person: string; approved: boolean; approvedAt: string | null }>;
+  connections: Array<{ grantId: string; clientName: string | null; clientVerified?: boolean; redirectHost?: string | null; person: string; approved: boolean; approvedAt: string | null }>;
 };
 
 const base = (tripId: string) => `/trips/${encodeURIComponent(tripId)}`;
@@ -101,6 +103,13 @@ export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = (
   return (
     <View style={styles.card} testID="share-request">
       <Text style={styles.sectionTitle}>{request.mode === 'follow_link' ? `${who} asked for a follow link` : `${who} asked to invite people`}</Text>
+      {request.clientVerified ? (
+        <Text style={styles.helperText} testID="share-request-verified">{`Verified assistant (${who}).`}</Text>
+      ) : (
+        <Text style={styles.warningText} testID="share-request-unverified">
+          {`Unverified assistant: this name was supplied by the app itself${request.redirectHost ? ` (${request.redirectHost})` : ''}. Only approve if you recognize and trust it.`}
+        </Text>
+      )}
       <Text style={styles.helperText}>
         {request.mode === 'follow_link'
           ? 'A follow link lets anyone who has it follow this trip. Nothing has been shared yet. If you approve, the link is shown to you here and you decide where to send it.'
@@ -199,6 +208,13 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
               <View>
                 <Text style={styles.cellText}>{connection.clientName ?? 'Unnamed assistant'}</Text>
                 <Text style={styles.helperText}>{`Connected by ${connection.person}${connection.approved ? ' · approved' : ''}`}</Text>
+                {connection.clientVerified ? (
+                  <Text style={styles.helperText} testID={`trip-assistants-verified-${connection.grantId}`}>Verified assistant</Text>
+                ) : (
+                  <Text style={styles.warningText} testID={`trip-assistants-unverified-${connection.grantId}`}>
+                    {`Unverified: self-claimed name${connection.redirectHost ? ` (${connection.redirectHost})` : ''}`}
+                  </Text>
+                )}
               </View>
               <TouchableOpacity
                 style={[styles.button, connection.approved ? styles.dangerButton : null]}

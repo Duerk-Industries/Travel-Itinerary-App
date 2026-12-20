@@ -18,6 +18,8 @@ export type ConsentDetails = {
 export type ConnectedApp = {
   id: string;
   clientName: string | null;
+  clientVerified?: boolean;
+  redirectHost?: string | null;
   clientId: string;
   scopes: string[];
   allTrips: boolean;
@@ -253,6 +255,9 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
         <View key={app.id} style={styles.row} testID={`connected-app-${app.id}`}>
           <View>
             <Text style={styles.cellText}>{app.clientName ?? 'Unnamed app'}</Text>
+            <Text style={app.clientVerified ? styles.helperText : styles.warningText} testID={`connected-app-provenance-${app.id}`}>
+              {app.clientVerified ? 'Verified' : `Unverified${app.redirectHost ? ` · ${app.redirectHost}` : ''}`}
+            </Text>
             <Text style={styles.helperText}>
               {`${app.allTrips ? 'All trips' : `${app.trips.length} trip${app.trips.length === 1 ? '' : 's'}`} · ${describeUse(app.lastUsedAt)}`}
             </Text>

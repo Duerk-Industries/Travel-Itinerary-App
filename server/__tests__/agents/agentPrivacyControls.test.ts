@@ -185,4 +185,150 @@ describe('AI plugin privacy controls', () => {
     }
     for (const row of rows.slice(2)) expect(await store.getAgentGrant(row.id)).not.toBeNull();
   });
+
+  it('persists clientVerified and redirectHost on grants, share requests, and direct-apply overview', async () => {
+    await db.setFeatureFlag('agent_direct_apply', true, null);
+    await db.setFeatureFlag('agent_share_requests', true, null);
+    clearFeatureFlagCacheForTesting();
+    const c = await connectAssistant(h, member.token, { tripIds: [tripId], scope: 'trips:read itinerary:apply share:manage' });
+    const grants = (await (await api(member.token, '/api/agents/grants')).json()).grants;
+    const mine = grants.find((g: any) => g.clientId === c.clientId);
+    expect(mine.clientVerified).toBe(false);
+    expect(mine.redirectHost).toBeTruthy();
+
+    const overview = await (await api(owner.token, `/api/agents/trips/${tripId}/direct-apply`)).json();
+    const conn = overview.connections.find((x: any) => x.grantId === mine.id);
+    expect(conn).toMatchObject({ clientVerified: false, redirectHost: mine.redirectHost });
+
+    const client = await mcpClient(h, c.accessToken);
+    try {
+      const staged = await callTool(client, 'share_itinerary', { tripId, mode: 'follow_link' });
+      expect(staged.isError).toBe(false);
+      const reqId = (staged.body as { requestId: string }).requestId;
+      const detail = await (await api(owner.token, `/api/agents/share-requests/${reqId}`)).json();
+      expect(detail.request).toMatchObject({ clientVerified: false, redirectHost: mine.redirectHost });
+    } finally { await client.close(); }
+  });
+
+  it('allows a downgraded group owner to inspect/disable direct-apply, revoke approvals, and reject share requests', async () => {
+    await db.setFeatureFlag('agent_direct_apply', true, null);
+    await db.setFeatureFlag('agent_share_requests', true, null);
+    clearFeatureFlagCacheForTesting();
+    const nonAdminOwner = await registerAndLoginWebUser({ firstName: 'Downgraded', lastName: 'Owner', email: `down-owner-${Date.now()}@example.com`, password: 'secret123' });
+    const group = await (await api(nonAdminOwner.token, '/api/groups', 'POST', { name: 'Owner group' })).json();
+    const ownerTripId = (await (await api(nonAdminOwner.token, '/api/trips', 'POST', { groupId: group.id, name: 'Rome', destination: 'Rome', startDate: '2099-06-01', endDate: '2099-06-03' })).json()).id;
+    await addTripMember(ownerTripId, owner.userId);
+
+    const conn = await connectAssistant(h, owner.token, { tripIds: [ownerTripId], scope: 'trips:read itinerary:apply share:manage' });
+    const grant = await grantFor(owner.userId, conn.clientId);
+    expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply`, 'PUT', { allow: true })).status).toBe(200);
+    expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply/connections/${grant.id}`, 'POST', {})).status).toBe(200);
+
+    const client = await mcpClient(h, conn.accessToken);
+    let shareReqId = '';
+    try {
+      const staged = await callTool(client, 'share_itinerary', { tripId: ownerTripId, mode: 'follow_link' });
+      shareReqId = (staged.body as { requestId: string }).requestId;
+    } finally { await client.close(); }
+
+    await setTierFeatureAllowed('free', 'agent_mcp_server', false);
+    try {
+      // Enabling or approving is still denied (402).
+      expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply`, 'PUT', { allow: true })).status).toBe(402);
+      expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply/connections/${grant.id}`, 'POST', {})).status).toBe(402);
+      expect((await api(nonAdminOwner.token, `/api/agents/share-requests/${shareReqId}/approve`, 'POST', {})).status).toBe(402);
+      // Inspecting, revoking, turning OFF, and rejecting remain available.
+      expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply`)).status).toBe(200);
+      expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply/connections/${grant.id}`, 'DELETE')).status).toBe(200);
+      expect((await api(nonAdminOwner.token, `/api/agents/trips/${ownerTripId}/direct-apply`, 'PUT', { allow: false })).status).toBe(200);
+      expect((await api(nonAdminOwner.token, `/api/agents/share-requests/${shareReqId}`)).status).toBe(200);
+      expect((await api(nonAdminOwner.token, `/api/agents/share-requests/${shareReqId}/reject`, 'POST', {})).status).toBe(200);
+    } finally {
+      await setTierFeatureAllowed('free', 'agent_mcp_server', true);
+    }
+  });
+
+  it('sets security headers and rejects unauthenticated malformed/oversized POST /mcp before JSON parsing', async () => {
+    const res = await fetch(h.mcpUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{invalid-json'.repeat(30_000),
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+
+    const oauthRes = await fetch(`${h.origin}/oauth/auth/invalid-uid?approval=fake`);
+    expect(oauthRes.status).toBe(400);
+    expect(oauthRes.headers.get('referrer-policy')).toBe('no-referrer');
+  });
+
+  it('redacts Booked activity notes while preserving Proposed activity notes and omitted booked notes on draft replacement', async () => {
+    const { redactItinerary } = require('../../src/agents/core/tripContextService') as typeof import('../../src/agents/core/tripContextService');
+    const { restoreRedactedBookingNotes } = require('../../src/routes/itineraryDraftDtos') as typeof import('../../src/routes/itineraryDraftDtos');
+    const payload: any = {
+      schema: 'wb-itinerary/v1', tripId, basedOnRevision: null,
+      days: [{
+        date: '2099-04-12',
+        items: [
+          { ref: 'booked_act', kind: 'activity', title: 'Colosseum Tour', status: 'Booked', notes: 'GATE-CODE-9999', reference: 'REF-1' },
+          { ref: 'prop_act', kind: 'activity', title: 'Gelato Walk', status: 'Proposed', notes: 'Try pistachio' },
+        ],
+      }],
+    };
+    const redacted = redactItinerary(payload, false);
+    expect(JSON.stringify(redacted)).not.toContain('GATE-CODE-9999');
+    expect(JSON.stringify(redacted)).not.toContain('REF-1');
+    expect(JSON.stringify(redacted)).toContain('Try pistachio');
+
+    const replacement: any = {
+      schema: 'wb-itinerary/v1', tripId, basedOnRevision: 1,
+      days: [{
+        date: '2099-04-12',
+        items: [
+          { ref: 'booked_act', kind: 'activity', title: 'Colosseum Tour Updated', status: 'Booked' },
+          { ref: 'prop_act', kind: 'activity', title: 'Gelato Walk', status: 'Proposed', notes: 'Try pistachio' },
+        ],
+      }],
+    };
+    const restored = restoreRedactedBookingNotes(replacement, payload);
+    expect((restored.days[0].items[0] as any).notes).toBe('GATE-CODE-9999');
+  });
+
+  it('prunes unused dynamically registered OAuth clients after 90 days while keeping active ones', async () => {
+    const unused = await connectAssistant(h, owner.token, { tripIds: [tripId] });
+    const unusedGrant = await grantFor(owner.userId, unused.clientId);
+    expect((await api(owner.token, `/api/agents/grants/${unusedGrant.id}`, 'DELETE')).status).toBe(204);
+
+    const active = await connectAssistant(h, member.token, { tripIds: [tripId] });
+    const future = new Date(Date.now() + 95 * 86_400_000);
+    await runRetentionTick({ now: future });
+
+    const { hashOAuthId } = require('../../src/agents/auth/oidcAdapter') as typeof import('../../src/agents/auth/oidcAdapter');
+    expect(await db.agentAuthStore().findOAuthRecord('Client', hashOAuthId(unused.clientId))).toBeNull();
+    expect(await db.agentAuthStore().findOAuthRecord('Client', hashOAuthId(active.clientId))).not.toBeNull();
+  });
+
+  it('includes agentShareRequests and agentA2aTasks in GDPR user data export', async () => {
+    await db.setFeatureFlag('agent_share_requests', true, null);
+    clearFeatureFlagCacheForTesting();
+    const person = await registerAndLoginWebUser({ firstName: 'Export', lastName: 'User', email: `export-agent-${Date.now()}@example.com`, password: 'secret123' });
+    await addTripMember(tripId, person.userId);
+    const c = await connectAssistant(h, person.token, { tripIds: [tripId], scope: 'trips:read share:manage' });
+    const grant = await grantFor(person.userId, c.clientId);
+    const client = await mcpClient(h, c.accessToken);
+    try {
+      const staged = await callTool(client, 'share_itinerary', { tripId, mode: 'follow_link' });
+      expect(staged.isError).toBe(false);
+    } finally { await client.close(); }
+    await db.agentAuthStore().putA2aTask({
+      id: `task-${randomUUID()}`, userId: person.userId, grantId: grant.id, tripId, contextId: `ctx-${randomUUID()}`,
+      state: 'TASK_STATE_COMPLETED', skill: 'trip-context', messageId: 'msg-1', task: { id: 't' },
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+    const exported = await buildUserDataExport(person.userId);
+    expect(exported.agentShareRequests.length).toBeGreaterThanOrEqual(1);
+    expect(exported.agentA2aTasks.length).toBeGreaterThanOrEqual(1);
+    expect(exported.connectedAssistants[0]).toHaveProperty('clientVerified');
+  });
 });

@@ -85,11 +85,12 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
   }
 
   let revokedAgentGrantsPruned = 0;
+  let unusedOAuthClientsPruned = 0;
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { agentAuthStore } = require('../db') as typeof import('../db');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { REVOKED_AGENT_GRANT_RETENTION_DAYS } = require('../agents/store/agentAuthStoreTypes') as typeof import('../agents/store/agentAuthStoreTypes');
+    const { REVOKED_AGENT_GRANT_RETENTION_DAYS, UNUSED_OAUTH_CLIENT_RETENTION_DAYS } = require('../agents/store/agentAuthStoreTypes') as typeof import('../agents/store/agentAuthStoreTypes');
     const before = new Date(now.getTime() - REVOKED_AGENT_GRANT_RETENTION_DAYS * DAY_MS).toISOString();
     // Bound work per tick; subsequent ticks continue any backlog.
     for (let batch = 0; batch < 25; batch += 1) {
@@ -97,8 +98,14 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
       revokedAgentGrantsPruned += removed;
       if (removed < 200) break;
     }
+    const clientBefore = new Date(now.getTime() - UNUSED_OAUTH_CLIENT_RETENTION_DAYS * DAY_MS).toISOString();
+    for (let batch = 0; batch < 10; batch += 1) {
+      const removed = await agentAuthStore().pruneUnusedOAuthClients(clientBefore, 200);
+      unusedOAuthClientsPruned += removed;
+      if (removed < 200) break;
+    }
   } catch (err) {
-    logError('[retention] revoked assistant grant sweep failed', err);
+    logError('[retention] revoked assistant grant / unused client sweep failed', err);
   }
 
   // Persist an audit entry for every tick so admins can see the scheduler
@@ -117,6 +124,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
         normalizedTextTombstoned,
         oauthRecordsPruned,
         revokedAgentGrantsPruned,
+        unusedOAuthClientsPruned,
         privacy: privacy ?? null,
       },
       reason: null,

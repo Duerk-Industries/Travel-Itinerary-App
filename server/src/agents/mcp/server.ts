@@ -75,11 +75,17 @@ export const agentCallRateLimit = async (req: Request, res: Response, next: expr
 export const mcpRouter = (): express.Router => {
   const router = express.Router();
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  router.post('/', express.json({ limit: MCP_BODY_LIMIT, type: ['application/json', 'application/*+json'] }), authenticateAgent, agentCallRateLimit, (req, res) => {
-    const auth = getAgentAuth(res);
-    (req as Request & { auth?: unknown }).auth = { token: 'redacted', clientId: auth.clientId, scopes: auth.scopes, resource: new URL(getAgentConfig().mcpResource), extra: { agentAuth: auth } };
-    void handler()(req as never, res as never, req.body);
-  });
+  router.post(
+    '/',
+    authenticateAgent,
+    agentCallRateLimit,
+    express.json({ limit: MCP_BODY_LIMIT, type: ['application/json', 'application/*+json'] }),
+    (req, res) => {
+      const auth = getAgentAuth(res);
+      (req as Request & { auth?: unknown }).auth = { token: 'redacted', clientId: auth.clientId, scopes: auth.scopes, resource: new URL(getAgentConfig().mcpResource), extra: { agentAuth: auth } };
+      void handler()(req as never, res as never, req.body);
+    },
+  );
   // Stateless: no SSE stream to open (GET) and no session to close (DELETE).
   router.all('/', (_req, res) => {
     res.setHeader('Allow', 'POST');

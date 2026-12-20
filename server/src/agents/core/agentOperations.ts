@@ -613,7 +613,14 @@ export const shareItineraryOp = async (auth: AgentAuth, args: ShareArgs) => {
   if (!(await isFeatureEnabled(SHARE_REQUESTS_FLAG))) throw new AgentToolError('FEATURE_OFF', 'Asking to share a trip is switched off. The traveler can share it in WanderBunnies.');
   await requireTripAccess(auth, args.tripId);
   await rateLimited(auth, args.tripId);
-  const { request, created } = await stageShareRequest({ userId: auth.userId, grantId: auth.grantId, clientId: auth.clientId, clientName: auth.clientName }, args.tripId, args);
+  const { request, created } = await stageShareRequest({
+    userId: auth.userId,
+    grantId: auth.grantId,
+    clientId: auth.clientId,
+    clientName: auth.clientName,
+    clientVerified: Boolean(auth.clientVerified),
+    redirectHost: auth.redirectHost ?? null,
+  }, args.tripId, args);
   return {
     notice: 'Nothing has been shared or sent. The group owner must approve this request in WanderBunnies before anything happens. Give them the link.',
     requestId: request.id,

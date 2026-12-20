@@ -82,12 +82,30 @@ export const restoreRedactedEstimates = (incoming: unknown, previous: WbItinerar
 /** Assistants are never shown confirmation codes: a replacement that leaves one out keeps it, an explicit null removes it. */
 export const restoreRedactedReferences = (incoming: unknown, previous: WbItinerary): unknown => restoreFields(incoming, previous, REFERENCE_KEYS);
 
-/** External booking reads omit notes. A full replacement preserves an omitted note by ref. */
+/** External reads omit lodging/transfer/rental notes and Booked activity notes. A full replacement preserves an omitted note by ref. */
 export const restoreRedactedBookingNotes = (incoming: WbItinerary, previous: WbItinerary): WbItinerary => {
-  const notes = new Map((previous.bookings ?? []).map(booking => [booking.ref, (booking as { notes?: string | null }).notes]));
-  return { ...incoming, bookings: incoming.bookings?.map(booking => (
-    !('notes' in booking) && notes.has(booking.ref) ? { ...booking, notes: notes.get(booking.ref) } : booking
-  )) };
+  const bookingNotes = new Map((previous.bookings ?? []).map(booking => [booking.ref, (booking as { notes?: string | null }).notes]));
+  const bookedActivityNotes = new Map<string, string | null | undefined>();
+  const recordActivity = (item: WbItem) => {
+    if (item.kind === 'activity' && item.status === 'Booked' && 'notes' in item) {
+      bookedActivityNotes.set(item.ref, item.notes);
+    }
+  };
+  previous.days.forEach((day) => day.items.forEach(recordActivity));
+  (previous.unscheduled ?? []).forEach(recordActivity);
+  const restoreActivity = <T extends WbItem>(item: T): T => (
+    item.kind === 'activity' && !('notes' in item) && bookedActivityNotes.has(item.ref)
+      ? { ...item, notes: bookedActivityNotes.get(item.ref) }
+      : item
+  );
+  return {
+    ...incoming,
+    days: incoming.days.map((day) => ({ ...day, items: day.items.map(restoreActivity) })),
+    ...(incoming.unscheduled ? { unscheduled: incoming.unscheduled.map(restoreActivity) } : {}),
+    bookings: incoming.bookings?.map(booking => (
+      !('notes' in booking) && bookingNotes.has(booking.ref) ? { ...booking, notes: bookingNotes.get(booking.ref) } : booking
+    )),
+  };
 };
 
 export const payloadDto = (payload: WbItinerary, options: DtoOptions): WbItinerary => ({

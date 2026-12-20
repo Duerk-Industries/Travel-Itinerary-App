@@ -897,7 +897,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
     if (!url) return;
     track('map_link_opened', { provider: pref, feature: 'create_trip' });
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       Linking.openURL(url).catch((err) => Alert.alert('Could not open map', err?.message ?? String(err)));
     }

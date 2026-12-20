@@ -50,6 +50,10 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     const { rows } = await postgres.queryBlog('SELECT * FROM a2a_tasks WHERE context_id = $1 LIMIT $2', [contextId, limit]);
     return rows.map(toA2aTask);
   },
+  async listA2aTasksForUser(userId, limit) {
+    const { rows } = await postgres.queryBlog('SELECT * FROM a2a_tasks WHERE user_id = $1 ORDER BY updated_at DESC LIMIT $2', [userId, limit]);
+    return rows.map(toA2aTask);
+  },
   async pruneA2aTasks(now, limit) {
     const { rows } = await postgres.queryBlog('SELECT id FROM a2a_tasks WHERE expires_at < $1::timestamptz LIMIT $2', [now, limit]);
     for (const row of rows) await postgres.queryBlog('DELETE FROM a2a_tasks WHERE id = $1', [row.id]);
@@ -106,6 +110,10 @@ export const postgresAgentAuthStore: AgentAuthStore = {
   },
   async listShareRequestsForTrip(tripId, limit) {
     const { rows } = await postgres.queryBlog('SELECT data, status FROM agent_share_requests WHERE trip_id = $1 ORDER BY created_at DESC LIMIT $2', [tripId, limit]);
+    return rows.map(toShare);
+  },
+  async listShareRequestsForUser(userId, limit) {
+    const { rows } = await postgres.queryBlog('SELECT data, status FROM agent_share_requests WHERE requested_by = $1 ORDER BY created_at DESC LIMIT $2', [userId, limit]);
     return rows.map(toShare);
   },
   async updateShareRequestIf(id, expected, patch) {
@@ -168,6 +176,42 @@ export const postgresAgentAuthStore: AgentAuthStore = {
         await postgres.queryBlog('DELETE FROM oauth_records WHERE model = $1 AND id_hash = $2', [model, row.id_hash]);
         deleted += 1;
       }
+    }
+    return deleted;
+  },
+  async pruneUnusedOAuthClients(before, limit) {
+    const cap = Math.min(Math.max(limit, 1), 200);
+    const activeRows = await postgres.queryBlog('SELECT DISTINCT client_id FROM agent_grants WHERE revoked_at IS NULL');
+    const activeIds = new Set(activeRows.rows.map((r: { client_id: unknown }) => String(r.client_id)));
+    let deleted = 0;
+    let cursorCreatedAt: string | null = null;
+    let cursorIdHash: string | null = null;
+    for (let page = 0; page < 10 && deleted < cap; page += 1) {
+      const pageResult: { rows: Array<{ id_hash: unknown; payload: unknown; created_at: unknown }> } = await postgres.queryBlog(
+        cursorCreatedAt
+          ? `SELECT id_hash, payload, created_at FROM oauth_records
+             WHERE model = 'Client' AND created_at < $1::timestamptz
+               AND (created_at > $2::timestamptz OR (created_at = $2::timestamptz AND id_hash > $3))
+             ORDER BY created_at ASC, id_hash ASC LIMIT 200`
+          : `SELECT id_hash, payload, created_at FROM oauth_records
+             WHERE model = 'Client' AND created_at < $1::timestamptz
+             ORDER BY created_at ASC, id_hash ASC LIMIT 200`,
+        cursorCreatedAt ? [before, cursorCreatedAt, cursorIdHash] : [before],
+      );
+      const { rows } = pageResult;
+      if (!rows.length) break;
+      for (const row of rows) {
+        if (deleted >= cap) break;
+        const payload = parse<Record<string, unknown>>(row.payload);
+        const clientId = typeof payload?.client_id === 'string' ? payload.client_id : null;
+        if (clientId && activeIds.has(clientId)) continue;
+        const res = await postgres.queryBlog("DELETE FROM oauth_records WHERE model = 'Client' AND id_hash = $1", [row.id_hash]);
+        deleted += res.rowCount ?? 0;
+      }
+      if (rows.length < 200) break;
+      const last = rows[rows.length - 1];
+      cursorCreatedAt = iso(last.created_at);
+      cursorIdHash = String(last.id_hash);
     }
     return deleted;
   },

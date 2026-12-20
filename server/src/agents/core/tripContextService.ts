@@ -165,7 +165,12 @@ const withoutNotes = (item: WbItem): WbItem => ({ ...item, notes: null } as WbIt
 export const redactItinerary = (itinerary: WbItinerary, includeCosts: boolean): WbItinerary => {
   const clean = <T extends WbItem | import('../../types').WbBooking>(item: T): T => {
     const copy = { ...item };
-    if (item.kind === 'lodging' || item.kind === 'transfer' || item.kind === 'car_rental') delete (copy as { notes?: unknown }).notes;
+    if (
+      item.kind === 'lodging' || item.kind === 'transfer' || item.kind === 'car_rental'
+      || (item.kind === 'activity' && item.status === 'Booked')
+    ) {
+      delete (copy as { notes?: unknown }).notes;
+    }
     delete copy.source; // Mailbox ids/subjects are review evidence, not external trip context.
     delete (copy as { reference?: unknown }).reference; // Confirmation codes are never given to an assistant.
     if (!includeCosts) {

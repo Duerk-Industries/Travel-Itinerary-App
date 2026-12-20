@@ -148,11 +148,14 @@ export const approveConsent = async (
   const grantId = await grant.save();
 
   const metadata = client.metadata() as Record<string, unknown>;
+  const knownAs = verifiedClientName(clientId, interaction.params.redirect_uri);
   const agentGrant: AgentGrant = {
     id: grantId,
     userId,
     clientId,
-    clientName: typeof metadata.client_name === 'string' ? metadata.client_name.slice(0, 100) : null,
+    clientName: knownAs ?? (typeof metadata.client_name === 'string' ? metadata.client_name.slice(0, 100) : null),
+    clientVerified: knownAs !== null,
+    redirectHost: hostOf(interaction.params.redirect_uri),
     resource,
     scopes,
     tripIds: selection.allTrips ? [] : tripIds,

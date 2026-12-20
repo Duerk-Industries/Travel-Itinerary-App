@@ -1317,7 +1317,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     if (!url) return;
     track('map_link_opened', { provider: mapApp, feature: analyticsView.feature ?? 'overview' }, { tripId: analyticsView.tripId });
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       // Linking.openURL rejects on native if no installed app handles the scheme;
       // surface the error to the user instead of crashing with an unhandled rejection.

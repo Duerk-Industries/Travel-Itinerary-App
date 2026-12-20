@@ -315,7 +315,7 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
   const openDocument = () => {
     if (!signedDocumentUrl) return;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(signedDocumentUrl, '_blank');
+      window.open(signedDocumentUrl, '_blank', 'noopener,noreferrer');
     } else {
       Linking.openURL(signedDocumentUrl).catch(() => {});
     }
@@ -768,7 +768,7 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
                       .then((body: any) => {
                         const url = body?.signedDocument;
                         if (url) {
-                          if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
+                          if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer');
                           else Linking.openURL(url).catch(() => {});
                         }
                       })

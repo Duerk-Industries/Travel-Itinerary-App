@@ -82,4 +82,17 @@ describe('TripAssistantAccess', () => {
     expect(await findByTestId('trip-assistants-not-owner')).toBeTruthy();
     expect(queryByTestId('trip-assistants-switch')).not.toBeOnTheScreen();
   });
+
+  it('distinguishes verified vs unverified assistant connections for the group owner', async () => {
+    fetchMock().mockResolvedValueOnce(json(200, overview({
+      connections: [
+        { grantId: 'g-ver', clientName: 'Claude', clientVerified: true, redirectHost: 'claude.ai', person: 'Sam', approved: false, approvedAt: null },
+        { grantId: 'g-unv', clientName: 'Claude', clientVerified: false, redirectHost: 'evil.example', person: 'Pat', approved: false, approvedAt: null },
+      ],
+    })));
+    const { findByTestId } = open();
+    expect(await findByTestId('trip-assistants-verified-g-ver')).toBeTruthy();
+    const unverified = await findByTestId('trip-assistants-unverified-g-unv');
+    expect(unverified.props.children).toContain('evil.example');
+  });
 });
