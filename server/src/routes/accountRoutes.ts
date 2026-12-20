@@ -55,7 +55,6 @@ import { getParsingAccess, isPremiumEnabled } from '../services/premiumOptionsSe
 import { EntitlementError } from '../errors';
 import { TokenPayload } from '../auth';
 import { newPasswordProblem, normalizeNewPassword } from '../utils/passwordPolicy';
-import { deleteUserIngestionData } from '../ingestion/shared/repository';
 import { buildUserDataExport } from '../services/userDataExport';
 import { getErasureJobForUser, listErasureJobsForUser, requestErasure } from '../services/privacyRightsService';
 import type { PrivacyErasureJob } from '../types';
@@ -857,13 +856,13 @@ router.delete('/', async (req, res) => {
     });
     // Cancel active Stripe subscriptions before wiping local records.
     await cancelAllSubscriptionsForUser(userId);
-    await deleteUserIngestionData(userId).catch(() => undefined);
     // Durable erasure job (analytics Phase 4): archives consent evidence before
     // the cascade below removes it, unlinks telemetry and the cost ledger, and
     // tombstones the subject so late writers cannot re-link data. A failed step
-    // is retried by the retention tick; it never blocks the deletion itself.
+    // is retried by the retention tick. Failure to persist the job must stop
+    // deletion; a failed cleanup step retains its subject for later recovery.
     disconnectUser(userId);
-    await requestErasure(userId, 'account', 'user').catch((err) => logError('[account] erasure job failed to start', err));
+    const erasureJob = await requestErasure(userId, 'account', 'user');
     if (process.env.USE_IN_MEMORY_DB === '1') {
       const p = require('../db').poolClient();
       try {
@@ -922,7 +921,8 @@ router.delete('/', async (req, res) => {
         await p.query(`DELETE FROM users WHERE id = $1`, [userId]);
 
         await p.query('COMMIT');
-        res.status(204).send();
+        if (erasureJob.status === 'completed') res.status(204).send();
+        else res.status(202).json({ status: 'cleanup_pending', erasureJobId: erasureJob.id });
         return;
       } catch (err) {
         await p.query('ROLLBACK').catch(() => {});
@@ -931,7 +931,8 @@ router.delete('/', async (req, res) => {
     }
 
     await deleteWebUserAndCleanup(userId);
-    res.status(204).send();
+    if (erasureJob.status === 'completed') res.status(204).send();
+    else res.status(202).json({ status: 'cleanup_pending', erasureJobId: erasureJob.id });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
     if (message.startsWith('Unable to cancel Stripe subscriptions:')) {

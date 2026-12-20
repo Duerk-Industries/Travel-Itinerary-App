@@ -1,3 +1,4 @@
+import { followerPlanningResponse } from '../services/followerPlanningService';
 import { Router } from 'express';
 import bodyParser from 'body-parser';
 import { authenticate } from '../auth';
@@ -41,7 +42,7 @@ router.get('/', async (req, res) => {
   const rentals = await listCarRentals(userId, tripId);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'car_rental', rentals as any[]);
-    res.json(withVotes);
+    res.json(await followerPlanningResponse(userId, 'car_rental', withVotes));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -57,7 +58,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'car_rental', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? merged : rentals);
+  res.json(await followerPlanningResponse(userId, 'car_rental', merged.length ? merged : rentals));
 });
 
 router.post('/', async (req, res) => {

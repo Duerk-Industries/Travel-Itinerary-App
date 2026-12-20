@@ -10268,7 +10268,7 @@ export const getErasureJob = async (id: string): Promise<PrivacyErasureJob | nul
   return doc.exists ? (doc.data() as PrivacyErasureJob) : null;
 };
 
-export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number } = {}): Promise<PrivacyErasureJob[]> => {
+export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number; maxAttemptsExclusive?: number; minAttempts?: number; oldestFirst?: boolean } = {}): Promise<PrivacyErasureJob[]> => {
   let query: FirebaseFirestore.Query = getDb().collection(ERASURE_JOBS);
   if (opts.subjectHash) query = query.where('subjectHash', '==', opts.subjectHash);
   else if (opts.status) query = query.where('status', '==', opts.status);
@@ -10276,7 +10276,9 @@ export const listErasureJobs = async (opts: { status?: string; subjectHash?: str
   return snap.docs
     .map((doc) => doc.data() as PrivacyErasureJob)
     .filter((job) => !opts.status || job.status === opts.status)
-    .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+    .filter((job) => opts.maxAttemptsExclusive === undefined || job.attempts < opts.maxAttemptsExclusive)
+    .filter((job) => opts.minAttempts === undefined || job.attempts >= opts.minAttempts)
+    .sort((a, b) => (opts.oldestFirst ? a.requestedAt.localeCompare(b.requestedAt) : b.requestedAt.localeCompare(a.requestedAt)) || a.id.localeCompare(b.id))
     .slice(0, Math.min(Math.max(opts.limit ?? 100, 1), 500));
 };
 

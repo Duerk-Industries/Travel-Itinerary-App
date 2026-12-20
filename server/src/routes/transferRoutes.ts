@@ -1,3 +1,4 @@
+import { followerPlanningResponse } from '../services/followerPlanningService';
 import { EntitlementError } from '../errors';
 import { withAirportCoordinates } from '../services/planningPointsService';
 import { Router } from 'express';
@@ -65,7 +66,7 @@ router.get('/', async (req, res) => {
   const flights = (await listFlights(userId, tripId)).map(withAirportCoordinates);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'flight', flights as any[]);
-    res.json(withVotes);
+    res.json(await followerPlanningResponse(userId, 'transfer', withVotes));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -81,7 +82,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'flight', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? merged : flights);
+  res.json(await followerPlanningResponse(userId, 'transfer', merged.length ? merged : flights));
 });
 
 router.get('/locations', async (req, res) => {

@@ -14048,7 +14048,7 @@ export const getErasureJob = async (id: string): Promise<PrivacyErasureJob | nul
   return rows[0] ? rowToErasureJob(rows[0]) : null;
 };
 
-export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number } = {}): Promise<PrivacyErasureJob[]> => {
+export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number; maxAttemptsExclusive?: number; minAttempts?: number; oldestFirst?: boolean } = {}): Promise<PrivacyErasureJob[]> => {
   const where: string[] = [];
   const params: unknown[] = [];
   if (opts.status) {
@@ -14059,10 +14059,18 @@ export const listErasureJobs = async (opts: { status?: string; subjectHash?: str
     params.push(opts.subjectHash);
     where.push('subject_hash = $' + params.length);
   }
+  if (opts.maxAttemptsExclusive !== undefined) {
+    params.push(opts.maxAttemptsExclusive);
+    where.push('attempts < $' + params.length);
+  }
+  if (opts.minAttempts !== undefined) {
+    params.push(opts.minAttempts);
+    where.push('attempts >= $' + params.length);
+  }
   params.push(Math.min(Math.max(opts.limit ?? 100, 1), 500));
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const { rows } = await getPool().query(
-    'SELECT * FROM privacy_erasure_jobs ' + whereSql + ' ORDER BY requested_at DESC LIMIT $' + params.length,
+    'SELECT * FROM privacy_erasure_jobs ' + whereSql + ' ORDER BY requested_at ' + (opts.oldestFirst ? 'ASC' : 'DESC') + ', id ASC LIMIT $' + params.length,
     params,
   );
   return rows.map(rowToErasureJob);

@@ -3278,16 +3278,19 @@ export const deleteUserIngestionData = async (userId: string): Promise<void> => 
     ];
     for (const collection of collections) {
       if (!collection.field) continue;
-      const snap = await db.collection(collection.name).where(collection.field, '==', userId).get().catch(() => null);
-      if (!snap) continue;
+      for (;;) {
+        const snap = await db.collection(collection.name).where(collection.field, '==', userId).limit(200).get();
+        if (snap.empty) break;
+        const batch = db.batch();
+        snap.docs.forEach((doc) => batch.delete(doc.ref));
+        await batch.commit();
+      }
+    }
+    for (;;) {
+      const snap = await db.collection('parsed_item_assignments').where('assignedByUserId', '==', userId).limit(200).get();
+      if (snap.empty) break;
       const batch = db.batch();
       snap.docs.forEach((doc) => batch.delete(doc.ref));
-      await batch.commit();
-    }
-    const assignmentSnap = await db.collection('parsed_item_assignments').where('assignedByUserId', '==', userId).get().catch(() => null);
-    if (assignmentSnap) {
-      const batch = db.batch();
-      assignmentSnap.docs.forEach((doc) => batch.delete(doc.ref));
       await batch.commit();
     }
     return;
