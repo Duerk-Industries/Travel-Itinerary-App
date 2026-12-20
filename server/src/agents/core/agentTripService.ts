@@ -1,13 +1,23 @@
 import * as db from '../../db';
+import { getEnvValue } from '../../env';
 import { logError } from '../../logger';
+import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../services/httpRateLimitService';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
 import { recordUsage } from '../../services/entitlementService';
 import { assertMayCreateTrip } from '../../services/tripCreationChecks';
 import { defaultTripCurrency } from '../../services/tripCurrencyDefaults';
 import { resolveTripPlaces } from '../../services/tripPlaceCatalog';
 import type { UserRole } from '../../types';
+import { AgentToolError } from '../mcp/access';
 import { applicationIdForHash } from '../store/draftStoreTypes';
 import { isIsoDate } from './itinerarySchema';
+
+export const CREATE_TRIPS_PER_USER_PER_HOUR = 10;
+
+const createTripsPerHour = (): number => {
+  const configured = Number(getEnvValue('AGENT_CREATE_TRIP_PER_HOUR_LIMIT'));
+  return Number.isInteger(configured) && configured > 0 ? configured : CREATE_TRIPS_PER_USER_PER_HOUR;
+};
 
 // Trips an outside assistant may create (spec §7.1, §12.2). The assistant never makes groups,
 // memberships or invites: the trip goes into a group the person is already an active member of,
@@ -111,6 +121,19 @@ export const createTripForAgent = async (actor: AgentTripActor, input: CreateTri
       throw new PlanningError('GROUP_NOT_FOUND', 404, 'Group not found. Call list_groups to see where you can create a trip.');
     }
     await assertMayCreateTrip(actor.userId, actor.role, dates.endDate);
+    try {
+      await reserveRequestRateLimits({
+        name: 'agent-create-trip-user',
+        identities: [actor.userId],
+        limit: createTripsPerHour(),
+        windowMs: 3_600_000,
+      });
+    } catch (error) {
+      if (error instanceof HttpRateLimitExceededError) {
+        throw new AgentToolError('RATE_LIMITED', 'Too many trips created by assistants in the last hour. Slow down.', `Wait about ${error.retryAfterSeconds} seconds before creating another trip.`);
+      }
+      throw error;
+    }
     const { places, unresolved } = await resolveTripPlaces(actor.userId, input.destinations ?? []);
     const locationIds = places.map((place) => place.id);
     const currency = input.currency?.trim().toUpperCase() || await defaultTripCurrency(actor.userId, locationIds, places[0]?.label);

@@ -422,6 +422,7 @@ service cloud.firestore {
     match /itinerary_draft_lineage/{id} { allow read, write: if false; }
     match /itinerary_draft_feedback/{id} { allow read, write: if false; }
     match /domain_event_outbox/{id} { allow read, write: if false; }
+    match /trip_review_schedules/{id} { allow read, write: if false; }
 
     // Outside-assistant OAuth: server-only. oidc-provider records live in oauth_<model> collections.
     match /agent_grants/{id} { allow read, write: if false; }

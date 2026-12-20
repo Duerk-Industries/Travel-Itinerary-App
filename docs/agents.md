@@ -4,7 +4,7 @@
 
 WanderBunnies lets a traveler connect an outside AI assistant (Claude, ChatGPT, Gemini or any MCP client) so it can read the trips they choose, save itinerary drafts for them to review and, if they allow it, create trips. **By default an assistant never changes a trip itself.** Everything it writes is a private draft the traveler reviews and applies in the app (Phase 3). Only if the group owner turns on direct apply for a trip and approves that connection can the assistant apply its own drafts (Phase 4), and it can never publish a link or send an invite without the owner approving in the app.
 
-Everything here is behind the `agent_mcp_server` flag (fail-closed, off until switched on). While it is off, `/mcp`, `/oauth/*`, the metadata documents and feature-gated `/api/agents` operations answer 404. Session-authenticated grant listing and disconnect remain available so people can revoke existing access.
+Everything here is behind the `agent_mcp_server` flag (fail-closed, off until switched on). While it is off, `/mcp`, `/oauth/*`, the metadata documents and feature-gated `/api/agents` operations answer 404. Session-authenticated grant listing/disconnect, group-owner direct-apply inspection/disable/revoke, and share-request inspection/rejection remain available so people and group owners can always revoke existing access.
 
 ## How it works
 
@@ -123,10 +123,11 @@ How WanderBunnies meets the rules of the Claude, ChatGPT and Google app director
 - Roll back by turning `agent_mcp_server` off. Grants and records stay stored; nothing is deleted.
 - Grant enumeration exhausts bounded pages in both adapters, including revoked history, so older active connections remain manageable and are included in replacement, export and erasure. Re-consent completes only after earlier grants for that client/resource have been revoked; a failed attempt issues no authorization result and can be retried.
 - Revoked grant records (identifiers, scopes, selected trips and timestamps) and their direct-apply approvals are deleted 30 days after revocation for bounded security troubleshooting. This runs in the existing retention scheduler even while assistant features are off. Postgres index migration: `20261220_agent_grant_retention.sql`; Firestore uses its single-field `revokedAt` index.
-- Expired OAuth records are pruned by the daily retention tick. Grant creation, revocation and refresh-token reuse are written to the audit log (`AGENT_GRANT_CREATED`, `AGENT_GRANT_REVOKED`, `AGENT_REFRESH_REUSE_DETECTED`); the audit entries carry grant and client ids, never tokens.
-- Account deletion revokes every grant and token and deletes the grant records. The data export lists connected assistants without credentials.
+- Expired OAuth records and unused dynamically registered OAuth clients (no active grants, older than 90 days) are pruned by the daily retention tick (`unusedOAuthClientsPruned`). Grant creation, revocation and refresh-token reuse are written to the audit log (`AGENT_GRANT_CREATED`, `AGENT_GRANT_REVOKED`, `AGENT_REFRESH_REUSE_DETECTED`); the audit entries carry grant and client ids, never tokens.
+- Account deletion revokes every grant and token and deletes the grant records, share requests and A2A tasks. The data export lists connected assistants (with verified status and callback host, without credentials), share requests and A2A tasks.
 - Rotating `AUTH_SECRET` invalidates the OAuth signing and cookie keys (it already invalidates sessions); assistants reconnect.
 - Tokens, authorization codes, prompts and tool payloads are never logged; request logs omit query strings.
+- Behind a load balancer, `AGENT_PROXY_HOPS` also scopes the pre-auth per-IP rate limits on `/mcp` (`MCP_IP_PER_MINUTE_LIMIT`) and `/a2a` (`A2A_IP_PER_MINUTE_LIMIT`).
 
 ## Tests
 
@@ -172,11 +173,11 @@ Also checked by test: no other spelling of the resume address skips the approval
 
 ### Accepted risks
 
-1. Anyone can register a client (limited to 120 a minute per address, because assistants register from shared servers) and registrations never expire. A client can do nothing without a traveler's approval, but the records add up.
+1. Anyone can register a client (limited to 120 a minute per address, because assistants register from shared servers). A client can do nothing without a traveler's approval, and unused registrations with no active grants are pruned after 90 days by the daily retention tick.
 2. Session rows keep their own id in readable form, because the library needs it. They are only readable with database access.
 3. A client's name is whatever it claims. A traveler can still be tricked into approving a hostile client, so the consent page shows "Unverified" and the site it returns to. Only a client served from and returning to the vendor's own site, or one the operator registered with a secret, shows "Verified" (`server/src/agents/auth/knownClients.ts`).
 4. Changing a password disconnects assistants only if the box in the form stays ticked (it is by default). A first password set by someone who signs in with Google or Apple ends nothing.
-5. `create_trip` has no hourly limit of its own, only the general 60 calls a minute and the plan's trip limit.
+5. `create_trip` is capped at 10 creations per hour per person (`AGENT_CREATE_TRIP_PER_HOUR_LIMIT`) in addition to the general 60 calls a minute and the plan's active-trip limit; in-process serialization prevents same-instance races on the active-trip limit, while cross-instance races remain possible on Cloud Run.
 
 Not covered: the live configuration, Google Cloud permissions, real assistants, and penetration testing from outside.
 
