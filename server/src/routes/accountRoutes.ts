@@ -18,6 +18,7 @@ import {
   updateWebUserPassword,
   updateFamilyProfile,
   updateWebUserProfile,
+  endUserSessions,
   listFellowTravelers,
   createFellowTraveler,
   updateFellowTraveler,
@@ -53,6 +54,7 @@ import { assertUnderTravelerLimit, canUseFeature, getUserTierKey } from '../serv
 import { getParsingAccess, isPremiumEnabled } from '../services/premiumOptionsService';
 import { EntitlementError } from '../errors';
 import { TokenPayload } from '../auth';
+import { newPasswordProblem, normalizeNewPassword } from '../utils/passwordPolicy';
 import { deleteUserIngestionData } from '../ingestion/shared/repository';
 import { buildUserDataExport } from '../services/userDataExport';
 import { getErasureJobForUser, listErasureJobsForUser, requestErasure } from '../services/privacyRightsService';
@@ -667,8 +669,9 @@ router.patch('/password', accountPasswordRateLimit, async (req, res) => {
     res.status(400).json({ error: 'newPassword and newPasswordConfirm are required' });
     return;
   }
-  if (String(newPassword).length < 6) {
-    res.status(400).json({ error: 'New password must be at least 6 characters' });
+  const passwordError = newPasswordProblem(newPassword);
+  if (passwordError) {
+    res.status(400).json({ error: passwordError });
     return;
   }
   if (newPassword !== newPasswordConfirm) {
@@ -678,9 +681,9 @@ router.patch('/password', accountPasswordRateLimit, async (req, res) => {
   try {
     const mode = typeof currentPassword === 'string' && currentPassword.trim().length > 0 ? 'change' : 'initial_setup';
     if (mode === 'change') {
-      await updateWebUserPassword(userId, currentPassword, newPassword);
+      await updateWebUserPassword(userId, currentPassword, normalizeNewPassword(newPassword));
     } else {
-      await setInitialWebUserPassword(userId, newPassword);
+      await setInitialWebUserPassword(userId, normalizeNewPassword(newPassword));
     }
     // A changed password ends every other session; assistants hold their own access, so they are disconnected too
     // unless the person chose to keep them. The password is already changed, so a failure here is reported, not thrown.
@@ -714,6 +717,21 @@ router.patch('/password', accountPasswordRateLimit, async (req, res) => {
       return;
     }
     res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+// Signs out every other device, for everyone: people who use only Google or Apple have no password to change.
+router.post('/sessions/revoke', accountPasswordRateLimit, async (req, res) => {
+  const { userId, email, provider, role } = (req as any).user as TokenPayload;
+  try {
+    await endUserSessions(userId);
+    disconnectUser(userId);
+    const token = createToken({ userId, email, provider, role });
+    await auditAccountAction({ userId, action: 'ACCOUNT_SESSIONS_REVOKED', reason: 'User signed out all other devices' });
+    res.json({ message: 'All other devices were signed out.', token });
+  } catch (err) {
+    logError('[account] signing out other devices failed', err);
+    res.status(500).json({ error: 'Other devices could not be signed out. Please try again.' });
   }
 });
 

@@ -95,6 +95,20 @@ describe('AccountProfileManagement', () => {
     } finally { global.fetch = original; }
   });
 
+  it('signs out other devices and carries on here with the new session', async () => {
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ token: 'fresh' }) }));
+    const original = global.fetch;
+    (global as any).fetch = fetchMock;
+    try {
+      const setUserToken = jest.fn(); const saveSession = jest.fn();
+      const screen = render(<AccountProfileManagement {...defaultProps} setUserToken={setUserToken} saveSession={saveSession} />);
+      fireEvent.press(screen.getByTestId('account-sign-out-other-devices'));
+      await waitFor(() => expect(setUserToken).toHaveBeenCalledWith('fresh'));
+      expect((fetchMock.mock.calls as any).some(([url, init]: any) => String(url).endsWith('/api/account/sessions/revoke') && init.method === 'POST')).toBe(true);
+      expect(saveSession).toHaveBeenCalledWith('fresh', 'Test User', 'account', 'test@test.com');
+    } finally { global.fetch = original; }
+  });
+
   it('sets the calendar preference beside maps on Preferences', () => {
     const setAccountProfile = jest.fn();
     const { getByText } = render(<AccountProfileManagement {...defaultProps} activePage="account-preferences" setAccountProfile={setAccountProfile} />);

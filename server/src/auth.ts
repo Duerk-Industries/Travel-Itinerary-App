@@ -24,8 +24,11 @@ export const initPassport = () => {
             scope: ['profile', 'email'],
         },
         async (_accessToken, _refreshToken, profile, done) => {
-            const user = await findOrCreateGoogleUser(profile);
-            return done(null, user);
+            try {
+                return done(null, await findOrCreateGoogleUser(profile));
+            } catch (error) {
+                return done(error as Error);
+            }
         }));
     }
 
@@ -95,6 +98,7 @@ export const createWebUserToken = (payload: { userId: string; username: string }
 type OAuthStatePayload = {
   redirectUri?: string;
   nonce: string;
+  challenge?: string;
 };
 
 const OAUTH_STATE_ISSUER = 'travel-itinerary-app';
@@ -102,22 +106,23 @@ const OAUTH_STATE_TTL = '10m';
 
 export const createOAuthNonce = (): string => crypto.randomBytes(16).toString('hex');
 
-export const createOAuthState = (payload: { redirectUri?: string; nonce?: string }): string => {
+export const createOAuthState = (payload: { redirectUri?: string; nonce?: string; challenge?: string }): string => {
   const nonce = payload.nonce || createOAuthNonce();
   const state: OAuthStatePayload = {
     redirectUri: payload.redirectUri,
     nonce,
+    challenge: payload.challenge,
   };
   return jwt.sign(state, getAuthSecret(), { expiresIn: OAUTH_STATE_TTL, issuer: OAUTH_STATE_ISSUER });
 };
 
-export const decodeOAuthState = (state: string): { redirectUri?: string; nonce: string } | null => {
+export const decodeOAuthState = (state: string): { redirectUri?: string; nonce: string; challenge?: string } | null => {
   try {
     const decoded = jwt.verify(state, getAuthSecret(), { issuer: OAUTH_STATE_ISSUER }) as OAuthStatePayload;
     if (!decoded || typeof decoded.nonce !== 'string' || decoded.nonce.length < 16) {
       return null;
     }
-    return { redirectUri: decoded.redirectUri, nonce: decoded.nonce };
+    return { redirectUri: decoded.redirectUri, nonce: decoded.nonce, challenge: decoded.challenge };
   } catch {
     return null;
   }

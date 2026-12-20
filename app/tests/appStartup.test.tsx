@@ -180,7 +180,7 @@ describe('App startup', () => {
     await waitFor(() => {
       expect(ExpoLinking.createURL).toHaveBeenCalledWith('login', { scheme: 'travelitineraryplanner' });
       expect(WebBrowser.openAuthSessionAsync).toHaveBeenCalledWith(
-        'https://duerk.org/api/auth/google?redirect_uri=travelitineraryplanner%3A%2F%2Flogin',
+        expect.stringMatching(/^https:\/\/duerk\.org\/api\/auth\/google\?redirect_uri=travelitineraryplanner%3A%2F%2Flogin&challenge=[0-9a-f]{64}$/),
         'travelitineraryplanner://login',
       );
     });
@@ -214,7 +214,7 @@ describe('App startup', () => {
         expect(fetchSpy).toHaveBeenCalledWith('https://duerk.org/api/auth/exchange', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: 'native-code' }),
+          body: expect.stringMatching(/^\{"code":"native-code","verifier":"[0-9a-f-]{72}"\}$/),
         });
       });
       await waitFor(() => {

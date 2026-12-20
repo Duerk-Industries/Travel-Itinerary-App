@@ -8,6 +8,9 @@ import type { ImportTripDraft, ImportForwarderTrust, Trip as DomainTrip } from '
 import AutomaticImportSettings from '../components/AutomaticImportSettings';
 import ImportForwardingSetup from '../components/ImportForwardingSetup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as ExpoLinking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import { completeGmailConnection, parseGmailApproval } from '../utils/returnLinks';
 import { Linking, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
@@ -467,10 +470,11 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
   };
 
   const connectGmail = async () => {
+    // Phones return to this running app, which then finishes the connection; the web finishes in the new tab (App.tsx).
     const redirectUri =
       Platform.OS === 'web' && typeof window !== 'undefined'
         ? `${window.location.origin}/app`
-        : undefined;
+        : ExpoLinking.createURL('login');
     const response = await fetch(`${backendUrl}/api/ingestion/gmail/connect`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
@@ -481,7 +485,23 @@ const IngestionTab: React.FC<IngestionTabProps> = ({
       setError((body as any).error ?? 'Unable to start Gmail connection.');
       return;
     }
-    await openExternalUrl((body as any).authUrl);
+    if (Platform.OS === 'web') {
+      await openExternalUrl((body as any).authUrl);
+      return;
+    }
+    const result = await WebBrowser.openAuthSessionAsync((body as any).authUrl, redirectUri);
+    if (result.type !== 'success') return;
+    const approval = parseGmailApproval(result.url);
+    if (!approval) {
+      setError('Gmail was not connected.');
+      return;
+    }
+    const connected = await completeGmailConnection(backendUrl, String(headers.Authorization ?? '').replace(/^Bearer /, ''), approval);
+    if (!connected.ok) {
+      setError(connected.message);
+      return;
+    }
+    await load();
   };
 
   const disconnectGmail = async () => {

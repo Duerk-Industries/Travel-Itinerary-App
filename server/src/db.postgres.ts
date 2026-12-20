@@ -18,6 +18,7 @@ import type {
   UserItineraryMetricSummary,
 } from './types';
 import { scrubIdentity } from './utils/scrubIdentity';
+import { classifyEmailOwnership, emailTakenError, isGoogleEmailConfirmed, isUnclaimedFamilyProfile, type EmailOwnership } from './utils/emailOwnership';
 import { Pool, PoolClient } from 'pg';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'crypto';
 import {
@@ -1784,6 +1785,9 @@ export const initDb = async (): Promise<void> => {
       isPrimary: true,
       isVerified: Boolean(user.emailVerified ?? true),
       verifiedAt: user.emailVerifiedAt ? new Date(user.emailVerifiedAt) : null,
+    }).catch((error) => {
+      // Another account confirmed this address; it stays there, and startup goes on.
+      if ((error as { code?: string }).code !== 'EMAIL_TAKEN') throw error;
     });
   }
 
@@ -1811,15 +1815,9 @@ export const findOrCreateUser = async (
 ): Promise<User> => {
   const p = getPool();
   const normalizedEmail = normalizeEmail(email);
-  const existing = await p.query<User>(
-    `SELECT u.*
-     FROM users u
-     JOIN user_emails ue ON ue.user_id = u.id
-     WHERE ue.email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  if (existing.rows.length) return existing.rows[0];
+  const existing = await findEmailOwner(p, normalizedEmail);
+  if (existing && existing.ownership !== 'unconfirmed_extra') return existing.user;
+  await releaseUnconfirmedExtraEmail(p, normalizedEmail);
   const id = randomUUID();
   const username = await generateUniqueUsername(p, '', '', normalizedEmail);
   await p.query(
@@ -1834,6 +1832,77 @@ export const findOrCreateUser = async (
 
 type Queryable = Pick<Pool, 'query'>;
 
+type EmailOwner = { id: string; user: User; ownership: EmailOwnership };
+
+/** The account holding an address, and whether it ever proved that the address is its own. */
+const findEmailOwner = async (db: Queryable, email: string): Promise<EmailOwner | null> => {
+  const normalized = normalizeEmail(email);
+  const describe = async (user: any, addressConfirmed: boolean): Promise<EmailOwner> => {
+    const firstLoginAt = user.provider === 'family'
+      ? (await db.query(`SELECT first_login_at FROM web_users WHERE id = $1`, [user.id])).rows[0]?.first_login_at
+      : null;
+    return {
+      id: user.id,
+      user,
+      ownership: classifyEmailOwnership({
+        isAccountEmail: normalizeEmail(String(user.email ?? '')) === normalized,
+        addressConfirmed,
+        accountConfirmed: user.email_verified,
+        unclaimedFamilyProfile: isUnclaimedFamilyProfile({
+          provider: user.provider, googleId: user.google_id, appleId: user.apple_id, firstLoginAt,
+        }),
+      }),
+    };
+  };
+  const listed = await db.query(`SELECT user_id, is_verified FROM user_emails WHERE email_normalized = $1 LIMIT 1`, [normalized]);
+  let owner: EmailOwner | null = null;
+  if (listed.rows.length) {
+    const { rows } = await db.query(`SELECT * FROM users WHERE id = $1`, [listed.rows[0].user_id]);
+    if (rows.length) owner = await describe(rows[0], Boolean(listed.rows[0].is_verified));
+  }
+  if (owner && owner.ownership !== 'unconfirmed_extra') return owner;
+  // An account whose main address this is comes before one that merely lists it.
+  const main = await db.query(`SELECT * FROM users WHERE LOWER(email) = $1 LIMIT 1`, [normalized]);
+  return main.rows.length ? describe(main.rows[0], false) : owner;
+};
+
+/** Takes an address off an account that added it but never confirmed it, so its real owner can use it. */
+const releaseUnconfirmedExtraEmail = async (db: Queryable, email: string, keepForUserId?: string): Promise<void> => {
+  const normalized = normalizeEmail(email);
+  const { rows } = await db.query(`SELECT user_id FROM user_emails WHERE email_normalized = $1 LIMIT 1`, [normalized]);
+  if (!rows.length || rows[0].user_id === keepForUserId) return;
+  const owner = await findEmailOwner(db, normalized);
+  if (!owner || owner.id !== rows[0].user_id || owner.ownership === 'unconfirmed_extra') {
+    await db.query(`DELETE FROM user_emails WHERE email_normalized = $1`, [normalized]);
+  }
+};
+
+/**
+ * Hands an account nobody confirmed to the person who just proved they own its address. Whoever created it may have
+ * been somebody else: its password, sessions, pending links and declared age stop counting.
+ */
+const takeOverUnconfirmedAccount = async (
+  db: Queryable,
+  owner: EmailOwner,
+  provider: User['provider'],
+  names: { firstName?: string; lastName?: string }
+): Promise<void> => {
+  const salt = randomBytes(16).toString('hex');
+  await db.query(
+    `UPDATE web_users
+     SET password_hash = $2, salt = $3, password_setup_required = FALSE, sessions_valid_after = $4,
+         first_name = COALESCE($5, first_name), last_name = COALESCE($6, last_name)
+     WHERE id = $1`,
+    [owner.id, hashPassword(randomBytes(32).toString('hex'), salt), salt, Date.now(), names.firstName || null, names.lastName || null]
+  );
+  await db.query(`UPDATE email_verifications SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`, [owner.id]);
+  await db.query(`DELETE FROM password_resets WHERE user_id = $1`, [owner.id]);
+  await db.query(
+    `UPDATE users SET date_of_birth = NULL, age_verification_source = NULL, age_verified_at = NULL, provider = $2 WHERE id = $1`,
+    [owner.id, owner.user.provider === 'family' ? provider : owner.user.provider]
+  );
+};
+
 const upsertUserEmail = async (
   db: Queryable,
   userId: string,
@@ -1844,6 +1913,14 @@ const upsertUserEmail = async (
   const isPrimary = options.isPrimary ?? false;
   const isVerified = options.isVerified ?? false;
   const verifiedAt = options.verifiedAt ?? (isVerified ? new Date() : null);
+
+  const { rows: held } = await db.query(`SELECT user_id FROM user_emails WHERE email_normalized = $1 LIMIT 1`, [normalizedEmail]);
+  if (held.length && held[0].user_id !== userId) {
+    // Another account's confirmed address is never reassigned, and its confirmation never carries over to this one.
+    const owner = await findEmailOwner(db, normalizedEmail);
+    if (owner && owner.id !== userId && owner.ownership === 'confirmed') throw emailTakenError();
+    await db.query(`DELETE FROM user_emails WHERE email_normalized = $1`, [normalizedEmail]);
+  }
 
   await db.query(
     `INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary, is_verified, verified_at)
@@ -1919,18 +1996,10 @@ export const ensureDefaultGroupForUser = async (userId: string, email: string): 
 };
 
 export const findUserByEmail = async (email: string): Promise<User | null> => {
-  const p = getPool();
-  const normalizedEmail = normalizeEmail(email);
-  const { rows } = await p.query<User>(
-    `SELECT u.*
-     FROM users u
-     JOIN user_emails ue ON ue.user_id = u.id
-     WHERE ue.email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  const row = rows[0] as any;
-  if (!row) return null;
+  // An address somebody merely added to their account, unconfirmed, stands for nobody.
+  const owner = await findEmailOwner(getPool(), email);
+  if (!owner || owner.ownership === 'unconfirmed_extra') return null;
+  const row = owner.user as any;
   return { ...row, passengerIds: Array.isArray(row.passenger_ids) ? row.passenger_ids : [] };
 };
 
@@ -1967,16 +2036,8 @@ export const findUserByIdentifier = async (identifier: string): Promise<User | n
   const p = getPool();
   const normalized = normalizeLoginIdentifier(identifier);
   if (!normalized) return null;
-  const usingEmail = isEmailLikeIdentifier(normalized);
-  const { rows } = await p.query<User>(
-    `SELECT u.*
-     FROM users u
-     LEFT JOIN user_emails ue ON ue.user_id = u.id AND ue.email_normalized = $1
-     WHERE ($2::boolean = true AND ue.email_normalized IS NOT NULL)
-        OR ($2::boolean = false AND u.username_normalized = $1)
-     LIMIT 1`,
-    [normalized, usingEmail]
-  );
+  if (isEmailLikeIdentifier(normalized)) return findUserByEmail(normalized);
+  const { rows } = await p.query<User>(`SELECT * FROM users WHERE username_normalized = $1 LIMIT 1`, [normalized]);
   const row = rows[0] as any;
   if (!row) return null;
   return { ...row, passengerIds: Array.isArray(row.passenger_ids) ? row.passenger_ids : [] };
@@ -2007,51 +2068,12 @@ export const createWebUser = async (
   const p = getPool();
   const normalizedEmail = normalizeEmail(email);
 
-  const existingUser = await p.query<{ id: string; emailVerified: boolean }>(
-    `SELECT u.id, COALESCE(u.email_verified, TRUE) as "emailVerified"
-     FROM users u
-     JOIN user_emails ue ON ue.user_id = u.id
-     WHERE ue.email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  if (existingUser.rows.length) {
-    const user = existingUser.rows[0];
-    const existingWebUser = await p.query(`SELECT 1 FROM web_users WHERE id = $1`, [user.id]);
-    if (existingWebUser.rowCount) {
-      const err = new Error('User already exists');
-      (err as any).code = 'USER_EXISTS';
-      throw err;
-    }
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = hashPassword(password, salt);
-    await p.query(
-      `INSERT INTO web_users (id, email, first_name, last_name, password_hash, salt, password_setup_required)
-       VALUES ($1, $2, $3, $4, $5, $6, FALSE)`,
-      [user.id, normalizedEmail, firstName, lastName, passwordHash, salt]
-    );
-    const username = await generateUniqueUsername(p, firstName, lastName, normalizedEmail, usernameInput, user.id);
-    await p.query(
-      `UPDATE users
-       SET username = COALESCE(username, $1),
-           username_normalized = COALESCE(username_normalized, $2),
-           first_name = COALESCE($3, first_name),
-           last_name = COALESCE($4, last_name),
-           email = COALESCE($5, email),
-           email_verified = COALESCE(email_verified, TRUE),
-           email_verified_at = CASE WHEN COALESCE(email_verified, TRUE) THEN COALESCE(email_verified_at, NOW()) ELSE email_verified_at END,
-           date_of_birth = COALESCE(date_of_birth, $7::date)
-       WHERE id = $6`,
-      [username, username, firstName, lastName, normalizedEmail, user.id, dateOfBirth ?? null]
-    );
-    await upsertUserEmail(p, user.id, normalizedEmail, {
-      isPrimary: true,
-      isVerified: Boolean(user.emailVerified),
-      verifiedAt: user.emailVerified ? new Date() : null,
-    });
-    await ensurePackingListForUserWithRunner(p, user.id);
-    return { id: user.id, email: normalizedEmail, firstName, lastName, emailVerified: user.emailVerified, dateOfBirth: dateOfBirth ?? null };
+  // Registering never sets a password on an account that exists, even one without a password: the person typing the
+  // address has proved nothing yet. "Forgot password" sets one through the mailbox.
+  if (await findUserByEmail(normalizedEmail)) {
+    throw Object.assign(new Error('User already exists'), { code: 'USER_EXISTS' });
   }
+  await releaseUnconfirmedExtraEmail(p, normalizedEmail);
 
   const id = randomUUID();
   const username = await generateUniqueUsername(p, firstName, lastName, normalizedEmail, usernameInput);
@@ -2299,19 +2321,14 @@ export const listUserEmails = async (userId: string): Promise<AccountEmail[]> =>
 export const addUserEmail = async (userId: string, email: string): Promise<AccountEmail> => {
   const p = getPool();
   const normalizedEmail = normalizeEmail(email);
-  const existing = await p.query<{ userId: string }>(
-    `SELECT user_id as "userId"
-     FROM user_emails
-     WHERE email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  if (existing.rowCount && existing.rows[0].userId !== userId) {
+  const owner = await findEmailOwner(p, normalizedEmail);
+  if (owner && owner.id !== userId && owner.ownership !== 'unconfirmed_extra') {
     const err = new Error('Email is already associated with another account');
     (err as any).code = 'EMAIL_TAKEN';
     throw err;
   }
 
+  await releaseUnconfirmedExtraEmail(p, normalizedEmail, userId);
   await upsertUserEmail(p, userId, normalizedEmail, { isPrimary: false, isVerified: false, verifiedAt: null });
   const { rows } = await p.query<{
     email: string;
@@ -2700,6 +2717,85 @@ export const updateWebUserPassword = async (
   const newHash = hashPassword(newPassword, newSalt);
   // Sessions issued before this moment stop working (auth.ts).
   await p.query(`UPDATE web_users SET password_hash = $1, salt = $2, password_setup_required = FALSE, sessions_valid_after = $4 WHERE id = $3`, [newHash, newSalt, userId, Date.now()]);
+};
+
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+/** Starts a password reset for the account's current main address. Only the newest link works; only its hash is kept. */
+export const createPasswordReset = async (userId: string, email: string, ttlMs = PASSWORD_RESET_TTL_MS): Promise<{ token: string }> => {
+  const token = randomBytes(32).toString('base64url');
+  await getPool().query(
+    `INSERT INTO password_resets (user_id, email, token_hash, expires_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (user_id) DO UPDATE
+     SET email = EXCLUDED.email, token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at, created_at = NOW()`,
+    [userId, normalizeEmail(email), hashToken(token), Date.now() + ttlMs]
+  );
+  return { token };
+};
+
+/**
+ * Sets a new password with a reset link, once. Following the link proves the person reads mail at the account's
+ * address, so it also confirms the address. Null when the link is unknown, used, expired or for an older address.
+ */
+export const completePasswordReset = async (token: string, newPassword: string): Promise<{ userId: string; email: string } | null> => {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `DELETE FROM password_resets WHERE token_hash = $1 RETURNING user_id, email, expires_at`,
+      [hashToken(token)]
+    );
+    const reset = rows[0];
+    const user = reset ? (await client.query(`SELECT * FROM users WHERE id = $1`, [reset.user_id])).rows[0] : null;
+    if (!user || Number(reset.expires_at) <= Date.now() || reset.email !== normalizeEmail(String(user.email ?? ''))) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(newPassword, salt);
+    const webUser = (await client.query(`SELECT first_login_at FROM web_users WHERE id = $1`, [user.id])).rows[0];
+    if (webUser) {
+      await client.query(
+        `UPDATE web_users SET password_hash = $2, salt = $3, password_setup_required = FALSE, sessions_valid_after = $4 WHERE id = $1`,
+        [user.id, passwordHash, salt, Date.now()]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO web_users (id, email, first_name, last_name, password_hash, salt, password_setup_required, sessions_valid_after)
+         VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7)`,
+        [user.id, reset.email, user.first_name ?? '', user.last_name ?? '', passwordHash, salt, Date.now()]
+      );
+    }
+    const unclaimedFamilyProfile = isUnclaimedFamilyProfile({
+      provider: user.provider, googleId: user.google_id, appleId: user.apple_id, firstLoginAt: webUser?.first_login_at,
+    });
+    await client.query(
+      `UPDATE users SET email_verified = TRUE, email_verified_at = NOW(), provider = $2 WHERE id = $1`,
+      [user.id, unclaimedFamilyProfile ? 'email' : user.provider]
+    );
+    if (user.email_verified === false || unclaimedFamilyProfile) {
+      // An age declared before the address was confirmed may be somebody else's.
+      await client.query(
+        `UPDATE users SET date_of_birth = NULL, age_verification_source = NULL, age_verified_at = NULL WHERE id = $1`,
+        [user.id]
+      );
+    }
+    await releaseUnconfirmedExtraEmail(client, reset.email, user.id);
+    await upsertUserEmail(client, user.id, reset.email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
+    await client.query('COMMIT');
+    return { userId: user.id, email: reset.email };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+/** Ends every session issued before now (auth.ts). */
+export const endUserSessions = async (userId: string): Promise<void> => {
+  await getPool().query(`UPDATE web_users SET sessions_valid_after = $2 WHERE id = $1`, [userId, Date.now()]);
 };
 
 export const setInitialWebUserPassword = async (userId: string, newPassword: string): Promise<void> => {
@@ -4744,6 +4840,11 @@ export const updateLodging = async (
 ): Promise<Lodging | null> => {
   const p = getPool();
   const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
+
+  // Editing needs access to the trip the lodging is in, and to the trip it is moved to.
+  const { rows: current } = await p.query<{ trip_id: string }>(`SELECT trip_id FROM lodgings WHERE id = $1`, [lodgingId]);
+  if (!current.length || !(await ensureUserInTrip(current[0].trip_id, userId))) return null;
+  if (updates.trip_id && updates.trip_id !== current[0].trip_id && !(await ensureUserInTrip(updates.trip_id, userId))) return null;
 
   if (updates.place_id) {
     const { ensureLodgingLocation } = require('./services/lodgingLocationService');
@@ -9349,9 +9450,9 @@ export const createFamilyRelationship = async (
     let status: 'pending' | 'accepted' = 'accepted';
 
     if (rawEmail) {
-      const existing = await client.query<{ id: string; provider: string }>('SELECT id, provider FROM users WHERE email = $1', [rawEmail]);
-      relativeId = existing.rows[0]?.id ?? null;
-      status = existing.rows.length ? 'pending' : 'accepted';
+      const owner = await findEmailOwner(client, rawEmail);
+      relativeId = owner && owner.ownership !== 'unconfirmed_extra' ? owner.id : null;
+      status = relativeId ? 'pending' : 'accepted';
     }
     if (relativeId === ownerId) {
       throw new Error('Cannot add yourself as a family member');
@@ -9490,24 +9591,19 @@ export const updateFamilyProfile = async (
     const rel = rows[0];
     if (rel.requester_id !== userId) throw new Error('Not authorized to edit this relationship');
 
-    const { rows: userRows } = await client.query<{ provider: string }>(
-      `SELECT provider FROM users WHERE id = $1`,
-      [rel.relative_id]
-    );
-    if (!userRows.length || userRows[0].provider !== 'family') {
+    const relative = (await client.query(`SELECT * FROM users WHERE id = $1`, [rel.relative_id])).rows[0];
+    const relativeWebUser = (await client.query(`SELECT first_login_at FROM web_users WHERE id = $1`, [rel.relative_id])).rows[0];
+    // Only a profile nobody signs in to may be edited by someone else; a real person's name and address are theirs.
+    if (!relative || !isUnclaimedFamilyProfile({
+      provider: relative.provider, googleId: relative.google_id, appleId: relative.apple_id, firstLoginAt: relativeWebUser?.first_login_at,
+    })) {
       throw new Error('Only non-user family profiles can be edited');
     }
 
-    if (updates.email) {
-      const emailExists = await client.query(
-        `SELECT 1 FROM web_users WHERE email = $1 AND id <> $2`,
-        [updates.email.toLowerCase(), rel.relative_id]
-      );
-      if (emailExists.rowCount) {
-        const err = new Error('Email already in use');
-        (err as any).code = 'EMAIL_TAKEN';
-        throw err;
-      }
+    const emailChanged = Boolean(updates.email) && normalizeEmail(updates.email!) !== normalizeEmail(String(relative.email ?? ''));
+    if (emailChanged) {
+      const owner = await findEmailOwner(client, updates.email!);
+      if (owner && owner.id !== rel.relative_id && owner.ownership !== 'unconfirmed_extra') throw emailTakenError();
     }
 
     await client.query(
@@ -9525,8 +9621,10 @@ export const updateFamilyProfile = async (
         updates.email ? updates.email.toLowerCase() : null,
       ]
     );
-    if (updates.email) {
-      await client.query(`UPDATE users SET email = $2 WHERE id = $1`, [rel.relative_id, updates.email.toLowerCase()]);
+    if (emailChanged) {
+      // Somebody typed this address for a relative: that proves nothing about who owns it.
+      await client.query(`UPDATE users SET email = $2, email_verified = FALSE, email_verified_at = NULL WHERE id = $1`, [rel.relative_id, normalizeEmail(updates.email!)]);
+      await client.query(`DELETE FROM user_emails WHERE user_id = $1`, [rel.relative_id]);
     }
     if (updates.relationship) {
       await client.query(`UPDATE family_relationships SET relationship = $2 WHERE requester_id = $1 AND relative_id = $3`, [
@@ -10432,6 +10530,14 @@ export const reconcileUserPackingListsV2 = async (userId: string): Promise<{ tri
 // Backwards-compatible export; call poolClient() when you need the Pool instance.
 export const poolClient = (): Pool => getPool();
 
+/** Whether an account may take an address its sign-in provider confirmed: free, its own, or only listed by somebody else. */
+const canAdoptProviderEmail = async (db: Queryable, userId: string, email: string): Promise<boolean> => {
+  const owner = await findEmailOwner(db, email);
+  if (owner && owner.id !== userId && owner.ownership !== 'unconfirmed_extra') return false;
+  await releaseUnconfirmedExtraEmail(db, email, userId);
+  return true;
+};
+
 export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
     const p = getPool();
     const { id, displayName, emails, photos, name } = profile;
@@ -10444,25 +10550,25 @@ export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
     const existing = await p.query<User>(`SELECT * FROM users WHERE google_id = $1`, [id]);
     if (existing.rows.length) {
         const user = existing.rows[0];
-        await p.query(
-            `UPDATE users SET email = $1, picture = $2, first_name = $3, last_name = $4, email_verified = true, email_verified_at = NOW() WHERE id = $5`,
-            [email, photos?.[0]?.value, name?.givenName, name?.familyName, user.id]
-        );
-        await upsertUserEmail(p, user.id, email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
+        await p.query(`UPDATE users SET picture = $1, first_name = $2, last_name = $3 WHERE id = $4`, [photos?.[0]?.value, name?.givenName, name?.familyName, user.id]);
+        if (isGoogleEmailConfirmed(profile) && await canAdoptProviderEmail(p, user.id, email)) {
+            await p.query(`UPDATE users SET email = $1, email_verified = true, email_verified_at = NOW() WHERE id = $2`, [email, user.id]);
+            await upsertUserEmail(p, user.id, email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
+        }
         await ensurePackingListForUserWithRunner(p, user.id);
         return user;
     }
 
-    const existingByEmail = await p.query<User>(
-      `SELECT u.*
-       FROM users u
-       JOIN user_emails ue ON ue.user_id = u.id
-       WHERE ue.email_normalized = $1
-       LIMIT 1`,
-      [email]
-    );
-    if (existingByEmail.rows.length) {
-        const user = existingByEmail.rows[0];
+    if (!isGoogleEmailConfirmed(profile)) {
+        throw new Error('Google sign-in email is not verified');
+    }
+
+    const existingByEmail = await findEmailOwner(p, email);
+    if (existingByEmail && existingByEmail.ownership !== 'unconfirmed_extra') {
+        const user = existingByEmail.user;
+        if (existingByEmail.ownership === 'unconfirmed_account') {
+            await takeOverUnconfirmedAccount(p, existingByEmail, 'google', { firstName: name?.givenName, lastName: name?.familyName });
+        }
         await p.query(
             `UPDATE users SET google_id = $1, picture = $2, first_name = $3, last_name = $4, email_verified = true, email_verified_at = NOW() WHERE id = $5`,
             [id, photos?.[0]?.value, name?.givenName, name?.familyName, user.id]
@@ -10472,6 +10578,7 @@ export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
         return user;
     }
 
+    await releaseUnconfirmedExtraEmail(p, email);
     const newUserId = randomUUID();
     const username = await generateUniqueUsername(p, name?.givenName ?? '', name?.familyName ?? '', email);
     await p.query(
@@ -10506,7 +10613,8 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
     const existing = await p.query<User>(`SELECT * FROM users WHERE apple_id = $1`, [appleId]);
     if (existing.rows.length) {
         const user = existing.rows[0];
-        if (email && emailVerified) {
+        const adoptEmail = Boolean(email && emailVerified) && await canAdoptProviderEmail(p, user.id, email!);
+        if (email && adoptEmail) {
             await p.query(
                 `UPDATE users SET email = $1, first_name = COALESCE($2, first_name), last_name = COALESCE($3, last_name), email_verified = true, email_verified_at = NOW() WHERE id = $4`,
                 [email, firstName, lastName, user.id]
@@ -10514,7 +10622,7 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
             await upsertUserEmail(p, user.id, email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
         }
         await ensurePackingListForUserWithRunner(p, user.id);
-        return email && emailVerified ? { ...user, email, firstName: firstName ?? user.firstName, lastName: lastName ?? user.lastName } : user;
+        return email && adoptEmail ? { ...user, email, firstName: firstName ?? user.firstName, lastName: lastName ?? user.lastName } : user;
     }
 
     if (email && !emailVerified) {
@@ -10525,16 +10633,12 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
         throw new Error('Apple sign-in did not return an email for a new user');
     }
 
-    const existingByEmail = await p.query<User>(
-      `SELECT u.*
-       FROM users u
-       JOIN user_emails ue ON ue.user_id = u.id
-       WHERE ue.email_normalized = $1
-       LIMIT 1`,
-      [email]
-    );
-    if (existingByEmail.rows.length) {
-        const user = existingByEmail.rows[0];
+    const existingByEmail = await findEmailOwner(p, email);
+    if (existingByEmail && existingByEmail.ownership !== 'unconfirmed_extra') {
+        const user = existingByEmail.user;
+        if (existingByEmail.ownership === 'unconfirmed_account') {
+            await takeOverUnconfirmedAccount(p, existingByEmail, 'apple', { firstName, lastName });
+        }
         await p.query(
             `UPDATE users SET apple_id = $1, first_name = COALESCE($2, first_name), last_name = COALESCE($3, last_name), email_verified = true, email_verified_at = NOW() WHERE id = $4`,
             [appleId, firstName, lastName, user.id]
@@ -10544,6 +10648,7 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
         return user;
     }
 
+    await releaseUnconfirmedExtraEmail(p, email);
     const newUserId = randomUUID();
     const username = await generateUniqueUsername(p, firstName ?? '', lastName ?? '', email);
     await p.query(

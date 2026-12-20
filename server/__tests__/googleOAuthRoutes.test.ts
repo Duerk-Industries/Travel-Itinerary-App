@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import request from 'supertest';
 import passport from 'passport';
 import { app } from '../src/app';
@@ -51,9 +52,26 @@ describe('Google OAuth callback destinations', () => {
     expect(new URL(response.headers.location).searchParams.has('auth_code')).toBe(true);
   });
 
-  it('retains the web fallback for callbacks without state', async () => {
+  it('refuses a callback that no sign-in started', async () => {
     const response = await request(app).get('/api/auth/google/callback').expect(302);
-    expect(response.headers.location).toMatch(/^\/login\?auth_code=/);
+    expect(response.headers.location).toContain('auth_error=google_callback_failed');
+    expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  it('gives the session only to the app that started the sign-in', async () => {
+    const verifier = 'the-secret-this-app-kept';
+    const challenge = createHash('sha256').update(verifier).digest('hex');
+    const finish = async (bound: boolean) => {
+      const response = await request(app).get('/api/auth/google/callback').query({
+        state: createOAuthState({ redirectUri: 'travelitineraryplanner://login', challenge: bound ? challenge : undefined }),
+      }).expect(302);
+      return new URL(response.headers.location).searchParams.get('auth_code');
+    };
+    await request(app).post('/api/auth/exchange').send({ code: await finish(true) }).expect(400);
+    await request(app).post('/api/auth/exchange').send({ code: await finish(true), verifier: 'another' }).expect(400);
+    // Somebody else's code, started without a challenge, is useless to an app that has its own secret.
+    await request(app).post('/api/auth/exchange').send({ code: await finish(false), verifier }).expect(400);
+    await request(app).post('/api/auth/exchange').send({ code: await finish(true), verifier }).expect(200);
   });
 
   it('does not redirect to a destination outside the allowlist', async () => {

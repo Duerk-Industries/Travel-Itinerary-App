@@ -1,9 +1,10 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { getEnvValue, isLocalEnv } from './env';
 
 type RedirectTokenExchangePayload = {
   token: string;
   requirePasswordSetup: boolean;
+  challenge?: string;
 };
 
 type RedirectTokenExchangeRecord = RedirectTokenExchangePayload & {
@@ -167,6 +168,21 @@ const pruneExpiredRedirectTokenExchanges = (): void => {
   }
 };
 
+/**
+ * A one-time sign-in code is only worth something to the app that started the sign-in: that app keeps a secret and sent
+ * its hash (the challenge) along. Without this, opening someone else's finished link would sign a person in to
+ * that other person's account.
+ */
+export const isSignInChallenge = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
+const verifierMatches = (challenge: string | undefined, verifier: unknown): boolean => {
+  // App versions from before the challenge existed send neither. A verifier without a challenge means the app did start
+  // a sign-in, but this code comes from another one.
+  if (!challenge) return verifier === undefined;
+  if (typeof verifier !== 'string') return false;
+  return timingSafeEqual(createHash('sha256').update(verifier).digest(), Buffer.from(challenge, 'hex'));
+};
+
 export const createRedirectTokenExchangeCode = (payload: RedirectTokenExchangePayload): string => {
   pruneExpiredRedirectTokenExchanges();
   const code = randomBytes(REDIRECT_EXCHANGE_CODE_BYTES).toString('base64url');
@@ -177,14 +193,14 @@ export const createRedirectTokenExchangeCode = (payload: RedirectTokenExchangePa
   return code;
 };
 
-export const consumeRedirectTokenExchangeCode = (code: string): RedirectTokenExchangePayload | null => {
+export const consumeRedirectTokenExchangeCode = (code: string, verifier?: unknown): RedirectTokenExchangePayload | null => {
   pruneExpiredRedirectTokenExchanges();
   const record = redirectTokenExchangeStore.get(code);
   if (!record) {
     return null;
   }
   redirectTokenExchangeStore.delete(code);
-  if (record.expiresAt <= Date.now()) {
+  if (record.expiresAt <= Date.now() || !verifierMatches(record.challenge, verifier)) {
     return null;
   }
   return {

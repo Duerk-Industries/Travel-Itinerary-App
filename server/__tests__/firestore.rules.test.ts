@@ -447,6 +447,7 @@ describe('firestore security rules', () => {
     await expectDenied(getDoc(doc(owner.db, 'flight_shares', 'share-1')));
     await expectDenied(getDoc(doc(owner.db, 'email_verifications', 'verification-1')));
     await expectDenied(getDoc(doc(owner.db, 'user_email_verifications', 'verification-1')));
+    await expectDenied(getDoc(doc(owner.db, 'password_resets', owner.uid)));
     await expectDenied(setDoc(doc(owner.db, 'trips', 'trip-2'), { groupId: 'group-1', name: 'Direct write' }));
   });
 });

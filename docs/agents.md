@@ -166,7 +166,7 @@ Also checked by test: no other spelling of the resume address skips the approval
 | Change | Where |
 |---|---|
 | Only a person can share a draft, and assistants cannot write to a shared one. | `itineraryDraftService.ts`, `agentOperations.ts`, `mcpWrites.test.ts` |
-| A password change ends all earlier sessions (`sessions_valid_after` on the user, checked on every request and socket connection), returns a new one to the device that made the change, and disconnects assistants unless the person unticks the box. | `auth.ts`, `accountRoutes.ts`, `agentGrantLifecycle.test.ts` |
+| A password change ends all earlier sessions (`sessions_valid_after` on the user, checked on every request and socket connection), returns a new one to the device that made the change, and disconnects assistants unless the person unticks the box. Resetting a forgotten password by email also ends all sessions and always disconnects assistants. | `auth.ts`, `accountRoutes.ts`, `agentGrantLifecycle.test.ts` |
 | The account owner gets an email when an assistant is connected. Notification preferences do not apply, and a mail failure never blocks the connection. | `consentService.ts`, `mailer.ts` |
 | Every traveler sees which assistants are connected to a trip, on the trip overview and on **Assistants on this trip**. | `agentDelegationService.ts`, `directApply.test.ts` |
 | The daily deletion can be started by Cloud Scheduler: `POST /api/internal/ingestion/retention/run`. | `internalIngestionWorkerRoutes.ts` |

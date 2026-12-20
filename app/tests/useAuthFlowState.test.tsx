@@ -104,7 +104,7 @@ describe('useAuthFlowState.completeInitialPasswordSetup', () => {
       useAuthFlowState({ backendUrl: BACKEND, userToken: null })
     );
     act(() => {
-      result.current.setPasswordSetupForm({ newPassword: 'abcdef', newPasswordConfirm: 'abcdef' });
+      result.current.setPasswordSetupForm({ newPassword: 'abcdefgh', newPasswordConfirm: 'abcdefgh' });
     });
     const r = await result.current.completeInitialPasswordSetup();
     expect(r).toEqual({ ok: false, error: 'Not signed in' });
@@ -114,7 +114,7 @@ describe('useAuthFlowState.completeInitialPasswordSetup', () => {
   it('returns error when confirmation does not match', async () => {
     const { result } = renderHook(() => useAuthFlowState(DEFAULT_PARAMS));
     act(() => {
-      result.current.setPasswordSetupForm({ newPassword: 'abcdef', newPasswordConfirm: 'abcdex' });
+      result.current.setPasswordSetupForm({ newPassword: 'abcdefgh', newPasswordConfirm: 'abcdefgx' });
     });
     const r = await result.current.completeInitialPasswordSetup();
     expect(r).toEqual({ ok: false, error: 'Passwords do not match' });
@@ -128,7 +128,7 @@ describe('useAuthFlowState.completeInitialPasswordSetup', () => {
     });
     const r = await result.current.completeInitialPasswordSetup();
     expect(r.ok).toBe(false);
-    expect((r as { error: string }).error).toContain('at least 6 characters');
+    expect((r as { error: string }).error).toContain('at least 8 characters');
   });
 
   it('PATCHes /api/account/password on success, clears form, and lowers requirePasswordSetup', async () => {
@@ -141,7 +141,7 @@ describe('useAuthFlowState.completeInitialPasswordSetup', () => {
     const { result } = renderHook(() => useAuthFlowState(DEFAULT_PARAMS));
     act(() => {
       result.current.setRequirePasswordSetup(true);
-      result.current.setPasswordSetupForm({ newPassword: 'abcdef', newPasswordConfirm: 'abcdef' });
+      result.current.setPasswordSetupForm({ newPassword: 'abcdefgh', newPasswordConfirm: 'abcdefgh' });
     });
     let r;
     await act(async () => {
@@ -165,7 +165,7 @@ describe('useAuthFlowState.completeInitialPasswordSetup', () => {
     const { result } = renderHook(() => useAuthFlowState(DEFAULT_PARAMS));
     act(() => {
       result.current.setRequirePasswordSetup(true);
-      result.current.setPasswordSetupForm({ newPassword: 'abcdef', newPasswordConfirm: 'abcdef' });
+      result.current.setPasswordSetupForm({ newPassword: 'abcdefgh', newPasswordConfirm: 'abcdefgh' });
     });
     let r;
     await act(async () => {
@@ -173,7 +173,7 @@ describe('useAuthFlowState.completeInitialPasswordSetup', () => {
     });
     expect(r).toEqual({ ok: false, error: 'weak password' });
     expect(result.current.requirePasswordSetup).toBe(true);
-    expect(result.current.passwordSetupForm.newPassword).toBe('abcdef');
+    expect(result.current.passwordSetupForm.newPassword).toBe('abcdefgh');
   });
 });
 

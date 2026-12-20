@@ -1,60 +1,34 @@
 import { Router } from 'express';
 import { getBackendUrl } from '../env';
-import { upsertProviderConnection } from '../ingestion/shared/repository';
 import { decodeGmailOAuthState } from '../ingestion/gmail/oauth';
-import { exchangeGmailCodeForTokens, fetchGmailProfile } from '../ingestion/intake/gmail';
-import { logError } from '../logger';
 
 const router = Router();
 
-const buildRedirectUrl = (req: any, redirectUri: string | undefined, params: Record<string, string>): string => {
+const buildRedirectUrl = (req: any, redirectUri: string | undefined): URL => {
   const fallbackBase = getBackendUrl(`${req.protocol}://${req.get('host')}`)!;
-  const url = new URL(redirectUri ?? '/app', fallbackBase);
-  for (const [key, value] of Object.entries(params)) {
-    url.searchParams.set(key, value);
-  }
-  return url.toString();
+  return new URL(redirectUri ?? '/app', fallbackBase);
 };
 
-router.get('/callback', async (req, res) => {
+/**
+ * Google returns here in a browser that carries no WanderBunnies sign-in, so this route cannot know who approved:
+ * someone could have been sent another person's approval link. It stores nothing. It hands the one-time code back to
+ * the app, which finishes as the signed-in person (POST /api/ingestion/gmail/complete). The code travels in the URL
+ * fragment, which is never sent to a server or written to an access log.
+ */
+router.get('/callback', (req, res) => {
   const code = String(req.query.code ?? '').trim();
   const state = String(req.query.state ?? '').trim();
   const error = String(req.query.error ?? '').trim();
   const decoded = state ? decodeGmailOAuthState(state) : null;
-  const redirectUri = decoded?.redirectUri;
-
-  if (error) {
-    res.redirect(buildRedirectUrl(req, redirectUri, { gmail_import_error: error }));
-    return;
+  const url = buildRedirectUrl(req, decoded?.redirectUri);
+  if (error || !code || !decoded?.userId) {
+    url.searchParams.set('gmail_import_error', error || 'invalid_callback');
+  } else {
+    url.hash = new URLSearchParams({ gmail_import_code: code, gmail_import_state: state }).toString();
   }
-
-  if (!code || !decoded?.userId) {
-    res.redirect(buildRedirectUrl(req, redirectUri, { gmail_import_error: 'invalid_callback' }));
-    return;
-  }
-
-  try {
-    const exchanged = await exchangeGmailCodeForTokens({ code, request: req });
-    const profile = await fetchGmailProfile(exchanged.accessToken);
-    await upsertProviderConnection({
-      userId: decoded.userId,
-      provider: 'gmail',
-      accessToken: exchanged.accessToken,
-      refreshToken: exchanged.refreshToken ?? null,
-      tokenExpiry: exchanged.tokenExpiry,
-      scopes: exchanged.scope,
-      metadata: {
-        emailAddress: profile.emailAddress,
-        messagesTotal: profile.messagesTotal ?? null,
-        threadsTotal: profile.threadsTotal ?? null,
-        scopeReviewAcceptedAt: new Date().toISOString(),
-      },
-    });
-    res.redirect(buildRedirectUrl(req, redirectUri, { gmail_import: 'connected' }));
-  } catch (callbackError) {
-    logError('[ingestion] gmail callback failed', callbackError);
-    res.redirect(buildRedirectUrl(req, redirectUri, { gmail_import_error: 'callback_failed' }));
-  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.redirect(url.toString());
 });
 
 export default router;

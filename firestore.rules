@@ -447,6 +447,9 @@ service cloud.firestore {
     match /oauth_pushedauthorizationrequest/{id} { allow read, write: if false; }
     match /oauth_registrationaccesstoken/{id} { allow read, write: if false; }
 
+    // Password reset links (hashed): server-only.
+    match /password_resets/{id} { allow read, write: if false; }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -214,4 +214,13 @@ describe('AuthForm', () => {
     fireEvent(getByPlaceholderText('Confirm password'), 'submitEditing');
     expect(props.mocks.register).toHaveBeenCalledTimes(1);
   });
+
+  it('offers a password reset only when logging in', () => {
+    const requestPasswordReset = jest.fn();
+    const { getByTestId, queryByTestId, rerender } = render(<AuthForm {...buildProps({ requestPasswordReset })} />);
+    fireEvent.press(getByTestId('auth-forgot-password'));
+    expect(requestPasswordReset).toHaveBeenCalled();
+    rerender(<AuthForm {...buildProps({ authMode: 'register', requestPasswordReset })} />);
+    expect(queryByTestId('auth-forgot-password')).not.toBeOnTheScreen();
+  });
 });

@@ -58,7 +58,7 @@ describe('Password validation', () => {
       firstName: 'Change',
       lastName: 'User',
       email,
-      password: 'oldpass',
+      password: 'oldpass1',
     });
 
     await request(app)
@@ -70,13 +70,13 @@ describe('Password validation', () => {
     await request(app)
       .patch('/api/account/password')
       .set('Authorization', `Bearer ${token}`)
-      .send({ currentPassword: 'oldpass', newPassword: 'newpass1', newPasswordConfirm: 'newpass2' })
+      .send({ currentPassword: 'oldpass1', newPassword: 'newpass1', newPasswordConfirm: 'newpass2' })
       .expect(400);
 
     await request(app)
       .patch('/api/account/password')
       .set('Authorization', `Bearer ${token}`)
-      .send({ currentPassword: 'oldpass', newPassword: 'newpass1', newPasswordConfirm: 'newpass1' })
+      .send({ currentPassword: 'oldpass1', newPassword: 'newpass1', newPasswordConfirm: 'newpass1' })
       .expect(200);
 
     await request(app)

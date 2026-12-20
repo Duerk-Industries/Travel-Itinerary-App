@@ -11,7 +11,7 @@ const UUIDISH = /^[A-Za-z0-9-]{1,64}$/;
  * (server/config/auth-flags.yaml), so no new author can own one.
  */
 export const RESERVED_TOP_LEVEL_SEGMENTS: ReadonlySet<string> = new Set([
-  'oauth', 'app', 'api', 'auth', 'public', 'trips', 'account', 'admin', 'confirm', 'confirm-email',
+  'oauth', 'app', 'api', 'auth', 'public', 'trips', 'account', 'admin', 'confirm', 'confirm-email', 'reset-password',
   'socket.io', 'mcp', 'a2a', '.well-known', 'well-known', 'login', 'privacy', 'terms',
 ]);
 

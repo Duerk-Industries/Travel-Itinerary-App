@@ -270,7 +270,7 @@ import { ensureAdminBootstrap, getSeededTierForEmail } from './services/entitlem
 import { getAuthFlag } from './config/authFlags';
 import { isAppleOAuthConfigured, exchangeAppleAuthorizationCode, verifyAppleIdToken, parseAppleUserPayload } from './appleAuth';
 import { requireAdmin } from './middleware/requireAdmin';
-import { appendAuthCodeToRedirect, consumeRedirectTokenExchangeCode, createRedirectTokenExchangeCode, isRedirectUriAllowed, resolveAndValidateRedirectUri } from './redirects';
+import { appendAuthCodeToRedirect, isSignInChallenge, consumeRedirectTokenExchangeCode, createRedirectTokenExchangeCode, isRedirectUriAllowed, resolveAndValidateRedirectUri } from './redirects';
 import { assertNoPubliclyExposedServerSecrets } from './secrets';
 import { canarySafeMode } from './middleware/canarySafeMode';
 
@@ -287,14 +287,14 @@ app.get('/api/auth/google', (req, res, next) => {
   const rawRedirectUri = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : undefined;
   const { redirectUri, error } = resolveAndValidateRedirectUri(rawRedirectUri, webUrl);
   if (error) return res.status(400).json({ error });
-  const state = redirectUri ? createOAuthState({ redirectUri }) : undefined;
+  const state = createOAuthState({ redirectUri, challenge: isSignInChallenge(req.query.challenge) ? req.query.challenge : undefined });
   passport.authenticate('google', { scope: ['profile', 'email'], state })(req, res, next);
 });
 
 app.post('/api/auth/exchange', (req, res) => {
   const code = String(req.body?.code ?? '').trim();
   if (!code) return res.status(400).json({ error: 'code is required' });
-  const exchanged = consumeRedirectTokenExchangeCode(code);
+  const exchanged = consumeRedirectTokenExchangeCode(code, req.body?.verifier);
   if (!exchanged) return res.status(400).json({ error: 'Invalid exchange code' });
   res.json(exchanged);
 });
@@ -302,7 +302,8 @@ app.post('/api/auth/exchange', (req, res) => {
 app.get('/api/auth/google/callback', async (req, res, next) => {
   const rawState = typeof req.query.state === 'string' ? req.query.state : undefined;
   const state = rawState ? decodeOAuthState(rawState) : null;
-  if (rawState && !state) {
+  // Every sign-in starts at /api/auth/google, which always sends a state.
+  if (!state) {
     redirectToLoginWithError(req, res, webUrl, 'google_callback_failed');
     return;
   }
@@ -318,7 +319,7 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
       await ensureAdminBootstrap(user.id, user.email);
       const role = await getUserRole(user.id);
       const token = createToken({ userId: user.id, email: user.email, provider: user.provider, role });
-      const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: requiresPasswordSetup });
+      const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: requiresPasswordSetup, challenge: state.challenge });
       if (redirectUri) {
         res.redirect(appendAuthCodeToRedirect(redirectUri, authCode));
         return;
@@ -393,7 +394,7 @@ app.get('/api/auth/apple', (req, res) => {
     return;
   }
   const nonce = createOAuthNonce();
-  const state = createOAuthState({ redirectUri, nonce });
+  const state = createOAuthState({ redirectUri, nonce, challenge: isSignInChallenge(req.query.challenge) ? req.query.challenge : undefined });
   setAppleOAuthNonceCookie(res, nonce);
   const authorizeUrl = new URL('https://appleid.apple.com/auth/authorize');
   authorizeUrl.searchParams.set('response_type', 'code');
@@ -476,7 +477,7 @@ app.post('/api/auth/apple/callback', async (req, res) => {
     await ensureAdminBootstrap(user.id, user.email);
     const role = await getUserRole(user.id);
     const token = createToken({ userId: user.id, email: user.email, provider: user.provider, role });
-    const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: false });
+    const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: false, challenge: state.challenge });
     clearAppleOAuthNonceCookie(res);
     if (redirectUri) {
       const next = new URL(appendAuthCodeToRedirect(redirectUri, authCode));

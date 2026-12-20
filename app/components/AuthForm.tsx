@@ -20,6 +20,9 @@ export type AuthFormProps = {
   setShowResendConfirmation: (value: boolean) => void;
   resendConfirmationLoading: boolean;
   resendConfirmationEmail: () => void | Promise<void>;
+  /** Emails a password reset link to the typed email or username; the link is hidden without it. */
+  requestPasswordReset?: () => void | Promise<void>;
+  passwordResetLoading?: boolean;
   /** Banner message shown above the submit buttons; null/empty hides the banner. */
   authErrorMessage: string | null;
   /** Submit handlers wired by App.tsx — `onSubmit` dispatches based on mode. */
@@ -52,6 +55,8 @@ const AuthForm: React.FC<AuthFormProps> = ({
   setShowResendConfirmation,
   resendConfirmationLoading,
   resendConfirmationEmail,
+  requestPasswordReset,
+  passwordResetLoading,
   authErrorMessage,
   loginWithPassword,
   register,
@@ -144,6 +149,7 @@ const AuthForm: React.FC<AuthFormProps> = ({
       returnKeyType={authMode === 'login' ? 'go' : 'next'}
       onSubmitEditing={authMode === 'login' ? loginWithPassword : undefined}
     />
+    {authMode === 'register' ? <Text style={styles.helperText}>At least 8 characters.</Text> : null}
     {authMode === 'register' ? (
       <PasswordField
         label="Confirm password"
@@ -158,6 +164,16 @@ const AuthForm: React.FC<AuthFormProps> = ({
         returnKeyType="go"
         onSubmitEditing={register}
       />
+    ) : null}
+    {authMode === 'login' && requestPasswordReset ? (
+      <TouchableOpacity
+        onPress={requestPasswordReset}
+        disabled={passwordResetLoading}
+        accessibilityRole="button"
+        testID="auth-forgot-password"
+      >
+        <Text style={styles.linkText}>{passwordResetLoading ? 'Sending a link...' : 'Forgot password?'}</Text>
+      </TouchableOpacity>
     ) : null}
     {authMode === 'login' && showResendConfirmation ? (
       <View style={styles.row}>

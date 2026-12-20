@@ -39,7 +39,7 @@ What still has to be done by hand before travelers can connect Claude, ChatGPT o
   .\scripts\deploy-firestore-indexes.ps1
   ```
 
-- [ ] **Verify connection management and cleanup.** Apply Postgres migration `20261220_agent_grant_retention.sql` where applicable. Also apply `20261221_sessions_valid_after.sql` where applicable. Keep `INGESTION_RETENTION_ENABLED` on. In staging, disconnect a connection with `agent_mcp_server` off, re-enable it and verify the old token remains rejected. The Privacy Notice and generated pages must show version 3.5 and Account → Preferences.
+- [ ] **Verify connection management and cleanup.** Apply Postgres migration `20261220_agent_grant_retention.sql` where applicable. Also apply `20261221_sessions_valid_after.sql` and `20261222_password_resets.sql` where applicable. Keep `INGESTION_RETENTION_ENABLED` on. In staging, disconnect a connection with `agent_mcp_server` off, re-enable it and verify the old token remains rejected. The Privacy Notice and generated pages must show version 3.5 and Account → Preferences.
 - [ ] **Confirm the Hosting rewrites are live.** This must print JSON or a 404 error, never the app's web page:
 
   ```powershell

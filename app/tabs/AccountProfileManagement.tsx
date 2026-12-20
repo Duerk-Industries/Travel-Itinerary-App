@@ -172,6 +172,7 @@ const AccountProfileManagement = ({
   });
   const [disconnectAssistants, setDisconnectAssistants] = useState(true);
   const [showPasswordEditor, setShowPasswordEditor] = useState(false);
+  const [signingOutDevices, setSigningOutDevices] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showAddressEditor, setShowAddressEditor] = useState(false);
   const [addressForm, setAddressForm] = useState<AddressForm>(() => parseHomeAddress(accountProfile.homeAddress));
@@ -401,6 +402,28 @@ const AccountProfileManagement = ({
     setDisconnectAssistants(true);
     setPasswordForm({ currentPassword: '', newPassword: '', newPasswordConfirm: '' });
     setShowPasswordEditor(false);
+  };
+
+  const handleSignOutOtherDevices = async () => {
+    if (!userToken || signingOutDevices) return;
+    setSigningOutDevices(true);
+    setAccountMessage(null);
+    try {
+      const res = await fetch(`${backendUrl}/api/account/sessions/revoke`, { method: 'POST', headers: jsonHeaders, body: '{}' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) {
+        Alert.alert(data.error || 'Other devices could not be signed out. Please try again.');
+        return;
+      }
+      // Every session ended, this one included: carry on with the new one.
+      setUserToken(data.token);
+      void saveSession(data.token, `${accountProfile.firstName ?? ''} ${accountProfile.lastName ?? ''}`.trim() || 'Traveler', activePage, accountProfile.email);
+      setAccountMessage('All other devices were signed out.');
+    } catch {
+      Alert.alert('Other devices could not be signed out. Please try again.');
+    } finally {
+      setSigningOutDevices(false);
+    }
   };
 
   const handleDeleteAccount = async () => {
@@ -800,6 +823,21 @@ const AccountProfileManagement = ({
           </View>
         </>
       )}
+
+      <View style={styles.divider} />
+      <Text style={styles.modalLabel}>Other devices</Text>
+      <Text style={styles.helperText}>
+        Lost a phone or used a shared computer? This signs you out everywhere except here. AI assistants stay connected; you can disconnect them in Preferences.
+      </Text>
+      <TouchableOpacity
+        style={[styles.button, signingOutDevices && styles.buttonDisabled]}
+        onPress={handleSignOutOtherDevices}
+        disabled={signingOutDevices}
+        accessibilityRole="button"
+        testID="account-sign-out-other-devices"
+      >
+        <Text style={styles.buttonText}>{signingOutDevices ? 'Signing out...' : 'Sign out other devices'}</Text>
+      </TouchableOpacity>
 
       {plaidEnabled ? (
         <>

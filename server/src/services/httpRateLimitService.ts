@@ -233,6 +233,14 @@ const authAdmission = (name: string, prefix: string): RequestHandler => async (r
 export const authRegistrationRateLimit = authAdmission('auth_register', 'AUTH_REGISTER_RATE_LIMIT');
 export const authConfirmationRateLimit = authAdmission('auth_confirmation', 'AUTH_CONFIRMATION_RATE_LIMIT');
 
+export const passwordResetRateLimit = authAdmission('auth_password_reset', 'AUTH_PASSWORD_RESET_RATE_LIMIT');
+
+/** One reset email per account per minute, whichever address or username was typed. */
+export const reservePasswordResetCooldown = (recipient: string): Promise<void> =>
+  reserveHttpRateLimitOrThrow({
+    name: 'auth_password_reset_cooldown', identity: recipient, limit: authSafeDefault(1), windowMs: 60_000,
+  }).then(() => undefined);
+
 /** Resolve aliases before reserving a cooldown so one recipient cannot be emailed through several names. */
 export const reserveConfirmationCooldown = async (recipient: string): Promise<void> => {
   await reserveHttpRateLimitOrThrow({
