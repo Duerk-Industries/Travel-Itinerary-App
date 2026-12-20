@@ -55,6 +55,21 @@ const makeFetcher = () => jest.fn(async (url: RequestInfo | URL, init?: RequestI
 });
 
 describe('ItineraryDraftReview', () => {
+  it('offers undo immediately when reopening an applied draft', async () => {
+    const onTripChanged = jest.fn();
+    const fetcher = jest.fn(async (url: RequestInfo | URL) => {
+      const path = String(url);
+      if (path.endsWith('/applications')) return response(200, { applications: [{ id: 'previous-apply', undoneAt: null }] });
+      if (path.endsWith('/undo')) return response(200, { application: { id: 'previous-apply', undoneAt: 'now' } });
+      if (path.endsWith('/feedback')) return response(200, { feedback: [] });
+      return response(200, { ...view, draft: { ...draft, status: 'applied' } });
+    });
+    const screen = render(<ItineraryDraftReview api={{ backendUrl: 'https://api.test', headers: {}, fetcher }} tripId="trip-1" draftId="draft-1" currentUserId="user-1" onClose={jest.fn()} onTripChanged={onTripChanged} />);
+    fireEvent.press(await screen.findByTestId('draft-review-undo'));
+    await waitFor(() => expect(onTripChanged).toHaveBeenCalled());
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/applications/previous-apply/undo'))).toBe(true);
+  });
+
   it('shows the diff with estimates, a conflict, suggestions and questions', async () => {
     const fetcher = makeFetcher();
     const screen = render(<ItineraryDraftReview api={{ backendUrl: 'https://api.test', headers: {}, fetcher }} tripId="trip-1" draftId="draft-1" currentUserId="user-1" onClose={jest.fn()} />);

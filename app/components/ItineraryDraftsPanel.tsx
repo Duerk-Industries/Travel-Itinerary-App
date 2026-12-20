@@ -22,6 +22,8 @@ type Props = {
   readOnly?: boolean;
   /** Compact mode (used in Day/Today view): hides the JSON paste trigger and only shows active drafts + review modal. */
   compact?: boolean;
+  /** Browse every visible draft, including applied and discarded drafts. */
+  historyOnly?: boolean;
   openLink?: DraftReviewLink | null;
   onOpenLinkHandled?: () => void;
   /** Called after an apply or undo changed the live itinerary. */
@@ -30,7 +32,7 @@ type Props = {
 
 const MAX_PASTE_BYTES = 256 * 1024;
 
-export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tripId, currentUserId, readOnly, compact = false, openLink, onOpenLinkHandled, onTripChanged }) => {
+export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tripId, currentUserId, readOnly, compact = false, historyOnly = false, openLink, onOpenLinkHandled, onTripChanged }) => {
   const theme = useAppTheme();
   const api: DraftApi = useMemo(() => ({ backendUrl, headers }), [backendUrl, headers]);
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
@@ -40,8 +42,8 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
   const [importError, setImportError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    fetchDrafts(api, tripId).then(setDrafts).catch(() => setDrafts([]));
-  }, [api, tripId]);
+    fetchDrafts(api, tripId, historyOnly).then(setDrafts).catch(() => setDrafts([]));
+  }, [api, tripId, historyOnly]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -78,19 +80,20 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
     }
   };
 
-  const active = drafts.filter((d) => d.status !== 'discarded' && d.status !== 'superseded');
+  const active = drafts.filter((d) => d.status === 'open' || d.status === 'partially_applied');
+  const visibleDrafts = historyOnly ? drafts : active;
   const s = themeStyle('itineraryDraftsPanel', {}, theme);
 
   if (compact && !active.length && !open) return null;
 
   return (
     <View testID="itinerary-drafts-panel">
-      {!readOnly && !compact ? <DailyTripReview api={api} tripId={tripId} onOpenDraft={draftId => setOpen({ draftId, revision: null })} /> : null}
-      {active.length ? (
+      {!readOnly && !compact && !historyOnly ? <DailyTripReview api={api} tripId={tripId} onOpenDraft={draftId => setOpen({ draftId, revision: null })} /> : null}
+      {visibleDrafts.length ? (
         <View style={s.banner} testID="itinerary-drafts-banner">
-          <Text style={s.bannerTitle}>{active.length === 1 ? 'An itinerary draft is ready to review' : `${active.length} itinerary drafts are ready to review`}</Text>
-          <Text style={s.muted}>Nothing changes in the trip until you choose what to apply.</Text>
-          {active.map((draft) => (
+          <Text style={s.bannerTitle}>{historyOnly ? 'Itinerary drafts' : active.length === 1 ? 'An itinerary draft is ready to review' : `${active.length} itinerary drafts are ready to review`}</Text>
+          <Text style={s.muted}>{historyOnly ? 'Open a draft to see its history or undo an apply.' : 'Nothing changes in the trip until you choose what to apply.'}</Text>
+          {visibleDrafts.map((draft) => (
             <TouchableOpacity key={draft.id} onPress={() => setOpen({ draftId: draft.id, revision: null })} accessibilityRole="button" testID={`itinerary-draft-open-${draft.id}`} style={s.draftRow}>
               <Text style={s.draftTitle} numberOfLines={1}>{draft.title}</Text>
               <Text style={s.muted}>{draft.visibility === 'private' ? 'Private' : 'Shared'} · {draft.status.replace('_', ' ')}</Text>
@@ -99,7 +102,9 @@ export const ItineraryDraftsPanel: React.FC<Props> = ({ backendUrl, headers, tri
         </View>
       ) : null}
 
-      {!readOnly && !compact ? (
+      {historyOnly && !drafts.length ? <Text style={s.muted}>No itinerary drafts yet.</Text> : null}
+
+      {!readOnly && !compact && !historyOnly ? (
         importing ? (
           <View style={s.banner} testID="itinerary-draft-import">
             <Text style={s.bannerTitle}>Import an itinerary as a draft</Text>

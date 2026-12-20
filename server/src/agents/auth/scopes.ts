@@ -2,6 +2,7 @@
 // once a tool that uses it exists and is tested: Phase 2 ships the read tools, so only
 // `trips:read` and `costs:read` are live. Later phases add their scopes to ACTIVE_AGENT_SCOPES.
 import type { AgentScope } from '../store/agentAuthStoreTypes';
+import { isFeatureEnabled } from '../../services/entitlementService';
 
 export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
   'trips:read',
@@ -14,6 +15,20 @@ export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
 ];
 
 export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage'];
+
+/** Asking to share a trip is held back from new connections until this flag is on. */
+export const SHARE_REQUESTS_FLAG = 'agent_share_requests';
+
+const SCOPE_FLAGS: Partial<Record<AgentScope, string>> = { 'itinerary:apply': 'agent_direct_apply', 'share:manage': SHARE_REQUESTS_FLAG };
+
+/**
+ * The scopes a new connection may ask for right now: a scope whose feature is switched off is neither advertised nor
+ * granted, so people are not asked to allow something that cannot work. Turning a flag on later needs a reconnect.
+ */
+export const offeredAgentScopes = async (): Promise<AgentScope[]> => {
+  const on = await Promise.all(ACTIVE_AGENT_SCOPES.map((scope) => (SCOPE_FLAGS[scope] ? isFeatureEnabled(SCOPE_FLAGS[scope]!) : true)));
+  return ACTIVE_AGENT_SCOPES.filter((_scope, index) => on[index]);
+};
 
 /** Plain-language descriptions shown on the consent screen and in Connected apps. */
 export const AGENT_SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {

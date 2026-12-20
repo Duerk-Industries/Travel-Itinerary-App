@@ -70,6 +70,21 @@ describe('AssistantSetupSection (profile)', () => {
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith('https://wb.example/mcp'));
   });
 
+  it('offers the vendor listing when there is one, and never a non-https one', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
+    const listed = (listingUrl: string) => ({ ...data('claude'), assistants: [{ ...catalog[0], listingUrl }, catalog[1]] });
+    fetchMock().mockResolvedValueOnce(json(200, listed('https://claude.ai/directory/wanderbunnies')));
+    const view = render(<AssistantSetupSection backendUrl="http://x" headers={headers} styles={styles} />);
+    fireEvent.press(await view.findByTestId('assistant-setup-listing'));
+    expect(open).toHaveBeenCalledWith('https://claude.ai/directory/wanderbunnies');
+    view.unmount();
+    fetchMock().mockResolvedValueOnce(json(200, listed('javascript:alert(1)')));
+    const bad = render(<AssistantSetupSection backendUrl="http://x" headers={headers} styles={styles} />);
+    await bad.findByTestId('assistant-setup-steps');
+    expect(bad.queryByTestId('assistant-setup-listing')).not.toBeOnTheScreen();
+    open.mockRestore();
+  });
+
   it('puts the previous choice back when saving fails', async () => {
     fetchMock().mockResolvedValueOnce(json(200, data('claude'))).mockResolvedValueOnce(json(500, { error: 'Something went wrong.' }));
     const { findByTestId, getByTestId } = render(<AssistantSetupSection backendUrl="http://x" headers={headers} styles={styles} />);

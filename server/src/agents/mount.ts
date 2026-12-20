@@ -21,7 +21,9 @@ import { a2aPath, a2aProtectedResourceMetadataPath, getAgentConfig, issuerPath, 
 import { AGENT_FEATURE_FLAG } from './auth/authenticateAgent';
 import { checkResumeApproval } from './auth/consentService';
 import { getOidcProvider } from './auth/provider';
-import { ACTIVE_AGENT_SCOPES } from './auth/scopes';
+import { offeredAgentScopes } from './auth/scopes';
+import { getEnvValue } from '../env';
+import { mountDirectoryVerification } from './directoryVerification';
 import { mcpRouter } from './mcp/server';
 import { itineraryJsonSchema } from './core/itinerarySchema';
 import { a2aRouter, agentCardRoute } from './a2a/server';
@@ -57,9 +59,28 @@ const agentCors = (): RequestHandler => {
   });
 };
 
-const ipLimit = (name: string, limit: number): RequestHandler => async (req, res, next) => {
+const positiveInt = (key: string, fallback: number): number => {
+  const configured = Number(getEnvValue(key));
+  return Number.isInteger(configured) && configured > 0 ? configured : fallback;
+};
+
+/**
+ * The caller's address. Cloud Run appends it to X-Forwarded-For; a load balancer in front (the api. domain) appends the
+ * caller and then itself, so every request would look like the balancer. AGENT_PROXY_HOPS says how far from the end to read.
+ */
+export const callerIp = (req: Request): string => {
+  const hops = positiveInt('AGENT_PROXY_HOPS', 1);
+  const chain = String(req.headers['x-forwarded-for'] ?? '').split(',').map((part) => part.trim()).filter(Boolean);
+  return (hops > 1 ? chain[chain.length - hops] : undefined) || req.ip || req.socket.remoteAddress || 'unknown';
+};
+
+/**
+ * Per address and minute. Assistants call /reg and /token from their own servers, so one address can stand for many
+ * travelers: those limits only stop floods. Codes and tokens are far too long to guess, whatever the limit.
+ */
+const ipLimit = (name: string, envKey: string, fallback: number): RequestHandler => async (req, res, next) => {
   try {
-    await reserveRequestRateLimits({ name, identities: [req.ip || req.socket.remoteAddress || 'unknown'], limit, windowMs: 60_000 });
+    await reserveRequestRateLimits({ name, identities: [callerIp(req)], limit: positiveInt(envKey, fallback), windowMs: 60_000 });
     next();
   } catch (error) {
     if (error instanceof HttpRateLimitExceededError) {
@@ -84,12 +105,12 @@ const toOidcProvider = (req: Request, res: Response): void => {
   getOidcProvider().callback()(req, res);
 };
 
-export const protectedResourceMetadata = () => {
+export const protectedResourceMetadata = async () => {
   const config = getAgentConfig();
   return {
     resource: config.mcpResource,
     authorization_servers: [config.issuer],
-    scopes_supported: [...ACTIVE_AGENT_SCOPES],
+    scopes_supported: await offeredAgentScopes(),
     bearer_methods_supported: ['header'],
     resource_name: 'WanderBunnies trip planning',
   };
@@ -103,8 +124,13 @@ export const mountAgentEndpoints = (app: express.Express): void => {
   const a2aGate = flagGateFor([AGENT_FEATURE_FLAG, A2A_FEATURE_FLAG]);
   const common = [logging, noStore, flagGate];
 
+  // Not behind the flag: a directory checks the domain before anything is switched on.
+  mountDirectoryVerification(app);
+
   // --- discovery ---
-  app.get(mcpProtectedResourceMetadataPath(), ...common, agentCors(), (_req, res) => { res.json(protectedResourceMetadata()); });
+  app.get(mcpProtectedResourceMetadataPath(), ...common, agentCors(), (_req, res, next) => {
+    protectedResourceMetadata().then((metadata) => res.json(metadata)).catch(next);
+  });
   app.get(`/.well-known/oauth-authorization-server${base}`, ...common, agentCors(), (req, res) => {
     // oidc-provider's discovery document is RFC 8414 compatible. It builds endpoint URLs from the
     // mount path, so present the request as if it had arrived under the issuer path.
@@ -117,9 +143,9 @@ export const mountAgentEndpoints = (app: express.Express): void => {
   // --- the authorization server ---
   const oauth = express.Router();
   oauth.use(agentCors());
-  oauth.post('/reg', ipLimit('oauth-register', 20));
-  oauth.get('/auth', ipLimit('oauth-authorize', 60));
-  oauth.post('/token', ipLimit('oauth-token', 120));
+  oauth.post('/reg', ipLimit('oauth-register', 'OAUTH_REGISTER_PER_MINUTE_LIMIT', 120));
+  oauth.get('/auth', ipLimit('oauth-authorize', 'OAUTH_AUTHORIZE_PER_MINUTE_LIMIT', 120));
+  oauth.post('/token', ipLimit('oauth-token', 'OAUTH_TOKEN_PER_MINUTE_LIMIT', 1200));
   // Resuming after consent needs the one-time approval code the approving browser was given.
   oauth.get('/auth/:uid', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -140,8 +166,10 @@ export const mountAgentEndpoints = (app: express.Express): void => {
   app.use(mcpPath(), ...common, agentCors(), mcpRouter());
 
   // --- A2A ---
-  app.get(a2aProtectedResourceMetadataPath(), logging, noStore, a2aGate, agentCors(), (_req, res) => {
-    res.json({ ...protectedResourceMetadata(), resource: getAgentConfig().a2aResource, resource_name: 'WanderBunnies trip planning (A2A)' });
+  app.get(a2aProtectedResourceMetadataPath(), logging, noStore, a2aGate, agentCors(), (_req, res, next) => {
+    protectedResourceMetadata()
+      .then((metadata) => res.json({ ...metadata, resource: getAgentConfig().a2aResource, resource_name: 'WanderBunnies trip planning (A2A)' }))
+      .catch(next);
   });
   // The Agent Card and the itinerary schema hold no user data, so they are public and cacheable.
   app.use('/.well-known/agent-card.json', logging, a2aGate, agentCors(), agentCardRoute);

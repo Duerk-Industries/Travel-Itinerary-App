@@ -82,6 +82,19 @@ describe('itinerary draft routes', () => {
     await request(app).post(`${base()}/${ok.body.draft.id}/discard`).set(as(ownerToken)).expect(200);
   });
 
+  it('lists discarded drafts in history while keeping private drafts and follower access protected', async () => {
+    const created = await request(app).post(base()).set(as(ownerToken)).send({ payload: { ...fixture.payload, tripId } }).expect(201);
+    const draftId = created.body.draft.id;
+    await request(app).post(`${base()}/${draftId}/discard`).set(as(ownerToken)).expect(200);
+    const normal = await request(app).get(base()).set(as(ownerToken)).expect(200);
+    expect(normal.body.drafts.map((d: { id: string }) => d.id)).not.toContain(draftId);
+    const history = await request(app).get(`${base()}?includeClosed=true`).set(as(ownerToken)).expect(200);
+    expect(history.body.drafts.map((d: { id: string }) => d.id)).toContain(draftId);
+    const memberHistory = await request(app).get(`${base()}?includeClosed=true`).set(as(memberToken)).expect(200);
+    expect(memberHistory.body.drafts.map((d: { id: string }) => d.id)).not.toContain(draftId);
+    await request(app).get(`${base()}?includeClosed=true`).set(as(followerToken)).expect(404);
+  });
+
   it('reports schema problems with paths', async () => {
     const bad = await request(app).post(base()).set(as(ownerToken)).send({ payload: { ...fixture.payload, tripId, days: [{ date: '2027-02-30', items: [] }] } }).expect(422);
     expect(bad.body.code).toBe('INVALID_ITINERARY');

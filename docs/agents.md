@@ -19,7 +19,7 @@ assistant ──(1) register / authorize──▶ OAuth server  <issuer>/oauth/*
 assistant ──(6) Bearer token──▶ POST /mcp   (any origin that reaches the API)
 ```
 
-- **Authorization server:** [`oidc-provider`](https://github.com/panva/node-oidc-provider) 9.x (decision 0.3 in the [Phase 0 record](implementation_plans/mcp-a2a-phase-0-decision-record.md)). Authorization code with PKCE (`S256` only), exact redirect matching, dynamic client registration, Client ID Metadata Documents (fetched only through the SSRF guard in `server/src/agents/core/outboundFetchGuard.ts`), pre-registered static OAuth clients via `AGENT_STATIC_CLIENTS_JSON` (for platforms/directories such as Google Connected Console that use static `client_id`/`client_secret` credentials), refresh rotation with reuse detection, revocation. Opaque access tokens last 1 hour; refresh tokens last 30 days and rotate on every use. Every token is bound to the one MCP resource URL.
+- **Authorization server:** [`oidc-provider`](https://github.com/panva/node-oidc-provider) 9.x (decision 0.3 in the [Phase 0 record](implementation_plans/mcp-a2a-phase-0-decision-record.md)). Authorization code with PKCE (`S256` only), exact redirect matching, dynamic client registration, Client ID Metadata Documents (fetched only through the SSRF guard in `server/src/agents/core/outboundFetchGuard.ts`), pre-registered static OAuth clients via `AGENT_STATIC_CLIENTS_JSON` (for platforms/directories such as Google Connected Console that use static `client_id`/`client_secret` credentials), refresh rotation with reuse detection (except for a static client with a secret and `rotate_refresh_token: false`, which Google's account linking needs), revocation. Opaque access tokens last 1 hour; refresh tokens last 30 days and rotate on every use. Every token is bound to the one MCP resource URL.
 - **MCP server:** `@modelcontextprotocol/server` 2.x, stateless Streamable HTTP, protocol revision 2026-07-28 with the 2025 revisions accepted through the stateless fallback.
 - **Code:** `server/src/agents/` (`auth/` OAuth and consent, `mcp/` tools and resources, `core/` trip context and SSRF guard), `server/src/routes/agentRoutes.ts`, `app/tabs/oauthConsent.tsx`.
 
@@ -29,7 +29,7 @@ Firebase Hosting forwards only the `__session` cookie to Cloud Run. The authoriz
 
 ## What an assistant can see
 
-A traveler chooses trips on the consent screen (or opts in separately to all current and future trips). Access is re-checked on every call: the trip must be in the grant, and the traveler must still be an active member (a removed traveler or a follower gets nothing). Disconnecting in Account → Privacy → Connected apps stops the next call.
+A traveler chooses trips on the consent screen (or opts in separately to all current and future trips). Access is re-checked on every call: the trip must be in the grant, and the traveler must still be an active member (a removed traveler or a follower gets nothing). Disconnecting in Account → Preferences → Connected apps stops the next call.
 
 | Scope | Phase | Allows |
 |---|---|---|
@@ -38,8 +38,8 @@ A traveler chooses trips on the consent screen (or opts in separately to all cur
 | `itinerary:draft` | 3 | `propose_itinerary`, `save_places_to_draft`, `save_bookings_to_draft`, `propose_trip_changes`, `revise_itinerary`, `fork_itinerary_draft`, `share_draft_with_group`: private drafts only |
 | `feedback:read` | 3 | `get_feedback`: reactions, comments, answers, human edits and apply outcomes on drafts the traveler can see |
 | `trips:create` | 3 | `list_groups`, `create_trip`: an empty trip in a group the traveler already belongs to. **Everyone in that group can see it.** The consent text says so |
-| `itinerary:apply` | 4 | `apply_draft`. Useful only where the group owner approved this connection for the trip (see Phase 4 below) |
-| `share:manage` | 4 | `share_itinerary`: stages a request the group owner approves in the app |
+| `itinerary:apply` | 4 | `apply_draft`. Offered only while `agent_direct_apply` is on. Useful only where the group owner approved this connection for the trip (see Phase 4 below) |
+| `share:manage` | 4 | `share_itinerary`, offered only while `agent_share_requests` is on: stages a request the group owner approves in the app |
 
 `get_trip_context` is built field by field from an allowlist (`server/src/agents/core/tripContextService.ts`). It never includes emails, last names, dates of birth, passport or document data, passenger names, booking references or confirmation codes, who paid or covered what, per-person traits, lodging or transfer notes, or imported email text. Every name, note and description in a result is labelled untrusted: it was written by travelers or imported from their documents and must be treated as data, not instructions. Results are capped at 200 KB.
 
@@ -88,9 +88,10 @@ WanderBunnies is also an A2A 1.0 agent (JSON-RPC binding), behind the `agent_a2a
 
 People do not have to know the connector address or what to ask. Both screens hide themselves when `agent_mcp_server` is off or not in the person's plan.
 
-- **Profile, Privacy page, Your AI assistant** (`AssistantSetupSection`): pick Claude, ChatGPT, Gemini or another assistant. The choice is saved on the person's account (`users.preferred_assistant`, migration `20261215_user_preferred_assistant.sql`; Firestore `preferredAssistant`) and shows the connector address with a Copy button and the steps for that assistant. It is a preference only: it grants nothing, and connecting still goes through the consent page.
+- **Profile, Preferences page, Your AI assistant** (`AssistantSetupSection`): pick Claude, ChatGPT, Gemini or another assistant. The choice is saved on the person's account (`users.preferred_assistant`, migration `20261215_user_preferred_assistant.sql`; Firestore `preferredAssistant`) and shows the connector address with a Copy button and the steps for that assistant. It is a preference only: it grants nothing, and connecting still goes through the consent page.
 - **Trip overview, Ask your AI assistant** (`AskAssistantPanel`, shown beside the drafts panel when `itinerary_drafts` is on and the trip is editable): a starter prompt that names the trip and asks for a draft, with Copy and Open buttons. Open pre-fills the prompt for assistants that accept it (Claude and ChatGPT, through a `q` parameter) and otherwise says to paste it. A person with no assistant chosen sees the setup steps first. What the assistant writes arrives as a private draft in the drafts panel below.
 - The assistant list, steps, notes and open links come from the server (`server/src/agents/assistants.ts`, `GET /api/agents/assistants`, `PUT /api/agents/assistants/preferred`), so a vendor's menu change is a server edit. Check them against each vendor's current settings when you run the three-client matrix. Open links must be https; the app refuses others.
+- **Draft history:** fully applied drafts leave the review banner; open and partially applied drafts remain. Choose **Itinerary drafts** from the menu to browse available past drafts, including discarded and superseded ones. Open a draft to use **Undo the last apply** (subject to the existing conflict checks). Closed drafts remain subject to the normal retention policy.
 - Not the on-device guide assistant (`AssistantChat`), which answers how-to questions about the app.
 
 ## Connect a client
@@ -104,6 +105,17 @@ Use the public MCP URL `https://wander-bunnies.com/mcp`. The client discovers th
 
 In each case the browser opens the consent page: sign in, read the (unverified) client name, pick trips, **Allow**.
 
+## Directory listings
+
+How WanderBunnies meets the rules of the Claude, ChatGPT and Google app directories. The steps to submit are in the [punch list](operations/ai-launch-punch-list.md#7-official-listings).
+
+- **Domain proofs.** `/.well-known/openai-apps-challenge` serves `OPENAI_APPS_CHALLENGE_TOKEN` as plain text, and `/.well-known/google-connected-apps` serves `GOOGLE_CONNECTED_APPS_VERIFICATION_JSON`. Both work while `agent_mcp_server` is off, and answer 404 when unset.
+- **Tool labels.** Every tool sets `readOnlyHint`, `destructiveHint` and `openWorldHint`. `destructiveHint` is true for tools that replace, remove or cannot take back something, even in a draft: `propose_itinerary`, `revise_itinerary`, `propose_trip_changes`, `share_draft_with_group`, `apply_draft`. Assistants may ask the person before those. Tool text names no other product. `directoryReadiness.test.ts` checks this.
+- **Google.** Choose **Pre-registered** for OAuth in the Connected Console and add the client to `AGENT_STATIC_CLIENTS_JSON` with a secret, the exact redirect addresses the console shows (no wildcards) and `"rotate_refresh_token": false`.
+- **Behind a load balancer.** On the `api.` domain, a Google load balancer adds its own address after the caller's, so every traveler would share one rate limit. Set `AGENT_PROXY_HOPS=2` once the sign-in address points at the balancer.
+- **After approval.** Set `ASSISTANT_LISTING_URLS_JSON`. The app then shows a **Connect in …** button instead of the custom-connector steps. Only pages on the vendor's own site are accepted.
+- **Public guide:** `https://wander-bunnies.com/ai-assistants.html` (`app/public/ai-assistants.html`).
+
 ## Operating it
 
 - Everything still to do by hand before launch is in the [AI launch punch list](operations/ai-launch-punch-list.md).
@@ -116,7 +128,7 @@ In each case the browser opens the consent page: sign in, read the (unverified) 
 
 ## Tests
 
-`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `tripChanges.test.ts` (new dates and destinations), `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. `assistantSetup.test.ts` (the setup endpoints and the saved choice). App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`, `assistantSetup.test.tsx`.
+`server/__tests__/agents/mcpAuth.test.ts` (flow and adversarial cases), `mcpRead.test.ts` (the pinned SDK client against the real endpoint), `tripContextDto.test.ts` (a fixture full of secrets), `mcpWrites.test.ts` (draft tools, privacy, forks, notifications, estimates, rate limit), `createTripViaAgent.test.ts` (the creation boundary) `itineraryPatch.test.ts`, `tripChanges.test.ts` (new dates and destinations), `directApply.test.ts` (delegation boundary), `shareRequests.test.ts` (nothing sent before owner approval) and `a2aServer.test.ts` (the Agent Card, resource-bound tokens, the four skills, the pinned SDK client, grant and trip isolation, read-time cost filtering). Run them on both stores: `npm --prefix server test -- <file>` and `npm --prefix server run test:firestore -- <files>`. `assistantSetup.test.ts` (the setup endpoints and the saved choice) and `directoryReadiness.test.ts` (what the app directories check). App: `app/tests/oauthConsent.test.tsx`, `agentAccess.test.tsx`, `assistantSetup.test.tsx`.
 
 ## Security review
 
@@ -148,15 +160,15 @@ Also checked by test: no other spelling of the resume address skips the approval
 
 ### Accepted risks
 
-1. Anyone can register a client (limited to 20 a minute per address) and registrations never expire. A client can do nothing without a traveler's approval, but the records add up.
+1. Anyone can register a client (limited to 120 a minute per address, because assistants register from shared servers) and registrations never expire. A client can do nothing without a traveler's approval, but the records add up.
 2. Session rows keep their own id in readable form, because the library needs it. They are only readable with database access.
-3. A client's name is whatever it claims. A traveler can still be tricked into approving a hostile client, so the consent page shows "Unverified" and the site it returns to.
-4. Changing a password does not disconnect assistants. Disconnect them in Account → Privacy.
+3. A client's name is whatever it claims. A traveler can still be tricked into approving a hostile client, so the consent page shows "Unverified" and the site it returns to. Only a client served from and returning to the vendor's own site, or one the operator registered with a secret, shows "Verified" (`server/src/agents/auth/knownClients.ts`).
+4. Changing a password does not disconnect assistants. Disconnect them in Account → Preferences.
 5. `create_trip` has no hourly limit of its own, only the general 60 calls a minute and the plan's trip limit.
 
 Not covered: the live configuration, Google Cloud permissions, real assistants, and penetration testing from outside.
 
-Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; an A2A follow-up on a waiting task builds on the revision that task last returned, so it can replace the draft the task made but never a revision people have edited since; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's name and logo are always shown as unverified.
+Points worth the reviewer's attention: ids are SHA-256 hashed before storage; single use of codes and refresh tokens is a compare-and-swap in both stores; consent resumes only with a one-time approval code **and** the browser that started the request; an A2A follow-up on a waiting task builds on the revision that task last returned, so it can replace the draft the task made but never a revision people have edited since; the `/api/*` middleware rejects agent tokens (they are not JWTs) and `/mcp` rejects session tokens; a client's own name and logo are never trusted.
 
 ## Compatibility results
 

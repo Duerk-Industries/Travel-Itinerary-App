@@ -10,7 +10,7 @@ type Headers = Record<string, string>;
 
 export type ConsentDetails = {
   interaction: string;
-  client: { id: string; name: string | null; verified: false; clientUriHost: string | null; redirectHost: string | null; metadataDocumentHost: string | null };
+  client: { id: string; name: string | null; verified: boolean; clientUriHost: string | null; redirectHost: string | null; metadataDocumentHost: string | null };
   scopes: Array<{ scope: string; description: string }>;
   trips: Array<{ id: string; name: string; startDate: string | null; endDate: string | null }>;
 };
@@ -137,9 +137,13 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
   return (
     <View style={styles.card} testID="oauth-consent">
       <Text style={styles.sectionTitle}>{`Connect ${name} to WanderBunnies?`}</Text>
-      <Text style={styles.warningText} testID="oauth-consent-unverified">
+      {details.client.verified ? (
+        <Text style={styles.helperText} testID="oauth-consent-verified">
+          {`Verified: WanderBunnies confirmed this request comes from ${name}. You will go back to ${details.client.redirectHost ?? name}.`}
+        </Text>
+      ) : <Text style={styles.warningText} testID="oauth-consent-unverified">
         {`Unverified: this name was supplied by the app itself. It will send you back to ${details.client.redirectHost ?? 'its own site'}${details.client.metadataDocumentHost ? ` and identifies itself with ${details.client.metadataDocumentHost}` : ''}. Only continue if you started this from an assistant you trust.`}
-      </Text>
+      </Text>}
 
       <Text style={styles.helperText}>It will be able to:</Text>
       {details.scopes.map((scope) => (

@@ -26,7 +26,7 @@ What still has to be done by hand before travelers can connect Claude, ChatGPT o
     --update-env-vars "AGENT_ISSUER_URL=$RunUrl/oauth,MCP_RESOURCE_URL=https://wander-bunnies.com/mcp"
   ```
 
-  Choose this address once. Changing it later makes everyone reconnect. Also put both values wherever your deploys read their environment from, so the next deploy keeps them.
+  Choose this address once. Changing it later makes everyone reconnect. **If you plan to be listed in the app directories, set up `api.wander-bunnies.com` first** ([section 7](#7-official-listings)). Also put both values wherever your deploys read their environment from, so the next deploy keeps them.
 - [ ] **Set the worker secret.** If email import already works in production, `INGESTION_WORKER_SHARED_SECRET` exists and you can reuse it. Otherwise create a long random value and add it to the secret list your deploy scripts use. A secret added only in the Cloud Run console is lost on the next scripted deploy.
 - [ ] **Set up the AI provider.** Check the itinerary provider and model in Admin → AI Operations, and set a spending limit there and with the provider. Daily reviews use this account, not the traveler's own ChatGPT, Claude or Gemini subscription.
 
@@ -52,7 +52,7 @@ Changes take up to a minute.
 - [ ] `itinerary_drafts`: on. From then on the built-in generator saves a draft to review instead of writing to the trip.
 - [ ] `ai_itinerary_generation`: check that it is on.
 - [ ] `agent_mcp_server`: on, after the security sign-off. Run the command above again; it must now print JSON that names the address from step 2.
-- [ ] Leave `agent_direct_apply`, `agent_a2a_server` and `agent_a2a_planners` **off**.
+- [ ] Leave `agent_direct_apply`, `agent_share_requests`, `agent_a2a_server` and `agent_a2a_planners` **off**.
 
 ## 5. Schedule the daily reviews
 
@@ -92,12 +92,83 @@ Connect with **MCP Inspector** first (`npx @modelcontextprotocol/inspector`), be
 - [ ] "Create a new trip from these emails." The trip appears in the group you chose, with the right destination.
 - [ ] "Suggest something for today" on a trip that is under way. The date and time zone are right.
 - [ ] "Move the trip two days later." It appears under **Suggested trip changes** and nothing moves until you accept.
-- [ ] Disconnect in Account → Privacy → Connected apps. The assistant's next request fails.
+- [ ] Disconnect in Account → Preferences → Connected apps. The assistant's next request fails.
 
 While you are there:
 
 - [ ] **Compare the setup steps** shown in the app with each vendor's current menus. The text is in `server/src/agents/assistants.ts`.
 - [ ] **Check the free plans.** Vendors change which plans allow custom connectors and Gmail. Test a free account of each, and correct the notes in the same file before telling travelers it works.
+
+## 7. Official listings
+
+Do this after section 6 passes. What the code already does for it is in [Directory listings](../agents.md#directory-listings).
+
+### A permanent sign-in address
+
+Do this before submitting anywhere: changing it later disconnects everyone. Cloud Run cannot map a domain in `us-east5`, so `api.wander-bunnies.com` needs a Google load balancer. **It has a monthly cost even without traffic**; check the price first.
+
+- [ ] **Create the load balancer:**
+
+  ```powershell
+  gcloud compute addresses create wb-api-ip --network-tier=PREMIUM --ip-version=IPV4 --global
+  gcloud compute network-endpoint-groups create wb-api-neg --region=us-east5 --network-endpoint-type=serverless --cloud-run-service=travel-itinerary-app
+  gcloud compute backend-services create wb-api-backend --load-balancing-scheme=EXTERNAL_MANAGED --global
+  gcloud compute backend-services add-backend wb-api-backend --global --network-endpoint-group=wb-api-neg --network-endpoint-group-region=us-east5
+  gcloud compute url-maps create wb-api-map --default-service wb-api-backend
+  gcloud compute ssl-certificates create wb-api-cert --domains api.wander-bunnies.com
+  gcloud compute target-https-proxies create wb-api-proxy --ssl-certificates=wb-api-cert --url-map=wb-api-map
+  gcloud compute forwarding-rules create wb-api-https --load-balancing-scheme=EXTERNAL_MANAGED --network-tier=PREMIUM --address=wb-api-ip --target-https-proxy=wb-api-proxy --global --ports=443
+  gcloud compute addresses describe wb-api-ip --format="get(address)" --global
+  ```
+
+- [ ] **Add a DNS A record** for `api.wander-bunnies.com` with the address the last command prints. The certificate is issued only after that. Wait until `curl.exe -s https://api.wander-bunnies.com/api/healthz` answers.
+- [ ] **Do not restrict Cloud Run to the load balancer.** Firebase Hosting and the review job still call it directly.
+- [ ] **Switch the address:**
+
+  ```powershell
+  gcloud run services update travel-itinerary-app --region us-east5 `
+    --update-env-vars "AGENT_ISSUER_URL=https://api.wander-bunnies.com/oauth,AGENT_PROXY_HOPS=2"
+  ```
+
+  Put both values wherever your deploys read their environment from. Then connect one assistant again and check that it works.
+
+### What every directory needs
+
+- [ ] **Decide who publishes.** The terms name Tristan Duerk as an individual. Use the same identity everywhere.
+- [ ] **Create the reviewer account.** Register a new account with an address you control, confirm the email and set the date of birth. Then fill it with a sample trip. Run this again if the trip has ended:
+
+  ```powershell
+  $env:REVIEWER_EMAIL = 'the address'
+  $env:REVIEWER_PASSWORD = 'a password used nowhere else'
+  npm run reviewer:seed -- https://wander-bunnies.com
+  Remove-Item Env:REVIEWER_EMAIL, Env:REVIEWER_PASSWORD
+  ```
+
+- [ ] **Have these ready:** the connector address `https://wander-bunnies.com/mcp`, the guide `https://wander-bunnies.com/ai-assistants.html`, the privacy, terms and support pages, and the app icon (Google wants 512 by 512 pixels, at most 1 MB).
+
+### Claude
+
+- [ ] On a paid plan, open `claude.ai/directory/manage` and submit an **MCP connector**. It is listed as Community by default; Anthropic decides which listings become Verified. Never put the reviewer password in the portal; they ask by email if they need it.
+
+### ChatGPT
+
+- [ ] **Ask OpenAI about age.** Their plugins must suit people aged 13 to 17, and our terms require 16. Get an answer before submitting.
+- [ ] **Verify your identity** in the OpenAI organization settings.
+- [ ] **Prove the domain:** set `OPENAI_APPS_CHALLENGE_TOKEN` to the token the portal shows, and deploy Hosting so the new address is live.
+- [ ] **Submit** with the reviewer account, five positive and three negative test cases, and a short screen recording. Run every case with the reviewer account first.
+- [ ] After approval, choose **Publish**. New tools later stay hidden until OpenAI approves them.
+
+### Gemini
+
+- [ ] **Apply for the preview** at `https://connected.google.com/console/help/?apply`.
+- [ ] **Check the category list for Travel before choosing.** The category can never be changed. "Local services & reservations" was the closest one published in December 2026.
+- [ ] **Prove the domain:** set `GOOGLE_CONNECTED_APPS_VERIFICATION_JSON` to the JSON the console gives.
+- [ ] **Choose "Pre-registered" for OAuth** and add the client as described in [Directory listings](../agents.md#directory-listings). The value holds a secret, so store it as a secret, not a plain variable.
+- [ ] Test in Gemini Apps Developer Mode, then **Send for review** and **Publish**.
+
+### After each approval
+
+- [ ] Add the listing's address to `ASSISTANT_LISTING_URLS_JSON`, for example `{"claude":"https://claude.ai/directory/..."}`. The app then offers the listing instead of the custom-connector steps.
 
 ## If something goes wrong
 

@@ -50,6 +50,8 @@ export interface StaticAgentClient {
   token_endpoint_auth_method: 'none' | 'client_secret_basic' | 'client_secret_post';
   grant_types: Array<'authorization_code' | 'refresh_token'>;
   response_types: Array<'code'>;
+  /** False: refresh returns the same token with a new expiry (Google account linking needs this). Needs a client secret. */
+  rotate_refresh_token?: boolean;
 }
 
 const staticClientEntrySchema = z.strictObject({
@@ -61,6 +63,7 @@ const staticClientEntrySchema = z.strictObject({
   token_endpoint_auth_method: z.enum(['none', 'client_secret_basic', 'client_secret_post']).optional(),
   grant_types: z.array(z.enum(['authorization_code', 'refresh_token'])).min(1).max(2).optional(),
   response_types: z.array(z.literal('code')).length(1).optional(),
+  rotate_refresh_token: z.boolean().optional(),
 });
 
 const parseStaticClients = (raw: string | undefined): StaticAgentClient[] => {
@@ -91,6 +94,10 @@ const parseStaticClients = (raw: string | undefined): StaticAgentClient[] => {
     }
     if (authMethod === 'none' && entry.client_secret) {
       throw new Error(`AGENT_STATIC_CLIENTS_JSON: client "${entry.client_id}" must not set client_secret when token_endpoint_auth_method is "none"`);
+    }
+
+    if (entry.rotate_refresh_token === false && authMethod === 'none') {
+      throw new Error(`AGENT_STATIC_CLIENTS_JSON: client "${entry.client_id}" needs a client_secret to keep one refresh token`);
     }
 
     const grantTypes = entry.grant_types ? [...new Set(entry.grant_types)] : ['authorization_code', 'refresh_token'] as Array<'authorization_code' | 'refresh_token'>;
@@ -131,6 +138,7 @@ const parseStaticClients = (raw: string | undefined): StaticAgentClient[] => {
       token_endpoint_auth_method: authMethod,
       grant_types: grantTypes,
       response_types: entry.response_types ?? ['code'],
+      ...(entry.rotate_refresh_token === false ? { rotate_refresh_token: false } : {}),
     };
   });
 };

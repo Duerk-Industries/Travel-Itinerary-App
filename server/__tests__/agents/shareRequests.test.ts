@@ -39,6 +39,7 @@ describe('share requests from assistants', () => {
     other = await registerAndLoginWebUser({ firstName: 'Cy', lastName: 'Share', email: `share-other-${stamp}@example.com`, password: 'secret123' });
     await setFlag('agent_mcp_server', true);
     await setFlag('itinerary_drafts', true);
+    await setFlag('agent_share_requests', true);
   });
   beforeEach(async () => {
     const group = (await api(owner.token, '/api/groups', { name: `Share group ${Date.now()}` })).body.id;

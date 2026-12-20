@@ -1631,6 +1631,7 @@ export interface WbSourceEvidence {
   kind: 'email' | 'web' | 'user' | 'ai';
   provider?: string | null;
   messageId?: string | null;
+  /** Only in drafts saved before 2026-12-20; no longer accepted. */
   accountId?: string | null;
   itemKey?: string | null;
   subject?: string | null;

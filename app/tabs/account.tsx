@@ -420,8 +420,8 @@ const AccountTab: React.FC<AccountTabProps> = ({
         styles={styles}
       /> : null}
       {page === 'account-privacy' ? <View style={styles.card}><BlogPublicDefaultToggle backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
-      {page === 'account-privacy' ? <AssistantSetupSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
-      {page === 'account-privacy' ? <ConnectedAppsSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
+      {page === 'account-preferences' ? <AssistantSetupSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
+      {page === 'account-preferences' ? <ConnectedAppsSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-privacy' && privacy ? <AccountPrivacySettings privacy={privacy} backendUrl={backendUrl} token={userToken} theme={theme} /> : null}
       {!isSubPage && premiumEnabled ? <PremiumSubscriptionPanel
         backendUrl={backendUrl}

@@ -48,7 +48,7 @@ describe('agent OAuth and MCP authentication', () => {
     const prm = await (await fetch(`${h.origin}/.well-known/oauth-protected-resource/mcp`)).json();
     expect(prm.resource).toBe(h.mcpUrl);
     expect(prm.authorization_servers).toEqual([h.issuer]);
-    expect(prm.scopes_supported).toEqual(['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage']);
+    expect(prm.scopes_supported).toEqual(['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read']);
     const as = await (await fetch(`${h.origin}/.well-known/oauth-authorization-server/oauth`)).json();
     expect(as.issuer).toBe(h.issuer);
     expect(as.code_challenge_methods_supported).toEqual(['S256']);
@@ -334,6 +334,52 @@ describe('agent OAuth and MCP authentication', () => {
     } finally {
       if (prev === undefined) delete process.env.AGENT_STATIC_CLIENTS_JSON;
       else process.env.AGENT_STATIC_CLIENTS_JSON = prev;
+      resetAgentConfigForTesting();
+      resetOidcProviderForTesting();
+    }
+  });
+
+  it('keeps one refresh token for an operator client that asks for it, and slides its expiry', async () => {
+    const prev = process.env.AGENT_STATIC_CLIENTS_JSON;
+    const redirect_uri = 'https://connected.example.com/r/app';
+    const client = { client_id: 'google-linking', client_secret: 'a-long-enough-secret-123', client_name: 'Gemini', redirect_uris: [redirect_uri], token_endpoint_auth_method: 'client_secret_post', rotate_refresh_token: false };
+    try {
+      process.env.AGENT_STATIC_CLIENTS_JSON = JSON.stringify([client]);
+      resetAgentConfigForTesting();
+      resetOidcProviderForTesting();
+      const { verifier, challenge } = pkce();
+      const start = await fetch(`${h.issuer}/auth?${new URLSearchParams({ client_id: client.client_id, redirect_uri, response_type: 'code', scope: 'trips:read', code_challenge: challenge, code_challenge_method: 'S256', resource: h.mcpUrl })}`, { redirect: 'manual' });
+      const cookie = start.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+      const uid = new URL(start.headers.get('location')!).searchParams.get('interaction')!;
+      expect((await (await api(owner.token, `/api/agents/consent/${uid}`)).json()).client).toMatchObject({ name: 'Gemini', verified: true });
+      const approved = await (await api(owner.token, `/api/agents/consent/${uid}/approve`, { method: 'POST', body: JSON.stringify({ tripIds: [tripId] }) })).json();
+      const resumed = await fetch(approved.redirectTo, { redirect: 'manual', headers: { cookie } });
+      const code = new URL(resumed.headers.get('location')!).searchParams.get('code')!;
+      const token = (body: Record<string, string>) => fetch(`${h.issuer}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, resource: h.mcpUrl, ...body }) });
+      const first = await (await token({ grant_type: 'authorization_code', code, redirect_uri, code_verifier: verifier })).json();
+      expect(first.refresh_token).toBeTruthy();
+
+      const { getOidcProvider } = require('../../src/agents/auth/provider');
+      const stored = await getOidcProvider().RefreshToken.find(first.refresh_token);
+      const soon = Math.floor(Date.now() / 1000) + 600;
+      stored.exp = soon;
+      await stored.save();
+      for (let i = 0; i < 2; i += 1) {
+        const again = await token({ grant_type: 'refresh_token', refresh_token: first.refresh_token });
+        expect(again.status).toBe(200);
+        const body = await again.json();
+        expect(body.refresh_token).toBe(first.refresh_token);
+        expect((await rpc(body.access_token)).status).toBe(200);
+      }
+      expect((await getOidcProvider().RefreshToken.find(first.refresh_token)).exp).toBeGreaterThan(soon + 86_400);
+      // The secret is what makes a stable token acceptable.
+      expect((await token({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_secret: 'wrong-secret-wrong-secret' })).status).toBe(401);
+
+      process.env.AGENT_STATIC_CLIENTS_JSON = JSON.stringify([{ client_id: 'public-one', redirect_uris: [redirect_uri], rotate_refresh_token: false }]);
+      resetAgentConfigForTesting();
+      expect(() => getAgentConfig()).toThrow(/needs a client_secret/);
+    } finally {
+      if (prev === undefined) delete process.env.AGENT_STATIC_CLIENTS_JSON; else process.env.AGENT_STATIC_CLIENTS_JSON = prev;
       resetAgentConfigForTesting();
       resetOidcProviderForTesting();
     }

@@ -201,7 +201,7 @@ export interface DraftStore {
    * Drafts of a trip the viewer may see, newest first. Visibility is part of the query: a private
    * draft of another author is never read, so it cannot leak through counts or cursors.
    */
-  listItineraryDraftsForTrip(tripId: string, viewerUserId: string, options?: { limit?: number; cursor?: DraftListCursor | null }): Promise<{ drafts: ItineraryDraft[]; nextCursor: DraftListCursor | null }>;
+  listItineraryDraftsForTrip(tripId: string, viewerUserId: string, options?: { limit?: number; cursor?: DraftListCursor | null; includeClosed?: boolean }): Promise<{ drafts: ItineraryDraft[]; nextCursor: DraftListCursor | null }>;
   getItineraryDraftRevision(draftId: string, revision: number): Promise<ItineraryDraftRevision | null>;
   /** Newest first, without payloads' base snapshots. */
   listItineraryDraftRevisions(draftId: string, limit?: number): Promise<Array<Omit<ItineraryDraftRevision, 'baseSnapshot'>>>;

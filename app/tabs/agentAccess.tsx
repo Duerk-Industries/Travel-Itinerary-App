@@ -266,6 +266,7 @@ type SetupProps = { backendUrl: string; headers: Headers; styles: any };
 const AssistantSetupBody: React.FC<{ data: AssistantsData; choose: (id: string | null) => void; styles: any; idPrefix: string }> = ({ data, choose, styles, idPrefix }) => {
   const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   const selected = data.assistants.find((assistant) => assistant.id === data.preferred) ?? null;
+  const listingUrl = selected?.listingUrl && /^https:\/\//i.test(selected.listingUrl) ? selected.listingUrl : null;
   const copy = async () => setCopied((await copyToClipboard(data.connectorUrl)) === 'copied' ? 'copied' : 'failed');
   return (
     <View>
@@ -287,7 +288,12 @@ const AssistantSetupBody: React.FC<{ data: AssistantsData; choose: (id: string |
       {selected ? (
         <View testID={`${idPrefix}-steps`}>
           <Text style={styles.helperText}>{selected.summary}</Text>
-          <Text style={styles.modalLabel}>Connector address</Text>
+          {listingUrl ? (
+            <TouchableOpacity style={styles.button} onPress={() => openLink(listingUrl)} accessibilityRole="link" testID={`${idPrefix}-listing`}>
+              <Text style={styles.buttonText}>{`Connect in ${selected.name}`}</Text>
+            </TouchableOpacity>
+          ) : null}
+          <Text style={styles.modalLabel}>{listingUrl ? 'Connector address (only if you add it yourself)' : 'Connector address'}</Text>
           <Text style={styles.cellText} selectable testID={`${idPrefix}-address`}>{data.connectorUrl}</Text>
           <TouchableOpacity onPress={copy} accessibilityRole="button" testID={`${idPrefix}-copy-address`}>
             <Text style={styles.linkText ?? styles.buttonText}>{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed: select the address above' : 'Copy address'}</Text>

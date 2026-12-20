@@ -4,6 +4,7 @@
 import { AgentCard } from '@a2a-js/sdk';
 import { getAgentConfig, issuerPath } from '../config';
 import { ACTIVE_AGENT_SCOPES, AGENT_SCOPE_DESCRIPTIONS } from '../auth/scopes';
+import type { AgentScope } from '../store/agentAuthStoreTypes';
 import { SKILLS } from './skills';
 
 export const A2A_PROTOCOL_VERSION = '1.0';
@@ -13,10 +14,10 @@ export const A2A_CARD_VERSION = '1.0.0';
 export const itinerarySchemaUrl = (): string => `${getAgentConfig().a2aResource}/schemas/itinerary-v1.json`;
 
 /** The card in the protocol's wire (proto-JSON) form: what a client fetches. */
-export const buildAgentCardJson = (): Record<string, unknown> => {
+export const buildAgentCardJson = (offered: readonly AgentScope[] = ACTIVE_AGENT_SCOPES): Record<string, unknown> => {
   const config = getAgentConfig();
   const issuer = new URL(config.issuer);
-  const scopes = Object.fromEntries(ACTIVE_AGENT_SCOPES.map((scope) => [scope, AGENT_SCOPE_DESCRIPTIONS[scope]]));
+  const scopes = Object.fromEntries(offered.map((scope) => [scope, AGENT_SCOPE_DESCRIPTIONS[scope]]));
   return {
     name: 'WanderBunnies trip planning',
     description: `Lets an outside agent read the trips a traveler chose, save itinerary drafts for the traveler to review, read feedback on them and ask to share a trip. It never changes a trip without the traveler or the group owner approving in WanderBunnies. Itinerary format (JSON Schema): ${itinerarySchemaUrl()}`,
@@ -38,7 +39,7 @@ export const buildAgentCardJson = (): Record<string, unknown> => {
     securityRequirements: [{ schemes: { wanderbunnies_oauth: { list: [] } } }],
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json'],
-    skills: SKILLS.map((skill) => ({
+    skills: SKILLS.filter((skill) => offered.includes(skill.scope)).map((skill) => ({
       id: skill.id,
       name: skill.name,
       description: skill.description,

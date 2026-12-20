@@ -13,7 +13,7 @@ import { listAgentGrantSummaries, revokeAgentGrant } from '../agents/auth/agentG
 import { approveConnection, getDirectApplyOverview, revokeConnection, setDirectApplyEnabled } from '../agents/core/agentDelegationService';
 import { approveShareRequest, listShareRequestsFor, loadShareRequestFor, rejectShareRequest, shareRequestDto } from '../agents/core/agentShareService';
 import { PlanningError } from '../services/planningOperations';
-import { ASSISTANTS, connectorUrl, isAssistantId } from '../agents/assistants';
+import { connectorUrl, listAssistants, isAssistantId } from '../agents/assistants';
 
 const router = Router();
 router.use(authenticate);
@@ -64,7 +64,7 @@ router.post('/consent/:uid/deny', async (req, res) => {
 router.get('/assistants', async (req, res) => {
   try {
     const stored = await db.getUserPreferredAssistant(userOf(req).userId);
-    res.json({ connectorUrl: connectorUrl(), assistants: ASSISTANTS, preferred: isAssistantId(stored) ? stored : null });
+    res.json({ connectorUrl: connectorUrl(), assistants: listAssistants(), preferred: isAssistantId(stored) ? stored : null });
   } catch (error) { fail(res, error); }
 });
 

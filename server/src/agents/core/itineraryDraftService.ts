@@ -407,9 +407,9 @@ export const previewDraft = async (actor: DraftActor, tripId: string, draftId: s
     return { draft, revision, diff };
   });
 
-export const listDrafts = async (actor: DraftActor, tripId: string, cursor?: { updatedAt: string; id: string } | null, limit?: number) => {
+export const listDrafts = async (actor: DraftActor, tripId: string, cursor?: { updatedAt: string; id: string } | null, limit?: number, includeClosed = false) => {
   if (!(await db.ensureUserInTrip(tripId, actor.userId))) throw new PlanningError('TRIP_FORBIDDEN', 404, 'Trip not found.');
-  return store().listItineraryDraftsForTrip(tripId, actor.userId, { cursor, limit });
+  return store().listItineraryDraftsForTrip(tripId, actor.userId, { cursor, limit, includeClosed });
 };
 
 // ---------------------------------------------------------------------------

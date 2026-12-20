@@ -302,6 +302,8 @@ type OverviewTabProps = {
   featureItineraryDocumentImport?: boolean;
   // Itinerary drafts (fail-closed flag): review banner, draft review screen and JSON import.
   featureItineraryDrafts?: boolean;
+  onOpenDraftHistory?: () => void;
+  draftHistoryRefreshSignal?: number;
   currentUserId?: string | null;
   openDraftLink?: { tripId: string; draftId: string; revision: number | null } | null;
   onOpenDraftLinkHandled?: () => void;
@@ -544,6 +546,8 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   featureItineraryItemKinds = true,
   featureItineraryDocumentImport = false,
   featureItineraryDrafts = false,
+  onOpenDraftHistory,
+  draftHistoryRefreshSignal,
   currentUserId = null,
   openDraftLink = null,
   onOpenDraftLinkHandled,
@@ -583,6 +587,9 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   const [itineraryId, setItineraryId] = useState<string | null>(null);
   // Bumped after a day-plan CSV import so the itinerary is read again, bypassing the cache.
   const [itineraryReload, setItineraryReload] = useState(0);
+  useEffect(() => {
+    if (draftHistoryRefreshSignal) setItineraryReload(count => count + 1);
+  }, [draftHistoryRefreshSignal]);
   const [itineraryPlanMarkdown, setItineraryPlanMarkdown] = useState<string | null>(null);
   const [showItineraryPlanNotes, setShowItineraryPlanNotes] = useState(false);
   const [editingDetailId, setEditingDetailId] = useState<string | null>(null);
@@ -3540,6 +3547,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
                   ...(canImportCsv ? [{ id: 'day-plan-import', label: 'Import Table', onSelect: importCsv }] : []),
                   ...(canExportCsv ? [{ id: 'day-plan-export', label: 'Export Table', onSelect: exportCsv }] : []),
                   ...(onGenerateAiItinerary && aiItineraryGenerationAllowed && !readOnly && !aiItineraryPending ? [{ id: 'overview-generate-itinerary', label: 'Generate itinerary', onSelect: () => setConfirmGenerate(true) }] : []),
+                  ...(featureItineraryDrafts && onOpenDraftHistory ? [{ id: 'overview-itinerary-drafts', label: 'Itinerary drafts', onSelect: onOpenDraftHistory }] : []),
                   { id: 'overview-print-itinerary', label: 'Print itinerary', onSelect: handlePrintItinerary },
                 ]} />}
               />

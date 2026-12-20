@@ -163,12 +163,12 @@ const call = async <T>(api: DraftApi, url: string, init?: { method?: string; bod
 };
 
 /** Drafts of a trip this person may see. Resolves to [] when the feature is off (404). */
-export const fetchDrafts = async (api: DraftApi, tripId: string): Promise<DraftSummary[]> => {
+export const fetchDrafts = async (api: DraftApi, tripId: string, includeClosed = false): Promise<DraftSummary[]> => {
   try {
     const drafts: DraftSummary[] = [];
     let cursor: string | null = null;
     do {
-      const page: { drafts: DraftSummary[]; nextCursor?: string | null } = await call(api, `${base(api, tripId)}${cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const page: { drafts: DraftSummary[]; nextCursor?: string | null } = await call(api, `${base(api, tripId)}${includeClosed || cursor ? `?limit=100${includeClosed ? '&includeClosed=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}` : ''}`);
       drafts.push(...page.drafts);
       if (page.nextCursor === cursor) break;
       cursor = page.nextCursor ?? null;

@@ -81,6 +81,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
     const next = await fetchDraftView(api, tripId, draftId, rev ?? null);
     setView(next);
     setSelected(new Set(defaultSelection(next.diff.operations)));
+    fetchDraftApplications(api, tripId, draftId).then(({ applications }) => setLastApplication(applications.find((a) => !a.undoneAt) ?? null)).catch(() => undefined);
     fetchDraftFeedback(api, tripId, draftId).then((r) => setFeedback(r.feedback)).catch(() => undefined);
     return next;
   }, [api, tripId, draftId]);
@@ -105,7 +106,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
   const refs = useMemo(() => itemsByRef(view), [view]);
   const isLatest = view ? view.revision.revision === view.draft.latestRevision : true;
   const isAuthor = Boolean(view && currentUserId && view.draft.createdBy === currentUserId);
-  const closed = view?.draft.status === 'discarded';
+  const closed = view?.draft.status === 'discarded' || view?.draft.status === 'superseded';
 
   const toggle = (op: DraftOperation) => {
     if (!op.selectable) return;

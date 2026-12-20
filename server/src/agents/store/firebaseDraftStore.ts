@@ -451,7 +451,7 @@ export const firebaseDraftStore: DraftStore = {
     const cursor: DraftListCursor | null = options.cursor ?? null;
     // Two queries, each restricted to what this viewer may see; nothing else is ever read.
     const page = (q: Query) => {
-      let ordered = q.where('listed', '==', true).orderBy('updatedAt', 'desc').orderBy('__name__', 'desc');
+      let ordered = q.where('listed', options.includeClosed ? 'in' : '==', options.includeClosed ? [true, false] : true).orderBy('updatedAt', 'desc').orderBy('__name__', 'desc');
       if (cursor) ordered = ordered.startAfter(cursor.updatedAt, cursor.id);
       return ordered.limit(limit + 1).get();
     };

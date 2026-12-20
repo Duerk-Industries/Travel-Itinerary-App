@@ -13,7 +13,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import * as db from '../../db';
 import type { AgentGrant, AgentScope } from '../store/agentAuthStoreTypes';
 import { getAgentConfig } from '../config';
-import { ACTIVE_AGENT_SCOPES, AGENT_SCOPE_DESCRIPTIONS, parseScopeString } from './scopes';
+import { AGENT_SCOPE_DESCRIPTIONS, offeredAgentScopes, parseScopeString } from './scopes';
+import { verifiedClientName } from './knownClients';
 import { getOidcProvider } from './provider';
 import { revokeReplacedGrants } from './agentGrantService';
 import { logError } from '../../logger';
@@ -59,8 +60,8 @@ export interface ConsentDetails {
   client: {
     id: string;
     name: string | null;
-    /** Always false: names and logos are what the client says about itself. */
-    verified: false;
+    /** True only when WanderBunnies can vouch for the client (knownClients.ts). `name` is then our name for it, not the client's. */
+    verified: boolean;
     clientUriHost: string | null;
     redirectHost: string | null;
     /** Set when the client identified itself with a metadata document URL. */
@@ -70,8 +71,9 @@ export interface ConsentDetails {
   trips: Array<{ id: string; name: string; startDate: string | null; endDate: string | null }>;
 }
 
-const requestedScopes = (interaction: InteractionLike): AgentScope[] => {
-  const requested = parseScopeString(String(interaction.params.scope ?? '')).filter((scope) => ACTIVE_AGENT_SCOPES.includes(scope));
+const requestedScopes = async (interaction: InteractionLike): Promise<AgentScope[]> => {
+  const offered = await offeredAgentScopes();
+  const requested = parseScopeString(String(interaction.params.scope ?? '')).filter((scope) => offered.includes(scope));
   return requested.length ? requested : ['trips:read'];
 };
 
@@ -82,17 +84,18 @@ export const getConsentDetails = async (uid: string, userId: string): Promise<Co
   if (!client) throw new ConsentError(404, 'CLIENT_NOT_FOUND', 'The assistant is not registered. Start again from the assistant.');
   const metadata = client.metadata() as Record<string, unknown>;
   const trips = await db.listTrips(userId);
+  const knownAs = verifiedClientName(clientId, interaction.params.redirect_uri);
   return {
     interaction: interaction.uid,
     client: {
       id: clientId,
-      name: typeof metadata.client_name === 'string' ? metadata.client_name.slice(0, 100) : null,
-      verified: false,
+      name: knownAs ?? (typeof metadata.client_name === 'string' ? metadata.client_name.slice(0, 100) : null),
+      verified: knownAs !== null,
       clientUriHost: hostOf(metadata.client_uri),
       redirectHost: hostOf(interaction.params.redirect_uri),
       metadataDocumentHost: /^https:\/\//.test(clientId) ? hostOf(clientId) : null,
     },
-    scopes: requestedScopes(interaction).map((scope) => ({ scope, description: AGENT_SCOPE_DESCRIPTIONS[scope] })),
+    scopes: (await requestedScopes(interaction)).map((scope) => ({ scope, description: AGENT_SCOPE_DESCRIPTIONS[scope] })),
     trips: trips.map((trip) => ({
       id: trip.id,
       name: trip.name,
@@ -132,13 +135,16 @@ export const approveConsent = async (
     if (!(await db.ensureUserInTrip(tripId, userId))) throw new ConsentError(403, 'TRIP_NOT_ALLOWED', 'You can only share trips you are a traveler on.');
   }
 
-  const scopes = requestedScopes(interaction);
+  const scopes = await requestedScopes(interaction);
   const grant = new provider.Grant({ accountId: userId, clientId });
   grant.addOIDCScope('openid');
   // The grant is for the one resource the client asked for: tokens for /mcp and /a2a are not interchangeable.
   const asked = ([] as unknown[]).concat(interaction.params.resource ?? []).map(String);
   const resource = asked.includes(config.a2aResource) && !asked.includes(config.mcpResource) ? config.a2aResource : config.mcpResource;
   grant.addResourceScope(resource, scopes.join(' '));
+  // Asked for but not offered: recorded as refused, or the authorization server would ask for consent again forever.
+  const refused = parseScopeString(String(interaction.params.scope ?? '')).filter((scope) => !scopes.includes(scope));
+  if (refused.length) grant.rejectResourceScope(resource, refused.join(' '));
   const grantId = await grant.save();
 
   const metadata = client.metadata() as Record<string, unknown>;

@@ -91,6 +91,20 @@
         }
       },
       {
+        "source": "/.well-known/openai-apps-challenge",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
+        "source": "/.well-known/google-connected-apps",
+        "run": {
+          "serviceId": "travel-itinerary-app",
+          "region": "us-east5"
+        }
+      },
+      {
         "source": "/.well-known/oauth-protected-resource/**",
         "run": {
           "serviceId": "travel-itinerary-app",

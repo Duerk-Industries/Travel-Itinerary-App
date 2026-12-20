@@ -40,6 +40,13 @@ describe('OAuthConsentTab', () => {
     expect(JSON.parse(post[1].body)).toEqual({ tripIds: ['t1'], allTrips: false });
   });
 
+  it('shows a vouched-for assistant as verified, without the warning', async () => {
+    ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, { ...details, client: { ...details.client, verified: true } }));
+    const { findByTestId, queryByTestId } = renderTab();
+    expect((await findByTestId('oauth-consent-verified')).props.children).toMatch(/Verified.*Claude.*claude\.ai/);
+    expect(queryByTestId('oauth-consent-unverified')).not.toBeOnTheScreen();
+  });
+
   it('says it cannot change trips only when that is true', async () => {
     ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, details));
     const readOnly = renderTab();

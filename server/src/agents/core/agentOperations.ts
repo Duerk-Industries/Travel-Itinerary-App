@@ -4,7 +4,7 @@
 // already map.
 import * as db from '../../db';
 import { logError } from '../../logger';
-import { assertCanUseFeature } from '../../services/entitlementService';
+import { assertCanUseFeature, isFeatureEnabled } from '../../services/entitlementService';
 import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../services/httpRateLimitService';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
 import { restoreRedactedEstimates, restoreRedactedReferences } from '../../routes/itineraryDraftDtos';
@@ -12,6 +12,7 @@ import { WB_ITINERARY_SCHEMA, type ActivityType, type ItineraryDraft, type WbAct
 import { getAgentConfig } from '../config';
 import { applicationIdForHash } from '../store/draftStoreTypes';
 import type { AgentAuth } from '../auth/authenticateAgent';
+import { SHARE_REQUESTS_FLAG } from '../auth/scopes';
 import { AgentToolError, mayReadCosts, requireScope, requireTripAccess } from '../mcp/access';
 import { getFeedbackSince } from './agentFeedbackService';
 import { shareReviewUrlPath, stageShareRequest } from './agentShareService';
@@ -608,6 +609,7 @@ export interface ShareArgs { tripId: string; mode: 'follow_link' | 'invites'; re
 
 export const shareItineraryOp = async (auth: AgentAuth, args: ShareArgs) => {
   requireScope(auth, 'share:manage');
+  if (!(await isFeatureEnabled(SHARE_REQUESTS_FLAG))) throw new AgentToolError('FEATURE_OFF', 'Asking to share a trip is switched off. The traveler can share it in WanderBunnies.');
   await requireTripAccess(auth, args.tripId);
   await rateLimited(auth, args.tripId);
   const { request, created } = await stageShareRequest({ userId: auth.userId, grantId: auth.grantId, clientId: auth.clientId, clientName: auth.clientName }, args.tripId, args);

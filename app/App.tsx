@@ -162,6 +162,8 @@ import { subscribeAgeVerificationRequired } from './utils/ageVerificationRequire
 import { markLoginStarted, markTripReady, useScreenReadyMark } from './utils/readinessMarks';
 import { configureAnalytics, startItemSaveTask, taskFailure, track, useTrackView } from './utils/analytics/track';
 import { analyticsViewForPage } from './utils/analytics/features';
+import KeyboardAwareModal from './components/KeyboardAwareModal';
+import ItineraryDraftsPanel from './components/ItineraryDraftsPanel';
 import ActionDropdown, { type DropdownAction } from './components/ActionDropdown';
 import PremiumPlanComparisonDialog from './components/PremiumPlanComparisonDialog';
 import { arePremiumTrialsEnabled } from './config/premiumTrials';
@@ -670,6 +672,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(null);
   const [chatNotificationRequest, setChatNotificationRequest] = useState<{ tripId: string; key: number } | null>(null);
   const [shareTripModalOpen, setShareTripModalOpen] = useState(false);
+  const [draftHistoryOpen, setDraftHistoryOpen] = useState(false);
+  const [draftHistoryRefreshSignal, setDraftHistoryRefreshSignal] = useState(0);
   const [overviewEditSignal, setOverviewEditSignal] = useState(0);
   const [goToDay1Signal, setGoToDay1Signal] = useState(0);
   const [lodgings, setLodgings] = useState<Lodging[]>([]);
@@ -3343,6 +3347,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   // Stable props for the memoized OverviewTab, so unrelated App state changes skip its render.
   const updateTripCurrencyStable = useStableCallback(updateTripCurrency);
   const handleOverviewAutoOpenAddHandled = useCallback(() => setPendingItineraryAdd(null), []);
+  const handleOpenDraftHistory = useCallback(() => setDraftHistoryOpen(true), []);
   const handleOverviewOpenDraftLinkHandled = useCallback(() => setOpenDraftLink(null), []);
   const refreshGroupMembersForOverview = useCallback(async () => {
     await fetchGroupMembersForActiveTrip();
@@ -3454,10 +3459,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   );
   // Profile, Admin (admins only) and Log out hang off the name in the top bar instead of being separate buttons.
   const userMenuActions = useMemo<DropdownAction[]>(() => [
+    ...(featureItineraryDrafts && activeTripId && !isFollowingMode ? [{ id: 'topbar-itinerary-drafts', label: 'Itinerary drafts', onSelect: () => setDraftHistoryOpen(true) }] : []),
     { id: 'topbar-profile', label: 'Profile', onSelect: () => requestPageChange('account') },
     ...(userRole === 'admin' ? [{ id: 'topbar-admin', label: 'Admin', onSelect: () => openAdminSection('overview') }] : []),
     { id: 'topbar-logout', label: 'Log out', onSelect: requestLogout },
-  ], [userRole, requestPageChange, openAdminSection, requestLogout]);
+  ], [featureItineraryDrafts, activeTripId, isFollowingMode, userRole, requestPageChange, openAdminSection, requestLogout]);
   const handleHomeNavigate = useCallback((page: string) => requestPageChange(page as Page), [requestPageChange]);
   const handleOpenShareTrip = useCallback(() => {
     const tripToShare = isFollowingMode ? null : activeTrip;
@@ -4515,6 +4521,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   featureItineraryItemKinds={featureItineraryItemKinds}
                   featureItineraryDocumentImport={featureItineraryDocumentImport}
                   featureItineraryDrafts={featureItineraryDrafts && !offlineReadOnly}
+                  onOpenDraftHistory={!isFollowingMode ? handleOpenDraftHistory : undefined}
+                  draftHistoryRefreshSignal={draftHistoryRefreshSignal}
                   currentUserId={userId ?? null}
                   openDraftLink={openDraftLink && openDraftLink.tripId === (activeTripForHome ?? activeTrip)?.id ? openDraftLink : null}
                   onOpenDraftLinkHandled={handleOverviewOpenDraftLinkHandled}
@@ -4781,6 +4789,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         </View>
       ) : null}
       <PermissionDeniedModal styles={styles} />
+      <KeyboardAwareModal visible={draftHistoryOpen && Boolean(activeTripId) && featureItineraryDrafts && !isFollowingMode} animationType="slide" onRequestClose={() => setDraftHistoryOpen(false)}>
+        <ScrollView style={styles.card}>
+          <Text style={styles.sectionTitle}>Itinerary drafts</Text>
+          <TouchableOpacity accessibilityRole="button" testID="draft-history-close" style={[styles.button, styles.smallButton]} onPress={() => setDraftHistoryOpen(false)}><Text style={styles.buttonText}>Close</Text></TouchableOpacity>
+          {draftHistoryOpen && activeTripId ? <ItineraryDraftsPanel key={activeTripId} backendUrl={backendUrl} headers={headers} tripId={activeTripId} currentUserId={userId ?? null} historyOnly onTripChanged={() => { setDraftHistoryRefreshSignal(value => value + 1); fetchTrips(); fetchFlights(); fetchLodgings(); fetchTours(); fetchCarRentals(); fetchExpenses(); }} /> : null}
+        </ScrollView>
+      </KeyboardAwareModal>
       {lodgingToDelete ? (
         <ConfirmDialog
           visible={true}
