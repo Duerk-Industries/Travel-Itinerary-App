@@ -108,7 +108,14 @@ if (process.env.NODE_ENV !== 'test') {
   }, 3600 * 1000); // run hourly
 }
 
-app.set('trust proxy', 1);
+export const resolveTrustProxyHops = (): number => {
+  const raw = getEnvValue('TRUST_PROXY_HOPS') ?? getEnvValue('AGENT_PROXY_HOPS');
+  if (!raw) return 1;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1;
+};
+
+app.set('trust proxy', resolveTrustProxyHops());
 
 app.use('/api/ingestion/webhooks', ingestionWebhookRoutes);
 app.use('/api/billing/webhooks', express.raw({ type: 'application/json' }), stripeWebhookRoutes);
@@ -273,12 +280,43 @@ import { requireAdmin } from './middleware/requireAdmin';
 import { appendAuthCodeToRedirect, isSignInChallenge, consumeRedirectTokenExchangeCode, createRedirectTokenExchangeCode, isRedirectUriAllowed, resolveAndValidateRedirectUri } from './redirects';
 import { assertNoPubliclyExposedServerSecrets } from './secrets';
 import { canarySafeMode } from './middleware/canarySafeMode';
+import { secretsEqual } from './utils/secretCompare';
 
 assertSafeAuthSecretConfig();
 assertNoPubliclyExposedServerSecrets();
 initPassport();
 app.use(passport.initialize());
 app.use(canarySafeMode);
+
+const GOOGLE_OAUTH_NONCE_COOKIE = 'google_oauth_nonce';
+const APPLE_OAUTH_NONCE_COOKIE = 'apple_oauth_nonce';
+
+const getRequestCookie = (req: express.Request, name: string): string | undefined => {
+  const header = req.headers.cookie;
+  if (!header) return undefined;
+  const prefix = `${name}=`;
+  const value = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
+  if (!value) return undefined;
+  try {
+    return decodeURIComponent(value.slice(prefix.length));
+  } catch {
+    return undefined;
+  }
+};
+
+const setGoogleOAuthNonceCookie = (res: express.Response, nonce: string): void => {
+  res.cookie(GOOGLE_OAUTH_NONCE_COOKIE, nonce, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: !isLocalEnv(),
+    maxAge: 10 * 60 * 1000,
+    path: '/',
+  });
+};
+
+const clearGoogleOAuthNonceCookie = (res: express.Response): void => {
+  res.clearCookie(GOOGLE_OAUTH_NONCE_COOKIE, { path: '/' });
+};
 
 const googleOAuthConfigured = Boolean(getEnvValue('GOOGLE_CLIENT_ID') && getEnvValue('GOOGLE_CLIENT_SECRET'));
 
@@ -287,7 +325,9 @@ app.get('/api/auth/google', (req, res, next) => {
   const rawRedirectUri = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : undefined;
   const { redirectUri, error } = resolveAndValidateRedirectUri(rawRedirectUri, webUrl);
   if (error) return res.status(400).json({ error });
-  const state = createOAuthState({ redirectUri, challenge: isSignInChallenge(req.query.challenge) ? req.query.challenge : undefined });
+  const nonce = createOAuthNonce();
+  const state = createOAuthState({ redirectUri, nonce, challenge: isSignInChallenge(req.query.challenge) ? req.query.challenge : undefined });
+  setGoogleOAuthNonceCookie(res, nonce);
   passport.authenticate('google', { scope: ['profile', 'email'], state })(req, res, next);
 });
 
@@ -302,8 +342,10 @@ app.post('/api/auth/exchange', (req, res) => {
 app.get('/api/auth/google/callback', async (req, res, next) => {
   const rawState = typeof req.query.state === 'string' ? req.query.state : undefined;
   const state = rawState ? decodeOAuthState(rawState) : null;
-  // Every sign-in starts at /api/auth/google, which always sends a state.
-  if (!state) {
+  const cookieNonce = getRequestCookie(req, GOOGLE_OAUTH_NONCE_COOKIE);
+  clearGoogleOAuthNonceCookie(res);
+  // Every sign-in starts at /api/auth/google, which binds a signed state nonce to an HttpOnly cookie.
+  if (!state || !state.nonce || !secretsEqual(cookieNonce, state.nonce)) {
     redirectToLoginWithError(req, res, webUrl, 'google_callback_failed');
     return;
   }
@@ -353,20 +395,6 @@ const redirectToLoginWithError = (req: express.Request, res: express.Response, w
 };
 
 const appleOAuthConfigured = () => isAppleOAuthConfigured() && getAuthFlag('appleOAuthEnabled');
-const APPLE_OAUTH_NONCE_COOKIE = 'apple_oauth_nonce';
-
-const getRequestCookie = (req: express.Request, name: string): string | undefined => {
-  const header = req.headers.cookie;
-  if (!header) return undefined;
-  const prefix = `${name}=`;
-  const value = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
-  if (!value) return undefined;
-  try {
-    return decodeURIComponent(value.slice(prefix.length));
-  } catch {
-    return undefined;
-  }
-};
 
 const setAppleOAuthNonceCookie = (res: express.Response, nonce: string): void => {
   res.cookie(APPLE_OAUTH_NONCE_COOKIE, nonce, {
@@ -418,7 +446,7 @@ app.post('/api/auth/apple/callback', async (req, res) => {
   const stateRaw = typeof req.body?.state === 'string' ? req.body.state : undefined;
   const state = stateRaw ? decodeOAuthState(stateRaw) : null;
   const cookieNonce = getRequestCookie(req, APPLE_OAUTH_NONCE_COOKIE);
-  if (!stateRaw || !state || !cookieNonce || cookieNonce !== state.nonce) {
+  if (!stateRaw || !state || !state.nonce || !secretsEqual(cookieNonce, state.nonce)) {
     logError('[auth] Apple OAuth callback missing or invalid state');
     clearAppleOAuthNonceCookie(res);
     redirectToLoginWithError(req, res, webUrl, 'apple_callback_failed');

@@ -1,5 +1,7 @@
 import { Router } from 'express';
+import { getEnvValue } from '../env';
 import { INSTANCE_ID, TIMING_BUCKETS_MS, getMetricCounterSnapshot } from '../metrics';
+import { secretsEqual } from '../utils/secretCompare';
 
 const router = Router();
 
@@ -115,10 +117,25 @@ export const renderPrometheusSnapshot = (): string => {
   return `${lines.join('\n')}\n`;
 };
 
-// Exposed at /metrics (Prom scrape convention) — intentionally mounted at the
-// root in app.ts so third-party scrapers that assume `GET /metrics` work
-// out of the box. No auth, per-instance only, no sensitive data.
-router.get('/', (_req, res) => {
+// Exposed at /metrics (Prom scrape convention), gated by METRICS_SCRAPE_SECRET
+// so Cloud Run *.run.app and api.* origins never leak operational telemetry
+// publicly. Accepts either `Authorization: Bearer <secret>` or
+// `X-Metrics-Scrape-Secret: <secret>`.
+router.get('/', (req, res) => {
+  const configured = getEnvValue('METRICS_SCRAPE_SECRET');
+  if (!configured) {
+    res.status(503).json({ error: 'Metrics scrape secret not configured.' });
+    return;
+  }
+  const authHeader = String(req.header('Authorization') ?? '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const headerSecret = String(req.header('X-Metrics-Scrape-Secret') ?? '').trim();
+  const provided = bearer || headerSecret;
+  if (!secretsEqual(provided, configured)) {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
   res.set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
   res.send(renderPrometheusSnapshot());
 });

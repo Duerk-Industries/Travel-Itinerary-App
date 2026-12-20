@@ -277,6 +277,18 @@ const seedBaseDocuments = async (
       actorUserId: owner.uid,
       createdAt: '2026-04-22T00:00:00.000Z',
     }),
+    db.collection('provider_connections').doc('conn-1').set({
+      userId: owner.uid,
+      provider: 'gmail',
+      encryptedAccessToken: 'ciphertext',
+      encryptedRefreshToken: 'ciphertext',
+    }),
+    db.collection('group_invites').doc('invite-email-only').set({
+      groupId: 'group-1',
+      inviteeUserId: null,
+      inviteeEmail: outsider.email,
+      status: 'pending',
+    }),
   ]);
 };
 
@@ -338,10 +350,10 @@ describe('firestore security rules', () => {
     await expectDenied(setDoc(doc(anon.db, 'airports', 'JFK'), { name: 'Blocked' }));
   });
 
-  it('allows users to read only their own profile documents', async () => {
+  it('allows users to read only their own profile documents and denies web_users', async () => {
     if (!emulatorReady) return;
     await expect(getDoc(doc(owner.db, 'users', owner.uid))).resolves.toMatchObject({ id: owner.uid });
-    await expect(getDoc(doc(owner.db, 'web_users', owner.uid))).resolves.toMatchObject({ id: owner.uid });
+    await expectDenied(getDoc(doc(owner.db, 'web_users', owner.uid)));
     await expectDenied(getDoc(doc(other.db, 'users', owner.uid)));
     await expectDenied(getDoc(doc(other.db, 'web_users', owner.uid)));
   });
@@ -440,9 +452,11 @@ describe('firestore security rules', () => {
     await expectDenied(getDoc(doc(outsider.db, 'trip_access', `trip-1_${other.uid}`)));
   });
 
-  it('denies direct access to audit and system collections', async () => {
+  it('denies direct access to audit, credential, and system collections', async () => {
     if (!emulatorReady) return;
     await expectDenied(getDoc(doc(owner.db, 'audit_log', 'audit-1')));
+    await expectDenied(getDoc(doc(owner.db, 'provider_connections', 'conn-1')));
+    await expectDenied(getDoc(doc(outsider.db, 'group_invites', 'invite-email-only')));
     await expect(getDoc(doc(other.db, 'flight_shares', 'share-1'))).resolves.toMatchObject({ id: 'share-1' });
     await expectDenied(getDoc(doc(owner.db, 'flight_shares', 'share-1')));
     await expectDenied(getDoc(doc(owner.db, 'email_verifications', 'verification-1')));

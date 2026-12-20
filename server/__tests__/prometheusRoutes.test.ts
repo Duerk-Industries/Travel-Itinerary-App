@@ -5,12 +5,40 @@ import { app } from '../src/app';
 import { incrementMetric, resetMetricCountersForTests } from '../src/metrics';
 
 describe('GET /metrics (Prometheus exposition)', () => {
+  const originalScrapeSecret = process.env.METRICS_SCRAPE_SECRET;
+  const TEST_SECRET = 'prom-test-scrape-secret-12345';
+
   beforeEach(() => {
+    process.env.METRICS_SCRAPE_SECRET = TEST_SECRET;
     resetMetricCountersForTests();
   });
 
+  afterAll(() => {
+    if (originalScrapeSecret === undefined) delete process.env.METRICS_SCRAPE_SECRET;
+    else process.env.METRICS_SCRAPE_SECRET = originalScrapeSecret;
+  });
+
+  it('fails closed when METRICS_SCRAPE_SECRET is not configured and rejects bad credentials', async () => {
+    delete process.env.METRICS_SCRAPE_SECRET;
+    await request(app).get('/metrics').expect(503);
+
+    process.env.METRICS_SCRAPE_SECRET = TEST_SECRET;
+    await request(app).get('/metrics').expect(403);
+    await request(app).get('/metrics').set('Authorization', 'Bearer wrong-secret').expect(403);
+    await request(app).get('/metrics').set('X-Metrics-Scrape-Secret', 'wrong-secret').expect(403);
+
+    const viaHeader = await request(app)
+      .get('/metrics')
+      .set('X-Metrics-Scrape-Secret', TEST_SECRET)
+      .expect(200);
+    expect(viaHeader.headers['cache-control']).toBe('no-store');
+  });
+
   it('returns text/plain content with the Prom version header', async () => {
-    const res = await request(app).get('/metrics').expect(200);
+    const res = await request(app)
+      .get('/metrics')
+      .set('Authorization', `Bearer ${TEST_SECRET}`)
+      .expect(200);
     expect(res.headers['content-type']).toMatch(/text\/plain/);
     expect(res.headers['content-type']).toMatch(/version=0\.0\.4/);
   });
@@ -20,7 +48,10 @@ describe('GET /metrics (Prometheus exposition)', () => {
     incrementMetric('itinerary.generation.success');
     incrementMetric('chat.message.sent');
 
-    const res = await request(app).get('/metrics').expect(200);
+    const res = await request(app)
+      .get('/metrics')
+      .set('Authorization', `Bearer ${TEST_SECRET}`)
+      .expect(200);
     const body = res.text;
 
     // Dotted names get converted to prom-safe identifiers (dots → underscores).
@@ -42,7 +73,10 @@ describe('GET /metrics (Prometheus exposition)', () => {
     for (let i = 0; i < 2; i += 1) incrementMetric('image.gcs_bytes.cache_hit');
     for (let i = 0; i < 3; i += 1) incrementMetric('image.gcs_bytes.cache_miss');
 
-    const res = await request(app).get('/metrics').expect(200);
+    const res = await request(app)
+      .get('/metrics')
+      .set('Authorization', `Bearer ${TEST_SECRET}`)
+      .expect(200);
     expect(res.text).toMatch(/# TYPE cache_hit_rate gauge/);
     // `instance` label is prepended before `namespace` per alphabetical sort.
     expect(res.text).toMatch(/cache_hit_rate\{instance="[^"]+",namespace="image\.gcs_bytes"\} 0\.400000/);
@@ -52,7 +86,10 @@ describe('GET /metrics (Prometheus exposition)', () => {
   });
 
   it('always emits counters_started_timestamp_seconds even when no counters have fired', async () => {
-    const res = await request(app).get('/metrics').expect(200);
+    const res = await request(app)
+      .get('/metrics')
+      .set('Authorization', `Bearer ${TEST_SECRET}`)
+      .expect(200);
     expect(res.text).toMatch(/# TYPE counters_started_timestamp_seconds gauge/);
     expect(res.text).toMatch(/counters_started_timestamp_seconds\{instance="[^"]+"\} \d+/);
   });
@@ -61,7 +98,10 @@ describe('GET /metrics (Prometheus exposition)', () => {
     incrementMetric('weird."name".cache_hit');
     incrementMetric('weird."name".cache_miss');
 
-    const res = await request(app).get('/metrics').expect(200);
+    const res = await request(app)
+      .get('/metrics')
+      .set('Authorization', `Bearer ${TEST_SECRET}`)
+      .expect(200);
     // Quote in namespace label must be backslash-escaped. The `instance`
     // label is prepended by the renderer.
     expect(res.text).toMatch(/cache_hit_rate\{instance="[^"]+",namespace="weird\.\\"name\\""\}/);
@@ -69,7 +109,10 @@ describe('GET /metrics (Prometheus exposition)', () => {
 
   it('tags every metric with an `instance` label derived from K_REVISION or hostname', async () => {
     incrementMetric('some.counter');
-    const res = await request(app).get('/metrics').expect(200);
+    const res = await request(app)
+      .get('/metrics')
+      .set('Authorization', `Bearer ${TEST_SECRET}`)
+      .expect(200);
     // Prove the label exists and is non-empty — exact value depends on the
     // test host but must match the same regex across every emitted line.
     const matches = res.text.match(/instance="([^"]+)"/g) ?? [];

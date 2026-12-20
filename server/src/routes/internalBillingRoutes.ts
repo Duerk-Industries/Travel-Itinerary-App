@@ -6,6 +6,7 @@ import {
   scheduleNextBillingGraceExpiry,
 } from '../billing/subscriptionReconciliationService';
 import { isStripeBillingEnabled } from '../config/stripeBilling';
+import { secretsEqual } from '../utils/secretCompare';
 
 /**
  * Internal billing routes — called by Cloud Scheduler, not by clients.
@@ -42,7 +43,7 @@ const authenticateScheduler = (req: any, res: any, next: any): void => {
     return;
   }
   const provided = String(req.header('X-Billing-Scheduler-Secret') ?? '');
-  if (!provided || provided !== configured) {
+  if (!secretsEqual(provided, configured)) {
     logError('[billing][internal] Rejected request with invalid scheduler secret');
     res.status(403).json({ error: 'Forbidden.' });
     return;

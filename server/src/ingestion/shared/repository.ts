@@ -3,13 +3,14 @@ import { reviewItemVersion } from '../assignment/reviewVersion';
 import { dateOnly, bookingDates } from '../assignment/tripMatcher';
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { randomUUID, createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
+import { randomUUID, createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { Pool } from 'pg';
 import { getCurrentDbProvider, poolClient, getTripById, upsertExpenseForSource, ensureUserInTrip } from '../../db';
 import { withPlanningTransaction } from '../../db.postgres';
-import { getEnvValue } from '../../env';
+import { DEFAULT_AUTH_SECRET } from '../../authConfig';
+import { getEnvValue, isLocalEnv } from '../../env';
 import { fetchFrankfurterExchangeRate } from '../../apis/frankfurterApi';
 import {
   INGESTION_LOGIC_VERSION,
@@ -228,10 +229,30 @@ const deepOmitUndefined = <T>(value: T): T => {
 };
 
 const encryptionKey = (): Buffer => {
-  const secret = getEnvValue('INGESTION_ENCRYPTION_SECRET', {
-    defaultValue: getEnvValue('AUTH_SECRET', { defaultValue: 'development-secret' }) || 'development-secret',
-  })!;
-  return createHash('sha256').update(secret).digest();
+  const dedicated = getEnvValue('INGESTION_ENCRYPTION_SECRET');
+  if (dedicated) {
+    return createHash('sha256').update(dedicated).digest();
+  }
+  if (!isLocalEnv() && getEnvValue('NODE_ENV') !== 'test') {
+    throw new Error('INGESTION_ENCRYPTION_SECRET is required outside local development.');
+  }
+  const fallback = getEnvValue('AUTH_SECRET', { defaultValue: DEFAULT_AUTH_SECRET }) || DEFAULT_AUTH_SECRET;
+  return createHmac('sha256', fallback).update('ingestion-oauth-token:v1').digest();
+};
+
+const legacyFallbackKey = (): Buffer | null => {
+  if (getEnvValue('INGESTION_ENCRYPTION_SECRET')) return null;
+  const fallback = getEnvValue('AUTH_SECRET', { defaultValue: DEFAULT_AUTH_SECRET }) || DEFAULT_AUTH_SECRET;
+  return createHash('sha256').update(fallback).digest();
+};
+
+const decryptWithKey = (buffer: Buffer, key: Buffer): string => {
+  const iv = buffer.subarray(0, 12);
+  const authTag = buffer.subarray(12, 28);
+  const encrypted = buffer.subarray(28);
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
 };
 
 const encryptToken = (value: string): string => {
@@ -244,12 +265,13 @@ const encryptToken = (value: string): string => {
 
 export const decryptToken = (value: string): string => {
   const buffer = Buffer.from(value, 'base64');
-  const iv = buffer.subarray(0, 12);
-  const authTag = buffer.subarray(12, 28);
-  const encrypted = buffer.subarray(28);
-  const decipher = createDecipheriv('aes-256-gcm', encryptionKey(), iv);
-  decipher.setAuthTag(authTag);
-  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  try {
+    return decryptWithKey(buffer, encryptionKey());
+  } catch (err) {
+    const legacy = legacyFallbackKey();
+    if (!legacy) throw err;
+    return decryptWithKey(buffer, legacy);
+  }
 };
 
 const mapImportJobRow = (row: ImportJobRow): PersistedImportJob => ({

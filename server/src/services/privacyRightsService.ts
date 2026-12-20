@@ -153,6 +153,34 @@ registerErasureStep({
     return { affected: events, note: 'Product analytics events and their pseudonyms deleted.' };
   },
 });
+registerErasureStep({
+  // Firestore does not cascade-delete subcollections when users/{userId} is removed.
+  name: 'plaid_data',
+  scopes: ['account'],
+  run: async (userId) => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getCurrentDbProvider } = require('../db') as typeof import('../db');
+    if (getCurrentDbProvider() !== 'firebase') {
+      return { notApplicable: true, note: 'Plaid subcollections only exist on the Firebase database provider.' };
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getDb } = require('../db.firebase') as typeof import('../db.firebase');
+    const db = getDb();
+    let deleted = 0;
+    for (const subcollection of ['plaidTransactions', 'plaidItems']) {
+      for (;;) {
+        const snap = await db.collection('users').doc(userId).collection(subcollection).limit(400).get();
+        if (snap.empty) break;
+        const batch = db.batch();
+        for (const docSnap of snap.docs) batch.delete(docSnap.ref);
+        await batch.commit();
+        deleted += snap.size;
+        if (snap.size < 400) break;
+      }
+    }
+    return { affected: deleted, note: 'Plaid transaction candidates and linked bank item records deleted.' };
+  },
+});
 
 const addDays = (iso: string, days: number): string => new Date(new Date(iso).getTime() + days * 86_400_000).toISOString();
 

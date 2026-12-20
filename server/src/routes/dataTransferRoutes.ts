@@ -541,9 +541,8 @@ const handle = (config: EntityConfig) => async (req: Request, res: Response): Pr
     if (error instanceof ImportIdReuseError) { res.status(409).json({ error: error.message }); return; }
     if (error instanceof ApiLimitExceededError) { res.status(429).json({ error: error.message }); return; }
     if (error instanceof EntitlementError) { res.status(error.code === 'FEATURE_DISABLED' ? 404 : 402).json({ error: error.message, code: error.code }); return; }
-    const message = (error as Error).message;
-    logError(`[data-transfer] entity=${config.receiptEntity} result=error durationMs=${Date.now() - startedAt}`);
-    res.status(500).json({ error: message });
+    logError(`[data-transfer] entity=${config.receiptEntity} result=error durationMs=${Date.now() - startedAt}`, error);
+    res.status(500).json({ error: 'Import failed. Please try again.' });
   }
 };
 

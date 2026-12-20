@@ -933,7 +933,13 @@ router.delete('/', async (req, res) => {
     await deleteWebUserAndCleanup(userId);
     res.status(204).send();
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    const message = err instanceof Error ? err.message : '';
+    if (message.startsWith('Unable to cancel Stripe subscriptions:')) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    logError('[account] account deletion failed', err);
+    res.status(500).json({ error: 'Failed to delete account.' });
   }
 });
 

@@ -11,6 +11,7 @@ import { requeueDeadLetterImportJob } from '../ingestion/orchestrator';
 import { getJobQueue } from '../ingestion/worker/jobQueue';
 import { drainMailReceipts } from '../ingestion/worker/mailReceiptWorker';
 import { logError, logInfo } from '../logger';
+import { secretsEqual } from '../utils/secretCompare';
 
 const router = Router();
 router.use(bodyParser.json({ limit: '1mb' }));
@@ -23,7 +24,7 @@ const authenticateWorker = (req: any, res: any, next: any) => {
     return;
   }
   const provided = String(req.header('X-Ingestion-Worker-Secret') ?? '');
-  if (!provided || provided !== configured) {
+  if (!secretsEqual(provided, configured)) {
     logError(`[ingestion][worker] rejected request job=${String(req.params?.jobId ?? 'unknown')} due to invalid shared secret`);
     res.status(403).json({ error: 'Forbidden.' });
     return;
