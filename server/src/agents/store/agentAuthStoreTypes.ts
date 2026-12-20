@@ -58,7 +58,10 @@ export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {
   /** Creates or replaces the grant row for an oidc-provider grant id. */
   putAgentGrant(grant: AgentGrant): Promise<void>;
   getAgentGrant(id: string): Promise<AgentGrant | null>;
+  /** Exhausts bounded pages; includes revoked history for replacement, export and erasure. */
   listAgentGrantsForUser(userId: string): Promise<AgentGrant[]>;
+  /** Removes at most limit grants revoked before the cutoff and their direct-apply approvals. */
+  pruneRevokedAgentGrants(before: string, limit: number): Promise<number>;
   /** Marks a grant revoked if it is not already. Returns the grant as stored after the change. */
   revokeAgentGrant(id: string, at: string, reason: NonNullable<AgentGrant['revokedReason']>): Promise<AgentGrant | null>;
   touchAgentGrant(id: string, at: string): Promise<void>;
@@ -69,6 +72,9 @@ export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {
   /** Adds a trip to one grant's selection (a trip that grant created). A no-op for an all-trips or revoked grant. */
   addTripToGrant(grantId: string, tripId: string): Promise<boolean>;
 }
+
+/** Security troubleshooting only; access ends immediately on revocation. */
+export const REVOKED_AGENT_GRANT_RETENTION_DAYS = 30;
 
 /** The oidc-provider models whose records are pruned after they expire. */
 export const EXPIRING_OAUTH_MODELS = ['Session', 'Interaction', 'AuthorizationCode', 'AccessToken', 'RefreshToken', 'Grant', 'ReplayDetection', 'PushedAuthorizationRequest', 'RegistrationAccessToken'];

@@ -24,6 +24,16 @@ type TaskDoc = Omit<A2aTaskRecord, 'task'> & { task: string };
 const fromTaskDoc = (doc: TaskDoc): A2aTaskRecord => ({ ...doc, task: JSON.parse(doc.task) as Record<string, unknown> });
 const approvalId = (tripId: string, grantId: string): string => `${tripId}_${grantId}`;
 
+const deleteGrantApprovals = async (grantId: string): Promise<void> => {
+  for (;;) {
+    const page = await approvalsCol().where('grantId', '==', grantId).limit(200).get();
+    if (page.empty) return;
+    const batch = getDb().batch();
+    page.docs.forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+  }
+};
+
 export const firebaseAgentAuthStore: AgentAuthStore = {
   async putA2aTask(record) {
     // The task is stored as a JSON string: the SDK's objects hold nested arrays and undefined fields Firestore refuses.
@@ -195,8 +205,14 @@ export const firebaseAgentAuthStore: AgentAuthStore = {
     return snap.exists ? (snap.data() as AgentGrant) : null;
   },
   async listAgentGrantsForUser(userId) {
-    const snap = await grants().where('userId', '==', userId).orderBy('createdAt', 'desc').limit(200).get();
-    return snap.docs.map((doc) => doc.data() as AgentGrant);
+    const result: AgentGrant[] = [];
+    const query = grants().where('userId', '==', userId).orderBy('createdAt', 'desc').limit(200);
+    let page = await query.get();
+    for (;;) {
+      result.push(...page.docs.map(doc => doc.data() as AgentGrant));
+      if (page.size < 200) return result;
+      page = await query.startAfter(page.docs[page.size - 1]).get();
+    }
   },
   async revokeAgentGrant(id, at, reason) {
     const ref = grants().doc(id);
@@ -210,6 +226,15 @@ export const firebaseAgentAuthStore: AgentAuthStore = {
       return next;
     });
   },
+  async pruneRevokedAgentGrants(before, limit) {
+    const page = await grants().where('revokedAt', '>', '').where('revokedAt', '<', before)
+      .orderBy('revokedAt', 'asc').limit(Math.min(Math.max(limit, 1), 200)).get();
+    for (const doc of page.docs) {
+      await deleteGrantApprovals(doc.id);
+      await doc.ref.delete();
+    }
+    return page.size;
+  },
   async touchAgentGrant(id, at) {
     const ref = grants().doc(id);
     const snap = await ref.get();
@@ -217,7 +242,10 @@ export const firebaseAgentAuthStore: AgentAuthStore = {
   },
   async deleteAgentGrantsForUser(userId) {
     const snap = await grants().where('userId', '==', userId).get();
-    await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
+    for (const doc of snap.docs) {
+      await deleteGrantApprovals(doc.id);
+      await doc.ref.delete();
+    }
     return snap.size;
   },
   async removeTripFromUserGrants(userId, tripId) {

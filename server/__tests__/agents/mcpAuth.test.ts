@@ -62,7 +62,7 @@ describe('agent OAuth and MCP authentication', () => {
     for (const [method, url] of [['GET', `${h.origin}/.well-known/oauth-protected-resource/mcp`], ['GET', `${h.origin}/.well-known/oauth-authorization-server/oauth`], ['POST', `${h.issuer}/reg`], ['POST', h.mcpUrl]] as const) {
       expect((await fetch(url, { method })).status).toBe(404);
     }
-    expect((await api(owner.token, '/api/agents/grants')).status).toBe(404);
+    expect((await api(owner.token, '/api/agents/grants')).status).toBe(200);
     await setFlag(true);
   });
 

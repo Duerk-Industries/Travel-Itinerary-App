@@ -50,11 +50,11 @@ describe('OAuthConsentTab', () => {
   it('says it cannot change trips only when that is true', async () => {
     ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, details));
     const readOnly = renderTab();
-    expect(await readOnly.findByText(/It cannot change your trips, see booking confirmation codes/)).toBeTruthy();
+    expect(await readOnly.findByText(/It cannot change your trips\. We exclude saved identity fields, booking notes/)).toBeTruthy();
     readOnly.unmount();
     ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, { ...details, scopes: [...details.scopes, { scope: 'itinerary:apply', description: 'Apply its own drafts.' }] }));
     const applies = renderTab();
-    expect(await applies.findByText(/It cannot see booking confirmation codes/)).toBeTruthy();
+    expect(await applies.findByText(/We exclude saved identity fields, booking notes and confirmation-number fields/)).toBeTruthy();
   });
 
   it('treats all trips as a separate opt-in with a warning', async () => {
@@ -111,11 +111,22 @@ describe('ConnectedAppsSection', () => {
   beforeEach(() => { (global as any).fetch = jest.fn(); });
   const apps = [{ id: 'g1', clientName: 'Claude', clientId: 'c1', scopes: ['trips:read'], allTrips: false, trips: [{ id: 't1', name: 'Paris' }], tripIds: ['t1'], createdAt: '2027-01-01T00:00:00Z', lastUsedAt: null }];
 
-  it('renders nothing while the feature is off', async () => {
-    ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(404, { error: 'Not found' }));
-    const { queryByTestId } = render(<ConnectedAppsSection backendUrl="http://x" headers={{}} styles={styles} />);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(queryByTestId('connected-apps')).not.toBeOnTheScreen();
+  it.each([402, 404, 500])('keeps management visible on a %s load failure and retries', async status => {
+    ((global as any).fetch as jest.Mock)
+      .mockResolvedValueOnce(json(status, { error: 'Unavailable' }))
+      .mockResolvedValueOnce(json(200, { grants: apps }));
+    const screen = render(<ConnectedAppsSection backendUrl="http://x" headers={{}} styles={styles} />);
+    fireEvent.press(await screen.findByTestId('connected-apps-retry'));
+    expect(await screen.findByTestId('connected-app-g1')).toBeTruthy();
+    expect(screen.getByTestId('connected-apps')).toBeTruthy();
+    expect(screen.queryByTestId('connected-apps-retry')).toBeNull();
+  });
+
+  it('shows a retryable error after a network failure', async () => {
+    ((global as any).fetch as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    const screen = render(<ConnectedAppsSection backendUrl="http://x" headers={{}} styles={styles} />);
+    expect(await screen.findByTestId('connected-apps-retry')).toBeTruthy();
+    expect(screen.queryByTestId('connected-apps-empty')).toBeNull();
   });
 
   it('lists connected apps and disconnects one', async () => {

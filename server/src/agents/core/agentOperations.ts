@@ -7,7 +7,7 @@ import { logError } from '../../logger';
 import { assertCanUseFeature, isFeatureEnabled } from '../../services/entitlementService';
 import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../services/httpRateLimitService';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
-import { restoreRedactedEstimates, restoreRedactedReferences } from '../../routes/itineraryDraftDtos';
+import { restoreRedactedBookingNotes, restoreRedactedEstimates, restoreRedactedReferences } from '../../routes/itineraryDraftDtos';
 import { WB_ITINERARY_SCHEMA, type ActivityType, type ItineraryDraft, type WbActivityItem, type WbBooking, type WbItinerary, type WbLocation, type WbPlaceDetails, type WbProposedStatus, type WbTarget } from '../../types';
 import { getAgentConfig } from '../config';
 import { applicationIdForHash } from '../store/draftStoreTypes';
@@ -131,6 +131,7 @@ export const proposeItineraryOp = async (auth: AgentAuth, channel: AgentChannel,
     requireOwnDraft(auth, current.draft);
     if (!allowEstimates) payload = restoreRedactedEstimates(payload, current.revision.payload) as WbItinerary;
     payload = restoreRedactedReferences(payload, current.revision.payload) as WbItinerary;
+    payload = restoreRedactedBookingNotes(payload, current.revision.payload);
     const { draft, revision, replayed } = await addRevision(actor, args.tripId, args.draftId, payload, { operationHash });
     finishWrite(auth, args.tripId, draft.id, revision.revision, 'propose');
     return writeResult(actor, args.tripId, draft, revision.revision, Boolean(replayed));

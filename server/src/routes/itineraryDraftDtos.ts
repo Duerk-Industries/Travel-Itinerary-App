@@ -82,6 +82,14 @@ export const restoreRedactedEstimates = (incoming: unknown, previous: WbItinerar
 /** Assistants are never shown confirmation codes: a replacement that leaves one out keeps it, an explicit null removes it. */
 export const restoreRedactedReferences = (incoming: unknown, previous: WbItinerary): unknown => restoreFields(incoming, previous, REFERENCE_KEYS);
 
+/** External booking reads omit notes. A full replacement preserves an omitted note by ref. */
+export const restoreRedactedBookingNotes = (incoming: WbItinerary, previous: WbItinerary): WbItinerary => {
+  const notes = new Map((previous.bookings ?? []).map(booking => [booking.ref, (booking as { notes?: string | null }).notes]));
+  return { ...incoming, bookings: incoming.bookings?.map(booking => (
+    !('notes' in booking) && notes.has(booking.ref) ? { ...booking, notes: notes.get(booking.ref) } : booking
+  )) };
+};
+
 export const payloadDto = (payload: WbItinerary, options: DtoOptions): WbItinerary => ({
   schema: payload.schema,
   tripId: payload.tripId,

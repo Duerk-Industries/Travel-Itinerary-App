@@ -51,14 +51,8 @@ export const approveConsent = (backendUrl: string, headers: Headers, interaction
   agentApi<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/approve`, { method: 'POST', body: selection });
 export const denyConsent = (backendUrl: string, headers: Headers, interaction: string) =>
   agentApi<{ redirectTo: string }>(backendUrl, headers, `/consent/${encodeURIComponent(interaction)}/deny`, { method: 'POST', body: {} });
-export const fetchConnectedApps = async (backendUrl: string, headers: Headers): Promise<ConnectedApp[] | null> => {
-  try {
-    return (await agentApi<{ grants: ConnectedApp[] }>(backendUrl, headers, '/grants')).grants;
-  } catch (error) {
-    if (error instanceof AgentApiError && [402, 404].includes(error.status)) return null; // feature off or not in the plan
-    throw error;
-  }
-};
+export const fetchConnectedApps = async (backendUrl: string, headers: Headers): Promise<ConnectedApp[]> =>
+  (await agentApi<{ grants: ConnectedApp[] }>(backendUrl, headers, '/grants')).grants;
 export const revokeConnectedApp = (backendUrl: string, headers: Headers, grantId: string) =>
   agentApi<void>(backendUrl, headers, `/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' });
 
@@ -149,7 +143,7 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
       {details.scopes.map((scope) => (
         <Text key={scope.scope} style={styles.cellText} testID={`oauth-consent-scope-${scope.scope}`}>{`• ${scope.description}`}</Text>
       ))}
-      <Text style={styles.helperText}>{`It cannot ${changesTrips ? '' : 'change your trips, '}see booking confirmation codes, passport details or other people's emails. You can disconnect it at any time in Account → Privacy.`}</Text>
+      <Text style={styles.helperText}>{`${changesTrips ? '' : 'It cannot change your trips. '}We exclude saved identity fields, booking notes and confirmation-number fields from what it reads. Traveler-written titles, activity notes and comments may still contain personal information. Only connect an assistant you trust. You can disconnect it at any time in Account → Preferences.`}</Text>
 
       <Text style={styles.sectionTitle}>Which trips can it use?</Text>
       {details.trips.length === 0 ? <Text style={styles.helperText}>You are not a traveler on any trip yet.</Text> : null}
@@ -216,20 +210,25 @@ type ConnectedAppsProps = { backendUrl: string; headers: Headers; styles: any };
 
 const describeUse = (iso: string | null): string => (iso ? `last used ${iso.slice(0, 10)}` : 'not used yet');
 
-/** Account → Privacy: assistants the person connected, with Disconnect. Renders nothing while the feature is off. */
+/** Account → Preferences: existing connections remain manageable while plugin access is disabled. */
 export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl, headers, styles }) => {
   const [apps, setApps] = useState<ConnectedApp[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const [reload, setReload] = useState(0);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     let live = true;
+    setLoading(true);
+    setApps(null);
+    setError(null);
     fetchConnectedApps(backendUrl, headers)
       .then((data) => { if (live) setApps(data); })
-      .catch(() => { if (live) setApps(null); });
+      .catch(() => { if (live) setError('Connected apps could not load. Try again to manage or disconnect them.'); })
+      .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendUrl]);
+  }, [backendUrl, headers, reload]);
 
   const disconnect = async (app: ConnectedApp) => {
     setBusyId(app.id);
@@ -244,13 +243,13 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
     }
   };
 
-  if (apps === null) return null;
   return (
     <View style={styles.card} testID="connected-apps">
       <Text style={styles.sectionTitle}>Connected apps and agents</Text>
       <Text style={styles.helperText}>Assistants you let use your trips. Disconnecting stops them immediately.</Text>
-      {apps.length === 0 ? <Text style={styles.helperText} testID="connected-apps-empty">Nothing is connected.</Text> : null}
-      {apps.map((app) => (
+      {loading ? <ActivityIndicator testID="connected-apps-loading" /> : null}
+      {!loading && apps?.length === 0 ? <Text style={styles.helperText} testID="connected-apps-empty">Nothing is connected.</Text> : null}
+      {(apps ?? []).map((app) => (
         <View key={app.id} style={styles.row} testID={`connected-app-${app.id}`}>
           <View>
             <Text style={styles.cellText}>{app.clientName ?? 'Unnamed app'}</Text>
@@ -281,7 +280,10 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
           </TouchableOpacity>
         </View>
       ))}
-      {error ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
+      {error ? <View>
+        <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>
+        <TouchableOpacity accessibilityRole="button" testID="connected-apps-retry" disabled={loading} onPress={() => setReload(value => value + 1)}><Text style={styles.helperText}>Retry</Text></TouchableOpacity>
+      </View> : null}
     </View>
   );
 };

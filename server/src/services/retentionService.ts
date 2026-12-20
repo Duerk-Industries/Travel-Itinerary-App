@@ -84,6 +84,23 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     logError('[retention] oauth record sweep failed', err);
   }
 
+  let revokedAgentGrantsPruned = 0;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { agentAuthStore } = require('../db') as typeof import('../db');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { REVOKED_AGENT_GRANT_RETENTION_DAYS } = require('../agents/store/agentAuthStoreTypes') as typeof import('../agents/store/agentAuthStoreTypes');
+    const before = new Date(now.getTime() - REVOKED_AGENT_GRANT_RETENTION_DAYS * DAY_MS).toISOString();
+    // Bound work per tick; subsequent ticks continue any backlog.
+    for (let batch = 0; batch < 25; batch += 1) {
+      const removed = await agentAuthStore().pruneRevokedAgentGrants(before, 200);
+      revokedAgentGrantsPruned += removed;
+      if (removed < 200) break;
+    }
+  } catch (err) {
+    logError('[retention] revoked assistant grant sweep failed', err);
+  }
+
   // Persist an audit entry for every tick so admins can see the scheduler
   // running (including no-op ticks — they confirm the sweep is alive and
   // cut off at the expected window).
@@ -99,6 +116,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
         deadLetterPayloadsDeleted,
         normalizedTextTombstoned,
         oauthRecordsPruned,
+        revokedAgentGrantsPruned,
         privacy: privacy ?? null,
       },
       reason: null,

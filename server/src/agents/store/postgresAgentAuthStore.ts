@@ -185,8 +185,20 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     return rows[0] ? toGrant(rows[0]) : null;
   },
   async listAgentGrantsForUser(userId) {
-    const { rows } = await postgres.queryBlog('SELECT data, revoked_at FROM agent_grants WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200', [userId]);
-    return rows.map(toGrant);
+    const result: AgentGrant[] = [];
+    let cursor: AgentGrant | undefined;
+    for (;;) {
+      const { rows } = await postgres.queryBlog(
+        `SELECT data, revoked_at FROM agent_grants WHERE user_id = $1
+         ${cursor ? 'AND (created_at < $2 OR (created_at = $2 AND id < $3))' : ''}
+         ORDER BY created_at DESC, id DESC LIMIT 200`,
+        cursor ? [userId, cursor.createdAt, cursor.id] : [userId],
+      );
+      const page = rows.map(toGrant);
+      result.push(...page);
+      if (page.length < 200) return result;
+      cursor = page[page.length - 1];
+    }
   },
   async revokeAgentGrant(id, at, reason) {
     const current = await this.getAgentGrant(id);
@@ -197,12 +209,27 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     await postgres.queryBlog('UPDATE agent_grants SET revoked_at = $2, data = $3 WHERE id = $1 AND revoked_at IS NULL', [id, at, JSON.stringify(next)]);
     return this.getAgentGrant(id);
   },
+  async pruneRevokedAgentGrants(before, limit) {
+    const { rows } = await postgres.queryBlog(
+      'SELECT id FROM agent_grants WHERE revoked_at < $1::timestamptz ORDER BY revoked_at ASC, id ASC LIMIT $2', [before, Math.min(Math.max(limit, 1), 200)],
+    );
+    let deleted = 0;
+    for (const row of rows) {
+      await postgres.queryBlog('DELETE FROM agent_direct_apply_approvals WHERE grant_id = $1', [row.id]);
+      const result = await postgres.queryBlog('DELETE FROM agent_grants WHERE id = $1 AND revoked_at < $2::timestamptz', [row.id, before]);
+      deleted += result.rowCount ?? 0;
+    }
+    return deleted;
+  },
   async touchAgentGrant(id, at) {
     const current = await this.getAgentGrant(id);
     if (!current) return;
     await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1', [id, JSON.stringify({ ...current, lastUsedAt: at })]);
   },
   async deleteAgentGrantsForUser(userId) {
+    for (const grant of await this.listAgentGrantsForUser(userId)) {
+      await postgres.queryBlog('DELETE FROM agent_direct_apply_approvals WHERE grant_id = $1', [grant.id]);
+    }
     const { rowCount } = await postgres.queryBlog('DELETE FROM agent_grants WHERE user_id = $1', [userId]);
     return rowCount ?? 0;
   },

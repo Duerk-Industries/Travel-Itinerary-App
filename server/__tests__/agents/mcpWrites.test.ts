@@ -321,7 +321,7 @@ describe('MCP write tools', () => {
 
   it('never gives an assistant a confirmation number, and keeps it when the draft is replaced', async () => {
     const writer = await allTripsWriter();
-    const booking = { kind: 'lodging', ref: 'hotel', title: 'Hotel Montmartre', checkInDate: '2027-04-12', checkOutDate: '2027-04-14', status: 'Booked', reference: 'SECRET-889', source: { kind: 'user', evidence: 'confirmation' } };
+    const booking = { kind: 'lodging', ref: 'hotel', title: 'Hotel Montmartre', checkInDate: '2027-04-12', checkOutDate: '2027-04-14', status: 'Booked', notes: 'PRIVATE-ROOM-NOTE-889', reference: 'SECRET-889', source: { kind: 'user', evidence: 'confirmation' } };
     const made = await callTool(writer, 'propose_itinerary', { tripId, operationKey: key(), itinerary: { ...itinerary(tripId), bookings: [booking] } });
     expect(made.isError).toBe(false);
     const draftId = made.body.draftId;
@@ -331,17 +331,20 @@ describe('MCP write tools', () => {
     const read = await callTool(writer, 'get_itinerary', { tripId, draftId });
     expect(read.body.itinerary.bookings[0].title).toBe('Hotel Montmartre');
     expect(JSON.stringify(read.body)).not.toContain('SECRET-889');
+    expect(JSON.stringify(read.body)).not.toContain('PRIVATE-ROOM-NOTE-889');
     const resource = await writer.readResource({ uri: `wanderbunnies://trips/${tripId}/drafts/${draftId}` });
     expect(JSON.stringify(resource)).toContain('Hotel Montmartre');
     expect(JSON.stringify(resource)).not.toContain('SECRET-889');
+    expect(JSON.stringify(resource)).not.toContain('PRIVATE-ROOM-NOTE-889');
 
     // What it read goes back with a change: the number it was not shown survives. An explicit null clears it.
     const { basePlanningRevision: _ignored, ...copy } = read.body.itinerary;
     const replace = (basedOnRevision: number, over: object) => callTool(writer, 'propose_itinerary', { tripId, draftId, operationKey: key(), itinerary: { ...copy, basedOnRevision, bookings: [{ ...copy.bookings[0], title: 'Hotel Montmartre, late arrival', ...over }] } });
     expect(await replace(1, {})).toMatchObject({ isError: false });
-    expect(await stored()).toMatchObject({ title: 'Hotel Montmartre, late arrival', reference: 'SECRET-889' });
-    expect(await replace(2, { reference: null })).toMatchObject({ isError: false });
+    expect(await stored()).toMatchObject({ title: 'Hotel Montmartre, late arrival', reference: 'SECRET-889', notes: 'PRIVATE-ROOM-NOTE-889' });
+    expect(await replace(2, { reference: null, notes: null })).toMatchObject({ isError: false });
     expect((await stored()).reference ?? null).toBeNull();
+    expect((await stored()).notes ?? null).toBeNull();
   });
 
   it('saves discovered places to a private draft, appends subsequent saves, replays safely, and preserves mapsUrl on apply', async () => {

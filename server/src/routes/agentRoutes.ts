@@ -21,6 +21,26 @@ router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); ne
 
 const userOf = (req: Request): TokenPayload => (req as Request & { user: TokenPayload }).user;
 
+// Managing existing access remains available even while new plugin access is disabled.
+router.get('/grants', async (req, res) => {
+  try {
+    const grants = (await listAgentGrantSummaries(userOf(req).userId)).filter((grant) => !grant.revokedAt);
+    const trips = await db.listTrips(userOf(req).userId);
+    const names = new Map(trips.map((trip) => [trip.id, String(trip.name ?? '')]));
+    res.json({ grants: grants.map((grant) => ({ ...grant, trips: grant.tripIds.map((id) => ({ id, name: names.get(id) ?? null })) })) });
+  } catch (error) { fail(res, error); }
+});
+
+router.delete('/grants/:id', async (req, res) => {
+  try {
+    const grant = await db.agentAuthStore().getAgentGrant(req.params.id);
+    // Same answer for someone else's grant and a missing one.
+    if (!grant || grant.userId !== userOf(req).userId) { res.status(404).json({ error: 'Not found' }); return; }
+    await revokeAgentGrant(grant.id, 'user', { actorUserId: userOf(req).userId });
+    res.status(204).end();
+  } catch (error) { fail(res, error); }
+});
+
 // Flag off: the feature does not exist (404). Tier denial: 402 like every other entitlement.
 router.use((req, res, next) => {
   const user = userOf(req);
@@ -77,25 +97,6 @@ router.put('/assistants/preferred', async (req, res) => {
   try {
     await db.setUserPreferredAssistant(userOf(req).userId, parsed.data.assistantId);
     res.json({ preferred: parsed.data.assistantId });
-  } catch (error) { fail(res, error); }
-});
-
-router.get('/grants', async (req, res) => {
-  try {
-    const grants = (await listAgentGrantSummaries(userOf(req).userId)).filter((grant) => !grant.revokedAt);
-    const trips = await db.listTrips(userOf(req).userId);
-    const names = new Map(trips.map((trip) => [trip.id, String(trip.name ?? '')]));
-    res.json({ grants: grants.map((grant) => ({ ...grant, trips: grant.tripIds.map((id) => ({ id, name: names.get(id) ?? null })) })) });
-  } catch (error) { fail(res, error); }
-});
-
-router.delete('/grants/:id', async (req, res) => {
-  try {
-    const grant = await db.agentAuthStore().getAgentGrant(req.params.id);
-    // Same answer for someone else's grant and a missing one.
-    if (!grant || grant.userId !== userOf(req).userId) { res.status(404).json({ error: 'Not found' }); return; }
-    await revokeAgentGrant(grant.id, 'user', { actorUserId: userOf(req).userId });
-    res.status(204).end();
   } catch (error) { fail(res, error); }
 });
 

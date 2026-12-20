@@ -16,7 +16,7 @@ import { getAgentConfig } from '../config';
 import { AGENT_SCOPE_DESCRIPTIONS, offeredAgentScopes, parseScopeString } from './scopes';
 import { verifiedClientName } from './knownClients';
 import { getOidcProvider } from './provider';
-import { revokeReplacedGrants } from './agentGrantService';
+import { revokeAgentGrant, revokeReplacedGrants } from './agentGrantService';
 import { logError } from '../../logger';
 
 export class ConsentError extends Error {
@@ -162,8 +162,17 @@ export const approveConsent = async (
     revokedAt: null,
     revokedReason: null,
   };
-  await db.agentAuthStore().putAgentGrant(agentGrant);
-  await revokeReplacedGrants(agentGrant).catch((err) => logError('[agents.consent] replacing earlier grants failed', err));
+  try {
+    await db.agentAuthStore().putAgentGrant(agentGrant);
+    await revokeReplacedGrants(agentGrant);
+  } catch (error) {
+    // No interaction result (and therefore no authorization code) is issued on failure.
+    // A retry enumerates all earlier records again, including partly revoked token families.
+    await revokeAgentGrant(grantId, 'replaced', { actorUserId: userId })
+      .catch(err => logError('[agents.consent] unfinished grant cleanup failed', err));
+    logError('[agents.consent] replacing earlier grants failed', error);
+    throw new ConsentError(503, 'CONSENT_REPLACEMENT_FAILED', 'Access could not be updated. Retry connecting the assistant. You can disconnect earlier connections in Account → Preferences.');
+  }
   await db.writeAuditLog({
     actorUserId: userId,
     targetUserId: userId,

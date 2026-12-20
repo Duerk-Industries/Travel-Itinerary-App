@@ -52,7 +52,7 @@ export const revokeAllAgentGrantsForUser = async (userId: string, reason: Revoke
 export const revokeReplacedGrants = async (grant: AgentGrant): Promise<void> => {
   const grants = await db.agentAuthStore().listAgentGrantsForUser(grant.userId);
   for (const old of grants) {
-    if (old.id === grant.id || old.revokedAt || old.clientId !== grant.clientId || old.resource !== grant.resource) continue;
+    if (old.id === grant.id || old.clientId !== grant.clientId || old.resource !== grant.resource) continue;
     await revokeAgentGrant(old.id, 'replaced', { actorUserId: grant.userId });
   }
 };
