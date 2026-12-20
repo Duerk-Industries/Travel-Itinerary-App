@@ -844,6 +844,7 @@ router.delete('/', async (req, res) => {
     // the cascade below removes it, unlinks telemetry and the cost ledger, and
     // tombstones the subject so late writers cannot re-link data. A failed step
     // is retried by the retention tick; it never blocks the deletion itself.
+    disconnectUser(userId);
     await requestErasure(userId, 'account', 'user').catch((err) => logError('[account] erasure job failed to start', err));
     if (process.env.USE_IN_MEMORY_DB === '1') {
       const p = require('../db').poolClient();

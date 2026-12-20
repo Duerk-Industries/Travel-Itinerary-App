@@ -10573,6 +10573,7 @@ export const getUserRole = async (userId: string): Promise<UserRole> => {
 export const setUserRole = async (userId: string, role: UserRole): Promise<void> => {
   const p = getPool();
   await p.query(`UPDATE users SET role = $1 WHERE id = $2`, [role, userId]);
+  await p.query('UPDATE web_users SET sessions_valid_after = $2 WHERE id = $1', [userId, Date.now()]);
 };
 
 export const listTiers = async (): Promise<Tier[]> => {

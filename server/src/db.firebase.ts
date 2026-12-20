@@ -7147,7 +7147,12 @@ export const getUserRole = async (userId: string): Promise<UserRole> => {
 
 export const setUserRole = async (userId: string, role: UserRole): Promise<void> => {
   const db = getDb();
-  await db.collection('users').doc(userId).update({ role });
+  await db.runTransaction(async tx => {
+    const web = db.collection('web_users').doc(userId);
+    const snapshot = await tx.get(web);
+    tx.update(db.collection('users').doc(userId), { role });
+    if (snapshot.exists) tx.update(web, { sessionsValidAfter: Date.now() });
+  });
 };
 
 export const listTiers = async (): Promise<Tier[]> => {

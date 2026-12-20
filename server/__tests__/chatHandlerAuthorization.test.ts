@@ -97,6 +97,17 @@ describe('chatHandler authorization', () => {
     );
   });
 
+  it('LOAD_OLDER refuses stale room state after membership disappears', async () => {
+    const { socket, handlers, leave } = createSocketMock('removed');
+    socket.data.tripId = 'trip-1';
+    const { io } = createIoMock();
+    registerChatHandlers(io as never, socket as never);
+    jest.mocked(db.ensureUserCanReadTrip).mockResolvedValueOnce(null);
+    await handlers.get(CLIENT_EVENTS.LOAD_OLDER)!({ tripId: 'trip-1' });
+    expect(db.listTripMessagesPage).not.toHaveBeenCalled();
+    expect(leave).toHaveBeenCalledWith('trip:trip-1');
+  });
+
   it('JOIN_TRIP joins the room and records tripId on the socket for a valid member', async () => {
     ensureUserInTripMock.mockResolvedValueOnce({ groupId: 'g-1' });
 
@@ -130,6 +141,7 @@ describe('chatHandler authorization', () => {
   });
 
   it('publishes unread counts once per recipient after sending, including closed chat panels', async () => {
+    jest.mocked(db.ensureUserCanReadTrip).mockResolvedValue({ groupId: 'g1', access: 'member' });
     const { socket, handlers } = createSocketMock('sender');
     const { io, roomEmit } = createIoMock([
       { data: { user: { id: 'sender' } } },
@@ -145,6 +157,7 @@ describe('chatHandler authorization', () => {
     expect(countUnread).toHaveBeenCalledWith('trip-1', 'recipient');
     expect(io.to).toHaveBeenCalledWith('user:recipient');
     expect(roomEmit).toHaveBeenCalledWith(SERVER_EVENTS.UNREAD_COUNT, { tripId: 'trip-1', count: 3 });
+    jest.mocked(db.ensureUserCanReadTrip).mockReset();
   });
 
   it('notifies selected current participants once, excluding self, outsiders, and deleted mentions', async () => {

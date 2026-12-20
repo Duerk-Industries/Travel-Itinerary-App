@@ -29,6 +29,19 @@ describe('logger', () => {
     restoreEnv();
   });
 
+  it.each(['json', 'text'])('removes URL query values from messages and errors in %s logs', format => {
+    process.env.LOG_FORMAT = format;
+    const { logInfo, logError } = require('../src/logger');
+    const { runWithRequestContext } = require('../src/requestContext');
+    runWithRequestContext({ requestId: 'audit', path: '/api/auth/confirm?token=PRIVATE-CONTEXT' }, () => {
+      logInfo('Request /api/auth/confirm?token=PRIVATE-INFO&state=PRIVATE-STATE');
+      logError('OAuth https://example.test/callback?code=PRIVATE-CODE', new Error('/api/confirm?token=PRIVATE-ERROR'));
+    });
+    const output = JSON.stringify([...logSpy.mock.calls, ...errorSpy.mock.calls]);
+    expect(output).not.toMatch(/PRIVATE-(CONTEXT|INFO|STATE|CODE|ERROR)/);
+    expect(output).toContain('/api/auth/confirm');
+  });
+
   it('emits text-format logs by default in development', () => {
     delete process.env.LOG_FORMAT;
     delete process.env.NODE_ENV;

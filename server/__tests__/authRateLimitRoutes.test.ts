@@ -43,6 +43,10 @@ describe('auth route rate limits', () => {
     delete process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW_MS;
     delete process.env.AUTH_PASSWORD_RATE_LIMIT_MAX;
     delete process.env.AUTH_PASSWORD_RATE_LIMIT_WINDOW_MS;
+    delete process.env.AUTH_REGISTER_RATE_LIMIT_MAX;
+    delete process.env.AUTH_CONFIRMATION_RATE_LIMIT_MAX;
+    delete process.env.AUTH_CONFIRMATION_COOLDOWN_MAX;
+    delete process.env.AUTH_CONFIRMATION_COOLDOWN_MS;
   });
 
   afterAll(async () => {
@@ -75,6 +79,44 @@ describe('auth route rate limits', () => {
       .post('/api/auth/login')
       .send({ email: 'legacy-missing@example.com', password: 'WrongPass1!' })
       .expect(429);
+  });
+
+  it('shares registration quotas across every alias and applies them before account creation', async () => {
+    process.env.AUTH_REGISTER_RATE_LIMIT_MAX = '1';
+    const body = { email: 'audit-register@example.com' }; // incomplete, so no email is sent
+    await request(app).post('/api/web-auth/register').send(body).expect(400);
+    await request(app).post('/api/auth/register').send(body).expect(429);
+  });
+
+  it('applies an IP quota even when registration recipients change', async () => {
+    process.env.AUTH_REGISTER_RATE_LIMIT_MAX = '1';
+    await request(app).post('/api/auth/register').send({ email: 'first@example.com' }).expect(400);
+    const response = await request(app).post('/api/web-auth/register').send({ email: 'second@example.com' }).expect(429);
+    expect(response.header['retry-after']).toBeTruthy();
+  });
+
+  it('normalizes registration recipients across IPs and ignores unrelated identifier fields', async () => {
+    process.env.AUTH_REGISTER_RATE_LIMIT_MAX = '1';
+    await request(app).post('/api/web-auth/register').set('X-Forwarded-For', '203.0.113.1')
+      .send({ email: ' SAME@example.com ', identifier: 'ignored-first' }).expect(400);
+    await request(app).post('/api/auth/register').set('X-Forwarded-For', '203.0.113.2')
+      .send({ email: 'same@example.com', identifier: 'ignored-second' }).expect(429);
+  });
+
+  it('shares confirmation quotas across aliases', async () => {
+    process.env.AUTH_CONFIRMATION_RATE_LIMIT_MAX = '1';
+    await request(app).post('/api/auth/resend-confirmation').send({ email: 'unknown@example.com' }).expect(200);
+    await request(app).post('/api/web-auth/resend-confirmation').send({ email: 'unknown@example.com' }).expect(429);
+  });
+
+  it('enforces a recipient cooldown independent of confirmation burst quota', async () => {
+    process.env.AUTH_CONFIRMATION_RATE_LIMIT_MAX = '100';
+    process.env.AUTH_CONFIRMATION_COOLDOWN_MAX = '1';
+    process.env.AUTH_CONFIRMATION_COOLDOWN_MS = '60000';
+    await request(app).post('/api/web-auth/resend-confirmation').send({ email: 'cooldown@example.com' }).expect(200);
+    await request(app).post('/api/auth/resend-confirmation').send({ identifier: 'COOLDOWN@example.com' }).expect(429);
+    nowSpy.mockReturnValue(TS + 60_001);
+    await request(app).post('/api/auth/resend-confirmation').send({ email: 'cooldown@example.com' }).expect(200);
   });
 
   it('rate-limits password changes after authentication', async () => {

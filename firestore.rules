@@ -73,6 +73,12 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/trip_access/$(tripAccessDocId(tripId, authUid()))).data.canRead == true;
     }
 
+    function isTripMember(tripId) {
+      return canReadTripById(tripId)
+        && get(/databases/$(database)/documents/trip_access/$(tripAccessDocId(tripId, authUid()))).data.canWrite == true
+        && get(/databases/$(database)/documents/trip_access/$(tripAccessDocId(tripId, authUid()))).data.role in ["owner", "member"];
+    }
+
     function canReadItineraryById(itineraryId) {
       return signedIn()
         && itineraryId != null
@@ -175,32 +181,32 @@ service cloud.firestore {
     }
 
     match /flights/{flightId} {
-      allow read: if canReadTripById(resource.data.tripId);
+      allow read: if isTripMember(resource.data.tripId);
       allow write: if false;
     }
 
     match /lodgings/{lodgingId} {
-      allow read: if canReadTripById(resource.data.trip_id != null ? resource.data.trip_id : resource.data.tripId);
+      allow read: if isTripMember(resource.data.get('trip_id', resource.data.get('tripId', null)));
       allow write: if false;
     }
 
     match /tours/{tourId} {
-      allow read: if canReadTripById(resource.data.tripId);
+      allow read: if isTripMember(resource.data.tripId);
       allow write: if false;
     }
 
     match /car_rentals/{rentalId} {
-      allow read: if canReadTripById(resource.data.tripId);
+      allow read: if isTripMember(resource.data.tripId);
       allow write: if false;
     }
 
     match /expenses/{expenseId} {
-      allow read: if canReadTripById(resource.data.tripId);
+      allow read: if isTripMember(resource.data.tripId);
       allow write: if false;
     }
 
     match /trip_payments/{paymentId} {
-      allow read: if canReadTripById(resource.data.tripId);
+      allow read: if isTripMember(resource.data.tripId);
       allow write: if false;
     }
 

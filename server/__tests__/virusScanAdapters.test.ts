@@ -40,6 +40,17 @@ describe('getVirusScanner (provider selection)', () => {
 });
 
 describe('stubAdapter.scanBatch', () => {
+  it.each(['stub', 'cloud_native', 'clamav', ''])('rejects production uploads with a non-scanning provider %s', async provider => {
+    process.env.NODE_ENV = 'production';
+    process.env.APP_ENV = 'production';
+    process.env.INGESTION_VIRUS_SCAN_PROVIDER = provider;
+    expect(await getVirusScanner().scanBatch()).toMatchObject({ status: 'FAILED', scannedAt: null });
+  });
+
+  it('does not claim a clean batch before the real per-file scan', async () => {
+    expect(await clamavHttpAdapter.scanBatch()).toMatchObject({ status: 'SKIPPED', scannedAt: null });
+  });
+
   it('returns SKIPPED in a test environment', async () => {
     const prev = process.env.NODE_ENV;
     process.env.NODE_ENV = 'test';

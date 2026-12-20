@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
-import { findOrCreateGoogleUser } from './db';
+import { findOrCreateGoogleUser, getUserById } from './db';
 import { isCanaryRequestUser } from './middleware/canarySafeMode';
 import { getSessionSecurity } from './db';
 import { User, UserRole } from './types';
@@ -46,19 +46,28 @@ export interface TokenPayload {
   /** Seconds (JWT standard) and milliseconds: when the session was issued. */
   iat?: number;
   iatMs?: number;
+  exp?: number;
 }
 
-/** False when the session was issued before the person last changed their password. */
-export const isSessionCurrent = (payload: TokenPayload, sessionsValidAfter: number | null): boolean =>
+/** False when the session predates the current account security cutoff. */
+export const isSessionCurrent = (payload: Pick<TokenPayload, 'iat' | 'iatMs'>, sessionsValidAfter: number | null): boolean =>
   sessionsValidAfter === null || (payload.iatMs ?? (payload.iat ?? 0) * 1000) >= sessionsValidAfter;
 
-/** verifyToken, plus the check that the session was not ended by a password change. Throws when it is not valid. */
-export const verifyCurrentToken = async (token: string): Promise<TokenPayload> => {
+class SessionEndedError extends Error {}
+
+const loadCurrentSession = async (token: string) => {
   const payload = verifyToken(token);
-  const { sessionsValidAfter } = await getSessionSecurity(payload.userId);
-  if (!isSessionCurrent(payload, sessionsValidAfter)) throw new Error('Session ended');
-  return payload;
+  const [user, security] = await Promise.all([getUserById(payload.userId), getSessionSecurity(payload.userId)]);
+  if (!user) throw new Error('Account no longer exists');
+  if ((payload.role ?? 'user') !== (user.role ?? 'user')) throw new SessionEndedError('Account privileges changed');
+  if (!isSessionCurrent(payload, security.sessionsValidAfter)) throw new SessionEndedError('Session ended');
+  // Privileges come from the current account, never a stale token claim.
+  return { payload: { ...payload, role: user.role ?? 'user' } as TokenPayload, security };
 };
+
+/** Checks current account existence, role and revocation state for HTTP and socket callers. */
+export const verifyCurrentToken = async (token: string): Promise<TokenPayload> =>
+  (await loadCurrentSession(token)).payload;
 
 export const createToken = (payload: TokenPayload): string => {
   return jwt.sign({ ...payload, iatMs: Date.now() }, getAuthSecret(), {
@@ -114,8 +123,14 @@ export const decodeOAuthState = (state: string): { redirectUri?: string; nonce: 
   }
 };
 
+const isConnectionRevocationRequest = (req: Request): boolean => {
+  const path = (req.originalUrl || req.url || '').split('?')[0];
+  return (req.method === 'GET' && path === '/api/agents/grants') ||
+    (req.method === 'DELETE' && /^\/api\/agents\/grants\/[^/]+$/.test(path));
+};
+
 const isPasswordSetupAllowlistedRequest = (req: Request): boolean => {
-  if (req.method.toUpperCase() === 'OPTIONS') return true;
+  if (req.method.toUpperCase() === 'OPTIONS' || isConnectionRevocationRequest(req)) return true;
   const path = (req.originalUrl || req.url || '').split('?')[0];
   const method = req.method.toUpperCase();
   if (method === 'PATCH' && path === '/api/account/password') return true;
@@ -128,7 +143,7 @@ const isPasswordSetupAllowlistedRequest = (req: Request): boolean => {
 // password setup, export its data, or delete itself.
 const isAgeVerificationAllowlistedRequest = (req: Request): boolean => {
   const method = req.method.toUpperCase();
-  if (method === 'OPTIONS') return true;
+  if (method === 'OPTIONS' || isConnectionRevocationRequest(req)) return true;
   const path = (req.originalUrl || req.url || '').split('?')[0];
   if (path === '/api/account/age-verification' && (method === 'GET' || method === 'POST')) return true;
   if (method === 'POST' && path === '/api/account/age-verification/apple') return true;
@@ -149,15 +164,10 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
   }
   const [, token] = authHeader.split(' ');
   try {
-    const decoded = verifyToken(token);
-    // Read canary status alongside the password check instead of after it.
+    const { payload: decoded, security: { passwordSetupRequired } } = await loadCurrentSession(token);
+    // Resolve operational cohort state independently of privilege claims.
     const canary = isCanaryRequestUser(decoded.userId);
     canary.catch(() => undefined);
-    const { passwordSetupRequired, sessionsValidAfter } = await getSessionSecurity(decoded.userId);
-    if (!isSessionCurrent(decoded, sessionsValidAfter)) {
-      res.status(401).json({ error: 'Your password was changed. Sign in again.', code: 'SESSION_ENDED' });
-      return;
-    }
     if (passwordSetupRequired && !isPasswordSetupAllowlistedRequest(req)) {
       res.status(403).json({ error: 'Password setup required before accessing this endpoint.' });
       return;
@@ -177,6 +187,10 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     res.locals.canarySafeMode = await canary;
     next();
   } catch (err) {
+    if (err instanceof SessionEndedError) {
+      res.status(401).json({ error: 'Your session ended. Sign in again.', code: 'SESSION_ENDED' });
+      return;
+    }
     res.status(401).json({ error: 'Invalid token' });
   }
 };

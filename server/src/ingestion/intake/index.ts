@@ -35,9 +35,8 @@ const ensureFiles = (req: Request): Express.Multer.File[] => {
 export const buildManualUploadPayloads = async (req: Request, userId: string): Promise<IngestionPayload[]> => {
   const files = ensureFiles(req);
 
-  // Batch-level decision: the stub adapter's `scanBatch` is still the short-
-  // circuit for environments that opt out of real per-file scanning. If the
-  // batch-level scan returns FAILED we reject the entire upload up-front.
+  // Reject unavailable production scanning before storing any bytes. A development
+  // skip or a real scanner's pending batch decision is followed by per-file scanning.
   const batchScan = await scanDocumentOrStub();
   if (batchScan.status === 'FAILED') {
     throw new IngestionError('virus_scan_failed', 400);
@@ -84,6 +83,7 @@ export const buildManualUploadPayloads = async (req: Request, userId: string): P
           originalFieldName: file.fieldname,
           forwardingAddress: getIngestionForwardingAddress(),
           virusScanProvider: effectiveScan.provider,
+          virusScannedAt: effectiveScan.scannedAt,
         },
         correlationId: randomUUID(),
         dryRun: false,
@@ -137,6 +137,7 @@ export const buildWebhookPayload = async (params: {
     metadata: {
       ...(params.metadata ?? {}),
       virusScanProvider: effectiveScan.provider,
+      virusScannedAt: effectiveScan.scannedAt,
     },
     correlationId: randomUUID(),
     dryRun: Boolean(params.dryRun),

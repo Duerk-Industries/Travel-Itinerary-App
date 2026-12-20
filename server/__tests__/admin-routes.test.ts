@@ -4,7 +4,7 @@ import request from 'supertest';
 import { app } from '../src/app';
 import { initDb, closePool, addUserEmail, markAccountEmailVerified, listAuditLog, getCurrentUserTier, setUserRole, setUserTier, upsertAiAbTestMetric, setFeatureFlag, recordItineraryGenerationMetrics } from '../src/db';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
-import { makeAdminUser, registerAndLoginWebUser, seedTiersForTest, cleanupTestUsersByEmail } from './helpers';
+import { makeAdminUser, registerAndLoginWebUser, loginWebUser, seedTiersForTest, cleanupTestUsersByEmail } from './helpers';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -38,6 +38,9 @@ describe('Admin routes', () => {
   });
 
   afterEach(async () => {
+    // Role changes now revoke previously issued sessions. Keep the regular-caller fixture current.
+    await setUserRole(userId, 'user');
+    userToken = (await loginWebUser(regularUser)).body.token;
     await seedTiersForTest();
   });
 

@@ -1,3 +1,4 @@
+import { disconnectUser } from '../socket';
 import { COHORT_FEATURES, cohortSchema, cohortSettingKey, clearCohortCache } from '../services/featureCohorts';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
@@ -1353,6 +1354,7 @@ router.post('/users/bulk-role', async (req, res) => {
       }
       const previousRole = await getUserRole(targetId);
       await setUserRole(targetId, role);
+      disconnectUser(targetId);
       if (role === 'admin') {
         await setUserTier(targetId, 'pro', 'admin', actorId, 'Admin users are automatically assigned Pro tier');
       }
@@ -1395,6 +1397,7 @@ router.patch('/users/:userId/role', async (req, res) => {
     }
     const previousRole = await getUserRole(targetId);
     await setUserRole(targetId, role);
+    disconnectUser(targetId);
     if (role === 'admin') {
       await setUserTier(targetId, 'pro', 'admin', actorId, 'Admin users are automatically assigned Pro tier');
     }

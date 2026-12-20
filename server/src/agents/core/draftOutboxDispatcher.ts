@@ -1,3 +1,4 @@
+import { emitToAuthorizedTripRoom } from '../../socket/tripRoomAccess';
 import { randomUUID } from 'crypto';
 import { SERVER_EVENTS } from '../../socket/messaging';
 import * as db from '../../db';
@@ -91,7 +92,8 @@ export const deliverDraftEvent = async (event: DomainEvent): Promise<void> => {
   if (event.kind === 'itinerary_draft_applied' || event.kind === 'itinerary_draft_application_undone') {
     triggerBlogSyncForTrip(event.tripId, event.actorUserId ?? '');
   }
-  getIo()?.to(`trip:${event.tripId}`).emit(SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId: event.tripId });
+  const io = getIo();
+  if (io) await emitToAuthorizedTripRoom(io, event.tripId, SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId: event.tripId });
 };
 
 let running: Promise<number> | null = null;

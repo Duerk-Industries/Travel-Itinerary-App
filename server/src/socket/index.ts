@@ -39,6 +39,11 @@ export const createSocketServer = (httpServer: HttpServer): Server => {
   io.use(socketAuthMiddleware);
 
   io.on('connection', (socket) => {
+    // A connected client must not keep issuing reads after its session is revoked.
+    socket.use((_packet, next) => socketAuthMiddleware(socket, error => {
+      if (error) socket.disconnect(true);
+      next(error);
+    }));
     logInfo(`[socket] connected: ${socket.id} user=${socket.data.user?.id}`);
     if (socket.data.user?.id) void socket.join(`user:${socket.data.user.id}`);
     registerChatHandlers(io!, socket);

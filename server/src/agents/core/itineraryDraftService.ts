@@ -1,3 +1,4 @@
+import { emitToAuthorizedTripRoom } from '../../socket/tripRoomAccess';
 import { randomUUID } from 'crypto';
 import { emailLineage, requireBookedEvidence, sourcedItems, validateSourceEvidence } from './sourceEvidence';
 import * as db from '../../db';
@@ -366,7 +367,8 @@ export const discardDraft = async (actor: DraftActor, tripId: string, draftId: s
   });
   if (changed) {
     if (draft.visibility === 'group') {
-      getIo()?.to(`trip:${tripId}`).emit(SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId });
+      const io = getIo();
+      if (io) void emitToAuthorizedTripRoom(io, tripId, SERVER_EVENTS.ITINERARY_DRAFTS_CHANGED, { tripId });
     } else {
       notifyPrivateDraftChanged(tripId, draft.createdBy);
     }

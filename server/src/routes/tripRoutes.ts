@@ -1,3 +1,4 @@
+import { disconnectUser } from '../socket';
 import { defaultTripCurrency } from '../services/tripCurrencyDefaults';
 import { assertMayCreateTrip, PastTripDateError } from '../services/tripCreationChecks';
 import { ensureUserInTrip, getFeatureFlag } from '../db';
@@ -313,6 +314,7 @@ router.delete('/:id/share/followers/:followerUserId', async (req, res) => {
   const userId = (req as any).user.userId as string;
   try {
     await removeTripFollower(userId, req.params.id, req.params.followerUserId);
+    disconnectUser(req.params.followerUserId);
     res.status(204).send();
   } catch (err) {
     const message = (err as Error).message;
@@ -950,6 +952,7 @@ router.delete('/:id', async (req, res) => {
 router.delete('/:id/follow', async (req, res) => {
   const userId = (req as any).user.userId as string;
   await unfollowTrip(userId, req.params.id);
+  disconnectUser(userId);
   res.status(204).send();
 });
 

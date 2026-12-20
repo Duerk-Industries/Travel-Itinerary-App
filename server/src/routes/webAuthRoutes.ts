@@ -26,7 +26,7 @@ import { sendVerificationEmailBestEffort } from '../mailer';
 import { getAuthFlag } from '../config/authFlags';
 import { ensureAdminBootstrap, getCachedFeatureFlag, getSeededTierForEmail, isFeatureEnabled } from '../services/entitlementService';
 import { isPremiumEnabled } from '../services/premiumOptionsService';
-import { authLoginRateLimit } from '../services/httpRateLimitService';
+import { authLoginRateLimit, authRegistrationRateLimit, authConfirmationRateLimit, reserveConfirmationCooldown, HttpRateLimitExceededError } from '../services/httpRateLimitService';
 import { validateRegistrationAge } from '../services/registrationAgeGate';
 
 // Web auth routes for email/password login/registration.
@@ -42,7 +42,7 @@ router.get('/register', (req, res) => {
   res.status(200).send('GET /register is not an action.');
 });
 
-router.post('/register', async (req, res) => {
+router.post('/register', authRegistrationRateLimit, async (req, res) => {
   const { firstName, lastName, email, password, passwordConfirm, dateOfBirth } = req.body ?? {};
   const confirmValue = typeof passwordConfirm === 'string' ? passwordConfirm : password;
 
@@ -107,7 +107,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/resend-confirmation', async (req, res) => {
+router.post('/resend-confirmation', authConfirmationRateLimit, async (req, res) => {
   const identifier = String(req.body?.identifier ?? req.body?.email ?? '').trim().toLowerCase();
   if (!identifier) {
     res.status(400).json({ error: 'identifier is required' });
@@ -115,16 +115,18 @@ router.post('/resend-confirmation', async (req, res) => {
   }
   try {
     const user = await findUserByIdentifier(identifier);
-    if (user && user.emailVerified) {
-      res.json({ message: 'This account is already confirmed.' });
-      return;
-    }
-    if (user) {
+    await reserveConfirmationCooldown(user ? `account:${user.id}` : `identifier:${identifier}`);
+    if (user && !user.emailVerified) {
       const verification = await createEmailVerification(user.id);
       await sendVerificationEmailBestEffort(user.email, verification.token);
     }
     res.json({ message: 'If an account exists for this email, a confirmation link has been sent.' });
   } catch (err) {
+    if (err instanceof HttpRateLimitExceededError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      res.status(429).json({ error: err.message });
+      return;
+    }
     res.status(500).json({ error: 'Failed to resend confirmation email.' });
   }
 });
@@ -135,7 +137,7 @@ router.post('/login', authLoginRateLimit, async (req, res) => {
   const usernameEnabled = getAuthFlag('usernameLoginEnabled');
 
   // TEMPORARY: auth logging (remove later)
-  logInfo(`[web-auth] login attempt for ${loginIdentifier || 'unknown'}`);
+  logInfo('[web-auth] login attempt');
   if (isInvalid(loginIdentifier, 2) || isInvalid(password, 6)) {
     // TEMPORARY: auth logging (remove later)
     logInfo('[web-auth] login rejected: invalid payload');
@@ -173,7 +175,7 @@ router.post('/login', authLoginRateLimit, async (req, res) => {
     const role = await getUserRole(user.id);
     const token = createToken({ userId: user.id, email: user.email, provider: 'email', role });
     // TEMPORARY: auth logging (remove later)
-    logInfo(`[web-auth] login success for ${user.email}`);
+    logInfo('[web-auth] login success');
     res.json({ message: 'Login successful', token, user, firstLogin });
   } catch (err) {
     const message = (err as Error)?.message ?? '';

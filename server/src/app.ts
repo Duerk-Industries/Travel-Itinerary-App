@@ -190,24 +190,25 @@ app.use('/api/trips/:id/itinerary-drafts', express.json({ limit: ITINERARY_DRAFT
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-import { generateRequestId, runWithRequestContext } from './requestContext';
+import { generateRequestId, runWithRequestContext, safeRequestPath } from './requestContext';
 const REQUEST_ID_HEADER = 'x-request-id';
 const isStructuredOutput = process.env.LOG_FORMAT === 'json' || (process.env.LOG_FORMAT !== 'text' && (process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE)));
 
 app.use((req, res, next) => {
   const inbound = req.header(REQUEST_ID_HEADER);
-  const requestId = inbound && inbound.trim().length > 0 ? inbound.trim() : generateRequestId();
+  const requestId = inbound && /^[A-Za-z0-9_-]{1,100}$/.test(inbound) ? inbound : generateRequestId();
+  const logPath = safeRequestPath(req.originalUrl);
   res.setHeader('X-Request-Id', requestId);
   const start = Date.now();
   res.on('finish', () => {
     const ms = Date.now() - start;
     const timestamp = new Date().toISOString();
     const line = isStructuredOutput
-      ? JSON.stringify({ level: 'info', time: timestamp, channel: 'api', requestId, method: req.method, path: req.originalUrl, status: res.statusCode, durationMs: ms })
-      : `[api] ${timestamp} [req=${requestId}] ${req.method} ${req.originalUrl} ${res.statusCode} ${ms}ms`;
+      ? JSON.stringify({ level: 'info', time: timestamp, channel: 'api', requestId, method: req.method, path: logPath, status: res.statusCode, durationMs: ms })
+      : `[api] ${timestamp} [req=${requestId}] ${req.method} ${logPath} ${res.statusCode} ${ms}ms`;
     console.info(line);
   });
-  runWithRequestContext({ requestId, method: req.method, path: req.originalUrl }, () => next());
+  runWithRequestContext({ requestId, method: req.method, path: logPath }, () => next());
 });
 
 const publicDir = path.join(__dirname, '..', 'public');

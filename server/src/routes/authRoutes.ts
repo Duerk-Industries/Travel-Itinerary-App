@@ -20,7 +20,7 @@ import { sendVerificationEmailBestEffort } from '../mailer';
 import { getAuthFlag } from '../config/authFlags';
 import { ensureAdminBootstrap, getSeededTierForEmail } from '../services/entitlementService';
 import { ensureCurrentUserTier } from '../db';
-import { authLoginRateLimit } from '../services/httpRateLimitService';
+import { authLoginRateLimit, authRegistrationRateLimit, authConfirmationRateLimit, reserveConfirmationCooldown, HttpRateLimitExceededError } from '../services/httpRateLimitService';
 import { validateRegistrationAge } from '../services/registrationAgeGate';
 
 // Auth routes for device-based auth tokens (non-web).
@@ -31,7 +31,7 @@ const isInvalid = (value?: unknown, min = 2): boolean => {
   return typeof value !== 'string' || value.trim().length < min;
 };
 
-router.post('/register', async (req, res) => {
+router.post('/register', authRegistrationRateLimit, async (req, res) => {
   const { firstName, lastName, email, password, passwordConfirm, dateOfBirth } = req.body ?? {};
   const confirmValue = typeof passwordConfirm === 'string' ? passwordConfirm : password;
 
@@ -84,7 +84,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/resend-confirmation', async (req, res) => {
+router.post('/resend-confirmation', authConfirmationRateLimit, async (req, res) => {
   const identifier = String(req.body?.identifier ?? req.body?.email ?? '').trim().toLowerCase();
   if (!identifier) {
     res.status(400).json({ error: 'identifier is required' });
@@ -92,16 +92,18 @@ router.post('/resend-confirmation', async (req, res) => {
   }
   try {
     const user = await findUserByIdentifier(identifier);
-    if (user && user.emailVerified) {
-      res.json({ message: 'This account is already confirmed.' });
-      return;
-    }
-    if (user) {
+    await reserveConfirmationCooldown(user ? `account:${user.id}` : `identifier:${identifier}`);
+    if (user && !user.emailVerified) {
       const verification = await createEmailVerification(user.id);
       await sendVerificationEmailBestEffort(user.email, verification.token);
     }
     res.json({ message: 'If an account exists for this email, a confirmation link has been sent.' });
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpRateLimitExceededError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      res.status(429).json({ error: err.message });
+      return;
+    }
     res.status(500).json({ error: 'Failed to resend confirmation email.' });
   }
 });
