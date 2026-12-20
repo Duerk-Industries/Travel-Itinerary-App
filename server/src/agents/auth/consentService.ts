@@ -18,6 +18,7 @@ import { verifiedClientName } from './knownClients';
 import { getOidcProvider } from './provider';
 import { revokeAgentGrant, revokeReplacedGrants } from './agentGrantService';
 import { logError } from '../../logger';
+import { sendAssistantConnectedEmailBestEffort } from '../../mailer';
 
 export class ConsentError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) {
@@ -184,6 +185,11 @@ export const approveConsent = async (
   }).catch((err) => logError('[agents.consent] audit write failed', err));
 
   const redirectTo = await finish(uid, interaction, { login: { accountId: userId }, consent: { grantId } });
+  const owner = await db.getUserById(userId).catch(() => null);
+  if (owner?.email) {
+    await sendAssistantConnectedEmailBestEffort(owner.email, { name: agentGrant.clientName, verified: Boolean(agentGrant.clientVerified), host: agentGrant.redirectHost ?? null })
+      .catch((err) => logError('[agents.consent] connection email failed', err));
+  }
   return { redirectTo, grant: agentGrant };
 };
 

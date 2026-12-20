@@ -1,4 +1,5 @@
 import { runPlanningNotifications } from '../services/planningNotificationScheduler';
+import { runRetentionTick } from '../services/retentionService';
 import { runTripReviews } from '../services/tripReviewService';
 import { drainNotificationOutbox } from '../services/notificationOutboxWorker';
 import { Router } from 'express';
@@ -49,6 +50,17 @@ router.post('/trip-reviews/run', authenticateWorker, async (_req, res) => {
     const result = await runTripReviews();
     res.status(result.failed ? 503 : 200).json(result);
   } catch { res.status(503).json({ error: 'Trip review processing unavailable' }); }
+});
+
+/** Deletes data past its published retention. For a daily external scheduler; running it twice is harmless. */
+router.post('/retention/run', authenticateWorker, async (_req, res) => {
+  try {
+    const result = await runRetentionTick();
+    res.status(result.failedSteps.length ? 503 : 200).json(result);
+  } catch (error) {
+    logError('[retention] scheduled run failed', error);
+    res.status(503).json({ error: 'Retention processing unavailable' });
+  }
 });
 
 router.post('/mail-receipts/drain', authenticateWorker, async (_req, res) => {

@@ -249,6 +249,31 @@ export const sendBillingTrialEndingEmailBestEffort = async (
   return sendWithRetry(() => sendBillingTrialEndingEmail(to, trialEnd), to);
 };
 
+const CONNECTED_EMAIL_TIMEOUT_MS = 5000;
+
+/**
+ * Tells the account owner that an assistant was connected, so they notice one they did not connect. A security notice:
+ * notification preferences do not apply. Never throws, and waits at most a few seconds for the mail server.
+ */
+export const sendAssistantConnectedEmailBestEffort = async (
+  to: string,
+  assistant: { name: string | null; verified: boolean; host: string | null }
+): Promise<void> => {
+  // The name of an unverified app is its own claim: one short line of plain text, never a link.
+  const name = (assistant.name ?? '').replace(/[^\p{L}\p{N} '&()-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'An assistant';
+  const body = [
+    `An AI assistant was just connected to your WanderBunnies account: ${name}${assistant.verified ? '' : ' (unverified: the app chose this name)'}.`,
+    ...(assistant.host ? [`It signed in from: ${assistant.host}`] : []),
+    '',
+    'If this was you, there is nothing to do.',
+    'If not, open WanderBunnies, go to Account > Preferences > Connected apps and agents and disconnect it. Then change your password.',
+  ].join('\n');
+  const send = sendWithRetry(() => sendNotificationEmail(to, 'An AI assistant was connected to your account', body), to, { maxAttempts: 1 });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([send, new Promise((resolve) => { timer = setTimeout(resolve, CONNECTED_EMAIL_TIMEOUT_MS); })]);
+  clearTimeout(timer);
+};
+
 // Generic notification email — reused for every notification category's `email` channel, both
 // when a category's preference explicitly requests email and as the delivery worker's fallback
 // for a user with no registered push device (notificationOutboxWorker.ts's deliverPush). Throws

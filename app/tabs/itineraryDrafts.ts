@@ -204,8 +204,9 @@ export const fetchDraftRevisions = (api: DraftApi, tripId: string, draftId: stri
 export const restoreDraftRevision = (api: DraftApi, tripId: string, draftId: string, revision: number) =>
   call<{ draft: DraftSummary; revision: DraftRevision }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/restore`, { method: 'POST', body: { revision } });
 
-export const shareDraft = (api: DraftApi, tripId: string, draftId: string) =>
-  call<{ draft: DraftSummary }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/share`, { method: 'POST', body: {} });
+/** `revision` is the latest revision the person was shown: the server refuses to share a newer one they have not seen. */
+export const shareDraft = (api: DraftApi, tripId: string, draftId: string, revision: number) =>
+  call<{ draft: DraftSummary }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/share`, { method: 'POST', body: { revision } });
 
 export const discardDraft = (api: DraftApi, tripId: string, draftId: string) =>
   call<{ draft: DraftSummary }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/discard`, { method: 'POST', body: {} });

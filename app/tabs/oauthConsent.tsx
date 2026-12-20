@@ -145,7 +145,7 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
       {details.scopes.map((scope) => (
         <Text key={scope.scope} style={styles.cellText} testID={`oauth-consent-scope-${scope.scope}`}>{`• ${scope.description}`}</Text>
       ))}
-      <Text style={styles.helperText}>{`${changesTrips ? '' : 'It cannot change your trips. '}We exclude saved identity fields, booking notes and confirmation-number fields from what it reads. Traveler-written titles, activity notes and comments may still contain personal information. Only connect an assistant you trust. You can disconnect it at any time in Account → Preferences.`}</Text>
+      <Text style={styles.helperText}>{`${changesTrips ? '' : 'It cannot change your trips. '}We exclude saved identity fields, booking notes and confirmation-number fields from what it reads. Traveler-written titles, activity notes and comments may still contain personal information. Only connect an assistant you trust. Other travelers on those trips can see that you connected it. You can disconnect it at any time in Account → Preferences.`}</Text>
 
       <Text style={styles.sectionTitle}>Which trips can it use?</Text>
       {details.trips.length === 0 ? <Text style={styles.helperText}>You are not a traveler on any trip yet.</Text> : null}

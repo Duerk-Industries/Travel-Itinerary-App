@@ -10,6 +10,7 @@ import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DialogShell from '../components/DialogShell';
+import IconText from '../components/IconText';
 import DraftTextInput from '../components/DraftTextInput';
 import OfflineDownloadSettings from '../components/OfflineDownloadSettings';
 import PlaidLinkButton from '../components/PlaidLinkButton';
@@ -169,6 +170,7 @@ const AccountProfileManagement = ({
     newPassword: '',
     newPasswordConfirm: '',
   });
+  const [disconnectAssistants, setDisconnectAssistants] = useState(true);
   const [showPasswordEditor, setShowPasswordEditor] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showAddressEditor, setShowAddressEditor] = useState(false);
@@ -379,14 +381,24 @@ const AccountProfileManagement = ({
     const res = await fetch(`${backendUrl}/api/account/password`, {
       method: 'PATCH',
       headers: jsonHeaders,
-      body: JSON.stringify(passwordForm),
+      body: JSON.stringify({ ...passwordForm, disconnectAssistants }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       Alert.alert(data.error || 'Unable to update password');
       return;
     }
-    setAccountMessage('Password updated');
+    // Changing the password ended every session, this one included: carry on with the new one.
+    if (data.token) {
+      setUserToken(data.token);
+      void saveSession(data.token, `${accountProfile.firstName ?? ''} ${accountProfile.lastName ?? ''}`.trim() || 'Traveler', activePage, accountProfile.email);
+    }
+    setAccountMessage(data.token && data.assistantsDisconnected === null
+      ? 'Password updated, but your AI assistants could not be disconnected. Disconnect them in Account → Preferences.'
+      : data.assistantsDisconnected > 0
+        ? `Password updated. Other devices were signed out and ${data.assistantsDisconnected} AI assistant connection${data.assistantsDisconnected === 1 ? ' was' : 's were'} removed.`
+        : 'Password updated. Other devices were signed out.');
+    setDisconnectAssistants(true);
     setPasswordForm({ currentPassword: '', newPassword: '', newPasswordConfirm: '' });
     setShowPasswordEditor(false);
   };
@@ -761,6 +773,17 @@ const AccountProfileManagement = ({
           <DraftTextInput style={styles.input} placeholder="Current password" secureTextEntry value={passwordForm.currentPassword} onChangeText={(text: string) => setPasswordForm(p => ({ ...p, currentPassword: text }))} commitOnBlur={false} />
           <DraftTextInput style={styles.input} placeholder="New password" secureTextEntry value={passwordForm.newPassword} onChangeText={(text: string) => setPasswordForm(p => ({ ...p, newPassword: text }))} commitOnBlur={false} />
           <DraftTextInput style={styles.input} placeholder="Confirm new password" secureTextEntry value={passwordForm.newPasswordConfirm} onChangeText={(text: string) => setPasswordForm(p => ({ ...p, newPasswordConfirm: text }))} commitOnBlur={false} />
+          <Text style={styles.helperText}>Other devices will be signed out.</Text>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => setDisconnectAssistants((value) => !value)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: disconnectAssistants }}
+            testID="password-disconnect-assistants"
+          >
+            <IconText>{disconnectAssistants ? '☑' : '☐'}</IconText>
+            <Text style={styles.cellText}>Also disconnect my AI assistants</Text>
+          </TouchableOpacity>
           <View style={styles.row}>
             <TouchableOpacity
               style={[styles.button, styles.dangerButton, themeStyle('tabs_AccountProfileManagement_18', {  }, (theme ?? _styleTheme))]}

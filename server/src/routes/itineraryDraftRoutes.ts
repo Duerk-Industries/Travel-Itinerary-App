@@ -167,7 +167,9 @@ router.post('/:draftId/restore', safe(async (req, res) => {
 }));
 
 router.post('/:draftId/share', safe(async (req, res) => {
-  const draft = await shareDraft(actorOf(req), tripIdOf(req), draftIdOf(req));
+  const body = parse(z.object({ revision: z.number().int().min(1).optional() }).strict(), req.body ?? {}, res);
+  if (!body) return;
+  const draft = await shareDraft(actorOf(req), tripIdOf(req), draftIdOf(req), body.revision);
   kickDraftOutbox();
   res.json({ draft: draftDto(draft) });
 }));

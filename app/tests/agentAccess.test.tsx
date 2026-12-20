@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { ShareRequestReview, TripAssistantAccess } from '../tabs/agentAccess';
+import { ShareRequestReview, TripAssistantAccess, TripAssistantsNotice } from '../tabs/agentAccess';
 import { buildStyles, getAppTheme } from '../theme/theme';
 
 const styles = buildStyles(getAppTheme('light', 'light'));
@@ -74,6 +74,20 @@ describe('TripAssistantAccess', () => {
     await waitFor(() => expect(getByText('Revoke')).toBeTruthy());
     expect(fetchMock().mock.calls[2][0]).toBe('http://x/api/agents/trips/trip-1234/direct-apply/connections/g1');
     expect(fetchMock().mock.calls[2][1].method).toBe('POST');
+  });
+
+  it('tells every traveler which assistants can read the trip, and shows nothing when there are none', async () => {
+    const assistants = [{ clientName: 'Claude', clientVerified: true, redirectHost: 'claude.ai', person: 'Sam' }, { clientName: 'Claude', clientVerified: false, redirectHost: 'evil.example', person: 'Pat' }];
+    fetchMock().mockResolvedValueOnce(json(200, overview({ isOwner: false, connections: [], assistants })));
+    const notice = render(<TripAssistantsNotice backendUrl="http://x" headers={{}} styles={styles} tripId="trip-1234" />);
+    await notice.findByTestId('trip-assistants-notice');
+    expect(notice.getByTestId('trip-assistant-0').props.children).toBe('• Claude, connected by Sam');
+    expect(notice.getByTestId('trip-assistant-1').props.children).toBe('• Claude (unverified, evil.example), connected by Pat');
+
+    fetchMock().mockResolvedValueOnce(json(200, overview()));
+    const none = render(<TripAssistantsNotice backendUrl="http://x" headers={{}} styles={styles} tripId="trip-5678" />);
+    await waitFor(() => expect(fetchMock()).toHaveBeenCalledTimes(2));
+    expect(none.queryByTestId('trip-assistants-notice')).not.toBeOnTheScreen();
   });
 
   it('shows non-owners a read-only message', async () => {

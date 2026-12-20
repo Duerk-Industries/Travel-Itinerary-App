@@ -46,6 +46,8 @@ import {
 } from '../db';
 import { sendShareEmailBestEffort, sendTripInviteEmailBestEffort, sendVerificationEmailBestEffort } from '../mailer';
 import { logError } from '../logger';
+import { revokeAllAgentGrantsForUser } from '../agents/auth/agentGrantService';
+import { disconnectUser } from '../socket';
 import { getAuthFlag } from '../config/authFlags';
 import { assertUnderTravelerLimit, canUseFeature, getUserTierKey } from '../services/entitlementService';
 import { getParsingAccess, isPremiumEnabled } from '../services/premiumOptionsService';
@@ -660,7 +662,7 @@ router.delete('/emails/:email', async (req, res) => {
 
 router.patch('/password', accountPasswordRateLimit, async (req, res) => {
   const userId = (req as any).user.userId as string;
-  const { currentPassword, newPassword, newPasswordConfirm } = req.body ?? {};
+  const { currentPassword, newPassword, newPasswordConfirm, disconnectAssistants = true } = req.body ?? {};
   if (!newPassword || !newPasswordConfirm) {
     res.status(400).json({ error: 'newPassword and newPasswordConfirm are required' });
     return;
@@ -680,13 +682,28 @@ router.patch('/password', accountPasswordRateLimit, async (req, res) => {
     } else {
       await setInitialWebUserPassword(userId, newPassword);
     }
+    // A changed password ends every other session; assistants hold their own access, so they are disconnected too
+    // unless the person chose to keep them. The password is already changed, so a failure here is reported, not thrown.
+    let token: string | undefined;
+    let assistantsDisconnected: number | null = 0;
+    if (mode === 'change') {
+      const { email, provider, role } = (req as any).user as TokenPayload;
+      token = createToken({ userId, email, provider, role });
+      disconnectUser(userId);
+      if (disconnectAssistants !== false) {
+        assistantsDisconnected = await revokeAllAgentGrantsForUser(userId, 'password_changed').catch((error) => {
+          logError('[account] disconnecting assistants after a password change failed', error);
+          return null;
+        });
+      }
+    }
     await auditAccountAction({
       userId,
       action: 'ACCOUNT_PASSWORD_CHANGED',
-      afterState: { mode },
+      afterState: { mode, assistantsDisconnected },
       reason: mode === 'change' ? 'User rotated their password' : 'User set initial password',
     });
-    res.json({ message: 'Password updated' });
+    res.json({ message: 'Password updated', ...(token ? { token, assistantsDisconnected } : {}) });
   } catch (err: any) {
     if (err?.code === 'INVALID_PASSWORD') {
       res.status(401).json({ error: 'Current password is incorrect' });

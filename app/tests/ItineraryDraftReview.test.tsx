@@ -55,6 +55,24 @@ const makeFetcher = () => jest.fn(async (url: RequestInfo | URL, init?: RequestI
 });
 
 describe('ItineraryDraftReview', () => {
+  it('shares only after the traveler confirms, and only the revision they were shown', async () => {
+    const base = makeFetcher();
+    const fetcher = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => (String(url).endsWith('/share')
+      ? response(200, { draft: { ...draft, visibility: 'group' } })
+      : base(url, init)));
+    const shares = () => fetcher.mock.calls.filter(([url]) => String(url).endsWith('/share'));
+    const screen = render(<ItineraryDraftReview api={{ backendUrl: 'https://api.test', headers: {}, fetcher }} tripId="trip-1" draftId="draft-1" currentUserId="user-1" onClose={jest.fn()} />);
+    fireEvent.press(await screen.findByTestId('draft-review-share'));
+    expect(shares()).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('draft-review-share-cancel'));
+    fireEvent.press(screen.getByTestId('draft-review-share'));
+    fireEvent.press(screen.getByTestId('draft-review-share-approve'));
+    await waitFor(() => expect(screen.getByTestId('draft-review-notice').props.children).toBe('Shared with the group.'));
+    expect(shares()).toHaveLength(1);
+    expect(JSON.parse(String(shares()[0][1]?.body))).toEqual({ revision: 1 });
+    expect(screen.queryByTestId('draft-review-share')).not.toBeOnTheScreen();
+  });
+
   it('offers undo immediately when reopening an applied draft', async () => {
     const onTripChanged = jest.fn();
     const fetcher = jest.fn(async (url: RequestInfo | URL) => {

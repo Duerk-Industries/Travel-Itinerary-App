@@ -32,9 +32,9 @@ export const offeredAgentScopes = async (): Promise<AgentScope[]> => {
 
 /** Plain-language descriptions shown on the consent screen and in Connected apps. */
 export const AGENT_SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {
-  'trips:read': 'See the trips you choose: dates, places, bookings without confirmation codes, and the itinerary.',
+  'trips:read': 'See the trips you choose: dates, places, bookings without confirmation codes, and the itinerary. It can also open your own itinerary drafts for those trips and drafts shared with the group.',
   'trips:create': 'Create new, empty trips in your groups. Everyone in the group can see a trip it creates, and it is added to this connection automatically.',
-  'itinerary:draft': 'Write itinerary drafts for you to review. A draft is private to you until you, or the assistant if you ask it to, shares it with the other travelers. Nothing in a draft changes a trip until it is applied.',
+  'itinerary:draft': 'Write itinerary drafts for you to review. A draft is private to you until you share it with the other travelers in WanderBunnies. Nothing in a draft changes a trip until it is applied.',
   'itinerary:apply': 'Apply its own drafts to a trip without asking you, but only on a trip whose group owner turned this on and approved this connection. New items arrive as Proposed or Needs Booking. It can never remove anything.',
   'feedback:read': 'Read what you and your fellow travelers said about drafts you can see.',
   'share:manage': 'Ask to share a trip (a follow link or email invitations). Nothing is shared until the group owner approves each request in WanderBunnies.',

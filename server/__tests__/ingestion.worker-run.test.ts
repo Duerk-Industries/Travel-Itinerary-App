@@ -55,6 +55,18 @@ describe('POST /api/internal/ingestion/jobs/:jobId/run', () => {
     expect(processImportJob).toHaveBeenCalledWith('job-1');
   });
 
+  it('runs the daily cleanup for the scheduler only, and reports a failed step', async () => {
+    const runRetentionTick = jest.fn().mockResolvedValueOnce({ failedSteps: [] }).mockResolvedValueOnce({ failedSteps: ['privacy'] });
+    jest.doMock('../src/services/retentionService', () => ({ runRetentionTick }));
+    const app = await createApp(jest.fn());
+    const run = (secret: string) => request(app).post('/api/internal/ingestion/retention/run').set('X-Ingestion-Worker-Secret', secret).send({});
+    expect((await run('wrong')).status).toBe(403);
+    expect(runRetentionTick).not.toHaveBeenCalled();
+    await run('test-worker-secret').expect(200);
+    await run('test-worker-secret').expect(503);
+    jest.dontMock('../src/services/retentionService');
+  });
+
   it('still returns 202 when the background import job fails', async () => {
     const processImportJob = jest.fn().mockRejectedValue(new Error('parse failed'));
     const app = await createApp(processImportJob);

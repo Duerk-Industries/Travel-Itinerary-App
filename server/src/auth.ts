@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
 import { findOrCreateGoogleUser } from './db';
 import { isCanaryRequestUser } from './middleware/canarySafeMode';
-import { isPasswordSetupRequired } from './db';
+import { getSessionSecurity } from './db';
 import { User, UserRole } from './types';
 import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
@@ -43,10 +43,25 @@ export interface TokenPayload {
   email: string;
   provider: User['provider'];
   role: UserRole;
+  /** Seconds (JWT standard) and milliseconds: when the session was issued. */
+  iat?: number;
+  iatMs?: number;
 }
 
+/** False when the session was issued before the person last changed their password. */
+export const isSessionCurrent = (payload: TokenPayload, sessionsValidAfter: number | null): boolean =>
+  sessionsValidAfter === null || (payload.iatMs ?? (payload.iat ?? 0) * 1000) >= sessionsValidAfter;
+
+/** verifyToken, plus the check that the session was not ended by a password change. Throws when it is not valid. */
+export const verifyCurrentToken = async (token: string): Promise<TokenPayload> => {
+  const payload = verifyToken(token);
+  const { sessionsValidAfter } = await getSessionSecurity(payload.userId);
+  if (!isSessionCurrent(payload, sessionsValidAfter)) throw new Error('Session ended');
+  return payload;
+};
+
 export const createToken = (payload: TokenPayload): string => {
-  return jwt.sign(payload, getAuthSecret(), {
+  return jwt.sign({ ...payload, iatMs: Date.now() }, getAuthSecret(), {
     expiresIn: '30d',
     issuer: getAuthIssuer(),
     audience: getAuthAudience(),
@@ -138,8 +153,12 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     // Read canary status alongside the password check instead of after it.
     const canary = isCanaryRequestUser(decoded.userId);
     canary.catch(() => undefined);
-    const mustSetupPassword = await isPasswordSetupRequired(decoded.userId);
-    if (mustSetupPassword && !isPasswordSetupAllowlistedRequest(req)) {
+    const { passwordSetupRequired, sessionsValidAfter } = await getSessionSecurity(decoded.userId);
+    if (!isSessionCurrent(decoded, sessionsValidAfter)) {
+      res.status(401).json({ error: 'Your password was changed. Sign in again.', code: 'SESSION_ENDED' });
+      return;
+    }
+    if (passwordSetupRequired && !isPasswordSetupAllowlistedRequest(req)) {
       res.status(403).json({ error: 'Password setup required before accessing this endpoint.' });
       return;
     }

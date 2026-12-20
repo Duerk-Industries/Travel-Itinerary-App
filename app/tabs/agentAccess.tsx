@@ -27,6 +27,8 @@ export type DirectApplyOverview = {
   isOwner: boolean;
   allowDirectApply: boolean;
   featureOn: boolean;
+  /** Every assistant travelers connected to this trip. Missing from an older server. */
+  assistants?: Array<{ clientName: string | null; clientVerified?: boolean; redirectHost?: string | null; person: string }>;
   connections: Array<{ grantId: string; clientName: string | null; clientVerified?: boolean; redirectHost?: string | null; person: string; approved: boolean; approvedAt: string | null }>;
 };
 
@@ -149,6 +151,38 @@ export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = (
   );
 };
 
+const AssistantList: React.FC<{ assistants: NonNullable<DirectApplyOverview['assistants']>; styles: any }> = ({ assistants, styles }) => (
+  <>
+    {assistants.map((assistant, index) => (
+      <Text key={index} style={styles.cellText} testID={`trip-assistant-${index}`}>
+        {`• ${assistant.clientName ?? 'Unnamed assistant'}${assistant.clientVerified ? '' : ` (unverified${assistant.redirectHost ? `, ${assistant.redirectHost}` : ''})`}, connected by ${assistant.person}`}
+      </Text>
+    ))}
+  </>
+);
+
+/** On the trip, for every traveler: which assistants can read it. Nothing is shown when there are none. */
+export const TripAssistantsNotice: React.FC<Pick<PageProps, 'backendUrl' | 'headers' | 'styles'> & { tripId: string }> = ({ backendUrl, headers, styles, tripId }) => {
+  const [assistants, setAssistants] = useState<NonNullable<DirectApplyOverview['assistants']>>([]);
+  useEffect(() => {
+    let live = true;
+    setAssistants([]);
+    fetchDirectApply(backendUrl, headers, tripId)
+      .then((value) => { if (live) setAssistants(value.assistants ?? []); })
+      .catch(() => undefined); // informational: the trip works without it
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backendUrl, tripId]);
+  if (!assistants.length) return null;
+  return (
+    <View style={styles.card} testID="trip-assistants-notice">
+      <Text style={styles.sectionTitle}>AI assistants that can read this trip</Text>
+      <AssistantList assistants={assistants} styles={styles} />
+      <Text style={styles.helperText}>They see the plan, bookings and notes, but not confirmation numbers or booking notes. Only the person who connected one can disconnect it.</Text>
+    </View>
+  );
+};
+
 /** The owner's per-trip switch and per-connection approval for assistants applying changes directly. */
 export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ backendUrl, headers, styles, onClose, tripId }) => {
   const [data, setData] = useState<DirectApplyOverview | null>(null);
@@ -186,6 +220,12 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
     <View style={styles.card} testID="trip-assistants">
       <Text style={styles.sectionTitle}>Assistants on this trip</Text>
       <Text style={styles.helperText}>Connected assistants normally save drafts that appear for one-tap review in your trip. Turning this on lets an approved assistant add Proposed or Needs Booking suggestions directly to the trip — while Booked confirmations, real costs, confirmation numbers, and removals still always require a person to review and accept them.</Text>
+      {data.assistants?.length ? (
+        <>
+          <Text style={styles.sectionTitle}>Can read this trip</Text>
+          <AssistantList assistants={data.assistants} styles={styles} />
+        </>
+      ) : null}
       {!data.isOwner ? <Text style={styles.helperText} testID="trip-assistants-not-owner">Only the group owner can change this. Direct apply is currently {data.allowDirectApply ? 'on' : 'off'}.</Text> : null}
       {data.isOwner && !data.featureOn ? <Text style={styles.warningText}>This feature isn't switched on yet.</Text> : null}
       {data.isOwner ? (

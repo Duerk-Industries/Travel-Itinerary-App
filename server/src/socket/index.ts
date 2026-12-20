@@ -51,3 +51,8 @@ export const createSocketServer = (httpServer: HttpServer): Server => {
 
 /** Returns the active Socket.IO server instance (or null if not yet created). */
 export const getIo = (): Server | null => io;
+
+/** Closes a person's live connections, for example when a password change ends their sessions. */
+export const disconnectUser = (userId: string): void => {
+  io?.in(`user:${userId}`).disconnectSockets(true);
+};

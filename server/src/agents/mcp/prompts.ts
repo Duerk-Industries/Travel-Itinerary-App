@@ -86,7 +86,7 @@ export const registerPrompts = (server: McpServer, auth: AgentAuth): void => {
       description: 'Read what travelers said about a draft and revise it.',
       argsSchema: z.object({ tripId, draftId: z.string().min(1).max(100) }),
     }, ({ tripId: id, draftId }) => text(
-      `Read the feedback on draft ${draftId} of trip ${id} with get_feedback. Keep what people liked, change what they reacted badly to, do not suggest again what they dismissed, answer the questions they answered, and keep anything they edited themselves in the app. Then use revise_itinerary (or propose_itinerary for a larger rewrite) based on the latest revision, and say what you changed.`,
+      `Read the feedback on draft ${draftId} of trip ${id} with get_feedback. Keep what people liked, change what they reacted badly to, do not suggest again what they dismissed, answer the questions they answered, and keep anything they edited themselves in the app. If the draft is shared, first make your own private copy with fork_itinerary_draft. Then use revise_itinerary (or propose_itinerary for a larger rewrite) based on the latest revision, say what you changed, and give the traveler the review link so they can share the new version.`,
     ));
   }
 };

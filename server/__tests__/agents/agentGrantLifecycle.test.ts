@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import * as db from '../../src/db';
 import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
+import * as mailer from '../../src/mailer';
 import { listErasureSteps } from '../../src/services/privacyRightsService';
 import { buildUserDataExport } from '../../src/services/userDataExport';
 import { makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
@@ -35,6 +36,34 @@ describe('agent grant lifecycle', () => {
     clearFeatureFlagCacheForTesting();
   });
   afterAll(async () => { await h.close(); });
+
+  it('tells the owner by email, and a password change disconnects assistants and other sessions', async () => {
+    const connectedEmail = jest.spyOn(mailer, 'sendAssistantConnectedEmailBestEffort').mockResolvedValue();
+    const email = `life-password-${Date.now()}@example.com`;
+    const person = await registerAndLoginWebUser({ firstName: 'Cy', lastName: 'Life', email, password: 'secret123' });
+    const c = await connectAssistant(h, person.token, { tripIds: [], allTrips: true });
+    expect(connectedEmail).toHaveBeenCalledWith(email, expect.objectContaining({ verified: false, host: expect.any(String) }));
+    connectedEmail.mockRestore();
+    expect((await mcp(c.accessToken)).status).toBe(200);
+
+    const change = async (token: string, currentPassword: string, newPassword: string, extra = {}) => {
+      const res = await api(token, '/api/account/password', { method: 'PATCH', body: JSON.stringify({ currentPassword, newPassword, newPasswordConfirm: newPassword, ...extra }) });
+      return { status: res.status, body: await res.json() };
+    };
+    const kept = await change(person.token, 'secret123', 'secret456', { disconnectAssistants: false });
+    expect(kept).toMatchObject({ status: 200, body: { assistantsDisconnected: 0, token: expect.any(String) } });
+    expect((await mcp(c.accessToken)).status).toBe(200);
+    // The session that was open elsewhere has ended; the one returned works.
+    const old = await api(person.token, '/api/account');
+    expect(old.status).toBe(401);
+    expect(await old.json()).toMatchObject({ code: 'SESSION_ENDED' });
+    expect((await api(kept.body.token, '/api/account')).status).toBe(200);
+
+    expect((await change(kept.body.token, 'secret456', 'secret789')).body.assistantsDisconnected).toBe(1);
+    expect((await mcp(c.accessToken)).status).toBe(401);
+    const grant = (await db.agentAuthStore().listAgentGrantsForUser(person.userId)).find((g) => g.clientId === c.clientId)!;
+    expect(grant.revokedReason).toBe('password_changed');
+  });
 
   it('lists connected assistants in the data export without any credential', async () => {
     const c = await connectAssistant(h, member.token, { tripIds: [tripId], clientName: 'Export Bot' });

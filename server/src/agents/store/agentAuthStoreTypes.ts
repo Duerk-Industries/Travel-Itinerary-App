@@ -42,7 +42,7 @@ export interface AgentGrant {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
-  revokedReason: 'user' | 'client' | 'replaced' | 'account_deleted' | 'refresh_reuse' | 'admin' | null;
+  revokedReason: 'user' | 'client' | 'replaced' | 'account_deleted' | 'refresh_reuse' | 'admin' | 'password_changed' | null;
 }
 
 export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {

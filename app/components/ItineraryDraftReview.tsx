@@ -75,6 +75,7 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
   const [comment, setComment] = useState('');
   const [editing, setEditing] = useState<{ ref: string; title: string; notes: string } | null>(null);
   const [revision, setRevision] = useState<number | null>(initialRevision ?? null);
+  const [confirmingShare, setConfirmingShare] = useState(false);
 
   const load = useCallback(async (rev?: number | null) => {
     setError(null);
@@ -121,6 +122,22 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
     setSelected(new Set(defaultSelection(result.diff.operations)));
     setNotice(`${result.application.changes.length} change${result.application.changes.length === 1 ? '' : 's'} applied to the trip.`);
     onTripChanged?.();
+  });
+
+  const share = () => run('share', async () => {
+    if (!view) return;
+    setConfirmingShare(false);
+    try {
+      const result = await shareDraft(api, tripId, draftId, view.draft.latestRevision);
+      setView({ ...view, draft: result.draft });
+      setNotice('Shared with the group.');
+    } catch (e) {
+      if (!(e instanceof DraftApiError && e.code === 'REVISION_CONFLICT')) throw e;
+      // The draft changed while it was open: show the new version before anyone can share it.
+      setRevision(null);
+      await load(null);
+      throw e;
+    }
   });
 
   const undo = () => run('undo', async () => {
@@ -350,10 +367,17 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
         </View>
       </ScrollView>
 
-      {!closed ? (
+      {!closed && confirmingShare ? (
+        <View style={s.footer} testID="draft-review-share-confirm">
+          <Text style={s.changeFill}>Share this draft with every traveler on the trip? They will see everything in it, including confirmation numbers and notes. This can't be undone.</Text>
+          <TouchableOpacity onPress={() => setConfirmingShare(false)} accessibilityRole="button" testID="draft-review-share-cancel"><Text style={s.link}>Cancel</Text></TouchableOpacity>
+          <TouchableOpacity onPress={share} accessibilityRole="button" style={s.primaryButton} testID="draft-review-share-approve"><Text style={s.primaryText}>Share</Text></TouchableOpacity>
+        </View>
+      ) : null}
+      {!closed && !confirmingShare ? (
         <View style={s.footer}>
-          {view.draft.visibility === 'private' && isAuthor ? (
-            <TouchableOpacity onPress={() => run('share', async () => { const r = await shareDraft(api, tripId, draftId); setView({ ...view, draft: r.draft }); setNotice('Shared with the group.'); })} testID="draft-review-share">
+          {view.draft.visibility === 'private' && isAuthor && isLatest ? (
+            <TouchableOpacity onPress={() => setConfirmingShare(true)} disabled={Boolean(busy)} testID="draft-review-share">
               <Text style={s.link}>Share with group</Text>
             </TouchableOpacity>
           ) : null}

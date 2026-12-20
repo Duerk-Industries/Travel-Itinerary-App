@@ -1926,7 +1926,8 @@ export const updateWebUserPassword = async (userId: string, oldPassword: string,
   }
   const salt = randomBytes(16).toString('hex');
   const passwordHash = hashPassword(newPassword, salt);
-  await db.collection('web_users').doc(userId).update({ salt, passwordHash, passwordSetupRequired: false });
+  // Sessions issued before this moment stop working (auth.ts).
+  await db.collection('web_users').doc(userId).update({ salt, passwordHash, passwordSetupRequired: false, sessionsValidAfter: Date.now() });
 };
 
 export const setInitialWebUserPassword = async (userId: string, newPassword: string): Promise<void> => {
@@ -1950,6 +1951,13 @@ export const isPasswordSetupRequired = async (userId: string): Promise<boolean> 
   if (!doc.exists) return false;
   const data = doc.data() as any;
   return Boolean(data.passwordSetupRequired);
+};
+
+/** What authentication checks on every request: a pending password setup, and when older sessions were ended (epoch ms). */
+export const getSessionSecurity = async (userId: string): Promise<{ passwordSetupRequired: boolean; sessionsValidAfter: number | null }> => {
+  const doc = await getDb().collection('web_users').doc(userId).get();
+  const data = (doc.exists ? doc.data() : {}) as { passwordSetupRequired?: boolean; sessionsValidAfter?: number };
+  return { passwordSetupRequired: Boolean(data.passwordSetupRequired), sessionsValidAfter: data.sessionsValidAfter ?? null };
 };
 
 export const hasUserDateOfBirth = async (userId: string): Promise<boolean> => {

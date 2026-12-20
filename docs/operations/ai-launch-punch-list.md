@@ -39,7 +39,7 @@ What still has to be done by hand before travelers can connect Claude, ChatGPT o
   .\scripts\deploy-firestore-indexes.ps1
   ```
 
-- [ ] **Verify connection management and cleanup.** Apply Postgres migration `20261220_agent_grant_retention.sql` where applicable. Keep `INGESTION_RETENTION_ENABLED` on and confirm the scheduler audit records `revokedAgentGrantsPruned`. In staging, disconnect a connection with `agent_mcp_server` off, re-enable it and verify the old token remains rejected. The Privacy Notice and generated pages must show version 3.5 and Account → Preferences.
+- [ ] **Verify connection management and cleanup.** Apply Postgres migration `20261220_agent_grant_retention.sql` where applicable. Also apply `20261221_sessions_valid_after.sql` where applicable. Keep `INGESTION_RETENTION_ENABLED` on. In staging, disconnect a connection with `agent_mcp_server` off, re-enable it and verify the old token remains rejected. The Privacy Notice and generated pages must show version 3.5 and Account → Preferences.
 - [ ] **Confirm the Hosting rewrites are live.** This must print JSON or a 404 error, never the app's web page:
 
   ```powershell
@@ -79,6 +79,25 @@ Deploying does not create this job. Without it, travelers can switch reviews on 
 
 - [ ] **Allow requests of 10 minutes** on Cloud Run: `gcloud run services update travel-itinerary-app --region us-east5 --timeout=600`
 - [ ] **Run it once:** `gcloud scheduler jobs run trip-reviews --location us-east4`. The Cloud Run log should show a 200. A 403 means the secret does not match. A 503 means the secret is not set, or a review failed (the trip's review panel shows why).
+- [ ] **Create the daily cleanup job.** The notice promises deletion after 30 days. The server's own 24-hour timer only fires if one instance stays up that long, which Cloud Run does not guarantee.
+
+  ```powershell
+  $WorkerSecret = 'the INGESTION_WORKER_SHARED_SECRET value'
+
+  gcloud scheduler jobs create http data-retention `
+    --schedule="30 8 * * *" `
+    --uri="$RunUrl/api/internal/ingestion/retention/run" `
+    --http-method=POST `
+    --headers="Content-Type=application/json,X-Ingestion-Worker-Secret=$WorkerSecret" `
+    --message-body='{}' `
+    --attempt-deadline=600s `
+    --time-zone=UTC `
+    --location=us-east4
+
+  Remove-Variable WorkerSecret
+  ```
+
+  Run it once with `gcloud scheduler jobs run data-retention --location us-east4`. The log should show a 200, and the `RETENTION_TICK_RUN` audit entry should have an empty `failedSteps` and a `revokedAgentGrantsPruned` count. A 503 means a step failed; the entry names it. The first run also deletes everything that is already past its retention.
 - [ ] **Try a real review.** On a test trip, switch on the daily review for a few minutes from now. One private draft should appear and the trip itself should not change. Dismiss one idea and check that it is not suggested the next day.
 
 ## 6. Test with the real assistants

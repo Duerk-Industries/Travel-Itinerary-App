@@ -12,10 +12,9 @@ import type { ItineraryDraft, WbItinerary } from '../../../types';
 import { getAgentConfig } from '../../config';
 import { applicationIdForHash } from '../../store/draftStoreTypes';
 import type { AgentAuth } from '../../auth/authenticateAgent';
-import { kickDraftOutbox } from '../../core/draftOutboxDispatcher';
 import { draftReviewPath } from '../../core/draftLinks';
 import { pruneRevisionsAfterWrite } from '../../core/draftRevisionPruning';
-import { addRevision, forkDraft, previewDraft, shareDraft, type DraftActor } from '../../core/itineraryDraftService';
+import { addRevision, forkDraft, previewDraft, type DraftActor } from '../../core/itineraryDraftService';
 import {
   REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, proposeTripChangesOp, rateLimited, requireOwnDraft, saveBookingsToDraftOp, savePlacesToDraftOp, writeResult,
   type ProposeArgs, type SaveBookingsArgs, type SavePlacesArgs, type TripChangesArgs,
@@ -178,19 +177,26 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
     }));
 
     server.registerTool('share_draft_with_group', {
-      title: 'Share a draft with the group',
-      description: 'Makes one of your private drafts visible to the other travelers on the trip, and notifies them once. This cannot be undone. Only share when the traveler asked you to. Sharing never applies anything to the trip.',
+      title: 'Ask the traveler to share a draft',
+      description: 'Returns the link where the traveler can share one of your private drafts with the group. NOTHING is shared by this call: only the traveler can share, in WanderBunnies, after reviewing the draft. Give them the link when they want the group to see it. Once a draft is shared you can no longer change it: fork it to continue.',
       inputSchema: z.object({ tripId: id, draftId: id }).strict(),
-      annotations: OVERWRITE,
+      annotations: READ,
     }, guarded(['itinerary:draft'], async (args: { tripId: string; draftId: string }) => {
       const current = await previewDraft(actor, args.tripId, args.draftId, null);
       // Only drafts an assistant wrote: a traveler's own pasted or edited drafts are shared in the app.
       if (current.draft.createdBy !== auth.userId || !current.draft.source.grantId) {
         throw new AgentToolError('DRAFT_NOT_YOURS', 'Only drafts written through an assistant connection can be shared this way.', 'The traveler can share their own drafts in WanderBunnies.');
       }
-      const shared = await shareDraft(actor, args.tripId, args.draftId);
-      kickDraftOutbox();
-      return { notice: 'The group can now see this draft and was notified. Nothing was applied to the trip.', draftId: shared.id, visibility: shared.visibility, reviewUrl: draftUrl(args.tripId, shared.id) };
+      const shared = current.draft.visibility === 'group';
+      return {
+        requiresHumanApproval: !shared,
+        notice: shared
+          ? 'The group can already see this draft.'
+          : 'Nothing was shared. Tell the traveler to open the link, review the draft and press "Share with group".',
+        draftId: current.draft.id,
+        visibility: current.draft.visibility,
+        reviewUrl: draftUrl(args.tripId, current.draft.id),
+      };
     }));
   }
 

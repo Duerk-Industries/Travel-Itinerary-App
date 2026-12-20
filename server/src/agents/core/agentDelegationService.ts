@@ -69,6 +69,8 @@ export interface DirectApplyOverview {
   /** Whether the feature is switched on for this deployment. */
   featureOn: boolean;
   connections: ConnectionView[];
+  /** Every assistant travelers connected to this trip. Shown to all of them, because it reads the whole group's plans. */
+  assistants: Array<Pick<ConnectionView, 'clientName' | 'clientVerified' | 'redirectHost' | 'person'>>;
 }
 
 const featureOn = async (userId: string, role: UserRole): Promise<boolean> =>
@@ -77,41 +79,45 @@ const featureOn = async (userId: string, role: UserRole): Promise<boolean> =>
     assertCanUseFeature(userId, DIRECT_APPLY_FLAG, role),
   ]).then(() => true).catch(() => false);
 
-/** Connections that could be approved: live grants of active travelers that hold itinerary:apply and cover this trip. */
-const candidateGrants = async (tripId: string, groupId: string, ownerId: string): Promise<AgentGrant[]> => {
+/** Live grants of active travelers that cover this trip. */
+const tripGrants = async (tripId: string, groupId: string, ownerId: string): Promise<AgentGrant[]> => {
   const members = await db.listGroupMembers(groupId, ownerId).catch(() => []);
   const userIds = [...new Set((Array.isArray(members) ? members : []).filter((m: any) => m?.userId && !m?.removedAt).map((m: any) => String(m.userId)))];
   const out: AgentGrant[] = [];
   for (const userId of userIds) {
     if (!(await db.ensureUserInTrip(tripId, userId).catch(() => null))) continue;
     for (const grant of await db.agentAuthStore().listAgentGrantsForUser(userId)) {
-      if (!grant.revokedAt && grant.scopes.includes('itinerary:apply') && grantCoversTrip(grant, tripId)) out.push(grant);
+      if (!grant.revokedAt && grantCoversTrip(grant, tripId)) out.push(grant);
     }
   }
   return out;
 };
+
+/** Connections the owner could approve to apply changes. */
+const canAskToApply = (grant: AgentGrant): boolean => grant.scopes.includes('itinerary:apply');
 
 export const getDirectApplyOverview = async (userId: string, role: UserRole, tripId: string): Promise<DirectApplyOverview> => {
   const ownership = await requireMemberOf(userId, tripId);
   const store = db.agentAuthStore();
   const settings = await store.getTripAgentSettings(tripId);
   const base = { isOwner: ownership.ownerId === userId, allowDirectApply: Boolean(settings?.allowDirectApply), featureOn: await featureOn(userId, role) };
-  if (!base.isOwner || !ownership.ownerId) return { ...base, connections: [] };
+  const grants = await tripGrants(tripId, ownership.groupId, userId);
+  const people = new Map<string, string>();
+  for (const { userId: id } of grants) if (!people.has(id)) people.set(id, await travelerName(ownership.groupId, id));
+  const describe = (grant: AgentGrant) => ({
+    clientName: grant.clientName,
+    clientVerified: Boolean(grant.clientVerified),
+    redirectHost: grant.redirectHost ?? null,
+    person: people.get(grant.userId) ?? 'A traveler',
+  });
+  const assistants = grants.map(describe);
+  if (!base.isOwner || !ownership.ownerId) return { ...base, connections: [], assistants };
   const approvals = new Map((await store.listDirectApplyApprovals(tripId)).filter((a) => !a.revokedAt && a.approvedBy === ownership.ownerId).map((a) => [a.grantId, a]));
-  const connections: ConnectionView[] = [];
-  for (const grant of await candidateGrants(tripId, ownership.groupId, ownership.ownerId)) {
+  const connections = grants.filter(canAskToApply).map((grant): ConnectionView => {
     const approval = approvals.get(grant.id);
-    connections.push({
-      grantId: grant.id,
-      clientName: grant.clientName,
-      clientVerified: Boolean(grant.clientVerified),
-      redirectHost: grant.redirectHost ?? null,
-      person: await travelerName(ownership.groupId, grant.userId),
-      approved: Boolean(approval),
-      approvedAt: approval?.approvedAt ?? null,
-    });
-  }
-  return { ...base, connections };
+    return { grantId: grant.id, ...describe(grant), approved: Boolean(approval), approvedAt: approval?.approvedAt ?? null };
+  });
+  return { ...base, connections, assistants };
 };
 
 export const setDirectApplyEnabled = async (ownerId: string, role: UserRole, tripId: string, allow: boolean): Promise<void> => {
@@ -124,7 +130,7 @@ export const setDirectApplyEnabled = async (ownerId: string, role: UserRole, tri
 export const approveConnection = async (ownerId: string, role: UserRole, tripId: string, grantId: string): Promise<void> => {
   const { groupId } = await requireOwner(ownerId, tripId);
   await assertCanUseFeature(ownerId, DIRECT_APPLY_FLAG, role);
-  const candidate = (await candidateGrants(tripId, groupId, ownerId)).find((grant) => grant.id === grantId);
+  const candidate = (await tripGrants(tripId, groupId, ownerId)).find((grant) => grant.id === grantId && canAskToApply(grant));
   // The same answer for a grant that does not exist, is revoked, lacks the scope or is not on this trip.
   if (!candidate) throw new PlanningError('CONNECTION_NOT_FOUND', 404, 'Connection not found.');
   await db.agentAuthStore().putDirectApplyApproval({ tripId, grantId, approvedBy: ownerId, approvedAt: new Date().toISOString(), revokedAt: null });

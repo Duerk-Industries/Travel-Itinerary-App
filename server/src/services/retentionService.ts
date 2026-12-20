@@ -20,6 +20,8 @@ export interface RetentionTickResult {
   normalizedTextTombstoned: number;
   /** Analytics/privacy retention schedule (privacyRetentionService); absent when it could not run. */
   privacy?: PrivacyRetentionResult;
+  /** Steps that threw. The others still ran. */
+  failedSteps: string[];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -40,6 +42,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
   const days = Math.max(1, Math.floor(opts.retentionDays ?? INGESTION_RETENTION_DEAD_LETTER_DAYS));
   const cutoffIso = new Date(now.getTime() - days * DAY_MS).toISOString();
 
+  const failedSteps: string[] = [];
   let deadLetterPayloadsDeleted = 0;
   try {
     deadLetterPayloadsDeleted = await deletePayloadsForDeadLetteredJobsOlderThan(cutoffIso);
@@ -47,6 +50,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
       logInfo(`[retention] removed ${deadLetterPayloadsDeleted} dead-lettered import_job_payloads older than ${cutoffIso}`);
     }
   } catch (err) {
+    failedSteps.push('dead_letter_payloads');
     logError('[retention] dead-letter payload sweep failed', err);
   }
 
@@ -57,13 +61,16 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
       logInfo(`[retention] tombstoned ${normalizedTextTombstoned} ingested_documents.normalized_text older than ${cutoffIso}`);
     }
   } catch (err) {
+    failedSteps.push('normalized_text');
     logError('[retention] normalized-text tombstone sweep failed', err);
   }
 
   let privacy: PrivacyRetentionResult | undefined;
   try {
     privacy = await runPrivacyRetention(now);
+    if ('errors' in privacy) failedSteps.push(...privacy.errors);
   } catch (err) {
+    failedSteps.push('privacy');
     logError('[retention] privacy retention failed', err);
   }
 
@@ -81,6 +88,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     // A2A tasks carry trip context and feedback an outside agent asked for: each expires 30 days after it last changed.
     await agentAuthStore().pruneA2aTasks(now.toISOString(), 1000);
   } catch (err) {
+    failedSteps.push('assistant_records');
     logError('[retention] oauth record sweep failed', err);
   }
 
@@ -105,6 +113,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
       if (removed < 200) break;
     }
   } catch (err) {
+    failedSteps.push('assistant_grants');
     logError('[retention] revoked assistant grant / unused client sweep failed', err);
   }
 
@@ -126,6 +135,7 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
         revokedAgentGrantsPruned,
         unusedOAuthClientsPruned,
         privacy: privacy ?? null,
+        failedSteps,
       },
       reason: null,
     });
@@ -133,13 +143,14 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     logError('[retention] audit log write failed', err);
   }
 
-  return { cutoffIso, deadLetterPayloadsDeleted, normalizedTextTombstoned, privacy };
+  return { cutoffIso, deadLetterPayloadsDeleted, normalizedTextTombstoned, privacy, failedSteps };
 };
 
 let schedulerHandle: ReturnType<typeof setInterval> | null = null;
 
 /**
- * Start the in-process retention scheduler unless disabled via env. Fires on
+ * Start the in-process retention scheduler unless disabled via env. It only helps a server that stays up for a whole
+ * interval. Cloud Run instances come and go, so there Cloud Scheduler calls POST /api/internal/ingestion/retention/run. Fires on
  * a fixed interval (default 24h) and calls `runRetentionTick`. Idempotent;
  * returns `true` if the scheduler started during this call, `false` if it
  * was already running or was skipped by env configuration.

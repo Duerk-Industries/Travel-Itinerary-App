@@ -11,7 +11,7 @@ import { blogEngagementRepository } from '../blog/engagementRepository';
 import { BlogComment, BlogEngagementTargetKind, BLOG_REACTION_EMOJIS, BlogReactionEmoji } from '../blog/engagementTypes';
 import { clearPublicReaction, getPublicVisitorReactions, setPublicReaction } from '../blog/publicReactionRepository';
 import { createBlogReadUrl, blogRenditionKey } from '../services/blogStorageClient';
-import { verifyToken } from '../auth';
+import { verifyCurrentToken } from '../auth';
 import { isFollowerCommentingEnabled, resolveActorMembership } from '../services/blogEngagementService';
 
 const router = Router();
@@ -291,7 +291,7 @@ router.get('/:username/:tripSlug/viewer', async (req, res) => {
   if (!header) return res.json(anonymous);
   let userId: string;
   try {
-    userId = String(verifyToken(String(header).split(' ')[1] ?? '').userId);
+    userId = String((await verifyCurrentToken(String(header).split(' ')[1] ?? '')).userId);
   } catch {
     return res.json(anonymous);
   }

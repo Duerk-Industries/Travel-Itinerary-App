@@ -374,6 +374,16 @@ describe('retentionService', () => {
     });
   });
 
+  it('reports a step that failed, and still runs the others', async () => {
+    const repo = require('../src/ingestion/shared/repository') as typeof import('../src/ingestion/shared/repository');
+    const service = require('../src/services/retentionService') as typeof import('../src/services/retentionService');
+    expect((await service.runRetentionTick()).failedSteps).toEqual([]);
+    jest.spyOn(repo, 'deletePayloadsForDeadLetteredJobsOlderThan').mockRejectedValueOnce(new Error('down'));
+    const result = await service.runRetentionTick();
+    expect(result.failedSteps).toEqual(['dead_letter_payloads']);
+    expect(result.privacy).toBeDefined();
+  });
+
   it('captures non-zero counts in the audit entry when the sweep actually removed rows', async () => {
     const { poolClient } = require('../src/db') as typeof import('../src/db');
     const repo = require('../src/ingestion/shared/repository') as typeof import('../src/ingestion/shared/repository');

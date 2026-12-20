@@ -107,7 +107,10 @@ const logSocketFailure = (action: string, err: unknown): void => {
 export const connectSocket = (token: string): void => {
   try {
     const socket = getSocket();
+    const previous = (socket.auth as { token?: string } | undefined)?.token;
     socket.auth = { token };
+    // A new token means the old session may have ended (a password change): sign in again with the new one.
+    if (previous && previous !== token) socket.disconnect();
     if (!socket.connected) socket.connect();
   } catch (err) {
     logSocketFailure('connect', err);

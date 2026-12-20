@@ -249,15 +249,23 @@ const liveDayFinder = async (tripId: string, inputs: Array<{ wbTarget?: WbTarget
   };
 };
 
-/** This connection's latest open draft that can still take items. One written for dates the trip no longer has cannot. */
-const appendableDraft = async (auth: AgentAuth, tripId: string): Promise<ItineraryDraft | null> => {
+/**
+ * Where a save without a draftId goes: this connection's latest private open draft that can still take items (one written for
+ * dates the trip no longer has cannot). Never a shared draft, because the group would see the items at once; but a retry of a
+ * save that landed before its draft was shared still finds it.
+ */
+const appendTarget = async (auth: AgentAuth, tripId: string, replayOf: (draft: ItineraryDraft) => Promise<number | null>): Promise<{ draft: ItineraryDraft; replayed: number | null } | null> => {
   const { drafts } = await db.itineraryDraftStore().listItineraryDraftsForTrip(tripId, auth.userId, { limit: 25 });
   const trip = await db.getTripById(tripId);
-  for (const draft of drafts) {
-    if (draft.status !== 'open' && draft.status !== 'partially_applied') continue;
-    if (draft.createdBy !== auth.userId || draft.source.grantId !== auth.grantId || draft.source.purpose === 'trip_changes') continue;
+  const own = drafts.filter((draft) => (draft.status === 'open' || draft.status === 'partially_applied')
+    && draft.createdBy === auth.userId && draft.source.grantId === auth.grantId && draft.source.purpose !== 'trip_changes');
+  for (const draft of own.filter((d) => d.visibility === 'group')) {
+    const replayed = await replayOf(draft);
+    if (replayed !== null) return { draft, replayed };
+  }
+  for (const draft of own.filter((d) => d.visibility === 'private')) {
     const latest = await db.itineraryDraftStore().getItineraryDraftRevision(draft.id, draft.latestRevision);
-    if (trip && latest && validateItineraryPayload(latest.payload, trip).ok) return draft;
+    if (trip && latest && validateItineraryPayload(latest.payload, trip).ok) return { draft, replayed: null };
   }
   return null;
 };
@@ -375,9 +383,10 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
     return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
   }
 
-  const target = await appendableDraft(auth, args.tripId);
+  const target = await appendTarget(auth, args.tripId, checkExistingDraftReplay);
+  if (target?.replayed != null) return { ...(await writeResult(actor, args.tripId, target.draft, target.replayed, true)), addedRefs };
   if (target) {
-    return appendToDraft(target.id);
+    return appendToDraft(target.draft.id);
   }
 
   await rateLimited(auth, args.tripId);
@@ -500,9 +509,10 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
     return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
   }
 
-  const target = await appendableDraft(auth, args.tripId);
+  const target = await appendTarget(auth, args.tripId, checkExistingDraftReplay);
+  if (target?.replayed != null) return { ...(await writeResult(actor, args.tripId, target.draft, target.replayed, true)), addedRefs };
   if (target) {
-    return appendToDraft(target.id);
+    return appendToDraft(target.draft.id);
   }
 
   await rateLimited(auth, args.tripId);

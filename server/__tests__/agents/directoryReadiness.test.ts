@@ -63,6 +63,16 @@ describe('directory readiness', () => {
     }
   });
 
+  it('sends the same security headers from the deploy scripts as from firebase.json', () => {
+    const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../firebase.json'), 'utf8'));
+    const wanted = ['/sw.js', '/oauth/**', 'X-Content-Type-Options', 'nosniff', 'strict-origin-when-cross-origin', 'no-referrer', 'no-store, max-age=0', "object-src 'none'", 'upgrade-insecure-requests'];
+    for (const text of wanted) expect(JSON.stringify(config.hosting.headers)).toContain(text);
+    for (const script of ['deploy-common.sh', 'deploy-common.ps1']) {
+      const source = fs.readFileSync(path.join(__dirname, '../../../scripts/lib', script), 'utf8');
+      for (const text of wanted) expect(source).toContain(text);
+    }
+  });
+
   it('labels every tool, and marks the ones that replace or cannot undo something', async () => {
     await setFlag('agent_direct_apply', true);
     await setFlag('agent_share_requests', true);
@@ -77,7 +87,7 @@ describe('directory readiness', () => {
       expect(`${tool.description} ${JSON.stringify(tool.inputSchema)}`).not.toMatch(/gmail|from google maps|accountId/i);
     }
     expect(tools.filter((tool) => tool.annotations?.destructiveHint).map((tool) => tool.name).sort())
-      .toEqual(['apply_draft', 'propose_itinerary', 'propose_trip_changes', 'revise_itinerary', 'share_draft_with_group']);
+      .toEqual(['apply_draft', 'propose_itinerary', 'propose_trip_changes', 'revise_itinerary']);
 
     // Switching sharing off stops a connection that already has the permission.
     await setFlag('agent_share_requests', false);

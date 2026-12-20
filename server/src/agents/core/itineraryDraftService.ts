@@ -257,6 +257,10 @@ export const addRevision = async (
       const written = await tx.getRevision(draftId, payload.basedOnRevision + 1);
       if (written?.operationHash === options.operationHash && written.author.userId === actor.userId) return { draft, revision: written, replayed: true };
     }
+    // A traveler approves what the group sees. Writing to a draft the group already sees would skip that.
+    if (actor.kind === 'agent' && draft.visibility === 'group') {
+      throw new PlanningError('DRAFT_SHARED', 409, 'The group can already see this draft, so an assistant cannot change it. Make a private copy with fork_itinerary_draft or start a new draft, and let the traveler share that one.');
+    }
     if (payload.basedOnRevision !== draft.latestRevision) {
       throw new PlanningError('REVISION_CONFLICT', 409, `This draft is at revision ${draft.latestRevision}. Base your change on it.`);
     }
@@ -323,12 +327,17 @@ export const forkDraft = async (actor: DraftActor, tripId: string, sourceDraftId
   });
 };
 
-export const shareDraft = async (actor: DraftActor, tripId: string, draftId: string): Promise<ItineraryDraft> => runTx(async (tx) => {
+/** Only a person shares a draft. `reviewedRevision` is the latest revision they were shown: sharing stops if there is a newer one. */
+export const shareDraft = async (actor: DraftActor, tripId: string, draftId: string, reviewedRevision?: number): Promise<ItineraryDraft> => runTx(async (tx) => {
+  if (actor.kind !== 'human') throw new PlanningError('HUMAN_REVIEW_REQUIRED', 403, 'Only a traveler can share a draft, in WanderBunnies.');
   await requireMember(tx, tripId, actor.userId);
   const draft = await loadVisibleDraft(tx, draftId, tripId, actor.userId);
   if (draft.createdBy !== actor.userId) throw new PlanningError('DRAFT_FORBIDDEN', 403, 'Only the author can share this draft.');
   if (isClosed(draft)) throw new PlanningError('DRAFT_CLOSED', 409, 'This draft was discarded.');
   if (draft.visibility === 'group') return draft; // one-way and idempotent
+  if (reviewedRevision !== undefined && reviewedRevision !== draft.latestRevision) {
+    throw new PlanningError('REVISION_CONFLICT', 409, 'This draft changed while you were reviewing it. Check the latest version, then share it.');
+  }
   const at = nowIso();
   const shared: ItineraryDraft = { ...draft, visibility: 'group', sharedAt: at, sharedBy: actor.userId, updatedAt: at };
   await tx.putDraft(shared);

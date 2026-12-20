@@ -2698,7 +2698,8 @@ export const updateWebUserPassword = async (
 
   const newSalt = randomBytes(16).toString('hex');
   const newHash = hashPassword(newPassword, newSalt);
-  await p.query(`UPDATE web_users SET password_hash = $1, salt = $2, password_setup_required = FALSE WHERE id = $3`, [newHash, newSalt, userId]);
+  // Sessions issued before this moment stop working (auth.ts).
+  await p.query(`UPDATE web_users SET password_hash = $1, salt = $2, password_setup_required = FALSE, sessions_valid_after = $4 WHERE id = $3`, [newHash, newSalt, userId, Date.now()]);
 };
 
 export const setInitialWebUserPassword = async (userId: string, newPassword: string): Promise<void> => {
@@ -2732,6 +2733,16 @@ export const isPasswordSetupRequired = async (userId: string): Promise<boolean> 
     [userId]
   );
   return Boolean(rows[0]?.passwordSetupRequired);
+};
+
+/** What authentication checks on every request: a pending password setup, and when older sessions were ended (epoch ms). */
+export const getSessionSecurity = async (userId: string): Promise<{ passwordSetupRequired: boolean; sessionsValidAfter: number | null }> => {
+  const { rows } = await getPool().query<{ passwordSetupRequired: boolean; sessionsValidAfter: string | number | null }>(
+    `SELECT password_setup_required as "passwordSetupRequired", sessions_valid_after as "sessionsValidAfter" FROM web_users WHERE id = $1 LIMIT 1`,
+    [userId]
+  );
+  const after = rows[0]?.sessionsValidAfter;
+  return { passwordSetupRequired: Boolean(rows[0]?.passwordSetupRequired), sessionsValidAfter: after == null ? null : Number(after) };
 };
 
 export const hasUserDateOfBirth = async (userId: string): Promise<boolean> => {
