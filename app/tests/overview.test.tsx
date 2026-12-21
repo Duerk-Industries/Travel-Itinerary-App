@@ -360,6 +360,15 @@ describe('Overview UI (nested itinerary)', () => {
       expect(await findByTestId('day-details-back')).toBeTruthy();
     });
 
+    test('opens today when dates arrive or change for the same trip', async () => {
+      const screen = await renderOverview(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, startDate: null, endDate: null }} />);
+      expect(screen.queryByTestId('day-details-back')).toBeNull();
+      screen.rerender(<OverviewTab {...underway} />);
+      expect(await screen.findByTestId('day-details-back')).toBeTruthy();
+      screen.rerender(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, startDate: isoOffset(3), endDate: isoOffset(4) }} />);
+      await waitFor(() => expect(screen.queryByTestId('day-details-back')).toBeNull());
+    });
+
     test('does not open a made-up today for a trip whose dates are not set', async () => {
       const { findByTestId, queryByTestId } = await renderOverview(<OverviewTab {...baseProps}
         trip={{ ...baseProps.trip, startDate: null, endDate: null, durationDays: null }}

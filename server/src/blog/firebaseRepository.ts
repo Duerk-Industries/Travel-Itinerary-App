@@ -671,3 +671,21 @@ export const searchBlog = async (
     .map((item) => ({ id: item.id, localDate: item.localDate, snippet: String(item.body ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240) }))
     .slice(0, limit + 1);
 };
+
+
+export const getMainPicture = async (tripId: string): Promise<string | null> => {
+  return (await getDb().collection('trip_blogs').doc(tripId).get()).data()?.coverAssetId ?? null;
+};
+export const setMainPicture = async (userId: string, tripId: string, assetId: string | null): Promise<void> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
+  await ensureBlog(tripId);
+  const ref = getDb().collection('trip_blogs').doc(tripId);
+  await getDb().runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    tx.update(ref, { coverAssetId: assetId, contentRevision: Number(snapshot.data()?.contentRevision ?? 0)+1, updatedAt: nowIso() });
+  });
+};
+export const getFollowerUserIds = async (tripId: string): Promise<string[]> => {
+  const snapshot = await getDb().collection('trip_followers').where('tripId', '==', tripId).get();
+  return snapshot.docs.map(doc => String(doc.data().followerUserId));
+};

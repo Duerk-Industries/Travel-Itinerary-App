@@ -1,3 +1,4 @@
+import { resolveBlogPhotoNotification } from '../services/blogPhotoNotificationService';
 import { validTimezone } from '../services/notificationTiming';
 import { Router, type Request, type Response, type RequestHandler } from 'express';
 import { z } from 'zod';
@@ -68,6 +69,12 @@ router.get('/:id/open', safe(async (req, res) => {
   if (!row || (row.userId ?? row.user_id) !== owner(req)) { res.status(404).json({ error: 'Update unavailable.' }); return; }
   const tripId = row.tripId ?? row.trip_id;
   if (tripId && !(await ensureUserCanReadTrip(String(tripId), owner(req)))) { res.status(403).json({ error: 'You no longer have access to this trip.' }); return; }
+  if (row.category === 'blog_photos_added') {
+    const ids = Array.isArray(row.payload?.photoAssetIds) ? row.payload.photoAssetIds.filter((value: unknown): value is string => typeof value === 'string') : [];
+    const target = tripId ? await resolveBlogPhotoNotification(owner(req), String(tripId), ids) : null;
+    if (!target) { res.status(404).json({ error: 'These photos are no longer available to you.' }); return; }
+    res.json({ tripId, page: 'blog', blogPhoto: target }); return;
+  }
   const activityId = row.payload?.activityId;
   if (activityId) {
     const activity = await getActivityById(String(activityId));

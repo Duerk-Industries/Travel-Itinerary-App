@@ -6685,6 +6685,15 @@ const styleFactories = {
   dangerLink: { color: c.dangerText, fontSize: 14, paddingVertical: 6, paddingHorizontal: 4 },
   spinner: { color: c.onCta },
   }),
+  blogMainPicture: ({ colors: c }: AppTheme, {}: ThemeStyleValues): any => ({
+    section: { gap: 8, marginVertical: 12 },
+    image: { width: '100%', height: 240, borderRadius: 12, backgroundColor: c.surfaceMuted },
+    thumbnail: { width: 88, height: 88, borderRadius: 8 },
+    photos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 8 },
+    text: { color: c.text, fontSize: 14, lineHeight: 20 },
+    error: { color: c.dangerText, fontSize: 14, lineHeight: 20 },
+    button: { minHeight: 44, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: c.border, justifyContent: 'center' },
+  }),
   itineraryDraftsPanel: ({ colors: c }: AppTheme, {}: ThemeStyleValues): any => ({
   reviewInput: { borderWidth: 1, borderColor: c.border, borderRadius: 6, padding: 8, minHeight: 44, color: c.text, backgroundColor: c.background },
   banner: { borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 12, marginVertical: 8, backgroundColor: c.surface, gap: 4 },

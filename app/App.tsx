@@ -1,3 +1,4 @@
+import type { BlogPhotoFocus } from '../server/src/types';
 import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
 import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
 import { OAuthConsentTab } from './tabs/oauthConsent';
@@ -684,7 +685,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const connection = useConnectionState();
   const offlineReadOnly = offlineMode || connection.status === 'offline';
   // userEmail / userId / userRole are owned by useAuthSession (declared above).
-  const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(null);
+  const [blogPhotoFocus, setBlogPhotoFocus] = useState<BlogPhotoFocus | null>(null);
+  const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+    const id = new URLSearchParams(window.location.search).get('notificationId');
+    return id && /^[A-Za-z0-9_-]{8,100}$/.test(id) ? id : null;
+  });
   const [chatNotificationRequest, setChatNotificationRequest] = useState<{ tripId: string; key: number } | null>(null);
   const [shareTripModalOpen, setShareTripModalOpen] = useState(false);
   const [draftHistoryOpen, setDraftHistoryOpen] = useState(false);
@@ -3684,7 +3690,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
             <View style={[styles.topRight, isNarrowLayout && !showBottomTabs && styles.topRightNarrow, showBottomTabs && styles.topBarActionsPhone]}>
               <OfflineSaveButton controller={offlineSave} theme={theme} />
               {!offlineReadOnly && <NotificationInbox backendUrl={backendUrl} token={userToken} openNotificationId={pendingNotificationId} onOpenHandled={() => setPendingNotificationId(null)} onOpen={target => {
-                if (target.tripId) setActiveTripId(target.tripId);
+                if (target.tripId) { setActiveTripId(target.tripId); setSelectedFollowedTripId(followedTripById.has(target.tripId) ? target.tripId : null); }
+                if (target.blogPhoto) setBlogPhotoFocus(target.blogPhoto);
                 if (target.openChat && target.tripId) setChatNotificationRequest({ tripId: target.tripId, key: Date.now() });
                 if (target.draftId && target.tripId) setOpenDraftLink({ tripId: target.tripId, draftId: target.draftId, revision: null });
                 requestPageChange(target.page);
@@ -3832,6 +3839,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           {activePage === 'blog'
             ? renderBoundedPage(
                 <TripBlogTab
+                  focusPhoto={blogPhotoFocus?.tripId === activeTripId ? blogPhotoFocus : null}
+                  onPhotoFocusHandled={() => setBlogPhotoFocus(null)}
                   backendUrl={backendUrl}
                   headers={headers}
                   activeTripId={activeTripId}

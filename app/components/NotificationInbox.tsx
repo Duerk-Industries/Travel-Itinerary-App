@@ -7,15 +7,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, TextInput, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
-import type { Notification, NotificationPreferences } from '../../server/src/types';
+import type { Notification, NotificationPreferences, BlogPhotoFocus } from '../../server/src/types';
 import { getSocket } from '../utils/socket';
 import { registerForPushNotificationsAsync } from '../utils/pushNotifications';
 import { useAccountScopeKey } from '../hooks/useAccountScopeKey';
 
 type InboxRow = Pick<Notification, 'id' | 'category' | 'title' | 'body' | 'createdAt' | 'readAt'>;
-const LABELS: Record<string, string> = { import_result: 'Imported bookings', cancellation_deadline: 'Cancellation deadlines', ai_finished: 'Itinerary ready', trip_digest: 'Daily summary', activity_recap: 'Activity recap', blog_visibility: 'Blog going public', itinerary_draft_shared: 'Itinerary drafts shared', itinerary_draft_applied: 'Itinerary drafts applied', itinerary_draft_revised: 'Itinerary draft revisions (in app only)' };
+const LABELS: Record<string, string> = { import_result: 'Imported bookings', cancellation_deadline: 'Cancellation deadlines', ai_finished: 'Itinerary ready', trip_digest: 'Daily summary', activity_recap: 'Activity recap', blog_photos_added: 'New trip photos', blog_visibility: 'Blog going public', itinerary_draft_shared: 'Itinerary drafts shared', itinerary_draft_applied: 'Itinerary drafts applied', itinerary_draft_revised: 'Itinerary draft revisions (in app only)' };
 type Props = {
-  backendUrl: string; token: string; openNotificationId?: string | null; onOpenHandled?: () => void; onOpen: (target: { tripId: string | null; page: 'ingest' | 'blog' | 'overview'; activityId?: string; openChat?: boolean; draftId?: string | null }) => void;
+  backendUrl: string; token: string; openNotificationId?: string | null; onOpenHandled?: () => void; onOpen: (target: { tripId: string | null; page: 'ingest' | 'blog' | 'overview'; activityId?: string; openChat?: boolean; draftId?: string | null; blogPhoto?: BlogPhotoFocus }) => void;
 };
 function Inbox({ backendUrl, token, onOpen, openNotificationId, onOpenHandled }: Props) {
   const _styleTheme = useStyleTheme();

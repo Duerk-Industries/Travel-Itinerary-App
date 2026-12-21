@@ -5,6 +5,9 @@ import * as postgresMedia from './postgresMediaRepository';
 import * as firebaseMedia from './firebaseMediaRepository';
 
 export interface BlogRepository {
+  getMainPicture: typeof postgres.getMainPicture;
+  setMainPicture: typeof postgres.setMainPicture;
+  getFollowerUserIds: typeof postgres.getFollowerUserIds;
   getBlog: typeof postgres.getBlog;
   getBlogCapabilities: typeof postgres.getBlogCapabilities;
   createBlogTextItem: typeof postgres.createBlogTextItem;

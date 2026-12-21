@@ -297,7 +297,7 @@ export const listMedia = async (userId: string, tripId: string): Promise<BlogMed
   const rows = await queryBlog<any>(
     `SELECT a.*, i.id AS blog_item_id, i.kind_key, ia.position, d.local_date, FALSE AS is_highlight
      FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id LEFT JOIN blog_days d ON d.id = i.blog_day_id
-     WHERE a.trip_id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL ORDER BY d.local_date ASC, i.sort_key ASC, ia.position ASC`,
+     WHERE a.trip_id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL ${access.access === 'member' ? '' : "AND i.audience IN ('followers','public') AND a.state='ready' AND a.moderation_state <> 'blocked'"} ORDER BY d.local_date ASC, i.sort_key ASC, ia.position ASC`,
     [tripId]
   );
   return rows.rows.map(mapAsset);

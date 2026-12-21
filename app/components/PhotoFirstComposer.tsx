@@ -35,7 +35,7 @@ type Props = {
   defaultDayDate?: string;
   defaultTags?: string[];
   onClose: () => void;
-  onCommitted: (summary: { succeeded: number; failed: number; quotaBlocked: boolean }) => void;
+  onCommitted: (summary: { succeeded: number; failed: number; quotaBlocked: boolean; tripId?: string; photoAssetIds?: string[] }) => void;
   styles: any;
   theme?: any;
   textColor?: string;
@@ -155,6 +155,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
       if (!day) continue;
       byDay.set(day, [...(byDay.get(day) ?? []), file]);
     }
+    const photoAssetIds: string[] = [];
     let succeeded = 0;
     let failed = 0;
     let quotaBlocked = false;
@@ -165,6 +166,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
         tags: defaultTags,
         onProgress: (current) => setProgress({ current: done + current, total: included.length }),
       });
+      photoAssetIds.push(...(result.assets ?? []).filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id));
       succeeded += result.succeeded;
       failed += result.failed;
       errors.push(...result.errors);
@@ -177,10 +179,10 @@ const PhotoFirstComposer: React.FC<Props> = ({
     if (failed > 0 && !quotaBlocked) {
       setMessage(errors[0] || `${failed} photo${failed === 1 ? '' : 's'} failed to upload.`);
       setPhase('ready');
-      if (succeeded > 0) onCommitted({ succeeded, failed: 0, quotaBlocked: false });
+      if (succeeded > 0) onCommitted({ succeeded, failed: 0, quotaBlocked: false, tripId: context.tripId, photoAssetIds });
       return;
     }
-    onCommitted({ succeeded, failed, quotaBlocked });
+    onCommitted({ succeeded, failed, quotaBlocked, tripId: context.tripId, photoAssetIds });
   };
 
   const dayChips = (clientId: string) => (

@@ -1,3 +1,4 @@
+import type { BlogMainPicture } from '../../server/src/types';
 // @ts-nocheck
 import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from './IconText';
@@ -51,6 +52,7 @@ type PublicBlogDay = {
 };
 
 type PublicBlogPayload = {
+  cover?: BlogMainPicture | null;
   title: string;
   subtitle: string | null;
   introduction: string | null;
@@ -178,7 +180,7 @@ const DayEngagementFooter: React.FC<{
   // Comments added or hidden from this page since the counts were loaded.
   const [delta, setDelta] = useState(0);
 
-  const authHeaders = access ? { Authorization: `Bearer ${access.token}` } : {};
+  const authHeaders: Record<string, string> = access ? { Authorization: `Bearer ${access.token}` } : {};
   const postComment = async () => {
     if (!access || !draft.trim() || posting) return;
     setPosting(true);
@@ -529,17 +531,12 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     return () => { cancelled = true; };
   }, [backendUrl, username, tripSlug, state.status, visitorKey]);
 
-  // The trip's own most-loved photo isn't in this payload (no engagement data on the public
-  // document endpoint) — the first available photo, in day order, is a reasonable stand-in for a
-  // cover image without a second request.
+  // The server resolves the selected blog cover or the shared itinerary picture.
+  // Never turn the first day's uploaded photo into an implicit trip cover.
   const coverPhoto = useMemo(() => {
-    const tripCover = state.blog?.tripPhotos?.find((photo) => photo.primaryUrl);
-    if (tripCover) return tripCover;
-    for (const day of state.blog?.days ?? []) {
-      const photo = day.items.find((item) => item.mediaKind === 'photo' && item.primaryUrl);
-      if (photo) return photo;
-    }
-    return null;
+    const cover = state.blog?.cover;
+    if (cover?.url) return { assetId: cover.assetId, primaryUrl: cover.url, altText: 'Trip main picture', caption: null };
+    return state.blog?.tripPhotos?.find(photo => photo.primaryUrl) ?? null;
   }, [state.blog]);
 
   const displayFont = fontsLoaded ? themeFontFamilies.display : undefined;
@@ -584,7 +581,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const dayNumber = (localDate: string) => dateIndex(localDate) - dateIndex(blog.days[0].localDate) + 1;
   const mediaOf = (item: PublicBlogItem): PublicBlogItem[] => (item.kindKey === 'core.gallery' ? item.assets ?? [] : [item]);
   const photoCount = blog.days.flatMap((day) => day.items.flatMap(mediaOf)).filter((item) => item.mediaKind === 'photo' && item.primaryUrl).length;
-  const tripPhotos = (blog.tripPhotos ?? []).filter((photo) => photo.primaryUrl && photo !== coverPhoto);
+  const tripPhotos = (blog.tripPhotos ?? []).filter((photo) => photo.primaryUrl && photo.primaryUrl !== coverPhoto?.primaryUrl);
   const firstDate = blog.days[0]?.localDate;
   const lastDate = blog.days[blog.days.length - 1]?.localDate;
   const metaLine = [

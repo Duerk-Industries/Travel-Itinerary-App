@@ -8,7 +8,7 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // Tiled grid of every photo/video for a day, opened by tapping the DayMediaGallery default view.
 // Tapping a photo tile enlarges it inline; tapping a video tile plays it inline (via the same
 // platform-conditional BlogMediaPreview branch the default view already uses).
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
@@ -18,6 +18,7 @@ import BlogCommentThread from './BlogCommentThread';
 
 type DayMediaLightboxProps = {
   visible: boolean;
+  initialAssetId?: string | null;
   items: any[];
   onClose: () => void;
   dayDate?: string;
@@ -61,7 +62,7 @@ type DayMediaLightboxProps = {
 const WIDE_LAYOUT_MIN_WIDTH = layoutMetrics.DayMediaLightbox_WIDE_LAYOUT_MIN_WIDTH;
 
 const DayMediaLightbox = ({
-  visible, items, onClose, dayDate, styles, textColor, mutedColor, borderColor: _borderColorOverride, backgroundColor,
+  visible, items, onClose, dayDate, initialAssetId = null, styles, textColor, mutedColor, borderColor: _borderColorOverride, backgroundColor,
   canRemove = false, removing = false, onRemove = () => {},
   canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, theme: _providedTheme,
   currentUserId = null, canModerate = false, audienceLabel = null, getComments,
@@ -72,6 +73,12 @@ const DayMediaLightbox = ({
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const borderColor = _borderColorOverride ?? themeStyle('components_DayMediaLightbox_32', {  }, (theme ?? _styleTheme));
   const [expandedIndex, setExpandedIndex] = useState(null);
+  useEffect(() => {
+    if (visible && initialAssetId) {
+      const index = items.findIndex(item => (item.assetId ?? item.id) === initialAssetId);
+      setExpandedIndex(index < 0 ? null : index);
+    }
+  }, [visible, initialAssetId, items]);
   const { width } = useWindowDimensions();
   const wideLayout = width >= WIDE_LAYOUT_MIN_WIDTH;
 

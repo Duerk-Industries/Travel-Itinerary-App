@@ -39,11 +39,11 @@ const DOC = {
   ],
 };
 
-const installFetch = () => {
+const installFetch = (document: unknown = DOC) => {
   (global as any).fetch = jest.fn((url: string) => {
     const u = String(url);
     if (u.includes('/public/blog/') && !u.includes('/engagement') && !u.endsWith('/maps') && !u.endsWith('/viewer')) {
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(DOC) });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(document) });
     }
     return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
   });
@@ -51,6 +51,22 @@ const installFetch = () => {
 
 describe('PublicTripBlogPage layout', () => {
   afterEach(() => { jest.clearAllMocks(); });
+
+  it('uses the resolved itinerary cover rather than the first daily photo', async () => {
+    installFetch({ ...DOC, cover: { assetId: null, url: 'https://img.test/itinerary.jpg', source: 'itinerary' } });
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
+    const image = await screen.findByLabelText('Trip main picture');
+    expect(image.props.source.uri).toBe('https://img.test/itinerary.jpg');
+    expect(screen.getByTestId('public-blog-photo-a1')).toBeTruthy();
+  });
+
+  it('does not promote a daily photo when there is no itinerary cover', async () => {
+    installFetch();
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
+    await screen.findByText('Two Weeks in Brazil');
+    expect(screen.queryByLabelText('Trip main picture')).toBeNull();
+    expect(screen.getByTestId('public-blog-photo-a1')).toBeTruthy();
+  });
 
   it('puts the whole blog in one scrolling area', async () => {
     installFetch();

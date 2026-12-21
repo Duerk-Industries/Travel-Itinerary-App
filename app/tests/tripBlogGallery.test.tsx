@@ -68,6 +68,21 @@ describe('TripBlogTab gallery rendering', () => {
     <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={false} />
   );
 
+  it('loads a later notification day and opens the specific new photo', async () => {
+    const later = { ...blogBody.days[0], id: 'later-day', localDate: '2026-09-10', items: [{ ...galleryItem, assets: [galleryAsset('new-photo', 0)] }] };
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('date=2026-09-10')) return jsonResponse({ ...blogBody, days: [later] });
+      if (url.includes('/blog?')) return jsonResponse(blogBody);
+      return jsonResponse({}, 404);
+    });
+    const handled = jest.fn();
+    const screen = render(<TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly focusPhoto={{ tripId, dayDate: '2026-09-10', assetId: 'new-photo' }} onPhotoFocusHandled={handled} />);
+    expect(await screen.findByTestId('blog-day-2026-09-10')).toBeTruthy();
+    expect(await screen.findByText('‹ Back to all photos')).toBeTruthy();
+    expect(handled).toHaveBeenCalled();
+  });
+
   it('flattens a gallery item into the combined day view: every asset shown as its own mosaic tile', async () => {
     const { findByTestId } = renderTab();
     // The gallery's three assets are combined into one browsable day mosaic, not rendered as

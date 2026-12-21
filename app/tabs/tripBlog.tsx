@@ -1,4 +1,6 @@
 // @ts-nocheck
+import BlogMainPicture from '../components/BlogMainPicture';
+import BlogPhotoUpdateNotice from '../components/BlogPhotoUpdateNotice';
 import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from '../components/IconText';
 import { useLayoutBreakpoints } from '../hooks/useLayoutBreakpoints';
@@ -8,7 +10,6 @@ import { themeFontFamilies, resolveComponentTheme as resolveStyleTheme, themeSty
 
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
-// @ts-nocheck
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ImageBackground, Linking, Platform, RefreshControl, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
@@ -83,7 +84,7 @@ const isRichTextEmpty = (html) => !String(html || '').replace(/<[^>]*>/g, '').re
 const isUnavailableVoiceNote = (item) =>
   (item?.mediaKind === 'audio' || item?.kindKey === 'media.audio') && (item.state !== 'ready' || !item.primaryUrl);
 
-const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
+const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as import("../../server/src/types").BlogPhotoFocus | null, onPhotoFocusHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
   const finalTripDay = String(tripEndDate ?? trips.find((trip) => trip.id === activeTripId)?.endDate ?? '').slice(0, 10);
   const canReliveTrip = /^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && currentDay > finalTripDay;
@@ -119,6 +120,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [blog, setBlog] = useState(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [photoUpdate, setPhotoUpdate] = useState<{ tripId: string; assetIds: string[]; scope: string } | null>(null);
   const [voiceUploadFailures, setVoiceUploadFailures] = useState({});
   const [uploadProgress, setUploadProgress] = useState(null);
   const [drafts, setDrafts] = useState({});
@@ -159,6 +161,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [editMode, setEditMode] = useState(false);
   const [settingCoverForDay, setSettingCoverForDay] = useState(null);
   const [lightboxDay, setLightboxDay] = useState(null);
+  const [lightboxAsset, setLightboxAsset] = useState(null);
+  const [notificationReading, setNotificationReading] = useState(false);
+  const photoFocusRequest = useRef(null);
+  const dayPositions = useRef({});
   const [capabilities, setCapabilities] = useState({});
   const [recap, setRecap] = useState(null);
   const [recapBusy, setRecapBusy] = useState(false);
@@ -222,7 +228,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // Only a genuinely public blog gets the public-only projection. Keeping this distinction here
   // also means the private/pending-consent preview cannot accidentally hide content merely because
   // the user is not currently editing.
-  const publicPreview = !editMode && blog?.visibilityState === 'public';
+  const publicPreview = !editMode && !notificationReading && blog?.visibilityState === 'public';
   // Followers may comment on content they can access. Reactions belong to the reading view,
   // including the authenticated public preview; the server enforces each target's audience.
   const canEngage = !publicPreview;
@@ -447,7 +453,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const days = Array.isArray(data.days) ? data.days : [];
       setBlog((current) => {
         if (!nextCursor || !current) return data;
-        return { ...data, days: [...current.days, ...days] };
+        return { ...data, days: [...new Map([...current.days, ...days].map(day => [day.localDate, day])).values()].sort((a, b) => a.localDate.localeCompare(b.localDate)) };
       });
       // Seeds the normalized engagement store from this response's embedded `engagement` fields
       // (architecture §5.4) — never a second fetch. A no-op object when the reactions flag is
@@ -461,6 +467,35 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       if (!silent && isCurrent()) setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!focusPhoto || focusPhoto.tripId !== activeTripId || loading || !blog) return;
+    const key = `${blogReadScope}:${focusPhoto.assetId}`;
+    if (photoFocusRequest.current === key) return;
+    photoFocusRequest.current = key;
+    let live = true;
+    const focus = async () => {
+      try {
+        if (focusPhoto.dayDate && !blog.days.some(day => day.localDate === focusPhoto.dayDate)) {
+          const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?date=${encodeURIComponent(focusPhoto.dayDate)}`, { headers });
+          if (!response.ok) throw new Error('These photos are no longer available.');
+          const data = await response.json();
+          if (!live || blogReadScopeRef.current !== blogReadScope) return;
+          setBlog(current => ({ ...current, days: [...new Map([...current.days, ...(data.days || [])].map(day => [day.localDate, day])).values()].sort((a, b) => a.localDate.localeCompare(b.localDate)) }));
+        }
+        if (!live || blogReadScopeRef.current !== blogReadScope) return;
+        setNotificationReading(true);
+        setLightboxAsset(focusPhoto.assetId);
+        setLightboxDay(focusPhoto.dayDate);
+        scrollRef.current?.scrollTo({ y: Math.max(0, (dayPositions.current[focusPhoto.dayDate] || 0) - 16), animated: true });
+        onPhotoFocusHandled();
+      } catch (error) {
+        if (live && blogReadScopeRef.current === blogReadScope) { alertMessage('New trip photos', error.message); onPhotoFocusHandled(); }
+      }
+    };
+    void focus();
+    return () => { live = false; if (photoFocusRequest.current === key) photoFocusRequest.current = null; };
+  }, [focusPhoto, loading, blogReadScope]);
 
   useBlogMediaUrlRefresh(blog, () => load(null, true));
 
@@ -842,7 +877,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpenActivityCapture, canEdit, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
 
-  const handleComposerCommitted = async ({ succeeded, failed, quotaBlocked }) => {
+  const handleComposerCommitted = async ({ succeeded, failed, quotaBlocked, tripId, photoAssetIds }) => {
+    if (blogReadScopeRef.current !== blogReadScope) return;
+    if (photoAssetIds?.length) setPhotoUpdate({ tripId: tripId || uploadTripId || activeTripId, assetIds: photoAssetIds, scope: blogReadScope });
     closePhotoComposer();
     if (quotaBlocked) {
       const plans = await fetchBillingPlans(backendUrl, headers.Authorization?.replace('Bearer ', ''));
@@ -878,6 +915,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         supported,
         { onProgress: (current, total) => setUploadProgress({ current, total }) }
       );
+      const photoIds = result.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
+      if (photoIds.length && blogReadScopeRef.current === blogReadScope) setPhotoUpdate({ tripId: activeTripId, assetIds: photoIds, scope: blogReadScope });
       if (result.quotaBlocked) {
         const plans = await fetchBillingPlans(backendUrl, headers.Authorization?.replace('Bearer ', ''));
         setStoragePlans(plans.filter(p => p.planKey.startsWith('storage_')));
@@ -946,6 +985,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       setUploading(true);
       const uploadResult = await uploadBlogFiles({ backendUrl, headers, tripId: activeTripId }, dayDate, [pickedFile]);
       setUploading(false);
+      const capturedPhotoIds = uploadResult.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
+      if (capturedPhotoIds.length && blogReadScopeRef.current === blogReadScope) setPhotoUpdate({ tripId: activeTripId, assetIds: capturedPhotoIds, scope: blogReadScope });
       if (uploadResult.quotaBlocked) {
         const plans = await fetchBillingPlans(backendUrl, headers.Authorization?.replace('Bearer ', ''));
         setStoragePlans(plans.filter((p) => p.planKey.startsWith('storage_')));
@@ -1056,6 +1097,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     setItemConflicts({});
     setCursor(null);
     setEditMode(false);
+    setLightboxDay(null);
+    setLightboxAsset(null);
+    setNotificationReading(false);
+    dayPositions.current = {};
     setAddingDay(null);
     setCapabilities({});
     setRecap(null);
@@ -1569,9 +1614,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             </TouchableOpacity> : null}
           </View>
         ) : null}
-        {blog?.tripPhotos?.map((photo) => (
-          <Image key={photo.assetId || photo.id} accessibilityLabel={photo.altText || 'Trip picture'} source={{ uri: photo.primaryUrl || photo.thumbnailUrl }} style={themeStyle('tabs_tripBlog_layout1', {  }, (theme ?? _styleTheme))} resizeMode="cover" />
-        ))}
+        <BlogMainPicture tripId={activeTripId} backendUrl={backendUrl} headers={headers} styles={styles} canEdit={canEdit}
+          cover={blog?.cover} photos={[...(blog?.tripPhotos ?? []), ...visibleDays.flatMap(day => mediaForDay(day))]} onChanged={() => void load()} />
+        {(blog?.tripPhotos?.length ?? 0) > 0 ? <>
+          <DayMediaGallery items={blog.tripPhotos} onOpenLightbox={() => { setLightboxAsset(null); setLightboxDay('trip'); }} styles={styles} theme={theme} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} backgroundColor={inputColor} />
+          <DayMediaLightbox visible={lightboxDay === 'trip' || Boolean(lightboxAsset && !lightboxDay)} initialAssetId={lightboxAsset} items={blog.tripPhotos} onClose={() => { setLightboxDay(null); setLightboxAsset(null); }} styles={styles} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} backgroundColor={inputColor} />
+        </> : null}
+        {!readOnly && photoUpdate?.scope === blogReadScope ? <BlogPhotoUpdateNotice key={photoUpdate.assetIds.join(',')} backendUrl={backendUrl} headers={headers} tripId={photoUpdate.tripId} assetIds={photoUpdate.assetIds} onDismiss={() => setPhotoUpdate(null)} /> : null}
         {visibleDays.map((day) => {
           const dayMetaDraft = dayMetaDrafts[day.localDate];
           const dayMetaConflict = dayMetaConflicts[day.localDate];
@@ -1589,6 +1638,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           <View
             key={day.id}
             testID={`blog-day-${day.localDate}`}
+            onLayout={event => {
+              dayPositions.current[day.localDate] = event.nativeEvent.layout.y;
+              if (lightboxAsset && lightboxDay === day.localDate) scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
+            }}
             style={themeStyle('tabs_tripBlog_50', { canEdit: canEdit, theme: theme, surfaceColor: surfaceColor, borderColor: borderColor }, (theme ?? _styleTheme))}
           >
             {showHeroHeader ? (
@@ -1904,7 +1957,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         canSetCover={!readOnly}
                         settingCover={settingCoverForDay === day.localDate}
                         onSetCover={(item) => setDayCover(day.localDate, item)}
-                        onOpenLightbox={() => setLightboxDay(day.localDate)}
+                        onOpenLightbox={() => { setLightboxAsset(null); setLightboxDay(day.localDate); }}
                         canRemove={canEdit}
                         removing={deleting}
                         onRemove={(item) => requestRemoval(item)}
@@ -1958,9 +2011,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   ))}
                   <DayMediaLightbox
                     visible={lightboxDay === day.localDate}
+                    initialAssetId={lightboxAsset}
                     items={readyMedia}
                     dayDate={day.localDate}
-                    onClose={() => setLightboxDay(null)}
+                    onClose={() => { setLightboxDay(null); setLightboxAsset(null); }}
                     styles={styles}
                     textColor={textColor}
                     mutedColor={mutedColor}

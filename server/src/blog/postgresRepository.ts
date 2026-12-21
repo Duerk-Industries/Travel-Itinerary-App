@@ -849,3 +849,18 @@ export const searchBlog = async (
   );
   return result.rows.map((row) => ({ id: String(row.id), localDate: String(row.local_date), snippet: String(row.body ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240) }));
 };
+
+
+export const getMainPicture = async (tripId: string): Promise<string | null> => {
+  const row = await queryBlog<{ cover_asset_id: string | null }>('SELECT cover_asset_id FROM trip_blogs WHERE trip_id = $1', [tripId]);
+  return row.rows[0]?.cover_asset_id ?? null;
+};
+export const setMainPicture = async (userId: string, tripId: string, assetId: string | null): Promise<void> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
+  await ensureBlog(tripId);
+  await queryBlog('UPDATE trip_blogs SET cover_asset_id=$2, content_revision=content_revision+1, updated_at=NOW() WHERE trip_id=$1', [tripId, assetId]);
+};
+export const getFollowerUserIds = async (tripId: string): Promise<string[]> => {
+  const result = await queryBlog<{ follower_user_id: string }>('SELECT follower_user_id FROM trip_followers WHERE trip_id=$1', [tripId]);
+  return result.rows.map(row => row.follower_user_id);
+};

@@ -1576,12 +1576,15 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   // range, so a previous trip's cards cannot be mistaken for this one's.
   const openedTodayForTrip = useRef<string | null>(null);
   useEffect(() => {
-    if (!trip?.id || !trip.startDate || !trip.endDate || openedTodayForTrip.current === trip.id || !dayCards.length) return;
+    if (!trip?.id) return;
+    const focusKey = `${trip.id}:${trip.startDate ?? ''}:${trip.endDate ?? ''}:${localIsoDate()}`;
+    if (openedTodayForTrip.current === focusKey) return;
+    if (!trip.startDate || !trip.endDate) { openedTodayForTrip.current = focusKey; setSelectedDay(null); return; }
+    if (!dayCards.length) return;
     const matchesRange = dayCards.length === allDates.length && dayCards.every((card, idx) => card.date === allDates[idx]);
     if (!matchesRange) return;
-    openedTodayForTrip.current = trip.id;
-    const today = dayToOpen(dayCards.map((card) => card.date), localIsoDate());
-    if (today) setSelectedDay(today);
+    openedTodayForTrip.current = focusKey;
+    setSelectedDay(dayToOpen(dayCards.map((card) => card.date), localIsoDate()));
   }, [trip?.id, trip?.startDate, trip?.endDate, dayCards, allDates]);
 
   useEffect(() => {

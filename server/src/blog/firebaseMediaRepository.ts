@@ -200,9 +200,11 @@ export const getAssetForProcessing = async (assetId: string): Promise<{ id: stri
 };
 
 export const listMedia = async (userId: string, tripId: string): Promise<BlogMediaAsset[]> => {
-  if (!(await ensureUserCanReadTrip(tripId, userId))) throw new Error('Not authorized to view this trip');
+  const access = await ensureUserCanReadTrip(tripId, userId);
+  if (!access) throw new Error('Not authorized to view this trip');
   const db = getDb();
   const snap = await db.collection('blog_media_assets').where('tripId', '==', tripId).get();
+  const blocked = new Set(snap.docs.filter(doc => doc.data().moderationState === 'blocked').map(doc => doc.id));
   const assets = snap.docs.map((doc) => map(doc.data(), doc.id)).filter((asset) => asset.state !== 'deleted');
   // Exclude assets whose underlying blog_items row was soft-deleted (e.g. via "Remove" in the UI)
   // — without this check a "deleted" photo/video reappears on the next load, since deleting only
@@ -213,10 +215,11 @@ export const listMedia = async (userId: string, tripId: string): Promise<BlogMed
     // One batched read instead of a round trip per item.
     const itemSnaps = await db.getAll(...itemIds.map((itemId) => db.collection('blog_items').doc(itemId)));
     for (const itemSnap of itemSnaps) {
-      if (itemSnap.exists && (itemSnap.data() as any)?.deletedAt != null) deletedItemIds.add(itemSnap.id);
+      const item = itemSnap.data();
+      if (!itemSnap.exists || item?.deletedAt != null || (access.access !== 'member' && !['public','followers'].includes(item?.audience))) deletedItemIds.add(itemSnap.id);
     }
   }
-  return assets.filter((asset) => !deletedItemIds.has(asset.blogItemId));
+  return assets.filter((asset) => !deletedItemIds.has(asset.blogItemId) && (access.access === 'member' || (asset.state === 'ready' && !blocked.has(asset.id))));
 };
 // Removes a single asset from a gallery (not for standalone media.photo/media.video items — those
 // are removed whole via DELETE /blog/items/:itemId). If it was the last asset in its gallery, the

@@ -23,6 +23,10 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { suggestBlogMediaCaption } from '../services/blogCaptionSuggestionService';
 import { transcribeAndCleanCaption } from '../services/blogVoiceCaptionService';
 import { normalizeBlogTags } from '../blog/tags';
+import { z } from 'zod';
+import { resolveBlogMainPicture } from '../services/blogMainPictureService';
+import { notifyBlogPhotoFollowers } from '../services/blogPhotoNotificationService';
+import { HttpRateLimitExceededError } from '../services/httpRateLimitService';
 
 const router = Router();
 router.use(authenticate);
@@ -91,6 +95,7 @@ const attachMediaUrls = async (assets: any[]): Promise<any[]> => Promise.all(ass
 }));
 
 const errorResponse = (res: any, err: any): void => {
+  if (err instanceof HttpRateLimitExceededError) { res.status(429).json({ error: 'Please wait before notifying followers again.' }); return; }
   const message = String(err?.message ?? 'Unable to process blog request');
   if (err instanceof ApiLimitExceededError) { res.status(429).json({ error: 'Trip blog is at capacity right now — please try again shortly' }); return; }
   if (/not authorized/i.test(message)) res.status(403).json({ error: message });
@@ -271,7 +276,10 @@ router.get('/:tripId/blog', async (req, res) => {
       return;
     }
     const tripPhotos = mediaItems.filter((item) => !item.dayDate && item.mediaKind === 'photo' && item.state === 'ready').sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
-    res.json({ ...blog, tripPhotos, tripCover: tripPhotos[0] ?? null, publicPath });
+    const selection = await blogRepository().getMainPicture(req.params.tripId);
+    const selectedMedia = await attachMediaUrls(allMedia.filter(asset => asset.id === selection && asset.state === 'ready' && asset.mediaKind === 'photo'));
+    const mainPicture = await resolveBlogMainPicture(req.params.tripId, [...mediaItems, ...selectedMedia], tripPhotos, selection);
+    res.json({ ...blog, tripPhotos, tripCover: tripPhotos[0] ?? null, publicPath, ...mainPicture });
     const elapsedMs = Date.now() - startedAt;
     if (elapsedMs > 1500) logInfo(`[blog] slow blog load trip=${req.params.tripId} elapsedMs=${elapsedMs} days=${blog.days.length} mediaSigned=${media.length}`);
   } catch (err) {
@@ -639,6 +647,31 @@ router.use((err: any, _req: any, res: any, next: any) => {
     return;
   }
   next(err);
+});
+
+
+router.put('/:tripId/blog/main-picture', async (req, res) => {
+  try {
+    if (!(await isFeatureEnabled('trip_blog'))) { res.status(404).json({ error: 'Trip blog is not enabled' }); return; }
+    if (!(await ensureUserInTrip(req.params.tripId, userIdOf(req)))) { res.status(403).json({ error: 'Not authorized to edit this trip' }); return; }
+    const input = z.object({ assetId: z.string().uuid().nullable() }).strict().safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: 'Choose a photo or the itinerary picture.' }); return; }
+    if (input.data.assetId) {
+      const media = await blogMediaRepository().listMedia(userIdOf(req), req.params.tripId);
+      if (!media.some(asset => asset.id === input.data.assetId && asset.state === 'ready' && asset.mediaKind === 'photo')) { res.status(400).json({ error: 'Choose a ready photo from this trip.' }); return; }
+    }
+    await blogRepository().setMainPicture(userIdOf(req), req.params.tripId, input.data.assetId);
+    res.status(204).end();
+  } catch (error) { errorResponse(res, error); }
+});
+
+router.post('/:tripId/blog/photo-updates', async (req, res) => {
+  try {
+    if (!(await isFeatureEnabled('trip_blog'))) { res.status(404).json({ error: 'Trip blog is not enabled' }); return; }
+    const input = z.object({ assetIds: z.array(z.string().uuid()).min(1).max(100) }).strict().safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: 'Choose up to 100 newly uploaded photos.' }); return; }
+    res.json(await notifyBlogPhotoFollowers(userIdOf(req), req.params.tripId, input.data.assetIds));
+  } catch (error) { errorResponse(res, error); }
 });
 
 export default router;

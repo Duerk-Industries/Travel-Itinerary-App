@@ -1,3 +1,4 @@
+import { resolveBlogPhotoNotification } from './blogPhotoNotificationService';
 import { quietUntil } from './notificationTiming';
 import { putNotificationWork } from './notificationWorkRepository';
 import { createHash, randomUUID } from 'crypto';
@@ -77,6 +78,10 @@ export const deliverPush = async (entry: any) => {
   const userId = String(notification.user_id ?? notification.userId ?? '');
   const tripId = notification.trip_id ?? notification.tripId;
   if (tripId && !(await ensureUserCanReadTrip(String(tripId), userId))) return;
+  if (notification.category === 'blog_photos_added') {
+    const ids = Array.isArray(notification.payload?.photoAssetIds) ? notification.payload.photoAssetIds : [];
+    if (!tripId || !(await resolveBlogPhotoNotification(userId, String(tripId), ids))) return;
+  }
   const preference = await getNotificationPreference(userId, notification.category);
   if (!preference.push) return;
   const until = quietUntil(preference.quietTiming);
@@ -128,6 +133,10 @@ export const deliverEmail = async (entry: any) => {
   const userId = String(notification.user_id ?? notification.userId ?? '');
   const tripId = notification.trip_id ?? notification.tripId;
   if (tripId && !(await ensureUserCanReadTrip(String(tripId), userId))) return;
+  if (notification.category === 'blog_photos_added') {
+    const ids = Array.isArray(notification.payload?.photoAssetIds) ? notification.payload.photoAssetIds : [];
+    if (!tripId || !(await resolveBlogPhotoNotification(userId, String(tripId), ids))) return;
+  }
   const preference = await getNotificationPreference(userId, notification.category);
   if (!preference.email) return;
   if (!(await isFeatureEnabled('notifications_email', userId))) throw new NotificationDeliveryPaused('Email delivery is paused');
@@ -140,6 +149,6 @@ export const deliverEmail = async (entry: any) => {
     user.email,
     String(notification.title ?? ''),
     String(notification.body ?? ''),
-    notification.deep_link ?? notification.deepLink ?? null
+    notification.category === 'blog_photos_added' ? `/?notificationId=${encodeURIComponent(String(notification.id))}` : notification.deep_link ?? notification.deepLink ?? null
   );
 };

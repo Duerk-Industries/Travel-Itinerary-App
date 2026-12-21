@@ -1,3 +1,4 @@
+import { attachPublicBlogMainPicture } from '../services/blogMainPictureService';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { readBlogMaps } from '../services/blogMapService';
 import { Router } from 'express';
@@ -387,7 +388,7 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
   const responseDays = days.rows.map((d) => ({ localDate: new Date(d.local_date).toISOString().slice(0, 10), headline: d.headline, summary: d.summary, items: byDay.get(String(d.id)) ?? [] }));
   const tripPhotos = (byDay.get('null') ?? []).filter((item) => item.mediaKind === 'photo').reverse();
   await attachPublicMediaUrls([...responseDays, { items: tripPhotos }]);
-  return { tripPhotos, title: meta.title, subtitle: meta.subtitle, introduction: meta.introduction, contentRevision: Number(meta.contentRevision ?? 0), visibilityEpoch: Number(meta.visibilityEpoch ?? 0), days: responseDays };
+  return attachPublicBlogMainPicture(tripId, { tripPhotos, title: meta.title, subtitle: meta.subtitle, introduction: meta.introduction, contentRevision: Number(meta.contentRevision ?? 0), visibilityEpoch: Number(meta.visibilityEpoch ?? 0), days: responseDays });
 };
 
 /** The document the public would see, for a traveler previewing before (or after) publication. */
@@ -396,7 +397,7 @@ export const loadPublicBlogDocument = async (tripId: string): Promise<any | null
     const blog = await loadPublicBlogDocumentFirebase(tripId);
     if (!blog) return null;
     await attachPublicMediaUrls([...blog.days, { items: blog.tripPhotos ?? [] }]);
-    return blog;
+    return attachPublicBlogMainPicture(tripId, blog);
   }
   const [blog, trip] = await Promise.all([
     queryBlog<any>('SELECT title, subtitle, introduction, content_revision, visibility_epoch FROM trip_blogs WHERE trip_id = $1 LIMIT 1', [tripId]),
@@ -431,7 +432,9 @@ router.get('/:username/:tripSlug', async (req, res) => {
     await attachPublicMediaUrls([...blog.days, { items: blog.tripPhotos ?? [] }]);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Robots-Tag', blog.indexingEnabled ? 'index,follow' : 'noindex');
-    return res.json(blog);
+    const resolved = await resolvePublicTripIdFirebase(String(req.params.username), String(req.params.tripSlug));
+    if (!resolved) return res.status(404).json({ error: 'Public blog not found' });
+    return res.json(await attachPublicBlogMainPicture(resolved.tripId, blog));
   }
   const alias = await queryBlog<any>(`SELECT a.trip_id, a.username_slug, a.trip_slug, b.title, b.subtitle, b.introduction, b.content_revision, b.visibility_epoch, b.indexing_enabled FROM blog_public_aliases a JOIN trip_blogs b ON b.trip_id = a.trip_id WHERE a.username_slug = $1 AND a.trip_slug = $2 AND (a.redirect_until IS NULL OR a.redirect_until > NOW()::timestamp) ORDER BY a.canonical DESC LIMIT 1`, [String(req.params.username).toLowerCase(), String(req.params.tripSlug).toLowerCase()]);
   if (!alias.rows[0]) return res.status(404).json({ error: 'Public blog not found' });
