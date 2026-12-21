@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  clearFollowStorage,
+  clearFollowStorageAsync,
   fetchFollowedTripsApi,
   loadFollowCodes,
   loadFollowCodesAsync,
@@ -199,6 +201,13 @@ export const useFollowedTrips = ({
     setFollowCodeError(null);
     setFollowCodePayloads({});
     setPendingFollowCode(null);
+    if (hasWindow()) {
+      clearFollowStorage();
+      window.localStorage.removeItem(pendingFollowCodeStorageKey);
+    } else {
+      void clearFollowStorageAsync();
+      void removeAsync(pendingFollowCodeStorageKey);
+    }
   }, []);
 
   return {

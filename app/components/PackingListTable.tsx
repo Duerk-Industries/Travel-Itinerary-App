@@ -487,11 +487,12 @@ const PackingListTable: React.FC<Props> = ({ backendUrl, headers, tripId, varian
     const printableTitle = printTitle ?? title ?? 'Packing list';
     const html = buildPrintablePackingListHtml(printableTitle, items, travelers);
     const webWindow = globalThis as typeof globalThis & {
-      open?: (url?: string, target?: string) => { document?: { open: () => void; write: (html: string) => void; close: () => void }; focus?: () => void; print?: () => void } | null;
+      open?: (url?: string, target?: string) => { opener?: unknown; document?: { open: () => void; write: (html: string) => void; close: () => void }; focus?: () => void; print?: () => void } | null;
       print?: () => void;
     };
     const printWindow = webWindow.open?.('', '_blank');
     if (printWindow?.document) {
+      printWindow.opener = null;
       printWindow.document.open();
       printWindow.document.write(html);
       printWindow.document.close();

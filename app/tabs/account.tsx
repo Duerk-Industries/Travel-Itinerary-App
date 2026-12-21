@@ -326,6 +326,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
       <TouchableOpacity
         style={[styles.button, styles.smallButton]}
         onPress={() => onNavigate('account')}
+        accessibilityRole="button"
         testID="account-subpage-back"
       >
         <Text style={styles.buttonText}>Back to Profile</Text>
@@ -343,6 +344,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
         <TouchableOpacity
           style={[localStyles(_styleTheme).linkCard, themeStyle('tabs_account_2', { theme: theme }, _styleTheme)]}
           onPress={() => onNavigate('account-preferences')}
+          accessibilityRole="button"
           testID="account-link-preferences"
         >
           <Text style={[localStyles(_styleTheme).linkTitle, themeStyle('tabs_account_3', { theme: theme }, _styleTheme)]}>Preferences</Text>
@@ -351,6 +353,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
         <TouchableOpacity
           style={[localStyles(_styleTheme).linkCard, themeStyle('tabs_account_5', { theme: theme }, _styleTheme)]}
           onPress={() => onNavigate('account-fellow-travelers')}
+          accessibilityRole="button"
           testID="account-link-fellow-travelers"
         >
           <Text style={[localStyles(_styleTheme).linkTitle, themeStyle('tabs_account_6', { theme: theme }, _styleTheme)]}>Fellow Travelers</Text>
@@ -359,6 +362,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
         <TouchableOpacity
           style={[localStyles(_styleTheme).linkCard, themeStyle('tabs_account_8', { theme: theme }, _styleTheme)]}
           onPress={() => onNavigate('account-packing-list')}
+          accessibilityRole="button"
           testID="account-link-packing-list"
         >
           <Text style={[localStyles(_styleTheme).linkTitle, themeStyle('tabs_account_9', { theme: theme }, _styleTheme)]}>Packing List</Text>
@@ -367,6 +371,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
         {aiItineraryGenerationEnabled ? <TouchableOpacity
           style={[localStyles(_styleTheme).linkCard, themeStyle('tabs_account_11', { theme: theme }, _styleTheme)]}
           onPress={() => onNavigate('account-travel-profile')}
+          accessibilityRole="button"
           testID="account-link-travel-profile"
         >
           <Text style={[localStyles(_styleTheme).linkTitle, themeStyle('tabs_account_12', { theme: theme }, _styleTheme)]}>Travel Profile</Text>
@@ -375,6 +380,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
         <TouchableOpacity
           style={[localStyles(_styleTheme).linkCard, themeStyle('tabs_account_14', { theme: theme }, _styleTheme)]}
           onPress={() => onNavigate('account-privacy')}
+          accessibilityRole="button"
           testID="account-link-privacy"
         >
           <Text style={[localStyles(_styleTheme).linkTitle, themeStyle('tabs_account_15', { theme: theme }, _styleTheme)]}>Privacy</Text>
@@ -497,14 +503,14 @@ const AccountTab: React.FC<AccountTabProps> = ({
       <View style={[localStyles(_styleTheme).legalSection, themeStyle('tabs_account_17', { theme: theme }, _styleTheme)]}>
         <Text style={[localStyles(_styleTheme).legalTitle, themeStyle('tabs_account_18', { theme: theme }, _styleTheme)]}>Legal</Text>
         <View style={localStyles(_styleTheme).legalLinks}>
-          <Pressable onPress={() => {
+          <Pressable accessibilityRole="link" onPress={() => {
             const baseUrl = Platform.OS === 'web' ? window.location.origin : backendUrl.replace(/\/api$/, '');
             void Linking.openURL(`${baseUrl}/privacy.html`);
           }}>
             <Text style={[localStyles(_styleTheme).legalLink, themeStyle('tabs_account_19', { theme: theme }, _styleTheme)]}>Privacy Policy</Text>
           </Pressable>
           <Text style={themeStyle('tabs_account_20', { theme: theme }, _styleTheme)}> • </Text>
-          <Pressable onPress={() => {
+          <Pressable accessibilityRole="link" onPress={() => {
             const baseUrl = Platform.OS === 'web' ? window.location.origin : backendUrl.replace(/\/api$/, '');
             void Linking.openURL(`${baseUrl}/terms.html`);
           }}>

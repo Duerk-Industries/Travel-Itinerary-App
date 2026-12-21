@@ -125,11 +125,11 @@ const AuthForm: React.FC<AuthFormProps> = ({
     <FormField label={authMode === 'register' ? 'Email' : 'Email or username'} styles={styles}>
       <TextInput
         style={styles.input}
-        placeholder="Email or Username"
+        placeholder={authMode === 'register' ? 'Email' : 'Email or Username'}
         autoCapitalize="none"
         autoComplete={authMode === 'register' ? 'email' : 'username'}
         textContentType={authMode === 'register' ? 'emailAddress' : 'username'}
-        inputMode="email"
+        inputMode={authMode === 'register' ? 'email' : 'text'}
         nativeID="email"
         value={authForm.email}
         onChangeText={(text: string) => setAuthForm((p) => ({ ...p, email: text }))}
@@ -193,7 +193,12 @@ const AuthForm: React.FC<AuthFormProps> = ({
       </View>
     ) : null}
     {authErrorMessage ? (
-      <View style={styles.authErrorBanner} testID="auth-form-error-banner">
+      <View
+        style={styles.authErrorBanner}
+        testID="auth-form-error-banner"
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+      >
         <Text style={styles.authErrorBannerText}>{authErrorMessage}</Text>
       </View>
     ) : null}
@@ -220,15 +225,15 @@ const AuthForm: React.FC<AuthFormProps> = ({
         By continuing, you agree to our
       </Text>
       <View style={themeStyle('components_AuthForm_5', {  }, _styleTheme)}>
-        <TouchableOpacity onPress={() => openLegal('terms.html')}>
+        <TouchableOpacity accessibilityRole="link" onPress={() => openLegal('terms.html')}>
           <Text style={[styles.linkText, themeStyle('components_AuthForm_6', {  }, _styleTheme)]}>Terms of Service</Text>
         </TouchableOpacity>
         <Text style={[styles.helperText, themeStyle('components_AuthForm_7', {  }, _styleTheme)]}>and</Text>
-        <TouchableOpacity onPress={() => openLegal('privacy.html')}>
+        <TouchableOpacity accessibilityRole="link" onPress={() => openLegal('privacy.html')}>
           <Text style={[styles.linkText, themeStyle('components_AuthForm_8', {  }, _styleTheme)]}>Privacy Policy</Text>
         </TouchableOpacity>
       </View>
-      <TouchableOpacity onPress={() => openLegal('privacy-choices.html')} style={themeStyle('components_AuthForm_9', {  }, _styleTheme)} testID="auth-privacy-choices-link">
+      <TouchableOpacity accessibilityRole="link" onPress={() => openLegal('privacy-choices.html')} style={themeStyle('components_AuthForm_9', {  }, _styleTheme)} testID="auth-privacy-choices-link">
         <Text style={[styles.linkText, themeStyle('components_AuthForm_10', {  }, _styleTheme)]}>Your Privacy Choices</Text>
       </TouchableOpacity>
     </View>

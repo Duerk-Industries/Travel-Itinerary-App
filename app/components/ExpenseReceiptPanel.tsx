@@ -1,8 +1,9 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
 import React, { useEffect, useRef, useState } from 'react';
-import { Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Platform, Text, TouchableOpacity, View } from 'react-native';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
+import { openSafeExternalUrl } from '../utils/safeExternalUrl';
 
 type Props = {
   backendUrl: string;
@@ -96,8 +97,7 @@ const ExpenseReceiptPanel: React.FC<Props> = ({ backendUrl, headers, expenseId, 
 
   const openFull = () => {
     if (!url) return;
-    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
-    else void Linking.openURL(url);
+    void openSafeExternalUrl(url);
   };
 
   return (

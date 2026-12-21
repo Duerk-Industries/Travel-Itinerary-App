@@ -4,9 +4,10 @@ import { resolveComponentTheme as resolveStyleTheme, themeStyle } from '../theme
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useState } from 'react';
-import { ActivityIndicator, Linking, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { buildMapUrl, loadStoredMapPreference } from '../utils/mapLinks';
 import { placeRatingProblem, saveBlogPlaceRating } from '../utils/blogPlaceRating';
+import { openSafeExternalUrl } from '../utils/safeExternalUrl';
 import StarRating from './StarRating';
 
 
@@ -115,7 +116,7 @@ const BlogDiscoveryPanel: React.FC<Props> = ({ backendUrl, headers, tripId, sear
             const open = rating?.key === placeKey;
             return (
               <View key={placeKey}>
-                <TouchableOpacity accessibilityRole="link" onPress={() => url && Linking.openURL(url)} style={themeStyle('components_BlogDiscoveryPanel_16', { borderColor: borderColor }, (theme ?? _styleTheme))}><Text style={themeStyle('components_BlogDiscoveryPanel_17', { textColor: textColor }, (theme ?? _styleTheme))}>{place.name}</Text><Text style={themeStyle('components_BlogDiscoveryPanel_18', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{[place.firstDate, `${place.occurrences} visit${place.occurrences === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="link" onPress={() => url && void openSafeExternalUrl(url)} style={themeStyle('components_BlogDiscoveryPanel_16', { borderColor: borderColor }, (theme ?? _styleTheme))}><Text style={themeStyle('components_BlogDiscoveryPanel_17', { textColor: textColor }, (theme ?? _styleTheme))}>{place.name}</Text><Text style={themeStyle('components_BlogDiscoveryPanel_18', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{[place.firstDate, `${place.occurrences} visit${place.occurrences === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</Text></TouchableOpacity>
                 {!open ? (
                   <TouchableOpacity testID={`blog-rate-place-${places.indexOf(place)}`} accessibilityRole="button" accessibilityLabel={`Rate ${place.name}`} disabled={Boolean(busy)} onPress={() => setRating({ key: placeKey, stars: null, note: '' })} style={themeStyle('components_BlogDiscoveryPanel_14', {  }, (theme ?? _styleTheme))}><Text style={themeStyle('components_BlogDiscoveryPanel_15', { accentColor: accentColor }, (theme ?? _styleTheme))}>Rate this place</Text></TouchableOpacity>
                 ) : (

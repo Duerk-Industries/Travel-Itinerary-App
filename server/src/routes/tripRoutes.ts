@@ -583,8 +583,18 @@ router.get('/:id', async (req, res) => {
     res.status(404).json({ error: 'Trip not found' });
     return;
   }
-  res.json({ ...trip, access: access.access });
+  // Followers do not receive private traveler expense coverage maps or private trip notes.
+  const payload = access.access === 'member'
+    ? { ...trip, access: access.access }
+    : { ...trip, coveredBy: {}, notes: null, access: access.access };
+  res.json(payload);
 });
+
+const MEMBER_ONLY_ACTIVITY_TYPES = new Set([
+  'ITINERARY_DRAFT_SHARED',
+  'FLIGHT_ADDED',
+  'LODGING_ADDED',
+]);
 
 router.get('/:id/activity', async (req, res) => {
   const userId = (req as any).user.userId as string;
@@ -604,7 +614,10 @@ router.get('/:id/activity', async (req, res) => {
   }
 
   const result = await listTripActivity(req.params.id, { limit, cursor });
-  const events = grouped ? aggregateTripActivity(result.events) : result.events;
+  const visibleEvents = access.access === 'member'
+    ? result.events
+    : result.events.filter((event) => !MEMBER_ONLY_ACTIVITY_TYPES.has(event.type));
+  const events = grouped ? aggregateTripActivity(visibleEvents) : visibleEvents;
   res.json({
     tripId: req.params.id,
     grouped,

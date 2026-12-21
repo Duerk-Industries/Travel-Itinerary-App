@@ -1,4 +1,4 @@
-import { ensureUserCanReadTrip, getLodgingById } from '../db';
+import { ensureUserInTrip, getLodgingById } from '../db';
 import { getPlanningDayPoints } from '../services/planningPointsService';
 import { reserveMapRenderRateLimit, HttpRateLimitExceededError } from '../services/httpRateLimitService';
 import { Router } from 'express';
@@ -149,7 +149,8 @@ router.get('/static', async (req, res) => {
   try {
     const userId = (req as any).user.userId as string;
     const lodging = await getLodgingById(req.query.lodgingId);
-    if (!lodging || !(await ensureUserCanReadTrip(lodging.tripId ?? lodging.trip_id, userId))) { res.status(403).json({ error: 'Lodging unavailable.' }); return; }
+    // Exact lodging locations are member-only; followers receive coarse, lodging-suppressed blog map points instead.
+    if (!lodging || !(await ensureUserInTrip(lodging.tripId ?? lodging.trip_id, userId))) { res.status(403).json({ error: 'Lodging unavailable.' }); return; }
     const points = normalizeTripMapPoints([{ kind: 'lodging', address: lodging.address, lat: lodging.lat, lng: lodging.lng }], 1);
     if (!points.length) { res.status(404).json({ error: 'No location for this lodging.' }); return; }
     await proxyImage(res, userId, req.ip, STATIC_MAP_CALLER, points);
@@ -160,7 +161,8 @@ router.get('/trip-day', async (req, res) => {
   try {
     if (!(await isFeatureEnabled(TRIP_DAY_MAP_FEATURE_FLAG))) { res.status(403).json({ error: 'Map disabled.', code: 'FEATURE_DISABLED' }); return; }
     const userId = (req as any).user.userId as string;
-    if (!(await ensureUserCanReadTrip(req.query.tripId, userId))) { res.status(403).json({ error: 'Trip unavailable.' }); return; }
+    // Day planning maps include exact lodging and booking coordinates; restrict to trip members like /planning-map-points.
+    if (!(await ensureUserInTrip(req.query.tripId, userId))) { res.status(403).json({ error: 'Trip unavailable.' }); return; }
     const raw = await getPlanningDayPoints(userId, req.query.tripId, req.query.dayDate);
     const points = normalizeTripMapPoints(raw, getMaxTripDayPoints());
     if (!points.length) { res.status(404).json({ error: 'No locations for this day.' }); return; }

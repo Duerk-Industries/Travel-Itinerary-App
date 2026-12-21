@@ -173,6 +173,7 @@ const AccountProfileManagement = ({
   const [disconnectAssistants, setDisconnectAssistants] = useState(true);
   const [showPasswordEditor, setShowPasswordEditor] = useState(false);
   const [signingOutDevices, setSigningOutDevices] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showAddressEditor, setShowAddressEditor] = useState(false);
   const [addressForm, setAddressForm] = useState<AddressForm>(() => parseHomeAddress(accountProfile.homeAddress));
@@ -427,15 +428,28 @@ const AccountProfileManagement = ({
   };
 
   const handleDeleteAccount = async () => {
-    if (!userToken) return;
-    const res = await fetch(`${backendUrl}/api/account`, { method: 'DELETE', headers });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      Alert.alert(data.error || 'Unable to delete account');
-      return;
+    if (!userToken || deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const res = await fetch(`${backendUrl}/api/account`, { method: 'DELETE', headers });
+      const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+      if (!res.ok) {
+        Alert.alert(data.error || 'Unable to delete account');
+        return;
+      }
+      setShowDeleteConfirm(false);
+      if (res.status === 202 || data.status === 'cleanup_pending') {
+        Alert.alert(
+          'Account deletion started',
+          'Your account has been removed and remaining background data cleanup will finish automatically.'
+        );
+      }
+      logout();
+    } catch {
+      Alert.alert('Unable to delete account. Please try again.');
+    } finally {
+      setDeletingAccount(false);
     }
-    setShowDeleteConfirm(false);
-    logout();
   };
 
   const refreshAccountEmails = async () => {
@@ -552,12 +566,14 @@ const AccountProfileManagement = ({
 
   if (activePage === 'account-preferences') return (
     <View style={[styles.card, styles.accountSection]} testID="account-preferences-settings">
-      {accountMessage ? <Text style={styles.bodyText}>{accountMessage}</Text> : null}
+      {accountMessage ? <Text accessibilityLiveRegion="polite" style={styles.bodyText}>{accountMessage}</Text> : null}
       <Text style={styles.modalLabel}>Preferred maps app</Text>
       <View style={[styles.row, themeStyle('tabs_AccountProfileManagement_2', {  }, (theme ?? _styleTheme))]}>
         {mapAppOptions.map((opt) => (
           <TouchableOpacity
             key={opt.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: mapApp === opt.key }}
             style={[
               styles.mapOptionButton,
               mapApp === opt.key && styles.mapOptionActive,
@@ -592,6 +608,8 @@ const AccountProfileManagement = ({
         {appearanceOptions.map((opt) => (
           <TouchableOpacity
             key={opt.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: appearancePreference === opt.key }}
             style={[
               styles.mapOptionButton,
               appearancePreference === opt.key && styles.mapOptionActive,
@@ -616,6 +634,8 @@ const AccountProfileManagement = ({
           return (
             <TouchableOpacity
               key={opt.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
               style={[
                 styles.mapOptionButton,
                 selected && styles.mapOptionActive,
@@ -672,7 +692,7 @@ const AccountProfileManagement = ({
       <Text style={styles.sectionTitle}>Account</Text>
       <Text style={styles.helperText}>Update your profile, change your password, or remove your account.</Text>
       {accountMessage ? (
-        <View style={styles.successCard}>
+        <View style={styles.successCard} accessibilityLiveRegion="polite">
           <Text style={styles.bodyText}>{accountMessage}</Text>
         </View>
       ) : null}
@@ -731,7 +751,7 @@ const AccountProfileManagement = ({
           </View>
         ) : null}
       </View>
-      <TouchableOpacity style={styles.button} onPress={handleProfileUpdate}>
+      <TouchableOpacity style={styles.button} accessibilityRole="button" onPress={handleProfileUpdate}>
         <Text style={styles.buttonText}>Save Profile</Text>
       </TouchableOpacity>
       {emailManagerLoaded && multiEmailEnabled ? (
@@ -860,7 +880,11 @@ const AccountProfileManagement = ({
       ) : null}
 
       <View style={styles.divider} />
-      <TouchableOpacity style={[styles.button, styles.dangerButton]} onPress={() => setShowDeleteConfirm(true)}>
+      <TouchableOpacity
+        style={[styles.button, styles.dangerButton]}
+        accessibilityRole="button"
+        onPress={() => setShowDeleteConfirm(true)}
+      >
         <Text style={styles.dangerButtonText}>Delete Account</Text>
       </TouchableOpacity>
       <ConfirmDialog
@@ -869,6 +893,8 @@ const AccountProfileManagement = ({
         message="This cannot be undone. All solo trips and data will be removed."
         confirmLabel="Delete"
         cancelLabel="Cancel"
+        busy={deletingAccount}
+        busyLabel="Deleting..."
         onConfirm={handleDeleteAccount}
         onCancel={() => setShowDeleteConfirm(false)}
         styles={styles}

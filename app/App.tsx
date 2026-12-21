@@ -132,6 +132,7 @@ import {
   saveLastActiveTripIdAsync,
   saveSessionAsync,
 } from './utils/session';
+import { clearStoredConversation } from './utils/assistantChatHistoryStorage';
 import OfflineUnlockScreen from './components/OfflineUnlockScreen';
 import NotificationInbox from './components/NotificationInbox';
 import OfflineBanner from './components/OfflineBanner';
@@ -1637,7 +1638,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     setCarRentals([]);
     setGroupMembers([]);
     setCoveredBy({});
-    if (userId) void clearOfflineBlogAccount(userId);
+    if (userId) {
+      void clearOfflineBlogAccount(userId);
+      clearStoredConversation(userId);
+    }
+    if (userEmail) void saveAsyncItineraryByTripAsync({}, userEmail);
+    setAsyncItineraryByTrip({});
     void clearOfflineTripCache(offlineOwner).catch(() => setOfflineSaveError("Couldn't remove the saved copy from this device."));
     offlineSnapshotPrefetchRef.current = {};
     offlineDownloadsRef.current = {};

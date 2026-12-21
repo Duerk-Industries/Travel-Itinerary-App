@@ -32,6 +32,10 @@ export const loadFollowCodes = (): Record<string, string> => {
 
 export const saveFollowCodes = (codes: Record<string, string>) => {
   if (typeof window === 'undefined') return;
+  if (Object.keys(codes).length === 0) {
+    window.localStorage.removeItem(followCodesKey);
+    return;
+  }
   window.localStorage.setItem(followCodesKey, JSON.stringify(codes));
 };
 
@@ -47,6 +51,10 @@ export const loadFollowPayloads = (): Record<string, InvitePayload> => {
 
 export const saveFollowPayloads = (payloads: Record<string, InvitePayload>) => {
   if (typeof window === 'undefined') return;
+  if (Object.keys(payloads).length === 0) {
+    window.localStorage.removeItem(followPayloadsKey);
+    return;
+  }
   window.localStorage.setItem(followPayloadsKey, JSON.stringify(payloads));
 };
 
@@ -62,6 +70,10 @@ export const loadFollowCodesAsync = async (): Promise<Record<string, string>> =>
 };
 
 export const saveFollowCodesAsync = async (codes: Record<string, string>): Promise<void> => {
+  if (Object.keys(codes).length === 0) {
+    await removeAsync(followCodesKey);
+    return;
+  }
   await writeAsync(followCodesKey, JSON.stringify(codes));
 };
 
@@ -77,7 +89,22 @@ export const loadFollowPayloadsAsync = async (): Promise<Record<string, InvitePa
 };
 
 export const saveFollowPayloadsAsync = async (payloads: Record<string, InvitePayload>): Promise<void> => {
+  if (Object.keys(payloads).length === 0) {
+    await removeAsync(followPayloadsKey);
+    return;
+  }
   await writeAsync(followPayloadsKey, JSON.stringify(payloads));
+};
+
+export const clearFollowStorage = (): void => {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(followCodesKey);
+  window.localStorage.removeItem(followPayloadsKey);
+};
+
+export const clearFollowStorageAsync = async (): Promise<void> => {
+  clearFollowStorage();
+  await Promise.all([removeAsync(followCodesKey), removeAsync(followPayloadsKey)]);
 };
 
 const normalizeFollowedTrips = (data: unknown): FollowedTrip[] => {
