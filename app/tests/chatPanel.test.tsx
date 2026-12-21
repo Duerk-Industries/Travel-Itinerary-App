@@ -511,4 +511,88 @@ describe('ChatPanel', () => {
     expect(tree.root.findByProps({ testID: 'chat-message-m1' })).toBeTruthy();
     expect(tree.root.findAllByProps({ testID: 'chat-error-state' })).toHaveLength(0);
   });
+
+  test('ignores NEW_MESSAGE events from other trips and clears messages on trip switch', () => {
+    const socket = createSocketMock();
+    let tree: any;
+
+    act(() => {
+      tree = renderer.create(<ChatPanel socket={socket} {...baseProps} />);
+    });
+
+    act(() => {
+      socket.trigger(SERVER_EVENTS.MESSAGE_HISTORY_PAGE, {
+        tripId: baseProps.tripId,
+        messages: [
+          {
+            id: 'm1',
+            tripId: baseProps.tripId,
+            senderId: 'user-2',
+            senderName: 'Alice',
+            senderInitials: 'AA',
+            body: 'trip 1 hello',
+            createdAt: '2026-04-23T12:00:00Z',
+            appId: 'WanderBunnies',
+          },
+        ],
+        hasMore: false,
+        initial: true,
+      });
+    });
+
+    socket.emit.mockClear();
+
+    act(() => {
+      socket.trigger(SERVER_EVENTS.NEW_MESSAGE, {
+        id: 'm-other',
+        tripId: 'trip-other',
+        senderId: 'user-3',
+        senderName: 'Bob',
+        senderInitials: 'BB',
+        body: 'secret from other trip',
+        createdAt: '2026-04-23T12:01:00Z',
+        appId: 'WanderBunnies',
+      });
+    });
+
+    expect(tree.root.findAllByProps({ testID: 'chat-message-m-other' })).toHaveLength(0);
+    expect(socket.emit).not.toHaveBeenCalledWith(CLIENT_EVENTS.MARK_READ, expect.anything());
+
+    act(() => {
+      tree.update(<ChatPanel socket={socket} {...baseProps} tripId="trip-2" />);
+    });
+
+    expect(tree.root.findAllByProps({ testID: 'chat-message-m1' })).toHaveLength(0);
+  });
+
+  test('exposes accessible labels and roles on header controls, input, send, and error alert', () => {
+    const socket = createSocketMock();
+    let tree: any;
+
+    act(() => {
+      tree = renderer.create(<ChatPanel socket={socket} {...baseProps} onMinimize={jest.fn()} />);
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+
+    expect(tree.root.findByProps({ testID: 'chat-minimize' }).props).toMatchObject({
+      accessibilityRole: 'button',
+      accessibilityLabel: 'Minimize trip chat',
+    });
+    expect(tree.root.findByProps({ testID: 'chat-close' }).props).toMatchObject({
+      accessibilityRole: 'button',
+      accessibilityLabel: 'Close trip chat',
+    });
+    expect(tree.root.findByProps({ testID: 'chat-error-state' }).props).toMatchObject({
+      accessibilityRole: 'alert',
+      accessibilityLiveRegion: 'polite',
+    });
+    expect(tree.root.findByProps({ testID: 'chat-input' }).props.accessibilityLabel).toBe('Message the group');
+    expect(tree.root.findByProps({ testID: 'chat-send' }).props).toMatchObject({
+      accessibilityRole: 'button',
+      accessibilityLabel: 'Send message',
+    });
+  });
 });

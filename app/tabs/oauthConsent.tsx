@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Text, TouchableOpacity, View, Platform } from 'react-native';
 import IconText from '../components/IconText';
+import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 
 type Headers = Record<string, string>;
 
@@ -76,6 +77,7 @@ type ConsentProps = {
 };
 
 export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, interaction, styles, onCancel, onDecided, navigate = goTo }) => {
+  const _styleTheme = useStyleTheme();
   const [details, setDetails] = useState<ConsentDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -122,7 +124,7 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
   if (!details) {
     return (
       <View style={styles.card} testID="oauth-consent-loading">
-        <ActivityIndicator />
+        <ActivityIndicator color={_styleTheme.colors.textMuted} />
       </View>
     );
   }
@@ -214,6 +216,7 @@ const describeUse = (iso: string | null): string => (iso ? `last used ${iso.slic
 
 /** Account → Preferences: existing connections remain manageable while plugin access is disabled. */
 export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl, headers, styles }) => {
+  const _styleTheme = useStyleTheme();
   const [apps, setApps] = useState<ConnectedApp[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -249,7 +252,7 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
     <View style={styles.card} testID="connected-apps">
       <Text style={styles.sectionTitle}>Connected apps and agents</Text>
       <Text style={styles.helperText}>Assistants you let use your trips. Disconnecting stops them immediately.</Text>
-      {loading ? <ActivityIndicator testID="connected-apps-loading" /> : null}
+      {loading ? <ActivityIndicator color={_styleTheme.colors.textMuted} testID="connected-apps-loading" /> : null}
       {!loading && apps?.length === 0 ? <Text style={styles.helperText} testID="connected-apps-empty">Nothing is connected.</Text> : null}
       {(apps ?? []).map((app) => (
         <View key={app.id} style={styles.row} testID={`connected-app-${app.id}`}>

@@ -83,7 +83,7 @@ const BlogDayPlaceRatings: React.FC<Props> = ({ backendUrl, headers, tripId, act
                 style={themeStyle('components_BlogDayPlaceRatings_5', {}, theme)}
               />
               <TouchableOpacity testID={`blog-day-rate-note-save-${activity.id}`} accessibilityRole="button" disabled={Boolean(busy)} onPress={() => saveNote(activity)} style={themeStyle('components_BlogDayPlaceRatings_6', {}, theme)}>
-                {busy === activity.id ? <ActivityIndicator /> : <Text style={themeStyle('components_BlogDayPlaceRatings_7', {}, theme)}>Save opinion</Text>}
+                {busy === activity.id ? <ActivityIndicator color={theme.colors.onAccent} /> : <Text style={themeStyle('components_BlogDayPlaceRatings_7', {}, theme)}>Save opinion</Text>}
               </TouchableOpacity>
             </View>
           ) : (

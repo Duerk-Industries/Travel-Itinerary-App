@@ -230,7 +230,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
           onPress={submit}
           style={styles?.button}
         >
-          {submitting ? <ActivityIndicator /> : <Text style={styles?.buttonText}>Add to trip blog</Text>}
+          {submitting ? <ActivityIndicator color={styles?.buttonText?.color ?? (theme ?? _styleTheme).colors.onCta} /> : <Text style={styles?.buttonText}>Add to trip blog</Text>}
         </TouchableOpacity>
         <TouchableOpacity testID="share-cancel" accessibilityRole="button" disabled={submitting} onPress={close} style={[styles?.button, themeStyle('components_IncomingShareModal_20', { theme: theme }, (theme ?? _styleTheme))]}>
           <Text style={themeStyle('components_IncomingShareModal_21', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text>

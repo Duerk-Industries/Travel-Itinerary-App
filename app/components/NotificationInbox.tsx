@@ -32,6 +32,7 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
   const [quietStart, setQuietStart] = useState('22:00');
   const [quietEnd, setQuietEnd] = useState('08:00');
   const [settings, setSettings] = useState(false);
+  const [savingPreference, setSavingPreference] = useState(false);
   const epoch = useRef(0);
   const headers = { Authorization: `Bearer ${token}` };
   const busy = useRef(false);
@@ -78,10 +79,10 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
       if (!response.ok) throw new Error('Notification settings could not load.');
       const data = await response.json(); if (current !== epoch.current) return;
       setPreferences(data.preferences); setSettings(true);
-    } catch (error) { setError((error as Error).message); }
+    } catch (error) { if (current === epoch.current) setError((error as Error).message); }
   };
   const toggle = async (preference: NotificationPreferences, channel: 'inApp' | 'push' | 'email') => {
-    if (busy.current) return; busy.current = true;
+    if (busy.current) return; busy.current = true; setSavingPreference(true);
     const current = epoch.current;
     try {
       if (channel === 'push' && !preference.push && Platform.OS !== 'web' && !(await registerForPushNotificationsAsync(token))) throw new Error('Mobile alerts are unavailable or permission was declined. Your inbox still works.');
@@ -90,12 +91,12 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
       if (!response.ok) throw new Error('Settings could not be saved. Please try again.');
       if (current !== epoch.current) return;
       setPreferences(previous => previous.map(row => row.category === preference.category ? { ...row, ...update } : row));
-    } catch (error) { setError((error as Error).message); }
-    finally { busy.current = false; }
+    } catch (error) { if (current === epoch.current) setError((error as Error).message); }
+    finally { busy.current = false; if (current === epoch.current) setSavingPreference(false); }
   };
   const saveTiming = async (preference: NotificationPreferences, clear = false) => {
     if (busy.current) return;
-    busy.current = true;
+    busy.current = true; setSavingPreference(true);
     const current = epoch.current;
     try {
       const quietTiming = clear ? null : { timezone, quietStart, quietEnd };
@@ -106,10 +107,10 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
       setPreferences(previous => previous.map(row => row.category === preference.category ? { ...row, quietTiming } : row));
       setTimingCategory(null); setError(null);
     } catch (error) { if (current === epoch.current) setError((error as Error).message); }
-    finally { busy.current = false; }
+    finally { busy.current = false; if (current === epoch.current) setSavingPreference(false); }
   };
   const saveDigest = async (preference: NotificationPreferences, clear = false) => {
-    if (busy.current) return; busy.current = true;
+    if (busy.current) return; busy.current = true; setSavingPreference(true);
     const current = epoch.current;
     try {
       const digestTiming = clear ? null : { timezone: digestTimezone, time: digestTime };
@@ -119,7 +120,7 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
       setPreferences(previous => previous.map(row => row.category === preference.category ? { ...row, digestTiming } : row));
       setDigestEditing(false); setError(null);
     } catch (error) { if (current === epoch.current) setError((error as Error).message); }
-    finally { busy.current = false; }
+    finally { busy.current = false; if (current === epoch.current) setSavingPreference(false); }
   };
   if (!enabled) return null;
   const buttonStyle = themeStyle('components_NotificationInbox_1', {  }, _styleTheme);
@@ -130,10 +131,13 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
         <View accessibilityViewIsModal style={themeStyle('components_NotificationInbox_3', {  }, _styleTheme)}>
           <Text accessibilityRole="header" style={themeStyle('components_NotificationInbox_4', {  }, _styleTheme)}>Notifications</Text>
           <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => setOpen(false)}><Text>Close notifications</Text></TouchableOpacity>
-          {error && <Text accessibilityRole="alert">{error}</Text>}
+          {error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: _styleTheme.colors.dangerText }}>{error}</Text>}
           <View style={themeStyle('components_NotificationInbox_5', {  }, _styleTheme)}>
             <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void load()}><Text>Refresh</Text></TouchableOpacity>
-            <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void read('all').then(() => load()).catch(error => setError(error.message))}><Text>Mark all read</Text></TouchableOpacity>
+            <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => {
+              const current = epoch.current;
+              void read('all').then(() => { if (current === epoch.current) return load(); }).catch(err => { if (current === epoch.current) setError((err as Error).message); });
+            }}><Text>Mark all read</Text></TouchableOpacity>
             <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void showSettings()}><Text>Alert settings</Text></TouchableOpacity>
           </View>
           <ScrollView scrollPolicy="dialog">
@@ -147,10 +151,10 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
                   }}><Text>{preference.digestTiming ? 'Edit daily summary time' : 'Set daily summary time'}</Text></TouchableOpacity>
                   {digestEditing && <View>
                     <Text>Summaries cover a UTC calendar day and arrive at your next chosen local time. Clock-change gaps use the next valid time. Mobile alerts and email also respect quiet hours.</Text>
-                    <TextInput accessibilityLabel="Daily summary timezone" value={digestTimezone} onChangeText={setDigestTimezone} style={themeStyle('components_NotificationInbox_8', {  }, _styleTheme)} />
-                    <TextInput accessibilityLabel="Daily summary time, 24 hour time" value={digestTime} onChangeText={setDigestTime} style={themeStyle('components_NotificationInbox_9', {  }, _styleTheme)} />
-                    <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void saveDigest(preference)}><Text>Save summary time</Text></TouchableOpacity>
-                    <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void saveDigest(preference, true)}><Text>Use midnight UTC</Text></TouchableOpacity>
+                    <TextInput accessibilityLabel="Daily summary timezone" value={digestTimezone} onChangeText={setDigestTimezone} placeholderTextColor={_styleTheme.colors.textMuted} style={themeStyle('components_NotificationInbox_8', {  }, _styleTheme)} />
+                    <TextInput accessibilityLabel="Daily summary time, 24 hour time" value={digestTime} onChangeText={setDigestTime} placeholderTextColor={_styleTheme.colors.textMuted} style={themeStyle('components_NotificationInbox_9', {  }, _styleTheme)} />
+                    <TouchableOpacity style={buttonStyle} accessibilityRole="button" disabled={savingPreference} onPress={() => void saveDigest(preference)}><Text>Save summary time</Text></TouchableOpacity>
+                    <TouchableOpacity style={buttonStyle} accessibilityRole="button" disabled={savingPreference} onPress={() => void saveDigest(preference, true)}><Text>Use midnight UTC</Text></TouchableOpacity>
                   </View>}
                 </>}
                 <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => {
@@ -159,16 +163,16 @@ export default function NotificationInbox({ backendUrl, token, onOpen, openNotif
                 }}><Text>{preference.quietTiming ? 'Edit quiet hours' : 'Set quiet hours'}</Text></TouchableOpacity>
                 {timingCategory === preference.category && <View>
                   <Text>Mobile alerts and email wait until quiet hours end. Updates still appear in your inbox.</Text>
-                  <TextInput accessibilityLabel="Quiet hours timezone" value={timezone} onChangeText={setTimezone} style={themeStyle('components_NotificationInbox_10', {  }, _styleTheme)} />
-                  <TextInput accessibilityLabel="Quiet hours start, 24 hour time" value={quietStart} onChangeText={setQuietStart} style={themeStyle('components_NotificationInbox_11', {  }, _styleTheme)} />
-                  <TextInput accessibilityLabel="Quiet hours end, 24 hour time" value={quietEnd} onChangeText={setQuietEnd} style={themeStyle('components_NotificationInbox_12', {  }, _styleTheme)} />
-                  <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void saveTiming(preference)}><Text>Save quiet hours</Text></TouchableOpacity>
-                  <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => void saveTiming(preference, true)}><Text>Turn quiet hours off</Text></TouchableOpacity>
+                  <TextInput accessibilityLabel="Quiet hours timezone" value={timezone} onChangeText={setTimezone} placeholderTextColor={_styleTheme.colors.textMuted} style={themeStyle('components_NotificationInbox_10', {  }, _styleTheme)} />
+                  <TextInput accessibilityLabel="Quiet hours start, 24 hour time" value={quietStart} onChangeText={setQuietStart} placeholderTextColor={_styleTheme.colors.textMuted} style={themeStyle('components_NotificationInbox_11', {  }, _styleTheme)} />
+                  <TextInput accessibilityLabel="Quiet hours end, 24 hour time" value={quietEnd} onChangeText={setQuietEnd} placeholderTextColor={_styleTheme.colors.textMuted} style={themeStyle('components_NotificationInbox_12', {  }, _styleTheme)} />
+                  <TouchableOpacity style={buttonStyle} accessibilityRole="button" disabled={savingPreference} onPress={() => void saveTiming(preference)}><Text>Save quiet hours</Text></TouchableOpacity>
+                  <TouchableOpacity style={buttonStyle} accessibilityRole="button" disabled={savingPreference} onPress={() => void saveTiming(preference, true)}><Text>Turn quiet hours off</Text></TouchableOpacity>
                 </View>}
-                {(['inApp', 'push', 'email'] as const).map(channel => <TouchableOpacity key={channel} style={buttonStyle} accessibilityRole="checkbox" accessibilityState={{ checked: preference[channel] }} accessibilityLabel={`${LABELS[preference.category] || preference.category} ${channel}`}
+                {(['inApp', 'push', 'email'] as const).map(channel => <TouchableOpacity key={channel} style={buttonStyle} disabled={savingPreference} accessibilityRole="checkbox" accessibilityState={{ checked: preference[channel], disabled: savingPreference }} accessibilityLabel={`${LABELS[preference.category] || preference.category} ${channel}`}
                   onPress={() => void toggle(preference, channel)}><IconText>{preference[channel] ? '☑' : '☐'} {channel === 'inApp' ? 'Inbox' : channel === 'push' ? 'Mobile alerts' : 'Email'}</IconText></TouchableOpacity>)}
               </View>)}
-              <TouchableOpacity style={buttonStyle} onPress={() => setSettings(false)}><Text>Back to updates</Text></TouchableOpacity>
+              <TouchableOpacity style={buttonStyle} accessibilityRole="button" onPress={() => setSettings(false)}><Text>Back to updates</Text></TouchableOpacity>
             </> : <>
               {!rows.length && <Text>You’re all caught up.</Text>}
               {rows.map(row => <TouchableOpacity key={row.id} style={themeStyle('components_NotificationInbox_13', { buttonStyle: buttonStyle }, _styleTheme)} accessibilityRole="button" onPress={() => void visit(row)}>

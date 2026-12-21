@@ -190,8 +190,8 @@ export const ItineraryDraftReview: React.FC<Props> = ({ api, tripId, draftId, cu
   if (!view) {
     return (
       <View style={s.screen} testID="draft-review">
-        <View style={s.header}><Text style={s.title}>Itinerary draft</Text><TouchableOpacity onPress={onClose} testID="draft-review-close"><Text style={s.link}>Close</Text></TouchableOpacity></View>
-        {error ? <Text style={s.error}>{error}</Text> : <ActivityIndicator />}
+        <View style={s.header}><Text style={s.title}>Itinerary draft</Text><TouchableOpacity accessibilityRole="button" onPress={onClose} testID="draft-review-close"><Text style={s.link}>Close</Text></TouchableOpacity></View>
+        {error ? <Text style={s.error}>{error}</Text> : <ActivityIndicator color={theme.colors.textMuted} />}
       </View>
     );
   }

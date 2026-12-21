@@ -82,4 +82,31 @@ describe('legal pages (analytics Phase 4)', () => {
     expect(deletion).toMatch(/What is kept, and why/);
     expect(deletion).toMatch(/without reinstalling/);
   });
+
+  it('all public legal and help pages share the accessible light/dark stylesheet and footer', () => {
+    const pages = [
+      'app/public/privacy.html',
+      'app/public/terms.html',
+      'app/public/cookies.html',
+      'app/public/support.html',
+      'app/public/ai-assistants.html',
+      'app/public/withdrawal.html',
+      'app/public/content-moderation.html',
+      'app/public/delete-account.html',
+      'app/public/privacy-choices.html',
+    ];
+    for (const page of pages) {
+      const html = read(page);
+      expect(html).toContain('color-scheme: light dark');
+      expect(html).toContain('@media (prefers-color-scheme: dark)');
+      expect(html).toContain('class="footer"');
+    }
+    const cookies = read('app/public/cookies.html');
+    expect(cookies).toContain('Expo SecureStore');
+    expect(cookies).toContain('Up to 30 days');
+    expect(cookies).toContain('stp.assistantChatHistory');
+    const support = read('app/public/support.html');
+    expect(support).toContain('/delete-account.html');
+    expect(support).toContain('/privacy-choices.html');
+  });
 });

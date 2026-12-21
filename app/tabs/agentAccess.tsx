@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Text, TouchableOpacity, View } from 'react-native';
 import IconText from '../components/IconText';
+import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { copyToClipboard } from '../utils/clipboard';
 import { assistantOpenUrl, buildAssistantPrompt, buildDayAssistantPrompt, type AssistantOption, type PromptDay, type PromptTrip } from '../utils/connectedAssistantPrompt';
 import { AgentApiError, agentApi } from './oauthConsent';
@@ -53,6 +54,7 @@ const roleLabel = (role: string) => (role === 'member' ? 'a traveler (can edit)'
 
 /** The group owner decides on one share request. A traveler who connected the assistant may only withdraw it. */
 export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = ({ backendUrl, headers, styles, onClose, requestId }) => {
+  const _styleTheme = useStyleTheme();
   const [data, setData] = useState<{ isOwner: boolean; request: ShareRequestView } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,7 +97,7 @@ export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = (
         <TouchableOpacity style={styles.button} onPress={onClose} accessibilityRole="button" testID="share-request-close"><Text style={styles.buttonText}>Back to WanderBunnies</Text></TouchableOpacity>
       </View>
     ) : (
-      <View style={styles.card} testID="share-request-loading"><ActivityIndicator /></View>
+      <View style={styles.card} testID="share-request-loading"><ActivityIndicator color={_styleTheme.colors.textMuted} /></View>
     );
   }
 
@@ -185,6 +187,7 @@ export const TripAssistantsNotice: React.FC<Pick<PageProps, 'backendUrl' | 'head
 
 /** The owner's per-trip switch and per-connection approval for assistants applying changes directly. */
 export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ backendUrl, headers, styles, onClose, tripId }) => {
+  const _styleTheme = useStyleTheme();
   const [data, setData] = useState<DirectApplyOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -212,7 +215,7 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
         <TouchableOpacity style={styles.button} onPress={onClose} accessibilityRole="button" testID="trip-assistants-close"><Text style={styles.buttonText}>Back to WanderBunnies</Text></TouchableOpacity>
       </View>
     ) : (
-      <View style={styles.card} testID="trip-assistants-loading"><ActivityIndicator /></View>
+      <View style={styles.card} testID="trip-assistants-loading"><ActivityIndicator color={_styleTheme.colors.textMuted} /></View>
     );
   }
 

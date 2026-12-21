@@ -248,7 +248,7 @@ router.post('/receipt/parse', receiptUpload.single('image'), async (req, res) =>
     res.status(400).json({ error: 'Receipt image is required' });
     return;
   }
-  if (!allowedReceiptMimeTypes.has(file.mimetype)) {
+  if (!allowedReceiptMimeTypes.has(file.mimetype) || !looksLikeImage(file.buffer, file.mimetype)) {
     res.status(400).json({ error: 'Unsupported receipt image type' });
     return;
   }

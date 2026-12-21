@@ -195,4 +195,19 @@ describe('Expenses API', () => {
 
     expect(res.body).toEqual({ error: 'Unsupported receipt image type' });
   });
+
+  it('rejects non-image receipt payloads even with a spoofed image content type', async () => {
+    await setUserTierInDb(userId, 'premium');
+    const res = await request(app)
+      .post('/api/expenses/receipt/parse')
+      .set('Authorization', `Bearer ${token}`)
+      .field('tripId', tripId)
+      .attach('image', Buffer.from('not really a jpeg'), {
+        filename: 'receipt.jpg',
+        contentType: 'image/jpeg',
+      })
+      .expect(400);
+
+    expect(res.body).toEqual({ error: 'Unsupported receipt image type' });
+  });
 });

@@ -44,7 +44,7 @@ type Props = {
 
 const PanelLoadingFallback: React.FC = () => { const _styleTheme = useStyleTheme(); return ((
   <View style={styles(_styleTheme).fallback} testID="assistant-chunk-loading">
-    <ActivityIndicator />
+    <ActivityIndicator color={_styleTheme.colors.textMuted} />
   </View>
 )); };
 

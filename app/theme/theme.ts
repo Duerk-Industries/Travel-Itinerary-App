@@ -132,7 +132,7 @@ const lightTheme: AppTheme = {
     onPrimary: '#FFFFFF', // Previously #E6ECEF
     transparent: 'transparent',
     scrim: 'rgba(0,0,0,0.5)',
-    overlay: 'rgba(21,41,68,0.45)',
+    overlay: 'rgba(0,0,0,0.45)',
     onAccent: '#FFFFFF',
     linkText: '#0A0A0A', // Previously #152944
     accentSurface: '#EAEAE5', // Previously #F4F4F4
@@ -3448,29 +3448,29 @@ const styleFactories = {
   // components/NotificationInbox.tsx
   components_NotificationInbox_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.overlay, justifyContent: 'center', padding: 16 }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surface, borderRadius: 12, padding: 16, maxHeight: '90%', width: '100%', maxWidth: 600, alignSelf: 'center' }),
+  components_NotificationInbox_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surface, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 12, padding: 16, maxHeight: '90%', width: '100%', maxWidth: 600, alignSelf: 'center' }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ fontSize: 22 }),
+  components_NotificationInbox_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ fontSize: 22, color: _theme.colors.text }),
   // components/NotificationInbox.tsx
   components_NotificationInbox_5: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap' }),
   // components/NotificationInbox.tsx
   components_NotificationInbox_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ paddingVertical: 8 }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_7: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ fontWeight: '700' }),
+  components_NotificationInbox_7: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ fontWeight: '700', color: _theme.colors.text }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_8: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44 }),
+  components_NotificationInbox_8: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6, color: _theme.colors.text, backgroundColor: _theme.colors.background }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_9: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44 }),
+  components_NotificationInbox_9: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6, color: _theme.colors.text, backgroundColor: _theme.colors.background }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_10: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44 }),
+  components_NotificationInbox_10: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6, color: _theme.colors.text, backgroundColor: _theme.colors.background }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_11: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44 }),
+  components_NotificationInbox_11: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6, color: _theme.colors.text, backgroundColor: _theme.colors.background }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_12: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44 }),
+  components_NotificationInbox_12: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6, color: _theme.colors.text, backgroundColor: _theme.colors.background }),
   // components/NotificationInbox.tsx
   components_NotificationInbox_13: (_theme: AppTheme, { buttonStyle }: ThemeStyleValues): any => ({ ...buttonStyle, borderBottomWidth: 1, borderBottomColor: _theme.colors.border }),
   // components/NotificationInbox.tsx
-  components_NotificationInbox_14: (_theme: AppTheme, { row }: ThemeStyleValues): any => ({ fontWeight: row.readAt ? '400' : '700' }),
+  components_NotificationInbox_14: (_theme: AppTheme, { row }: ThemeStyleValues): any => ({ fontWeight: row.readAt ? '400' : '700', color: _theme.colors.text }),
   // components/OfflineBanner.tsx
   components_OfflineBanner_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({
   paddingVertical: 6,

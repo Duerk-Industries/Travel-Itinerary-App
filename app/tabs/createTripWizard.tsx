@@ -2584,7 +2584,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
           {quickStartMode ? (
             <View style={[styles.row, themeStyle('tabs_createTripWizard_60', {  }, (theme ?? _styleTheme))]}>
               <TouchableOpacity style={[styles.button, themeStyle('tabs_createTripWizard_61', {  }, (theme ?? _styleTheme)), !quickStartReady && themeStyle('tabs_createTripWizard_62', {  }, (theme ?? _styleTheme))]} onPress={submitWizard} disabled={!quickStartReady || isSubmitting} testID="quick-start-create">
-                {isSubmitting ? <ActivityIndicator size="small" testID="quick-start-creating-spinner" /> : null}
+                {isSubmitting ? <ActivityIndicator size="small" color={styles?.buttonText?.color ?? (theme ?? _styleTheme).colors.onCta} testID="quick-start-creating-spinner" /> : null}
                 <Text style={styles.buttonText}>{isSubmitting ? 'Creating...' : 'Create Trip'}</Text>
               </TouchableOpacity>
               <View

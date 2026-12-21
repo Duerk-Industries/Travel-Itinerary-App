@@ -161,6 +161,8 @@ const ChatPanel: React.FC<Props> = ({
   // -------------------------------------------------------------------------
   useEffect(() => {
     setLoading(true);
+    setMessages([]);
+    setFirstUnreadId(null);
     setErrorMessage(null);
     setHasMore(false);
     setLoadingOlder(false);
@@ -205,6 +207,7 @@ const ChatPanel: React.FC<Props> = ({
     };
 
     const onNewMessage = (msg: ChatMessage) => {
+      if (msg.tripId && msg.tripId !== tripId) return;
       setMessages((prev) => mergeMessagesById(prev, [msg]));
       scheduleScrollToEnd(50, true);
       // Watermark-gated: only emit MARK_READ when the visible tail advances.
@@ -352,12 +355,24 @@ const ChatPanel: React.FC<Props> = ({
         )}
         <Text style={themedStyles.headerTitle}>Trip Chat</Text>
         {!isPhoneLayout && onMinimize && (
-          <TouchableOpacity onPress={onMinimize} style={themedStyles.headerBtn} testID="chat-minimize">
+          <TouchableOpacity
+            onPress={onMinimize}
+            style={themedStyles.headerBtn}
+            testID="chat-minimize"
+            accessibilityRole="button"
+            accessibilityLabel="Minimize trip chat"
+          >
             <Text style={themedStyles.headerBtnText}>—</Text>
           </TouchableOpacity>
         )}
         {!isPhoneLayout && (
-          <TouchableOpacity onPress={onClose} style={themedStyles.headerBtn} testID="chat-close">
+          <TouchableOpacity
+            onPress={onClose}
+            style={themedStyles.headerBtn}
+            testID="chat-close"
+            accessibilityRole="button"
+            accessibilityLabel="Close trip chat"
+          >
             <IconText style={themedStyles.headerBtnText}>✕</IconText>
           </TouchableOpacity>
         )}
@@ -366,10 +381,15 @@ const ChatPanel: React.FC<Props> = ({
       {/* Message list */}
       {loading ? (
         <View style={themedStyles.loadingContainer}>
-          <ActivityIndicator />
+          <ActivityIndicator color={(theme ?? _styleTheme).colors.textMuted} />
         </View>
       ) : errorMessage ? (
-        <View style={themedStyles.stateContainer} testID="chat-error-state">
+        <View
+          style={themedStyles.stateContainer}
+          testID="chat-error-state"
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+        >
           <Text style={themedStyles.stateTitle}>Chat unavailable</Text>
           <Text style={themedStyles.stateBody}>{errorMessage}</Text>
         </View>
@@ -396,7 +416,7 @@ const ChatPanel: React.FC<Props> = ({
                 accessibilityLabel="Load older messages"
               >
                 {loadingOlder ? (
-                  <ActivityIndicator size="small" />
+                  <ActivityIndicator size="small" color={(theme ?? _styleTheme).colors.textMuted} />
                 ) : (
                   <Text style={themedStyles.loadOlderText}>Load older messages</Text>
                 )}
@@ -427,6 +447,7 @@ const ChatPanel: React.FC<Props> = ({
           onSelectionChange={event => setCursor(event.nativeEvent.selection.end)}
           placeholder="Message the group… (@ to mention)"
           placeholderTextColor={themeStyle('components_ChatPanel_4', {  }, (theme ?? _styleTheme))}
+          accessibilityLabel="Message the group"
           multiline
           maxLength={2000}
           onSubmitEditing={isWeb ? sendMessage : undefined}
@@ -437,6 +458,8 @@ const ChatPanel: React.FC<Props> = ({
           onPress={sendMessage}
           style={[themedStyles.sendBtn, !inputText.trim() && themedStyles.sendBtnDisabled]}
           disabled={!inputText.trim()}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
           testID="chat-send"
         >
           <Text style={themedStyles.sendBtnText}>Send</Text>

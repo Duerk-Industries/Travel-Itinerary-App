@@ -1349,7 +1349,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // later refetch — accepting a Day Starter draft, "Load more days", saving a field, any
   // mutation that calls load() — keeps the existing content mounted so the ScrollView doesn't
   // unmount and snap back to the top. A slim "Updating…" bar (below) signals the refresh.
-  if (loading && !blog) return <View style={themeStyle('tabs_tripBlog_2', {  }, (theme ?? _styleTheme))}><ActivityIndicator /></View>;
+  if (loading && !blog) return <View style={themeStyle('tabs_tripBlog_2', {  }, (theme ?? _styleTheme))}><ActivityIndicator color={(theme ?? _styleTheme).colors.textMuted} /></View>;
   const publicationState = publication?.state ?? blog?.visibilityState ?? 'private';
   // FR-A5.2: a visible Saving…/Saved/Not saved state for any autosaved field, shared by the
   // masthead, every day's headline/summary, and every item body.
@@ -1371,7 +1371,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     <View style={themeStyle('tabs_tripBlog_3', {  }, (theme ?? _styleTheme))}>
       {loading && blog ? (
         <View style={themeStyle('tabs_tripBlog_4', { theme: theme }, (theme ?? _styleTheme))}>
-          <ActivityIndicator size="small" />
+          <ActivityIndicator size="small" color={(theme ?? _styleTheme).colors.textMuted} />
           <Text style={themeStyle('tabs_tripBlog_5', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Updating…</Text>
         </View>
       ) : null}

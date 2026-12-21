@@ -240,7 +240,7 @@ const TripTemplatePicker: React.FC<Props> = ({ backendUrl, headers, selectedLoca
             {detail?.summary ? <Text style={styles.bodyText}>{detail.summary}</Text> : null}
             <Text style={styles.helperText}>{detail?.days} days · {detail?.route}</Text>
             <Text style={styles.helperText}>Hotels are placeholders: you choose where to stay. Anything marked "Book ahead" sells out, so book it early.</Text>
-            {loadingDetail ? <ActivityIndicator /> : null}
+            {loadingDetail ? <ActivityIndicator color={_styleTheme.colors.textMuted} /> : null}
             {detail?.preview.map((day) => (
               <View key={day.day} testID={`trip-template-day-${day.day}`}>
                 <View style={themeStyle('components_TripTemplatePicker_8', {}, theme)}>

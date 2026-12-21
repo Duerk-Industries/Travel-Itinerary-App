@@ -6,13 +6,16 @@
     <meta name="description" content="WanderBunnies Support">
     <title>Support - WanderBunnies</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.65; color: #263238; max-width: 900px; margin: 0 auto; padding: 32px 20px 56px; background: #f8fafc; }
-        h1 { color: #111827; border-bottom: 2px solid #dbe3ec; padding-bottom: 10px; }
-        h2 { color: #172554; margin-top: 34px; }
-        .notice { background: #fff7ed; border: 1px solid #fdba74; border-left: 5px solid #f97316; padding: 14px 16px; margin: 18px 0; }
-        .contact-card { background: #fff; border: 1px solid #dbe3ec; border-radius: 8px; padding: 18px 20px; margin: 18px 0; }
-        .footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid #dbe3ec; color: #5b6875; font-size: .92em; }
-        a { color: #1d4ed8; }
+        :root { color-scheme: light dark; --text: #263238; --heading: #111827; --muted: #5b6875; --border: #dbe3ec; --head-bg: #eef4fb; --bg: #ffffff; --surface: #f8fafc; --link: #1d4ed8; --note-bg: #fff7ed; --note-border: #f97316; }
+        @media (prefers-color-scheme: dark) { :root { --text: #e2e8f0; --heading: #f8fafc; --muted: #94a3b8; --border: #334155; --head-bg: #1e293b; --bg: #0f172a; --surface: #1e293b; --link: #93c5fd; --note-bg: #3b2410; --note-border: #fb923c; } }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.65; color: var(--text); background: var(--bg); max-width: 900px; margin: 0 auto; padding: 32px 16px; }
+        h1 { color: var(--heading); border-bottom: 2px solid var(--border); padding-bottom: 10px; }
+        h2 { color: var(--heading); margin-top: 34px; }
+        p, li { max-width: 80ch; }
+        a { color: var(--link); }
+        .notice { background: var(--note-bg); border-left: 5px solid var(--note-border); margin: 18px 0; padding: 12px 16px; }
+        .contact-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; margin: 18px 0; }
+        .footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: .92em; }
     </style>
 </head>
 <body>
@@ -34,7 +37,7 @@
     Go to Account Settings &gt; Subscription &gt; Manage Billing &gt; Cancel Subscription in the app, or use the billing portal link from your confirmation email. Cancelling stops future renewals; it does not automatically refund the current billing period.</p>
 
     <p><strong>How do I delete my account or my data?</strong><br>
-    Email <a href="mailto:support@wander-bunnies.com">support@wander-bunnies.com</a> from the address on your account and ask us to delete it, or use the in-app account deletion option if available on your platform. See the <a href="/privacy.html">Privacy Notice</a> for what we retain and for how long.</p>
+    Sign in and open <strong>Account → Delete Account</strong> in the app or website, or email <a href="mailto:support@wander-bunnies.com">support@wander-bunnies.com</a> from the address on your account. See <a href="/delete-account.html">Delete your account</a> and the <a href="/privacy.html">Privacy Notice</a> for what is deleted, what is retained, and for how long.</p>
 
     <p><strong>Something in the app looks wrong or a feature isn't working.</strong><br>
     Email <a href="mailto:support@wander-bunnies.com">support@wander-bunnies.com</a> with what you were trying to do, what happened instead, your device/platform, and screenshots if you have them — that's usually enough for us to reproduce and fix it.</p>
@@ -51,7 +54,7 @@
     <div class="notice"><strong>Note:</strong> WanderBunnies is not a travel agency, carrier, or emergency service. For an active travel emergency, contact local emergency services or your travel provider directly, not app support.</div>
 
     <h2>More information</h2>
-    <p><a href="/privacy.html">Privacy Notice</a> · <a href="/terms.html">Consumer Terms</a> · <a href="/cookies.html">Cookie Notice</a> · <a href="/withdrawal.html">Withdrawal Form</a> · <a href="/content-moderation.html">Content Moderation and DSA Procedure</a></p>
+    <p><a href="/privacy.html">Privacy Notice</a> · <a href="/terms.html">Consumer Terms</a> · <a href="/cookies.html">Cookie Notice</a> · <a href="/privacy-choices.html">Your Privacy Choices</a> · <a href="/delete-account.html">Delete your account</a> · <a href="/withdrawal.html">Withdrawal Form</a> · <a href="/content-moderation.html">Content Moderation and DSA Procedure</a></p>
 
     <div class="footer">&copy; 2026 WanderBunnies · Owned and operated by Tristan Duerk</div>
 </body>
