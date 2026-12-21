@@ -73,7 +73,7 @@ const buildProps = (overrides: Partial<React.ComponentProps<typeof AuthForm>> = 
 };
 
 describe('AuthForm', () => {
-  it('renders Login form (no first/last name, no confirm password) when authMode is login', () => {
+  it('renders the sign-in form (no first/last name, no confirm password) when authMode is login', () => {
     const props = buildProps({ authMode: 'login' });
     const { getByPlaceholderText, queryByPlaceholderText, getByTestId } = render(<AuthForm {...props} />);
     expect(getByPlaceholderText('Email or Username')).toBeTruthy();
@@ -81,7 +81,7 @@ describe('AuthForm', () => {
     expect(queryByPlaceholderText('First name')).toBeNull();
     expect(queryByPlaceholderText('Last name')).toBeNull();
     expect(queryByPlaceholderText('Confirm password')).toBeNull();
-    expect(getByTestId('auth-form-submit').props.accessibilityLabel).toBe('Login');
+    expect(getByTestId('auth-form-submit').props.accessibilityLabel).toBe('Sign in');
   });
 
   it('renders Register form (first/last name + confirm password) when authMode is register', () => {
@@ -123,7 +123,7 @@ describe('AuthForm', () => {
     expect(getByTestId('auth-password').props.secureTextEntry).toBe(true);
   });
 
-  it('pressing the Login submit button calls loginWithPassword (not register)', () => {
+  it('pressing the Sign in submit button calls loginWithPassword (not register)', () => {
     const props = buildProps({ authMode: 'login' });
     const { getByTestId } = render(<AuthForm {...props} />);
     fireEvent.press(getByTestId('auth-form-submit'));

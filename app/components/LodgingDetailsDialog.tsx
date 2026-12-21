@@ -239,7 +239,7 @@ const LodgingDetailsDialogComponent: React.FC<LodgingDetailsDialogProps> = ({
             {placeDetailsStatus === 'loading' ? (
               <View style={detailStyles.detailRow}>
                 <Text style={detailStyles.detailLabel}>Place details</Text>
-                <Text style={detailStyles.detailValue}>Loading...</Text>
+                <Text style={detailStyles.detailValue}>Loading…</Text>
               </View>
             ) : null}
             {placeDetailsRows.map((row) => (

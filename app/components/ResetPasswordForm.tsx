@@ -31,7 +31,7 @@ const ResetPasswordForm: React.FC<Props> = ({ backendUrl, token, styles, onDone 
         method: 'POST',
         body: { token, newPassword: password, newPasswordConfirm: confirm },
       });
-      setDone(data?.message ?? 'Your password was changed. You can now log in.');
+      setDone(data?.message ?? 'Your password was changed. You can now sign in.');
     } catch (err) {
       setError((err as Error).message || 'Your password could not be changed. Please try again.');
     } finally {
@@ -81,7 +81,7 @@ const ResetPasswordForm: React.FC<Props> = ({ backendUrl, token, styles, onDone 
             accessibilityRole="button"
             testID="password-reset-submit"
           >
-            <Text style={styles.buttonText}>{busy ? 'Saving...' : 'Save new password'}</Text>
+            <Text style={styles.buttonText}>{busy ? 'Saving…' : 'Save new password'}</Text>
           </TouchableOpacity>
         </>
       )}

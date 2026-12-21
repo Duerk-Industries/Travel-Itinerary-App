@@ -1307,7 +1307,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
       {selectedTour && !featureStandardizedItemDialogs ? (
         <Modal transparent visible={Boolean(selectedTour)} animationType="fade" onRequestClose={() => setSelectedTourId(null)}>
           <View style={styles.modalOverlay} testID="activity-details-modal">
-            <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={() => setSelectedTourId(null)} />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close activity details" style={styles.passengerOverlayBackdrop} onPress={() => setSelectedTourId(null)} />
             <View style={[styles.modalCard, themeStyle('tabs_activities_17', {  }, (theme ?? _styleTheme))]}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>Activity Details</Text>

@@ -206,8 +206,8 @@ export async function createTripViaWizard(
 
   await advanceWizardStep(page);
 
-  // Steps 4–9 (Itinerary, Flight Details, Accommodation Details, Activities,
-  // Rental Cars, Ground Transfers): click through without asserting exact order/labels, since
+  // Steps 4–9 (Itinerary, Flight Details, Lodging Details, Activities,
+  // Car Rentals, Ground Transfers): click through without asserting exact order/labels, since
   // that sequence has changed before and is not what this helper is testing.
   // The Itinerary step gates "Next" behind an explicit Yes/No AI-generation
   // choice — pick "No" to skip it and keep this helper fast and API-key-free.

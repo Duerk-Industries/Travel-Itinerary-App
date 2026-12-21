@@ -270,6 +270,12 @@ export const accountPasswordRateLimit: RequestHandler = async (req: Request, res
   }
 };
 
+/** Sharing a transfer emails whatever address was typed, so each person is limited. */
+export const reserveTransferShareRateLimit = (userId: string, ip?: string | null): Promise<void> => reserveRequestRateLimits({
+  name: 'transfer_share', identities: [`user:${userId}`, ip ? `ip:${ip}` : null],
+  limit: testSafeDefault(20), windowMs: 60 * 60_000,
+});
+
 /** Only called after cheap request validation and trip authorization. */
 export const reserveMapRenderRateLimit = (userId: string, ip?: string | null): Promise<void> => reserveRequestRateLimits({
   name: 'map_render', identities: [`user:${userId}`, ip ? `ip:${ip}` : null], limit: 30, windowMs: 5 * 60_000,

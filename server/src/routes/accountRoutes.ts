@@ -1094,7 +1094,7 @@ groupsRouter.post('/', async (req, res) => {
           `Hi,`,
           ``,
           `${user.email} invited you to join the group "${name}".`,
-          `Log in to Shared Trip Planner to accept this invitation.`, 
+          `Sign in to WanderBunnies to accept this invitation.`,
         ].join('\n');
         return sendShareEmailBestEffort(email, subject, body).catch(() => undefined);
       })
@@ -1130,7 +1130,7 @@ groupsRouter.post('/:id/members', async (req, res) => {
     });
     if (result.email && result.inviteId) {
       const subject = `${user.email} invited you to a group`;
-      const body = `${user.email} invited you to join a group. Log in to accept.`;
+      const body = `${user.email} invited you to join a group. Sign in to WanderBunnies to accept.`;
       await sendShareEmailBestEffort(result.email, subject, body);
     }
     res.status(201).json(result);

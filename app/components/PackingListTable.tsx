@@ -577,7 +577,7 @@ const PackingListTable: React.FC<Props> = ({ backendUrl, headers, tripId, varian
                 <Text style={[localStyles((theme ?? _styleTheme)).buttonText, themeStyle('components_PackingListTable_16', { theme: theme }, (theme ?? _styleTheme))]}>Cancel</Text>
               </Pressable>
               <Pressable style={[localStyles((theme ?? _styleTheme)).button, themeStyle('components_PackingListTable_17', { theme: theme }, (theme ?? _styleTheme))]} onPress={() => void save()} disabled={saving}>
-                <Text style={[localStyles((theme ?? _styleTheme)).buttonText, themeStyle('components_PackingListTable_18', {  }, (theme ?? _styleTheme))]}>{saving ? 'Saving...' : 'Save'}</Text>
+                <Text style={[localStyles((theme ?? _styleTheme)).buttonText, themeStyle('components_PackingListTable_18', {  }, (theme ?? _styleTheme))]}>{saving ? 'Saving…' : 'Save'}</Text>
               </Pressable>
             </>
           ) : (
@@ -599,7 +599,7 @@ const PackingListTable: React.FC<Props> = ({ backendUrl, headers, tripId, varian
         </View>
       </View>
       {/* Background refreshes of a list already on screen stay silent, so the table does not jump. */}
-      {loading && !cached.data ? <Text style={[localStyles((theme ?? _styleTheme)).meta, themeStyle('components_PackingListTable_23', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text> : null}
+      {loading && !cached.data ? <Text style={[localStyles((theme ?? _styleTheme)).meta, themeStyle('components_PackingListTable_23', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text> : null}
       {error ? <View>
         <Text style={[localStyles((theme ?? _styleTheme)).meta, themeStyle('components_PackingListTable_24', { theme: theme }, (theme ?? _styleTheme))]}>{cached.data && cached.error ? `Showing saved list. ${error}` : error}</Text>
         {!editMode ? <Pressable accessibilityRole="button" accessibilityLabel="Retry loading packing list" testID="packing-refresh" onPress={() => void load()}><Text style={localStyles((theme ?? _styleTheme)).buttonText}>Retry</Text></Pressable> : null}

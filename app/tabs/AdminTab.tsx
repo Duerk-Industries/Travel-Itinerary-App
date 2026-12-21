@@ -386,7 +386,7 @@ const FeaturesSection: React.FC<{ backendUrl: string; headers: Record<string, st
     setNotice(null);
   };
 
-  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_12', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_12', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
 
   return (
     <View style={localStyles((theme ?? _styleTheme)).section}>
@@ -439,7 +439,7 @@ const FeaturesSection: React.FC<{ backendUrl: string; headers: Record<string, st
               disabled={saving || changedFlags.length === 0}
               onPress={() => void apply()}
             >
-              <Text style={[localStyles(theme).smallButtonText, themeStyle('ctaLabel', {}, theme)]}>{saving ? 'Applying...' : 'Apply'}</Text>
+              <Text style={[localStyles(theme).smallButtonText, themeStyle('ctaLabel', {}, theme)]}>{saving ? 'Applying…' : 'Apply'}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               testID="feature-flags-reset"
@@ -595,13 +595,13 @@ const UsersSection: React.FC<{
       <Text style={[localStyles((theme ?? _styleTheme)).sectionTitle, themeStyle('tabs_AdminTab_20', { theme: theme }, (theme ?? _styleTheme))]}>Users</Text>
       <TextInput
         style={[localStyles((theme ?? _styleTheme)).input, getInputStyle(theme)]}
-        placeholder="Search by email, name, or user ID..."
+        placeholder="Search by email, name, or user ID…"
         placeholderTextColor={theme.colors.textMuted}
         value={search}
         onChangeText={(t: string) => { setSearch(t); setPage(1); }}
       />
       {error ? <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_21', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text> : null}
-      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_22', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text> : null}
+      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_22', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text> : null}
       {!loading && users.length === 0 ? <Text style={[localStyles((theme ?? _styleTheme)).emptyText, themeStyle('tabs_AdminTab_23', { theme: theme }, (theme ?? _styleTheme))]}>No users found.</Text> : null}
       {selectedIds.size > 0 ? (
         <View
@@ -901,7 +901,7 @@ const UserDetailSection: React.FC<{
     }
   };
 
-  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_55', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_55', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
   if (error) return <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_56', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text>;
   if (!user) return null;
 
@@ -1218,7 +1218,7 @@ const TiersSection: React.FC<{
     }
   };
 
-  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_78', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_78', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
   if (error) return <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_79', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text>;
 
   return (
@@ -1601,7 +1601,7 @@ const MetricsSection: React.FC<{ backendUrl: string; headers: Record<string, str
         <Text style={[localStyles((theme ?? _styleTheme)).smallButtonText, themeStyle('tabs_AdminTab_122', { theme: theme }, (theme ?? _styleTheme))]}>Refresh</Text>
       </TouchableOpacity>
       {error ? <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_123', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text> : null}
-      {loading && !snapshot ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_124', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text> : null}
+      {loading && !snapshot ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_124', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text> : null}
 
       {queueDepth ? (
         <View
@@ -1750,7 +1750,7 @@ const UserDataSection: React.FC<{ backendUrl: string; headers: Record<string, st
         ))}
       </View>
       {error ? <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_145', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text> : null}
-      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_146', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text> : null}
+      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_146', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text> : null}
       {!loading && rows.length === 0 ? <Text style={[localStyles((theme ?? _styleTheme)).emptyText, themeStyle('tabs_AdminTab_147', { theme: theme }, (theme ?? _styleTheme))]}>No data.</Text> : null}
       {rows.map((row) => (
         <View key={row.id} style={[localStyles((theme ?? _styleTheme)).card, getCardStyle(theme)]}>
@@ -1832,7 +1832,7 @@ const AuditLogSection: React.FC<{ backendUrl: string; headers: Record<string, st
     <View style={localStyles((theme ?? _styleTheme)).section}>
       <Text style={[localStyles((theme ?? _styleTheme)).sectionTitle, themeStyle('tabs_AdminTab_159', { theme: theme }, (theme ?? _styleTheme))]}>Audit Log</Text>
       {error ? <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_160', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text> : null}
-      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_161', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text> : null}
+      {loading ? <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_161', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text> : null}
       {!loading && entries.length === 0 ? <Text style={[localStyles((theme ?? _styleTheme)).emptyText, themeStyle('tabs_AdminTab_162', { theme: theme }, (theme ?? _styleTheme))]}>No audit entries.</Text> : null}
       {entries.map((entry) => (
         <View key={entry.id} style={[localStyles((theme ?? _styleTheme)).card, getCardStyle(theme)]}>
@@ -1963,7 +1963,7 @@ export const EmailSignupsSection: React.FC<{ backendUrl: string; headers: Record
         testID="admin-email-signups-reason"
       />
       {error ? <Text style={localStyles((theme ?? _styleTheme)).errorText}>{error}</Text> : null}
-      {loading ? <Text style={localStyles((theme ?? _styleTheme)).loading}>Loading...</Text> : null}
+      {loading ? <Text style={localStyles((theme ?? _styleTheme)).loading}>Loading…</Text> : null}
       {!loading && signups.length === 0 ? <Text style={localStyles((theme ?? _styleTheme)).emptyText}>No signups yet.</Text> : null}
       {signups.map((signup) => (
         <View key={signup.email} style={[localStyles((theme ?? _styleTheme)).card, getCardStyle(theme)]}>
@@ -2131,7 +2131,7 @@ const IngestionSection: React.FC<{ backendUrl: string; headers: Record<string, s
     }
   };
 
-  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_173', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_173', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
   if (error) return <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_174', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text>;
   if (!metrics) return null;
 
@@ -2648,7 +2648,7 @@ const ApiLimitsSection: React.FC<{ backendUrl: string; headers: Record<string, s
     }
   };
 
-  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_216', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_216', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
   if (error) return <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_217', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text>;
 
   return (
@@ -3097,7 +3097,7 @@ const CostEstimateSection: React.FC<{ backendUrl: string; headers: Record<string
     }
   };
 
-  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_243', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[localStyles((theme ?? _styleTheme)).loading, themeStyle('tabs_AdminTab_243', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
   if (error && !data) return <Text style={[localStyles((theme ?? _styleTheme)).errorText, themeStyle('tabs_AdminTab_244', { theme: theme }, (theme ?? _styleTheme))]}>{error}</Text>;
   if (!data || !assumptionsForm) return null;
 
@@ -3500,7 +3500,7 @@ const BillingSection: React.FC<{ backendUrl: string; headers: Record<string, str
               onPress={() => saveConfig(plan)}
               testID={`admin-billing-save-${plan.planKey}`}
             >
-              <Text style={[localStyles((theme ?? _styleTheme)).smallButtonText, themeStyle('ctaLabel', {}, (theme ?? _styleTheme))]}>{saving === plan.planKey ? 'Saving...' : 'Save'}</Text>
+              <Text style={[localStyles((theme ?? _styleTheme)).smallButtonText, themeStyle('ctaLabel', {}, (theme ?? _styleTheme))]}>{saving === plan.planKey ? 'Saving…' : 'Save'}</Text>
             </TouchableOpacity>
           </View>
         );

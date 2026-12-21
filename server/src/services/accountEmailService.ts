@@ -31,7 +31,7 @@ export const confirmAccountEmail = async (token: string): Promise<RouteResult> =
   // Older accounts have no confirmation recorded and count as confirmed.
   if (account.emailVerified !== false) {
     await markEmailVerificationUsed(verification.id);
-    return { status: 200, body: { message: 'Your email is already confirmed. You can log in.' } };
+    return { status: 200, body: { message: 'Your email is already confirmed. You can sign in.' } };
   }
   if (new Date(verification.expiresAt).getTime() < Date.now()) {
     await markEmailVerificationUsed(verification.id);
@@ -45,7 +45,7 @@ export const confirmAccountEmail = async (token: string): Promise<RouteResult> =
   await ensureCurrentUserTier(verification.userId, getSeededTierForEmail(verification.email));
   await claimInvitesForUser(verification.email, verification.userId);
   await ensureAdminBootstrap(verification.userId, verification.email);
-  return { status: 200, body: { message: 'Email confirmed. You can now log in.' } };
+  return { status: 200, body: { message: 'Email confirmed. You can now sign in.' } };
 };
 
 /** Sends a new confirmation link, unless the account is already confirmed. */

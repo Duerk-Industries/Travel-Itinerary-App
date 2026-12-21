@@ -89,7 +89,7 @@ export default function FollowTripButton({ styles, onFollowTrip }: Props) {
                   ]}
                   onPress={() => void submitFollowCode()}
                 >
-                  <Text style={styles.buttonText}>{followSubmitting ? 'Following...' : 'Follow Trip'}</Text>
+                  <Text style={styles.buttonText}>{followSubmitting ? 'Following…' : 'Follow Trip'}</Text>
                 </Pressable>
               </View>
             </View>

@@ -1,3 +1,4 @@
+import { MEMBER_ITEM_RULES, planMemberRemoval } from './utils/memberRemoval';
 import { validateSpendBatch, validateActualSpend } from './utils/apiSpendValidation';
 import { memoryPlanningRevision, trackMemoryPlanningWrites } from './services/planningMemoryRevision';
 import { AsyncLocalStorage } from 'async_hooks';
@@ -6435,8 +6436,9 @@ export const shareFlight = async (
   if (!flight.rowCount) throw new Error('Flight not found');
 
 
-  const user = await findOrCreateUser(sharedEmail, 'email');
-
+  // Only someone who already has an account gets a stored share. Typing an address must never create one.
+  const user = await findUserByEmail(sharedEmail);
+  if (!user) return;
 
   await p.query(
     `INSERT INTO flight_shares (flight_id, user_id)
@@ -6787,7 +6789,7 @@ export const removeGroupMember = async (
     if (!memberRows.length) throw new Error('Member not found');
     if (memberRows[0].userId === groupRows[0].ownerId) throw new Error('Owner cannot be removed');
 
-    const removeResult = await client.query(
+    await client.query(
       `UPDATE group_members SET removed_at = NOW() WHERE id = $1 AND group_id = $2`,
       [memberId, groupId]
     );
@@ -6806,225 +6808,8 @@ export const removeGroupMember = async (
     const tripIds = tripRows.map((r) => r.id);
     const fallbackPayerId = requesterRows[0]?.id ?? remainingIds[0] ?? null;
 
-    if (tripIds.length) {
-      const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
-      if (useInMemory) {
-        const jsonbRemoveMemberExpr = (column: string) => `
-          COALESCE(
-            (
-              replace(
-                replace(
-                  replace(
-                    replace(
-                      replace(
-                        replace(COALESCE(${column}::text, '[]'), ',"' || $2 || '"', ''),
-                        ', \"' || $2 || '\"',
-                        ''
-                      ),
-                      '"' || $2 || '", ',
-                      ''
-                    ),
-                    '"' || $2 || '",',
-                    ''
-                  ),
-                  '"' || $2 || '"',
-                  ''
-                ),
-                '"' || $2 || '" ',
-                ''
-              )
-            ),
-            '[]'
-          )::jsonb
-        `;
-
-        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours' | 'car_rentals', tripId: string) => {
-          await client.query(
-            `
-            UPDATE ${table}
-            SET paid_by = ${jsonbRemoveMemberExpr('paid_by')}
-            WHERE trip_id = $1
-            `,
-            [tripId, memberId]
-          );
-          if (fallbackPayerId) {
-            await client.query(
-              `
-              UPDATE ${table}
-              SET paid_by = $2::jsonb
-              WHERE trip_id = $1
-                AND COALESCE(paid_by::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-              `,
-              [tripId, JSON.stringify([fallbackPayerId])]
-            );
-          }
-        };
-
-        const updateTravelerIdsForLodgings = async (tripId: string) => {
-          await client.query(
-            `
-            UPDATE lodgings
-            SET traveler_ids = ${jsonbRemoveMemberExpr('traveler_ids')}
-            WHERE trip_id = $1
-            `,
-            [tripId, memberId]
-          );
-          await client.query(
-            `
-            DELETE FROM lodgings
-            WHERE trip_id = $1
-              AND COALESCE(traveler_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-            `,
-            [tripId]
-          );
-        };
-
-        for (const tripId of tripIds) {
-          await client.query(
-            `
-            UPDATE flights
-            SET passenger_ids = ${jsonbRemoveMemberExpr('passenger_ids')}
-            WHERE trip_id = $1
-            `,
-            [tripId, memberId]
-          );
-
-          const deleteResult = await client.query(
-            `
-            DELETE FROM flights
-            WHERE trip_id = $1
-              AND (
-                COALESCE(passenger_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-                OR (
-                  passenger_ids::text LIKE '%' || $2 || '%'
-                  AND passenger_ids::text NOT LIKE '%,%'
-                )
-              )
-            `,
-            [tripId, memberId]
-          );
-
-          await updatePaidByForTable('flights', tripId);
-          await updatePaidByForTable('lodgings', tripId);
-          await updatePaidByForTable('tours', tripId);
-          await updatePaidByForTable('car_rentals', tripId);
-          await updateTravelerIdsForLodgings(tripId);
-          // Activities and car rentals stay when no traveler is left: an empty list means the whole trip.
-          for (const table of ['tours', 'car_rentals'] as const) {
-            await client.query(
-              `UPDATE ${table} SET traveler_ids = ${jsonbRemoveMemberExpr('traveler_ids')} WHERE trip_id = $1`,
-              [tripId, memberId]
-            );
-          }
-        }
-      } else {
-        await client.query(
-          `
-          UPDATE flights
-          SET passenger_ids = COALESCE(
-            (
-              SELECT jsonb_agg(elem.value)
-              FROM jsonb_array_elements_text(COALESCE(passenger_ids, '[]'::jsonb)) elem
-              WHERE elem.value <> $2::text
-            ),
-            '[]'::jsonb
-          )
-          WHERE trip_id = ANY($1::uuid[])
-          `,
-          [tripIds, memberId]
-        );
-
-        const deleteResult = await client.query(
-          `
-          DELETE FROM flights
-          WHERE trip_id = ANY($1::uuid[])
-            AND jsonb_array_length(COALESCE(passenger_ids, '[]'::jsonb)) = 0
-          `,
-          [tripIds]
-        );
-
-        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours' | 'car_rentals') => {
-          await client.query(
-            `
-            UPDATE ${table}
-            SET paid_by = COALESCE(
-              (
-                SELECT jsonb_agg(elem.value) FROM (
-                  SELECT value
-                  FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) value
-                  WHERE value <> $2::text
-                ) elem
-              ),
-              '[]'::jsonb
-            )
-            WHERE trip_id = ANY($1::uuid[])
-            `,
-            [tripIds, memberId]
-          );
-          if (fallbackPayerId) {
-            await client.query(
-              `
-              UPDATE ${table}
-              SET paid_by = $2::jsonb
-              WHERE trip_id = ANY($1::uuid[])
-                AND jsonb_array_length(COALESCE(paid_by, '[]'::jsonb)) = 0
-              `,
-              [tripIds, JSON.stringify([fallbackPayerId])]
-            );
-          }
-        };
-        await updatePaidByForTable('flights');
-        await updatePaidByForTable('lodgings');
-        await updatePaidByForTable('tours');
-        await updatePaidByForTable('car_rentals');
-        // Activities and car rentals stay when no traveler is left: an empty list means the whole trip.
-        for (const table of ['tours', 'car_rentals'] as const) {
-          await client.query(
-            `
-            UPDATE ${table}
-            SET traveler_ids = COALESCE(
-              (
-                SELECT jsonb_agg(elem.value)
-                FROM (
-                  SELECT value
-                  FROM jsonb_array_elements_text(COALESCE(traveler_ids, '[]'::jsonb)) value
-                  WHERE value <> $2::text
-                ) elem
-              ),
-              '[]'::jsonb
-            )
-            WHERE trip_id = ANY($1::uuid[])
-            `,
-            [tripIds, memberId]
-          );
-        }
-        await client.query(
-          `
-          UPDATE lodgings
-          SET traveler_ids = COALESCE(
-            (
-              SELECT jsonb_agg(elem.value)
-              FROM (
-                SELECT value
-                FROM jsonb_array_elements_text(COALESCE(traveler_ids, '[]'::jsonb)) value
-                WHERE value <> $2::text
-              ) elem
-            ),
-            '[]'::jsonb
-          )
-          WHERE trip_id = ANY($1::uuid[])
-          `,
-          [tripIds, memberId]
-        );
-        await client.query(
-          `
-          DELETE FROM lodgings
-          WHERE trip_id = ANY($1::uuid[])
-            AND jsonb_array_length(COALESCE(traveler_ids, '[]'::jsonb)) = 0
-          `,
-          [tripIds]
-        );
-      }
+    for (const tripId of tripIds) {
+      await removeMemberFromTripItems(client, tripId, memberId, { leaving: false, fallbackPayerId });
     }
 
     await client.query('COMMIT');
@@ -7255,7 +7040,7 @@ export const deleteTrip = async (userId: string, tripId: string): Promise<void> 
       [tripId, userId]
     );
 
-    await removeMemberFromTripData(client, tripId, memberId);
+    await removeMemberFromTripItems(client, tripId, memberId, { leaving: true });
 
     const { rows: remainingMembers } = await client.query<{ user_id: string | null }>(
       `SELECT user_id FROM group_members WHERE group_id = $1 AND removed_at IS NULL`,
@@ -7621,201 +7406,43 @@ export const attachInviteToTrip = async (inviteId: string, tripId: string): Prom
   await p.query(`UPDATE group_invites SET trip_id = $2 WHERE id = $1`, [inviteId, tripId]);
 };
 
-const removeMemberFromTripData = async (client: any, tripId: string, memberId: string) => {
-  const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
-  if (useInMemory) {
-    const jsonbRemoveMemberExpr = (column: string) => `
-      COALESCE(
-        (
-          replace(
-            replace(
-              replace(
-                replace(
-                  replace(
-                    replace(COALESCE(${column}::text, '[]'), ',"' || $2 || '"', ''),
-                    ', \"' || $2 || '\"',
-                    ''
-                  ),
-                  '"' || $2 || '", ',
-                  ''
-                ),
-                '"' || $2 || '",',
-                ''
-              ),
-              '"' || $2 || '"',
-              ''
-            ),
-            '"' || $2 || '" ',
-            ''
-          )
-        ),
-        '[]'
-      )::jsonb
-    `;
-
-    const updateJsonArray = async (table: string, column: string) => {
-      await client.query(
-        `
-        UPDATE ${table}
-        SET ${column} = ${jsonbRemoveMemberExpr(column)}
-        WHERE trip_id = $1
-        `,
-        [tripId, memberId]
-      );
-    };
-
-    await updateJsonArray('flights', 'passenger_ids');
-    await updateJsonArray('flights', 'paid_by');
-    await updateJsonArray('lodgings', 'traveler_ids');
-    await updateJsonArray('lodgings', 'paid_by');
-    await updateJsonArray('tours', 'paid_by');
-    await updateJsonArray('expenses', 'payer_ids');
-    await updateJsonArray('expenses', 'for_ids');
-
-    await client.query(
-      `DELETE FROM flights WHERE trip_id = $1 AND COALESCE(passenger_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')`,
+/** Takes a person off one trip's items; items they were not on are untouched. See planMemberRemoval. */
+const removeMemberFromTripItems = async (
+  client: any,
+  tripId: string,
+  memberId: string,
+  mode: { leaving: true } | { leaving: false; fallbackPayerId: string | null }
+): Promise<void> => {
+  const apply = async (
+    table: string,
+    peopleColumn: string,
+    payersColumn: string,
+    options: Parameters<typeof planMemberRemoval>[2]
+  ) => {
+    const { rows } = await client.query(
+      `SELECT id, ${peopleColumn} as "people", ${payersColumn} as "payers" FROM ${table} WHERE trip_id = $1`,
       [tripId]
     );
-    await client.query(
-      `DELETE FROM lodgings WHERE trip_id = $1 AND COALESCE(traveler_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')`,
-      [tripId]
-    );
-    await client.query(
-      `DELETE FROM tours WHERE trip_id = $1 AND COALESCE(paid_by::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')`,
-      [tripId]
-    );
-    await client.query(
-      `DELETE FROM expenses
-       WHERE trip_id = $1
-         AND (
-           COALESCE(payer_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-           OR COALESCE(for_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-         )`,
-      [tripId]
-    );
-    return;
+    for (const row of rows as Array<{ id: string; people: unknown; payers: unknown }>) {
+      const outcome = planMemberRemoval(row, memberId, options);
+      if (outcome.action === 'delete') {
+        await client.query(`DELETE FROM ${table} WHERE id = $1`, [row.id]);
+      } else if (outcome.action === 'update') {
+        await client.query(
+          `UPDATE ${table} SET ${peopleColumn} = $2::jsonb, ${payersColumn} = $3::jsonb WHERE id = $1`,
+          [row.id, JSON.stringify(outcome.people), JSON.stringify(outcome.payers)]
+        );
+      }
+    }
+  };
+  const fallbackPayerId = mode.leaving ? null : mode.fallbackPayerId;
+  await apply('flights', 'passenger_ids', 'paid_by', { ...MEMBER_ITEM_RULES.flights, fallbackPayerId });
+  await apply('lodgings', 'traveler_ids', 'paid_by', { ...MEMBER_ITEM_RULES.lodgings, fallbackPayerId });
+  await apply('tours', 'traveler_ids', 'paid_by', { ...MEMBER_ITEM_RULES.tours, fallbackPayerId });
+  await apply('car_rentals', 'traveler_ids', 'paid_by', { ...MEMBER_ITEM_RULES.car_rentals, fallbackPayerId });
+  if (mode.leaving) {
+    await apply('expenses', 'for_ids', 'payer_ids', { deleteWithoutPeople: true, deleteWithoutPayers: true });
   }
-
-  await client.query(
-    `
-    UPDATE flights
-    SET passenger_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(passenger_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE flights
-    SET paid_by = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE lodgings
-    SET traveler_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(traveler_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE lodgings
-    SET paid_by = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE tours
-    SET paid_by = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE expenses
-    SET payer_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(payer_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    ),
-    for_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(for_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-
-  await client.query(
-    `DELETE FROM flights WHERE trip_id = $1 AND jsonb_array_length(COALESCE(passenger_ids, '[]'::jsonb)) = 0`,
-    [tripId]
-  );
-  await client.query(
-    `DELETE FROM lodgings WHERE trip_id = $1 AND jsonb_array_length(COALESCE(traveler_ids, '[]'::jsonb)) = 0`,
-    [tripId]
-  );
-  await client.query(
-    `DELETE FROM tours WHERE trip_id = $1 AND jsonb_array_length(COALESCE(paid_by, '[]'::jsonb)) = 0`,
-    [tripId]
-  );
-  await client.query(
-    `DELETE FROM expenses
-     WHERE trip_id = $1
-       AND (
-         jsonb_array_length(COALESCE(payer_ids, '[]'::jsonb)) = 0
-         OR jsonb_array_length(COALESCE(for_ids, '[]'::jsonb)) = 0
-       )`,
-    [tripId]
-  );
 };
 
 export const rejectGroupInvite = async (inviteId: string, userId: string, email?: string): Promise<void> => {
@@ -7860,7 +7487,7 @@ export const rejectGroupInvite = async (inviteId: string, userId: string, email?
         )).rows[0]?.id ?? null;
 
     if (memberId && tripId) {
-      await removeMemberFromTripData(client, tripId, memberId);
+      await removeMemberFromTripItems(client, tripId, memberId, { leaving: true });
       await client.query(`UPDATE group_members SET removed_at = NOW() WHERE id = $1`, [memberId]);
     } else if (memberId) {
       await client.query(`UPDATE group_members SET removed_at = NOW() WHERE id = $1`, [memberId]);
@@ -9592,7 +9219,17 @@ export const rejectFamilyRelationship = async (userId: string, relationshipId: s
 
 export const removeFamilyRelationship = async (userId: string, relationshipId: string): Promise<void> => {
   const p = getPool();
-  await p.query('DELETE FROM family_relationships WHERE id = $1 AND (requester_id = $2 OR relative_id = $2)', [relationshipId, userId]);
+  const { rows } = await p.query(
+    'SELECT requester_id, relative_id FROM family_relationships WHERE id = $1 AND (requester_id = $2 OR relative_id = $2)',
+    [relationshipId, userId]
+  );
+  if (!rows.length) return;
+  // The link is stored once for each person; ending it ends it for both.
+  await p.query(
+    `DELETE FROM family_relationships
+     WHERE (requester_id = $1 AND relative_id = $2) OR (requester_id = $2 AND relative_id = $1)`,
+    [rows[0].requester_id, rows[0].relative_id]
+  );
 };
 
 export const removeTravelerFromTrip = async (userId: string, tripId: string, travelerId: string): Promise<void> => {

@@ -144,9 +144,9 @@ const steps = [
   'Participants',
   'Itinerary',
   'Flight Details',
-  'Accommodation Details',
+  'Lodging Details',
   'Activities',
-  'Rental Cars',
+  'Car Rentals',
   'Ground Transfers',
   'Review & Confirm',
 ];
@@ -1231,7 +1231,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
         }),
       });
     if (res.status === 401) {
-      setWizardError('Session expired. Please log in again.');
+      setWizardError('Session expired. Please sign in again.');
       onUnauthorized?.();
       return;
     }
@@ -2093,7 +2093,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
       case 5:
         return (
           <>
-            <Text style={styles.sectionTitle}>Accommodation Details</Text>
+            <Text style={styles.sectionTitle}>Lodging Details</Text>
             <Text style={styles.helperText}>Optional. Add lodging details using the full lodging interface.</Text>
             <View style={styles.row}>
               <Text style={styles.sectionTitle}>Lodgings</Text>
@@ -2123,7 +2123,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
                     <Text style={styles.headerText}>Rooms</Text>
                   </View>
                   <View style={[styles.cell, styles.lodgingRefundCol]}>
-                    <Text style={styles.headerText}>Refundable By</Text>
+                    <Text style={styles.headerText}>Refund By</Text>
                   </View>
                   <View style={[styles.cell, styles.lodgingCostCol]}>
                     <Text style={styles.headerText}>Total Cost</Text>
@@ -2268,8 +2268,8 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
       case 7:
         return (
           <>
-            <Text style={styles.sectionTitle}>Rental Cars</Text>
-            <Text style={styles.helperText}>Optional. Add rental cars using the full car rentals interface.</Text>
+            <Text style={styles.sectionTitle}>Car Rentals</Text>
+            <Text style={styles.helperText}>Optional. Add car rentals here.</Text>
             <View style={styles.row}>
               <Text style={styles.sectionTitle}>Car Rentals</Text>
               <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={() => openWizardCarDialog(null)} testID="wizard-car-add" accessibilityRole="button" accessibilityLabel="Add car rental">
@@ -2464,7 +2464,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
             )}
             {wizardLodgings.length ? (
               <>
-                <Text style={styles.headerText}>Accommodation</Text>
+                <Text style={styles.headerText}>Lodging</Text>
                 {wizardLodgings.map((l) => (
                   <Text key={l.id} style={styles.bodyText}>
                     {l.name} ({normalizeDateString(l.checkInDate)} - {normalizeDateString(l.checkOutDate)})
@@ -2484,7 +2484,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
             ) : null}
             {wizardCarRentals.length ? (
               <>
-                <Text style={styles.headerText}>Rental Cars</Text>
+                <Text style={styles.headerText}>Car Rentals</Text>
                 {wizardCarRentals.map((r) => (
                   <Text key={r.id} style={styles.bodyText}>
                     {r.vendor || 'Rental'} ({r.pickupDate || 'TBD'} - {r.dropoffDate || 'TBD'})
@@ -2497,7 +2497,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
                 <Text style={styles.headerText}>Known Info</Text>
                 {knownInfo.flights ? <Text style={styles.bodyText}>Flights: {knownInfo.flights}</Text> : null}
                 {knownInfo.tours ? <Text style={styles.bodyText}>Activities: {knownInfo.tours}</Text> : null}
-                {knownInfo.cars ? <Text style={styles.bodyText}>Rental cars: {knownInfo.cars}</Text> : null}
+                {knownInfo.cars ? <Text style={styles.bodyText}>Car rentals: {knownInfo.cars}</Text> : null}
               </>
             ) : null}
           </>
@@ -2508,7 +2508,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
   if (createdTripId) {
     return (
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Creating trip...</Text>
+        <Text style={styles.sectionTitle}>Creating trip…</Text>
         <Text style={styles.helperText}>Finalizing setup and opening your overview.</Text>
       </View>
     );
@@ -2585,7 +2585,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
             <View style={[styles.row, themeStyle('tabs_createTripWizard_60', {  }, (theme ?? _styleTheme))]}>
               <TouchableOpacity style={[styles.button, themeStyle('tabs_createTripWizard_61', {  }, (theme ?? _styleTheme)), !quickStartReady && themeStyle('tabs_createTripWizard_62', {  }, (theme ?? _styleTheme))]} onPress={submitWizard} disabled={!quickStartReady || isSubmitting} testID="quick-start-create">
                 {isSubmitting ? <ActivityIndicator size="small" color={styles?.buttonText?.color ?? (theme ?? _styleTheme).colors.onCta} testID="quick-start-creating-spinner" /> : null}
-                <Text style={styles.buttonText}>{isSubmitting ? 'Creating...' : 'Create Trip'}</Text>
+                <Text style={styles.buttonText}>{isSubmitting ? 'Creating…' : 'Create Trip'}</Text>
               </TouchableOpacity>
               <View
                 accessibilityLabel="Beta feature"
@@ -2611,14 +2611,14 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
                   onPress={submitWizard}
                   disabled={!canMoveNext || isSubmitting}
                 >
-                  <Text style={styles.buttonText}>{isSubmitting ? 'Creating...' : 'Finish Trip'}</Text>
+                  <Text style={styles.buttonText}>{isSubmitting ? 'Creating…' : 'Finish Trip'}</Text>
                 </TouchableOpacity>
               ) : null}
             </>
           ) : (
             <View style={[styles.row, themeStyle('tabs_createTripWizard_69', {  }, (theme ?? _styleTheme))]}>
               <TouchableOpacity style={[styles.button, themeStyle('tabs_createTripWizard_70', {  }, (theme ?? _styleTheme))]} onPress={submitWizard} disabled={isSubmitting}>
-                <Text style={styles.buttonText}>{isSubmitting ? 'Creating...' : 'Create Trip'}</Text>
+                <Text style={styles.buttonText}>{isSubmitting ? 'Creating…' : 'Create Trip'}</Text>
               </TouchableOpacity>
               <View
                 accessibilityLabel="Beta feature"
@@ -2632,7 +2632,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
       </View>
       {showItineraryAirportSuggestions && itineraryAirportAnchor ? (
         <View style={[styles.passengerOverlay, themeStyle('tabs_createTripWizard_73', {  }, (theme ?? _styleTheme))]}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close airport list"
             style={[styles.passengerOverlayBackdrop, themeStyle('tabs_createTripWizard_74', {  }, (theme ?? _styleTheme))]}
             onPress={hideItineraryAirportDropdown}
           />
@@ -2665,7 +2665,7 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
       ) : null}
       {editingWizardLodging && editingWizardLodgingId ? (
         <View style={styles.passengerOverlay}>
-          <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={closeWizardLodgingEditor} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close lodging editor" style={styles.passengerOverlayBackdrop} onPress={closeWizardLodgingEditor} />
           <View style={styles.modalCard}>
             <Text style={styles.sectionTitle}>Edit Lodging</Text>
             <ScrollView scrollPolicy="dialog" style={themeStyle('tabs_createTripWizard_76', {  }, (theme ?? _styleTheme))}>

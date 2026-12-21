@@ -128,7 +128,7 @@ const TransferEditingForm: React.FC<FlightEditingFormProps> = ({
   return (
     <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
       <View style={[styles.passengerOverlay, baseOverlayStyle, overlayStyle]}>
-        <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={onClose} />
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close transfer form" style={styles.passengerOverlayBackdrop} onPress={onClose} />
         <View style={[styles.modalCard, baseCardStyle, cardStyle]}>
         <Text style={styles.sectionTitle}>{ground ? 'Ground Transfer Details' : 'Flight Details'}</Text>
         <Text style={styles.helperText}>
@@ -490,7 +490,7 @@ const TransferEditingForm: React.FC<FlightEditingFormProps> = ({
       </View>
       {!ground && activeAirportTarget && activeAirportTarget.startsWith('modal-') && airportAnchor ? (
         <View style={[styles.passengerOverlay, themeStyle('components_TransferEditingForm_33', {  }, (theme ?? _styleTheme))]}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close airport list"
             style={[styles.passengerOverlayBackdrop, themeStyle('components_TransferEditingForm_34', {  }, (theme ?? _styleTheme))]}
             onPress={onHideAirportDropdown}
           />

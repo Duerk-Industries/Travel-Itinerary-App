@@ -110,7 +110,7 @@ test.describe('Full Trip Creation Wizard', () => {
     await page.getByText('Next').click();
 
     // Proceed through remaining steps (Participants, Itinerary, Flight
-    // Details, Accommodation Details, Activities, Rental Cars) without
+    // Details, Lodging Details, Activities, Car Rentals) without
     // asserting exact order/labels — not what this test is checking.
     const reviewHeading = page.getByText('Review & Confirm', { exact: true });
     for (let i = 0; i < 8 && !(await reviewHeading.isVisible().catch(() => false)); i += 1) {

@@ -355,7 +355,7 @@ export const FollowTab: React.FC<FollowTabProps> = ({
         <TextInput style={styles.input} placeholder="Invite code" value={followInviteCode} onChangeText={setFollowInviteCode} autoCapitalize="none" />
         {followError ? <Text style={styles.errorText}>{followError}</Text> : null}
         <TouchableOpacity style={styles.button} onPress={followTripByInvite} disabled={followLoading}>
-          <Text style={styles.buttonText}>{followLoading ? 'Following...' : 'Follow Trip'}</Text>
+          <Text style={styles.buttonText}>{followLoading ? 'Following…' : 'Follow Trip'}</Text>
         </TouchableOpacity>
       </View>
 
@@ -426,7 +426,7 @@ export const FollowTab: React.FC<FollowTabProps> = ({
                     </View>
                   ) : null}
                   <TouchableOpacity style={[styles.button, styles.smallButton]} onPress={() => fetchFollowCode(trip.id)} disabled={loading}>
-                    <Text style={styles.buttonText}>{loading ? 'Fetching...' : 'Get invite code'}</Text>
+                    <Text style={styles.buttonText}>{loading ? 'Fetching…' : 'Get invite code'}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={[styles.button, styles.smallButton]} onPress={() => generateLocalFollowCode(trip.id, trip.name)} disabled={loading}>
                     <Text style={styles.buttonText}>Local test code</Text>

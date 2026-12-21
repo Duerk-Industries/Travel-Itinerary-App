@@ -1939,7 +1939,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       try {
         const res = await fetch(`${backendUrl}/api/web-auth/confirm?token=${encodeURIComponent(token)}`);
         const data = await res.json().catch(() => ({}));
-        const message = res.ok ? (data.message ?? 'Email confirmed. You can now log in.') : (data.error ?? 'Email confirmation failed.');
+        const message = res.ok ? (data.message ?? 'Email confirmed. You can now sign in.') : (data.error ?? 'Email confirmation failed.');
         setEmailConfirmationMessage(message);
         Alert.alert(message);
       } catch {
@@ -2047,17 +2047,17 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         if (res.status === 403 && /confirm/i.test(message)) {
           setShowResendConfirmation(true);
         }
-        setAuthErrorMessage(data.error || 'Login failed');
+        setAuthErrorMessage(data.error || 'Sign-in failed');
         return;
       }
       setShowResendConfirmation(false);
       if (!data?.user || typeof data.token !== 'string') {
-        setAuthErrorMessage(data.error || 'Login failed');
+        setAuthErrorMessage(data.error || 'Sign-in failed');
         return;
       }
       handleAuthSuccess(data.token, Boolean(data.firstLogin));
     } catch (err) {
-      const message = (err as Error).message || 'Login failed';
+      const message = (err as Error).message || 'Sign-in failed';
       setAuthErrorMessage(`${message} (backend: ${backendUrl})`);
     }
   };
@@ -3492,7 +3492,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     ...(featureItineraryDrafts && activeTripId && !isFollowingMode ? [{ id: 'topbar-itinerary-drafts', label: 'Itinerary drafts', onSelect: () => setDraftHistoryOpen(true) }] : []),
     { id: 'topbar-profile', label: 'Profile', onSelect: () => requestPageChange('account') },
     ...(userRole === 'admin' ? [{ id: 'topbar-admin', label: 'Admin', onSelect: () => openAdminSection('overview') }] : []),
-    { id: 'topbar-logout', label: 'Log out', onSelect: requestLogout },
+    { id: 'topbar-logout', label: 'Sign out', onSelect: requestLogout },
   ], [featureItineraryDrafts, activeTripId, isFollowingMode, userRole, requestPageChange, openAdminSection, requestLogout]);
   const handleHomeNavigate = useCallback((page: string) => requestPageChange(page as Page), [requestPageChange]);
   const handleOpenShareTrip = useCallback(() => {
@@ -4728,7 +4728,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                 onPress={completeInitialPasswordSetup}
                 disabled={passwordSetupLoading}
               >
-                <Text style={styles.buttonText}>{passwordSetupLoading ? 'Saving...' : 'Set Password'}</Text>
+                <Text style={styles.buttonText}>{passwordSetupLoading ? 'Saving…' : 'Set Password'}</Text>
               </TouchableOpacity>
             </View>
           </View>

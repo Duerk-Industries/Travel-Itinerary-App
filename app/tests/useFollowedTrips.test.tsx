@@ -123,7 +123,7 @@ describe('useFollowedTrips', () => {
       useFollowedTrips({ backendUrl: BACKEND, userToken: null })
     );
     const msg = await result.current.handleFollowTripByCode('CODE1');
-    expect(msg).toBe('You need to be logged in');
+    expect(msg).toBe('You need to be signed in');
   });
 
   it('handleFollowTripByCode POSTs to /api/trips/follow and refreshes the list on success', async () => {

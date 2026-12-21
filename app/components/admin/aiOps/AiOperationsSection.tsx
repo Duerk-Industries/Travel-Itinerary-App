@@ -355,7 +355,7 @@ export const AiOperationsSection: React.FC<{
     }
   };
 
-  if (loading) return <Text style={[aiOpsStyles((theme ?? _styleTheme)).cardSub, themeStyle('components_admin_aiOps_AiOperationsSection_1', { theme: theme }, (theme ?? _styleTheme))]}>Loading...</Text>;
+  if (loading) return <Text style={[aiOpsStyles((theme ?? _styleTheme)).cardSub, themeStyle('components_admin_aiOps_AiOperationsSection_1', { theme: theme }, (theme ?? _styleTheme))]}>Loading…</Text>;
 
   return (
     <View style={aiOpsStyles((theme ?? _styleTheme)).section}>

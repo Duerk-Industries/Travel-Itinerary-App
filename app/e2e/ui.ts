@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 
 export async function openLoginForm(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Log In', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByTestId('auth-form')).toBeVisible();
 }
 

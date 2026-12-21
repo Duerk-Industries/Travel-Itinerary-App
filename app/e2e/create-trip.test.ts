@@ -50,9 +50,9 @@ test.describe('Create Trip Flow', () => {
 
     await page.getByText('Next').click();
 
-    // Steps 4–9: Itinerary, Flight Details, Accommodation Details, Activities,
-    // Rental Cars, Ground Transfers — skipped for this happy-path test.
-    for (const label of ['Itinerary', 'Flight Details', 'Accommodation Details', 'Activities', 'Rental Cars', 'Ground Transfers']) {
+    // Steps 4–9: Itinerary, Flight Details, Lodging Details, Activities,
+    // Car Rentals, Ground Transfers — skipped for this happy-path test.
+    for (const label of ['Itinerary', 'Flight Details', 'Lodging Details', 'Activities', 'Car Rentals', 'Ground Transfers']) {
       await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
 
       // Itinerary gates "Next" behind an explicit Yes/No AI-generation choice.

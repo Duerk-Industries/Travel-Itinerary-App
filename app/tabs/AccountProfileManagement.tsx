@@ -856,7 +856,7 @@ const AccountProfileManagement = ({
         accessibilityRole="button"
         testID="account-sign-out-other-devices"
       >
-        <Text style={styles.buttonText}>{signingOutDevices ? 'Signing out...' : 'Sign out other devices'}</Text>
+        <Text style={styles.buttonText}>{signingOutDevices ? 'Signing out…' : 'Sign out other devices'}</Text>
       </TouchableOpacity>
 
       {plaidEnabled ? (
@@ -894,7 +894,7 @@ const AccountProfileManagement = ({
         confirmLabel="Delete"
         cancelLabel="Cancel"
         busy={deletingAccount}
-        busyLabel="Deleting..."
+        busyLabel="Deleting…"
         onConfirm={handleDeleteAccount}
         onCancel={() => setShowDeleteConfirm(false)}
         styles={styles}

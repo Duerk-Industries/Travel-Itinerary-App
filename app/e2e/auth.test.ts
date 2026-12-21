@@ -67,7 +67,7 @@ test.describe('Authentication', () => {
     await page.getByTestId('topbar-logout').click();
 
     // Logout returns to the public landing page; the form opens via Log In.
-    const loginButton = page.getByRole('button', { name: 'Log In', exact: true });
+    const loginButton = page.getByRole('button', { name: 'Sign in', exact: true });
     await expect(loginButton).toBeVisible();
     await expect(page.getByTestId('home-nav-overview')).not.toBeVisible();
     await expect.poll(() => page.evaluate(() => [

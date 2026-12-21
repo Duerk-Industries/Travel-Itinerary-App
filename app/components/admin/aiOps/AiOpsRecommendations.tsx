@@ -43,7 +43,7 @@ export const AiOpsRecommendations: React.FC<{
                 disabled={busy}
                 onPress={() => onApply(recommendation)}
               >
-                <Text style={aiOpsStyles((theme ?? _styleTheme)).buttonText}>{busy ? 'Saving...' : 'Apply'}</Text>
+                <Text style={aiOpsStyles((theme ?? _styleTheme)).buttonText}>{busy ? 'Saving…' : 'Apply'}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[aiOpsStyles((theme ?? _styleTheme)).button, themeStyle('components_admin_aiOps_AiOpsRecommendations_7', { theme: theme }, (theme ?? _styleTheme)), busy && aiOpsStyles((theme ?? _styleTheme)).disabled]}

@@ -671,7 +671,8 @@ describe('Pending group invites', () => {
       .get(`/api/activities?tripId=${rejectTripId}`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .expect(200);
-    expect(activities.body.length).toBe(0);
+    // The rest of the group may still be going, so the activity stays, unpaid.
+    expect(activities.body.map((activity: any) => [activity.name, activity.paidBy])).toEqual([['Reject Tour', []]]);
 
     const expenses = await request(app)
       .get(`/api/expenses?tripId=${rejectTripId}`)

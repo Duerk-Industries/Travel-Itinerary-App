@@ -2088,7 +2088,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             disabled={loading}
           >
             <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_128', {  }, (theme ?? _styleTheme))]}>
-              {loading ? 'Loading...' : 'Load more days'}
+              {loading ? 'Loading…' : 'Load more days'}
             </Text>
           </TouchableOpacity>
         ) : null}

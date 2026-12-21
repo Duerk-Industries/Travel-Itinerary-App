@@ -4,6 +4,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
+import { Platform } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripRecapCards from '../components/TripRecapCards';
 
@@ -39,10 +40,13 @@ describe('TripRecapCards', () => {
   });
 
   it('Share copies a summary to the clipboard on web and confirms', async () => {
+    const os = Platform.OS;
+    (Platform as any).OS = 'web';
     const view = render(<TripRecapCards recap={baseRecap} shareUrl="https://wander-bunnies.com/bryan/italy" />);
     await act(async () => { fireEvent.press(view.getByTestId('trip-recap-share')); });
     await waitFor(() => expect(view.getByTestId('trip-recap-share-feedback')).toBeTruthy());
     expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('https://wander-bunnies.com/bryan/italy'));
+    (Platform as any).OS = os;
   });
 
   it('shows a "Read the full story" link only when a public URL is available', () => {

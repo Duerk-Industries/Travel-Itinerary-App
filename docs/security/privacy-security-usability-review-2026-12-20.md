@@ -44,6 +44,22 @@ Checked and found sound in this pass: internal, webhook and metrics endpoints co
 
 `server/__tests__/memberRemovalScope.test.ts` fails on Firestore without the fix and passes with it; `app/tests/costReportCsv.test.tsx` covers the cell helper.
 
+## Follow-up, December 21: leaving a trip, invites, sharing and wording
+
+| Priority | Finding | Fix |
+| --- | --- | --- |
+| High (data loss) | When a traveler left a trip or declined an invite, every activity with no payer, stay with no guests and flight with no passengers was deleted for everyone, even if that person was never on it. Templates, imports and the assistant save items that way. Removing a traveler deleted the same flights and stays, and made the remover the payer of every unpaid booking. Both databases. | One rule for both databases (`server/src/utils/memberRemoval.ts`): items the person was not on are left alone. An activity or car rental whose only payer leaves or declines is kept with no payer, since the rest of the group may still be going. A flight or stay is still deleted when its last passenger or guest goes, and so is an expense left with nobody who paid or nobody it was for. |
+| High | On Firestore, an accepted group invite could be accepted again, so a removed traveler could put themselves back on the trip. | An invite works once ("Invite already processed"), as on Postgres. |
+| Medium | On Firestore, someone removed from a group that had no trips yet kept their access to it. | Access is always rebuilt after a removal. |
+| Medium | `POST /api/transfers/:id/share` stored a share without checking access on Firestore, and passed the sender's user id as the address, creating a junk account. On Postgres it created a confirmed account for any address typed. It had no rate limit and accepted a list of addresses. No screen calls it. | Only the transfer's owner can share it, to one valid address, 20 times an hour. It never creates an account. |
+| Medium (usability) | On Firestore, an accepted family link disappeared for the person who accepted it, a declined one stayed on the other person's list, and adding someone twice made two. On both, ending a link left the other person's copy. | Links are stored once per person, shown to both, and ended for both. Links accepted earlier are shown again without a migration. |
+| Low (accessibility) | Twelve tap-outside-to-close areas had no name for screen readers. | Each is a named button, such as "Close activity form". |
+| Style | "Login", "Log In" and "Log out" next to "Sign in" and "Sign out"; 56 labels with three dots where others use an ellipsis; "Rental Cars", "Accommodation" and "Refundable By" in the trip wizard; emails that called the app "Shared Trip Planner". | "Sign in" and "Sign out", "…", "Car Rentals", "Lodging", "Refund By" and "WanderBunnies" throughout. |
+
+`server/__tests__/leavingTrip.test.ts` covers the server fixes. Its trip and family tests fail on Firestore without them.
+
+Items already deleted by the leave-trip fault cannot be recovered by this change.
+
 ## Left as is
 
 - Public blog media include the uploader's internal user ID, which is used to build storage paths. It identifies no one outside the app.

@@ -2616,14 +2616,14 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   };
 
   const buildDaySummary = (info?: { flights: Flight[]; lodgings: Lodging[]; tours: Tour[]; rentals: CarRental[]; details: ItineraryDetail[] }) => {
-    if (!info) return itineraryLoading ? 'Loading itinerary...' : 'Free day';
+    if (!info) return itineraryLoading ? 'Loading itinerary…' : 'Free day';
     const activityDetails = info.details.filter((d) => !d.kind || d.kind === 'activity');
     if (activityDetails.length) return activityDetails[0].activity;
     if (info.tours.length) return info.tours[0].name || 'Activity day';
     if (info.flights.length) return 'Travel day';
     if (info.lodgings.length) return `Stay at ${info.lodgings[0].name || 'lodging'}`;
     if (info.rentals.length) return 'Drive day';
-    if (itineraryLoading) return 'Loading itinerary...';
+    if (itineraryLoading) return 'Loading itinerary…';
     return 'Free day';
   };
 
@@ -2631,7 +2631,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     info: { details: ItineraryDetail[]; flights: Flight[]; tours: Tour[]; lodgings: Lodging[]; rentals: CarRental[] } | undefined,
     date?: string,
   ) => {
-    if (!info) return [itineraryLoading ? 'Loading itinerary...' : 'No itinerary details yet.'];
+    if (!info) return [itineraryLoading ? 'Loading itinerary…' : 'No itinerary details yet.'];
     const activityDetails = info.details.filter((d) => !d.kind || d.kind === 'activity');
     if (activityDetails.length) {
       return activityDetails.map((d) => (d.time ? `${formatClockTime(d.time)} · ${d.activity}` : d.activity));
@@ -2646,7 +2646,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
       return info.rentals.map((r) => `Pick up rental car from ${r.pickupLocation || r.vendor}.`);
     }
     if (info.tours.length || info.flights.length) return [];
-    return [itineraryLoading ? 'Loading itinerary...' : 'No itinerary details yet.'];
+    return [itineraryLoading ? 'Loading itinerary…' : 'No itinerary details yet.'];
   };
 
   // Shared by the Edit layout's Travelers section and the Add traveler button on the normal view.
@@ -3652,7 +3652,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
             <View style={[styles.row, themeStyle('tabs_overview_58', {  }, (theme ?? _styleTheme)), isPhoneLayout ? themeStyle('tabs_overview_59', {  }, (theme ?? _styleTheme)) : null]}>
               <TouchableOpacity testID="overview-save-edits" style={[styles.button, styles.smallButton, savingOverviewEdits && styles.buttonDisabled]} disabled={savingOverviewEdits}
                 onPress={() => { setSavingOverviewEdits(true); saveOverviewEdits().finally(() => setSavingOverviewEdits(false)); }}>
-                <Text style={styles.buttonText}>{savingOverviewEdits ? 'Saving...' : 'Save'}</Text>
+                <Text style={styles.buttonText}>{savingOverviewEdits ? 'Saving…' : 'Save'}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.button, styles.smallButton, styles.dangerButton]}

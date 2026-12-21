@@ -152,7 +152,7 @@ export const useFollowedTrips = ({
 
   const handleFollowTripByCode = useCallback(
     async (inviteCode: string): Promise<string | null> => {
-      if (!userToken) return 'You need to be logged in';
+      if (!userToken) return 'You need to be signed in';
       const code = inviteCode.trim();
       if (!code) return 'Enter a follow code';
       setFollowLoading(true);

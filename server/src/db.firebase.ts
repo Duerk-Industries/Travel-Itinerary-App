@@ -1,3 +1,4 @@
+import { MEMBER_ITEM_RULES, planMemberRemoval } from './utils/memberRemoval';
 import { validateSpendBatch, validateActualSpend } from './utils/apiSpendValidation';
 import { migrateBlogVisibilityTestUsers } from './blog/visibilityFirebase';
 import { planningFirestore } from './services/planningFirestore';
@@ -2602,57 +2603,10 @@ export const removeGroupMember = async (requesterId: string, groupId: string, me
   const requesterMemberId = requesterSnap.empty ? null : requesterSnap.docs[0].id;
   const tripsSnap = await db.collection('trips').where('groupId', '==', groupId).get();
   const tripIds = tripsSnap.docs.map((d) => d.id);
-  if (!tripIds.length) return;
-  const fallbackPayerId = requesterMemberId;
   for (const tripId of tripIds) {
-    const flightsSnap = await db.collection('flights').where('tripId', '==', tripId).get();
-    for (const doc of flightsSnap.docs) {
-      const data = doc.data() as any;
-      const passengerIds = Array.isArray(data.passengerIds) ? data.passengerIds.filter((id: string) => id !== memberId) : [];
-      if (!passengerIds.length) {
-        await doc.ref.delete();
-        continue;
-      }
-      let paidBy = Array.isArray(data.paidBy) ? data.paidBy.filter((id: string) => id !== memberId) : [];
-      if (!paidBy.length && fallbackPayerId) {
-        paidBy = [fallbackPayerId];
-      }
-      await doc.ref.update({ passengerIds, paidBy });
-    }
-
-    const lodgingsSnap = await db.collection('lodgings').where('trip_id', '==', tripId).get();
-    for (const doc of lodgingsSnap.docs) {
-      const data = doc.data() as any;
-      let paidBy = Array.isArray(data.paid_by) ? data.paid_by.filter((id: string) => id !== memberId) : [];
-      if (!paidBy.length && fallbackPayerId) {
-        paidBy = [fallbackPayerId];
-      }
-      const travelerIds = Array.isArray(data.traveler_ids)
-        ? data.traveler_ids.filter((id: string) => id !== memberId)
-        : Array.isArray(data.travelerIds)
-          ? data.travelerIds.filter((id: string) => id !== memberId)
-          : [];
-      if (!travelerIds.length) {
-        await doc.ref.delete();
-        continue;
-      }
-      await doc.ref.update({ paid_by: paidBy, traveler_ids: travelerIds });
-    }
-
-    // Activities and car rentals stay when no traveler is left: an empty list means the whole trip.
-    for (const collection of ['tours', 'car_rentals']) {
-      const snap = await db.collection(collection).where('tripId', '==', tripId).get();
-      for (const doc of snap.docs) {
-        const data = doc.data() as any;
-        let paidBy = Array.isArray(data.paidBy) ? data.paidBy.filter((id: string) => id !== memberId) : [];
-        if (!paidBy.length && fallbackPayerId) {
-          paidBy = [fallbackPayerId];
-        }
-        const travelerIds = Array.isArray(data.travelerIds) ? data.travelerIds.filter((id: string) => id !== memberId) : [];
-        await doc.ref.update({ paidBy, travelerIds });
-      }
-    }
+    await removeMemberFromTripItems(tripId, memberId, { leaving: false, fallbackPayerId: requesterMemberId });
   }
+  // Always rebuilt, even with no trips yet: otherwise the removed person keeps their access to the group.
   await rebuildGroupAccessForGroup(groupId);
   await rebuildTripAccessForGroup(groupId);
 };
@@ -2982,7 +2936,7 @@ export const deleteTrip = async (userId: string, tripId: string): Promise<void> 
     await incrementAdminUserTripCount(userId, -1);
   }
 
-  await removeMemberFromTripData(tripId, memberDoc.id);
+  await removeMemberFromTripItems(tripId, memberDoc.id, { leaving: true });
   await rebuildTripAccessForTrip(tripId);
 };
 
@@ -3206,65 +3160,49 @@ export const attachInviteToTrip = async (inviteId: string, tripId: string): Prom
   await db.collection('group_invites').doc(inviteId).update({ tripId });
 };
 
-const removeMemberFromTripData = async (tripId: string, memberId: string) => {
+/** Takes a person off one trip's items; items they were not on are untouched. See planMemberRemoval. */
+const removeMemberFromTripItems = async (
+  tripId: string,
+  memberId: string,
+  mode: { leaving: true } | { leaving: false; fallbackPayerId: string | null }
+): Promise<void> => {
   const db = getDb();
-  const batch = db.batch();
-
-  const flightsSnap = await db.collection('flights').where('tripId', '==', tripId).get();
-  flightsSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const passengerIds: string[] = Array.isArray(data.passengerIds) ? data.passengerIds : [];
-    const paidBy: string[] = Array.isArray(data.paidBy) ? data.paidBy : [];
-    const nextPassengers = passengerIds.filter((id) => id !== memberId);
-    const nextPaidBy = paidBy.filter((id) => id !== memberId);
-    if (!nextPassengers.length) {
-      batch.delete(doc.ref);
-      return;
+  const writes: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+  const apply = async (
+    collection: string,
+    tripField: 'tripId' | 'trip_id',
+    peopleFields: [string, ...string[]],
+    payersFields: [string, ...string[]],
+    options: Parameters<typeof planMemberRemoval>[2]
+  ) => {
+    const snap = await db.collection(collection).where(tripField, '==', tripId).get();
+    for (const doc of snap.docs) {
+      const data = doc.data() as any;
+      const stored = (fields: string[]) => fields.map((field) => data[field]).find(Array.isArray);
+      const outcome = planMemberRemoval({ people: stored(peopleFields), payers: stored(payersFields) }, memberId, options);
+      if (outcome.action === 'delete') writes.push((batch) => batch.delete(doc.ref));
+      if (outcome.action === 'update') {
+        writes.push((batch) => batch.update(doc.ref, { [peopleFields[0]]: outcome.people, [payersFields[0]]: outcome.payers }));
+      }
     }
-    batch.update(doc.ref, { passengerIds: nextPassengers, paidBy: nextPaidBy });
+  };
+  const fallbackPayerId = mode.leaving ? null : mode.fallbackPayerId;
+  await apply('flights', 'tripId', ['passengerIds'], ['paidBy'], { ...MEMBER_ITEM_RULES.flights, fallbackPayerId });
+  await apply('lodgings', 'trip_id', ['traveler_ids', 'travelerIds'], ['paid_by', 'paidBy'], {
+    ...MEMBER_ITEM_RULES.lodgings,
+    fallbackPayerId,
   });
-
-  const lodgingsSnap = await db.collection('lodgings').where('trip_id', '==', tripId).get();
-  lodgingsSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const travelerIds: string[] = Array.isArray(data.traveler_ids) ? data.traveler_ids : [];
-    const paidBy: string[] = Array.isArray(data.paid_by) ? data.paid_by : [];
-    const nextTravelers = travelerIds.filter((id) => id !== memberId);
-    const nextPaidBy = paidBy.filter((id) => id !== memberId);
-    if (!nextTravelers.length) {
-      batch.delete(doc.ref);
-      return;
-    }
-    batch.update(doc.ref, { traveler_ids: nextTravelers, paid_by: nextPaidBy });
-  });
-
-  const toursSnap = await db.collection('tours').where('tripId', '==', tripId).get();
-  toursSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const paidBy: string[] = Array.isArray(data.paidBy) ? data.paidBy : [];
-    const nextPaidBy = paidBy.filter((id) => id !== memberId);
-    if (!nextPaidBy.length) {
-      batch.delete(doc.ref);
-      return;
-    }
-    batch.update(doc.ref, { paidBy: nextPaidBy });
-  });
-
-  const expensesSnap = await db.collection('expenses').where('tripId', '==', tripId).get();
-  expensesSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const payerIds: string[] = Array.isArray(data.payerIds) ? data.payerIds : [];
-    const forIds: string[] = Array.isArray(data.forIds) ? data.forIds : [];
-    const nextPayers = payerIds.filter((id) => id !== memberId);
-    const nextFor = forIds.filter((id) => id !== memberId);
-    if (!nextPayers.length || !nextFor.length) {
-      batch.delete(doc.ref);
-      return;
-    }
-    batch.update(doc.ref, { payerIds: nextPayers, forIds: nextFor });
-  });
-
-  await batch.commit();
+  await apply('tours', 'tripId', ['travelerIds'], ['paidBy'], { ...MEMBER_ITEM_RULES.tours, fallbackPayerId });
+  await apply('car_rentals', 'tripId', ['travelerIds'], ['paidBy'], { ...MEMBER_ITEM_RULES.car_rentals, fallbackPayerId });
+  if (mode.leaving) {
+    await apply('expenses', 'tripId', ['forIds'], ['payerIds'], { deleteWithoutPeople: true, deleteWithoutPayers: true });
+  }
+  // A Firestore batch holds at most 500 writes.
+  for (let start = 0; start < writes.length; start += 400) {
+    const batch = db.batch();
+    writes.slice(start, start + 400).forEach((write) => write(batch));
+    await batch.commit();
+  }
 };
 
 export const acceptGroupInvite = async (inviteId: string, userId: string, email?: string): Promise<void> => {
@@ -3277,6 +3215,8 @@ export const acceptGroupInvite = async (inviteId: string, userId: string, email?
   if (!inviteEmailMatches && !inviteUserMatches) {
     throw new Error('Invite not found');
   }
+  // An invite works once. Otherwise someone taken off the trip could reuse theirs to get back in.
+  if (String(data.status ?? 'pending') !== 'pending') throw new Error('Invite already processed');
   const memberSnap = await db
     .collection('group_members')
     .where('groupId', '==', data.groupId)
@@ -3359,7 +3299,7 @@ export const rejectGroupInvite = async (inviteId: string, userId: string, email?
   }
 
   if (memberId && tripId) {
-    await removeMemberFromTripData(tripId, memberId);
+    await removeMemberFromTripItems(tripId, memberId, { leaving: true });
     await db.collection('group_members').doc(memberId).update({ removedAt: nowIso() });
   } else if (memberId) {
     await db.collection('group_members').doc(memberId).update({ removedAt: nowIso() });
@@ -4354,11 +4294,16 @@ export const listFlights = async (userId: string, tripId?: string): Promise<Flig
   });
 };
 
-export const shareFlight = async (flightId: string, sharedEmail: string): Promise<void> => {
+export const shareFlight = async (flightId: string, ownerId: string, sharedEmail: string): Promise<void> => {
   const db = getDb();
-  const email = normalizeEmail(sharedEmail);
-  const user = await findOrCreateUser(email, 'email');
-  await db.collection('flight_shares').doc(randomUUID()).set({ flightId, userId: user.id, createdAt: nowIso() });
+  const flight = await db.collection('flights').doc(flightId).get();
+  if (!flight.exists || (flight.data() as any).userId !== ownerId || !(await getFlightForUser(flightId, ownerId))) {
+    throw new Error('Flight not found');
+  }
+  // Only someone who already has an account gets a stored share. Typing an address must never create one.
+  const user = await findUserByEmail(sharedEmail);
+  if (!user) return;
+  await db.collection('flight_shares').doc(`${flightId}_${user.id}`).set({ flightId, userId: user.id, createdAt: nowIso() });
 };
 
 export const getAirportByIataCode = async (iataCode: string): Promise<{ iataCode: string; name: string; city: string; country: string; lat: number | null; lng: number | null } | null> => {
@@ -6761,11 +6706,17 @@ export const upsertPlaceLookupCache = async (entry: {
 // Family & fellow travelers
 export const listFamilyRelationships = async (userId: string) => {
   const db = getDb();
-  const [requested, inboundPending] = await Promise.all([
+  const [requested, inboundAll] = await Promise.all([
     db.collection('family_relationships').where('requesterId', '==', userId).get(),
-    db.collection('family_relationships').where('relativeId', '==', userId).where('status', '==', 'pending').get(),
+    db.collection('family_relationships').where('relativeId', '==', userId).get(),
   ]);
-  const docs = [...requested.docs, ...inboundPending.docs];
+  // A link accepted before both directions were stored has only the other person's record, so show that one.
+  const linkedIds = new Set(requested.docs.map((doc) => (doc.data() as any).relativeId));
+  const inbound = inboundAll.docs.filter((doc) => {
+    const data = doc.data() as any;
+    return data.status === 'pending' || (data.status === 'accepted' && !linkedIds.has(data.requesterId));
+  });
+  const docs = [...requested.docs, ...inbound];
   const otherUserIds = Array.from(
     new Set(
       docs
@@ -6859,6 +6810,33 @@ export const searchTripContacts = async (ownerId: string, query: string) => {
   return travelers.filter((t) => `${t.firstName} ${t.lastName}`.toLowerCase().includes(normalized));
 };
 
+const familyLinksBetween = async (requesterId: string, relativeId: string) =>
+  (await getDb().collection('family_relationships').where('requesterId', '==', requesterId).get())
+    .docs.filter((doc) => (doc.data() as any).relativeId === relativeId);
+
+/** One record per direction, as the unique key does on Postgres; adding someone again updates it. */
+const saveFamilyLink = async (
+  requesterId: string,
+  relativeId: string,
+  relationship: string,
+  status: 'pending' | 'accepted'
+): Promise<string> => {
+  const [existing] = await familyLinksBetween(requesterId, relativeId);
+  if (existing) {
+    await existing.ref.update({ relationship, status });
+    return existing.id;
+  }
+  const id = randomUUID();
+  await getDb().collection('family_relationships').doc(id).set({ requesterId, relativeId, relationship, status, createdAt: nowIso() });
+  return id;
+};
+
+/** The link is stored once for each person; ending it ends it for both. */
+const deleteFamilyLinks = async (personId: string, otherId: string): Promise<void> => {
+  const docs = [...await familyLinksBetween(personId, otherId), ...await familyLinksBetween(otherId, personId)];
+  await Promise.all(docs.map((doc) => doc.ref.delete()));
+};
+
 export const createFamilyRelationship = async (
   requesterId: string,
   payloadOrEmail: { givenName: string; middleName?: string | null; familyName: string; email: string; relationship: string } | string,
@@ -6916,24 +6894,9 @@ export const createFamilyRelationship = async (
     await upsertUserEmail(id, email, { isPrimary: true, isVerified: !rawEmail, verifiedAt: !rawEmail ? nowIso() : null });
     user = { id, email, provider: 'family', role: 'user' };
   }
-  const id = randomUUID();
   const status: 'pending' | 'accepted' = rawEmail && user.provider !== 'family' ? 'pending' : 'accepted';
-  await getDb().collection('family_relationships').doc(id).set({
-    requesterId,
-    relativeId: user.id,
-    relationship,
-    status,
-    createdAt: nowIso(),
-  });
-  if (status === 'accepted') {
-    await getDb().collection('family_relationships').doc(randomUUID()).set({
-      requesterId: user.id,
-      relativeId: requesterId,
-      relationship,
-      status: 'accepted',
-      createdAt: nowIso(),
-    });
-  }
+  const id = await saveFamilyLink(requesterId, user.id, relationship, status);
+  if (status === 'accepted') await saveFamilyLink(user.id, requesterId, relationship, 'accepted');
   return { id, status, relativeId: user.id, needsAcceptance: status === 'pending' };
 };
 
@@ -6942,7 +6905,9 @@ export const acceptFamilyRelationship = async (userId: string, relationshipId: s
   if (!rel.exists) throw new Error('Relationship not found');
   const data = rel.data() as any;
   if (data.relativeId !== userId) throw new Error('Not authorized');
-  await getDb().collection('family_relationships').doc(relationshipId).update({ status: 'accepted' });
+  if (data.status !== 'pending') throw new Error('Relationship already handled');
+  await rel.ref.update({ status: 'accepted' });
+  await saveFamilyLink(userId, data.requesterId, data.relationship, 'accepted');
 };
 
 export const rejectFamilyRelationship = async (userId: string, relationshipId: string) => {
@@ -6950,7 +6915,7 @@ export const rejectFamilyRelationship = async (userId: string, relationshipId: s
   if (!rel.exists) throw new Error('Relationship not found');
   const data = rel.data() as any;
   if (data.relativeId !== userId) throw new Error('Not authorized');
-  await getDb().collection('family_relationships').doc(relationshipId).update({ status: 'rejected' });
+  await deleteFamilyLinks(data.requesterId, data.relativeId);
 };
 
 export const removeFamilyRelationship = async (userId: string, relationshipId: string) => {
@@ -6958,7 +6923,7 @@ export const removeFamilyRelationship = async (userId: string, relationshipId: s
   if (!rel.exists) return;
   const data = rel.data() as any;
   if (data.relativeId !== userId && data.requesterId !== userId) throw new Error('Not authorized');
-  await getDb().collection('family_relationships').doc(relationshipId).delete();
+  await deleteFamilyLinks(data.requesterId, data.relativeId);
 };
 
 export const removeTravelerFromTrip = async (userId: string, tripId: string, travelerId: string): Promise<void> => {

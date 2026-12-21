@@ -124,11 +124,11 @@ export const sendVerificationEmail = async (to: string, token: string): Promise<
   const rawWebUrl = String(getBackendUrl('https://wander-bunnies.com') ?? 'https://wander-bunnies.com').trim();
   const webUrl = rawWebUrl.endsWith('/') ? rawWebUrl.slice(0, -1) : rawWebUrl;
   const link = `${webUrl}/confirm?token=${encodeURIComponent(token)}`;
-  const subject = 'Confirm your Shared Trip Planner account';
+  const subject = 'Confirm your WanderBunnies account';
   const body = [
     `Hi,`,
     ``,
-    `Please confirm your email address to activate your Shared Trip Planner account.`,
+    `Please confirm your email address to activate your WanderBunnies account.`,
     `This link expires in 24 hours.`,
     ``,
     link,
@@ -162,7 +162,7 @@ export const sendVerificationEmailBestEffort = async (
     const path = options.path ?? '/confirm';
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const link = `${webUrl}${normalizedPath}?token=${encodeURIComponent(token)}`;
-    const subject = options.subject ?? 'Confirm your Shared Trip Planner account';
+    const subject = options.subject ?? 'Confirm your WanderBunnies account';
     const intro = options.intro ?? 'Please confirm your email address.';
     const body = ['Hi,', '', intro, 'This link expires in 24 hours.', '', link, '', 'If you did not request this, do not open the link. Opening it would let someone else use this address on their account.'].join('\n');
     await sendVerificationEmailViaSmtpApi(transporter, {
@@ -191,7 +191,7 @@ export const sendTripInviteEmail = async (to: string, tripName: string, inviterE
     `Hi,`,
     ``,
     inviterEmail ? `${inviterEmail} added you to the trip "${tripName}".` : `You've been added to the trip "${tripName}".`,
-    `Log in to Shared Trip Planner to accept or decline the invite.`,
+    `Sign in to WanderBunnies to accept or decline the invite.`,
     ``,
     link,
   ].join('\n');

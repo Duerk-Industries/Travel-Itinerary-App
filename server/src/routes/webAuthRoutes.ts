@@ -240,7 +240,7 @@ router.post('/password-reset/confirm', passwordResetRateLimit, async (req, res) 
       res.status(400).json({ error: 'This link has expired or was already used. Ask for a new one.', code: 'RESET_LINK_INVALID' });
       return;
     }
-    res.json({ message: 'Your password was changed and other devices were signed out. You can now log in.' });
+    res.json({ message: 'Your password was changed and other devices were signed out. You can now sign in.' });
   } catch (err) {
     logError('Failed to reset a password', err);
     res.status(500).json({ error: 'Your password could not be changed. Please try again.' });

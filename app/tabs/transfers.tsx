@@ -2022,7 +2022,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
 
       {showLocationOverlay ? (
         <View style={styles.dropdownOverlay}>
-          <TouchableOpacity style={styles.dropdownBackdrop} onPress={closeLocationOverlay} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close location list" style={styles.dropdownBackdrop} onPress={closeLocationOverlay} />
           <View style={styles.dropdownPortal}>
             <TextInput
               style={[styles.input, styles.inlineInput]}
@@ -2070,7 +2070,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
 
       {showPassengerDropdown && passengerAnchor ? (
         <View style={styles.passengerOverlay}>
-          <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={() => setShowPassengerDropdown(false)} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close passenger list" style={styles.passengerOverlayBackdrop} onPress={() => setShowPassengerDropdown(false)} />
           <View
             style={[
               styles.passengerOverlayList,
@@ -2105,7 +2105,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
             themeStyle('tabs_transfers_27', {  }, (theme ?? _styleTheme)),
           ]}
         >
-          <TouchableOpacity style={[styles.passengerOverlayBackdrop, themeStyle('tabs_transfers_28', {  }, (theme ?? _styleTheme))]} onPress={hideAirportDropdown} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close airport list" style={[styles.passengerOverlayBackdrop, themeStyle('tabs_transfers_28', {  }, (theme ?? _styleTheme))]} onPress={hideAirportDropdown} />
           <View
             style={[
               styles.passengerOverlayList,
@@ -2133,14 +2133,14 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
       {!readOnly && showPasteModal ? (
         <Modal transparent visible={showPasteModal} animationType="fade" onRequestClose={() => setShowPasteModal(false)}>
           <View style={[styles.passengerOverlay, themeStyle('tabs_transfers_30', {  }, (theme ?? _styleTheme))]}>
-            <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={() => setShowPasteModal(false)} />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close booking info" style={styles.passengerOverlayBackdrop} onPress={() => setShowPasteModal(false)} />
             <View style={[styles.modalCard, themeStyle('tabs_transfers_31', {  }, (theme ?? _styleTheme))]}>
               <Text style={styles.sectionTitle}>Paste Booking Info</Text>
               <Text style={styles.helperText}>Paste your flight confirmation email or text below, and our AI will extract the details.</Text>
               <TextInput
                 style={[styles.input, themeStyle('tabs_transfers_32', {  }, (theme ?? _styleTheme))]}
                 multiline
-                placeholder="Paste email text or itinerary here..."
+                placeholder="Paste email text or itinerary here…"
                 value={pasteText}
                 onChangeText={setPasteText}
                 editable={!isParsing}
@@ -2150,7 +2150,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
                   <Text style={styles.dangerButtonText}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.button, isParsing && themeStyle('tabs_transfers_33', {  }, (theme ?? _styleTheme))]} onPress={handlePasteAndParse} disabled={isParsing}>
-                  <Text style={styles.buttonText}>{isParsing ? 'Parsing...' : 'Parse & Add'}</Text>
+                  <Text style={styles.buttonText}>{isParsing ? 'Parsing…' : 'Parse & Add'}</Text>
                 </TouchableOpacity>
               </View>
             </View>

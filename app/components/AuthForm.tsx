@@ -79,11 +79,11 @@ const AuthForm: React.FC<AuthFormProps> = ({
         style={[styles.toggleButton, authMode === 'login' && styles.toggleActive]}
         onPress={() => setAuthMode('login')}
         accessibilityRole="button"
-        accessibilityLabel="Switch to Login form"
+        accessibilityLabel="Switch to sign-in form"
         accessibilityState={{ selected: authMode === 'login' }}
         testID="auth-form-mode-login"
       >
-        <Text style={styles.toggleText}>Login</Text>
+        <Text style={styles.toggleText}>Sign in</Text>
       </TouchableOpacity>
       <TouchableOpacity
         style={[styles.toggleButton, authMode === 'register' && styles.toggleActive]}
@@ -172,7 +172,7 @@ const AuthForm: React.FC<AuthFormProps> = ({
         accessibilityRole="button"
         testID="auth-forgot-password"
       >
-        <Text style={styles.linkText}>{passwordResetLoading ? 'Sending a link...' : 'Forgot password?'}</Text>
+        <Text style={styles.linkText}>{passwordResetLoading ? 'Sending a link…' : 'Forgot password?'}</Text>
       </TouchableOpacity>
     ) : null}
     {authMode === 'login' && showResendConfirmation ? (
@@ -182,7 +182,7 @@ const AuthForm: React.FC<AuthFormProps> = ({
           onPress={resendConfirmationEmail}
           disabled={resendConfirmationLoading}
         >
-          <Text style={styles.buttonText}>{resendConfirmationLoading ? 'Resending...' : 'Resend confirmation'}</Text>
+          <Text style={styles.buttonText}>{resendConfirmationLoading ? 'Resending…' : 'Resend confirmation'}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.button, styles.smallButton]}
@@ -206,10 +206,10 @@ const AuthForm: React.FC<AuthFormProps> = ({
       style={styles.button}
       onPress={authMode === 'login' ? loginWithPassword : register}
       accessibilityRole="button"
-      accessibilityLabel={authMode === 'login' ? 'Login' : 'Create account'}
+      accessibilityLabel={authMode === 'login' ? 'Sign in' : 'Create account'}
       testID="auth-form-submit"
     >
-      <Text style={styles.buttonText}>{authMode === 'login' ? 'Login' : 'Create account'}</Text>
+      <Text style={styles.buttonText}>{authMode === 'login' ? 'Sign in' : 'Create account'}</Text>
     </TouchableOpacity>
     <View style={themeStyle('components_AuthForm_1', {  }, _styleTheme)}>
       <GoogleSignInButton onPress={loginWithGoogle} testID="auth-form-google" />

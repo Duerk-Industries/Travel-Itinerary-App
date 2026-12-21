@@ -227,10 +227,10 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
           </View>
 
           {shareError ? <Text style={styles.errorText}>{shareError}</Text> : null}
-          {shareLoading ? <Text style={styles.helperText}>Loading share settings...</Text> : null}
+          {shareLoading ? <Text style={styles.helperText}>Loading share settings…</Text> : null}
 
           <Text style={styles.modalLabel}>Share link (Follower access)</Text>
-          <TextInput style={styles.input} value={shareLink} editable={false} placeholder="Generating link..." />
+          <TextInput style={styles.input} value={shareLink} editable={false} placeholder="Generating link…" />
           <View style={styles.row}>
             <TouchableOpacity style={[styles.button, styles.smallButton]} onPress={copyShareLink} disabled={!shareLink}>
               <Text style={styles.buttonText}>Copy Link</Text>
@@ -275,7 +275,7 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
               testID="share-trip-send"
               disabled={inviteSubmitting}
             >
-              <Text style={styles.buttonText}>{inviteSubmitting ? 'Sending...' : 'Send Invite'}</Text>
+              <Text style={styles.buttonText}>{inviteSubmitting ? 'Sending…' : 'Send Invite'}</Text>
             </TouchableOpacity>
           </View>
           <Text style={styles.helperText}>{inviteRole === 'member' ? 'Members are travelers: they can edit the trip.' : 'Followers can only view the trip.'}</Text>

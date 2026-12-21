@@ -339,7 +339,7 @@ const FollowingTab: React.FC<FollowingTabProps> = ({
                   disabled={unfollowingTripId === trip.tripId}
                 >
                   <Text style={styles.dangerButtonText}>
-                    {unfollowingTripId === trip.tripId ? 'Unfollowing...' : 'Unfollow'}
+                    {unfollowingTripId === trip.tripId ? 'Unfollowing…' : 'Unfollow'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -351,7 +351,7 @@ const FollowingTab: React.FC<FollowingTabProps> = ({
       {selectedTripId ? (
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Trip Information</Text>
-          {loading ? <Text style={styles.helperText}>Loading trip details...</Text> : null}
+          {loading ? <Text style={styles.helperText}>Loading trip details…</Text> : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           {!loading && !error ? (
             <>
@@ -407,14 +407,14 @@ const FollowingTab: React.FC<FollowingTabProps> = ({
               <View style={themeStyle('tabs_following_14', {  }, _styleTheme)}>
                 <TextInput
                   style={[styles.input, themeStyle('tabs_following_15', {  }, _styleTheme)]}
-                  placeholder="Write a comment..."
+                  placeholder="Write a comment…"
                   multiline
                   value={newComment}
                   onChangeText={setNewComment}
                 />
                 {commentError ? <Text style={styles.errorText}>{commentError}</Text> : null}
                 <TouchableOpacity style={[styles.button, themeStyle('tabs_following_16', {  }, _styleTheme)]} onPress={postComment} disabled={postingComment || !newComment.trim()}>
-                  <Text style={styles.buttonText}>{postingComment ? 'Posting...' : 'Post Comment'}</Text>
+                  <Text style={styles.buttonText}>{postingComment ? 'Posting…' : 'Post Comment'}</Text>
                 </TouchableOpacity>
               </View>
               <View style={styles.divider} />

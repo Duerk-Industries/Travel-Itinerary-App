@@ -458,7 +458,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
           accessibilityRole="button"
           testID="account-logout"
         >
-          <Text style={styles.secondaryButtonText}>Log out</Text>
+          <Text style={styles.secondaryButtonText}>Sign out</Text>
         </TouchableOpacity>
       ) : null}
       {page === 'account-fellow-travelers' ? <FamilyRelationships
