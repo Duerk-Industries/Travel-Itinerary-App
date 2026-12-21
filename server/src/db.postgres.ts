@@ -8618,7 +8618,7 @@ export const updateTrait = async (
     `UPDATE traits
      SET name = COALESCE($1, name),
          level = COALESCE($2, level),
-         notes = COALESCE($3, notes)
+         notes = CASE WHEN $6 THEN $3 ELSE notes END
      WHERE id = $4 AND user_id = $5
      RETURNING id, user_id as "userId", name, level, notes, created_at as "createdAt"`,
     [
@@ -8627,6 +8627,7 @@ export const updateTrait = async (
       updates.notes ?? null,
       traitId,
       userId,
+      updates.notes !== undefined,
     ]
   );
   if (!rows.length) throw new Error('Trait not found');

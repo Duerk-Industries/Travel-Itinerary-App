@@ -1,8 +1,11 @@
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AutomaticImportSettings from '../components/AutomaticImportSettings';
+import { ThemeProvider } from '../theme/ThemeContext';
+import { getAppTheme } from '../theme/theme';
 
 const headers = { Authorization: 'Bearer owner-a' };
+const flatten = (style: unknown): Record<string, unknown> => Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : (style && typeof style === 'object' ? style as Record<string, unknown> : {});
 const history = [{ item: { id: 'item-a', providerVendor: 'Hotel' }, tripName: 'Japan', tripId: 'trip-a', reasons: ['Dates and destination match'], undoExpiresAt: '2026-10-26T00:00:00Z' }];
 afterEach(() => jest.restoreAllMocks());
 it('explains default-on automation, lets the user turn it off, and reports safe Undo conflicts', async () => {
@@ -27,4 +30,33 @@ it('keeps recovery history available when automation is globally disabled', asyn
   const screen = render(<AutomaticImportSettings backendUrl="https://api.test" headers={headers} />);
   await waitFor(() => expect(screen.getByLabelText('Undo Hotel')).toBeTruthy());
   expect(screen.queryByLabelText('Automatically add matching bookings')).toBeNull();
+});
+
+it('shows load failures and lets the user recover instead of hiding the setting', async () => {
+  const fetcher = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Offline'));
+  const view = render(<AutomaticImportSettings backendUrl="https://api.test" headers={headers} />);
+  await view.findByText('Automatic import settings could not load. Please try again.');
+  fetcher.mockImplementation(async url => ({ ok: true, json: async () => String(url).endsWith('/settings') ? { autoAssign: { available: true, enabled: true } } : { items: [] } }) as Response);
+  fireEvent.press(view.getByText('Refresh automatically added bookings'));
+  await view.findByLabelText('Automatically add matching bookings');
+  expect(view.queryByText('Automatic import settings could not load. Please try again.')).toBeNull();
+});
+
+it.each(['light', 'dark'] as const)('uses consistent %s cards and disabled controls while saving, including a 204 response', async mode => {
+  const theme = getAppTheme(mode, mode);
+  let finish!: (response: Response) => void;
+  const save = new Promise<Response>(resolve => { finish = resolve; });
+  jest.spyOn(global, 'fetch').mockImplementation(async (url, options) => {
+    if (options?.method === 'PUT') return save;
+    return { ok: true, json: async () => String(url).endsWith('/settings') ? { autoAssign: { available: true, enabled: true } } : { items: [] } } as Response;
+  });
+  const view = render(<ThemeProvider theme={theme}><AutomaticImportSettings backendUrl="https://api.test" headers={headers} /></ThemeProvider>);
+  const toggle = await view.findByLabelText('Automatically add matching bookings');
+  expect(flatten(view.getByTestId('automatic-import-settings').props.style)).toMatchObject({ backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderRadius: 12, padding: 16 });
+  expect(flatten(toggle.props.style).minHeight).toBeGreaterThanOrEqual(44);
+  fireEvent.press(toggle);
+  expect(view.getByLabelText('Automatically add matching bookings').props.accessibilityState.disabled).toBe(true);
+  expect(flatten(view.getByLabelText('Automatically add matching bookings').props.style).opacity).toBe(0.5);
+  await act(async () => { finish({ ok: true, status: 204 } as Response); });
+  await waitFor(() => expect(view.getByLabelText('Automatically add matching bookings').props.accessibilityState.disabled).toBe(false));
 });

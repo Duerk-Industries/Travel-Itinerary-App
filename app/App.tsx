@@ -4750,7 +4750,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         />
       ) : null}
       {userToken && !requirePasswordSetup && ageVerificationRequired === false ? (
-        <PrivacyChoiceDialog privacy={privacy} backendUrl={backendUrl} theme={theme} />
+        <PrivacyChoiceDialog privacy={privacy} backendUrl={backendUrl} token={userToken} theme={theme} />
       ) : null}
       <PremiumTrialWelcomeDialog
         visible={Boolean(userToken && premiumTrialWelcomeVisible && trialUpsellAllowed && arePremiumTrialsEnabled())}

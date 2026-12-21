@@ -1366,13 +1366,16 @@ const styleFactories = {
   // components/AutoGrowTextInput.tsx
   components_AutoGrowTextInput_1: (_theme: AppTheme, { height, minHeight, maxHeight }: ThemeStyleValues): any => ({ height, minHeight, maxHeight }),
   // components/AutomaticImportSettings.tsx
-  components_AutomaticImportSettings_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ padding: 12, gap: 8 }),
+  components_AutomaticImportSettings_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ padding: 16, gap: 10, marginVertical: 12, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 12, backgroundColor: _theme.colors.surface }),
   // components/AutomaticImportSettings.tsx
-  components_AutomaticImportSettings_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, padding: 12 }),
+  components_AutomaticImportSettings_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, padding: 10, justifyContent: 'center', borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, backgroundColor: _theme.colors.surfaceMuted }),
   // components/AutomaticImportSettings.tsx
-  components_AutomaticImportSettings_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, padding: 12 }),
+  components_AutomaticImportSettings_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, padding: 10, justifyContent: 'center', borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8 }),
   // components/AutomaticImportSettings.tsx
-  components_AutomaticImportSettings_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, padding: 12 }),
+  components_AutomaticImportSettings_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, padding: 10, justifyContent: 'center', borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8 }),
+  settingsSectionTitle: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 20, fontWeight: '700', color: _theme.colors.text }),
+  settingsErrorText: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 14, lineHeight: 20 }),
+  settingsControlDisabled: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ opacity: 0.5 }),
   // components/AvatarStack.tsx
   components_AvatarStack_1: (_theme: AppTheme, { size }: ThemeStyleValues): any => ({ width: size, height: size, borderRadius: size / 2, justifyContent: 'center' as const, alignItems: 'center' as const, borderWidth: 1.5, borderColor: _theme.colors.border }),
   // components/AvatarStack.tsx

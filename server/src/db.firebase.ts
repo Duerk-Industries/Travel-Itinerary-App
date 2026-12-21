@@ -6095,7 +6095,7 @@ export const updateTrait = async (userId: string, traitId: string, updates: Part
   const db = getDb();
   const doc = await db.collection('traits').doc(traitId).get();
   if (!doc.exists) throw new Error('Trait not found');
-  if ((doc.data() as any).userId !== userId) throw new Error('Not authorized');
+  if ((doc.data() as any).userId !== userId) throw new Error('Trait not found');
   await db.collection('traits').doc(traitId).update(updates);
   const updated = await db.collection('traits').doc(traitId).get();
   return updated.data() as Trait;
@@ -6104,8 +6104,8 @@ export const updateTrait = async (userId: string, traitId: string, updates: Part
 export const deleteTrait = async (userId: string, traitId: string): Promise<void> => {
   const db = getDb();
   const doc = await db.collection('traits').doc(traitId).get();
-  if (!doc.exists) return;
-  if ((doc.data() as any).userId !== userId) throw new Error('Not authorized');
+  if (!doc.exists) throw new Error('Trait not found');
+  if ((doc.data() as any).userId !== userId) throw new Error('Trait not found');
   await db.collection('traits').doc(traitId).delete();
 };
 

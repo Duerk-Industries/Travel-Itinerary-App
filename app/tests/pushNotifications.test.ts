@@ -38,6 +38,19 @@ describe('registerForPushNotificationsAsync', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  test('does not register the old account after permission resolves during an account switch', async () => {
+    let current = true;
+    mockGetPermissions.mockImplementationOnce(async () => { current = false; return { status: 'granted' }; });
+    expect(await registerForPushNotificationsAsync('old-token', { isCurrent: () => current })).toBe(false);
+    expect(mockGetToken).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  test('registers with the selected backend rather than the build default', async () => {
+    await registerForPushNotificationsAsync('token-abc', { backendUrl: 'https://selected-backend.test' });
+    expect(mockFetch).toHaveBeenCalledWith('https://selected-backend.test/api/notifications/devices', expect.anything());
+  });
+
   test('is a no-op with no auth token', async () => {
     await registerForPushNotificationsAsync(null);
     expect(mockGetToken).not.toHaveBeenCalled();
