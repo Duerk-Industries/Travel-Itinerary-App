@@ -31,6 +31,19 @@ Only flights checked that payers were trip members. Activities, car rentals and 
 
 `server/__tests__/bookingPeople.test.ts` covers all three booking types on pg-mem and Firestore.
 
+## Follow-up: removing travelers, and spreadsheet exports
+
+| Priority | Finding | Fix |
+| --- | --- | --- |
+| High | On Firestore (production), removing a traveler did not check that the member belonged to the trip it was removed from. Any traveler who knew a member id could take that person off a different trip, the trip's owner included. Postgres already refused both. | Firestore now answers "Member not found" for a member of another trip and "Owner cannot be removed" for the owner, as Postgres does (`removeGroupMember` in `server/src/db.firebase.ts`). Travelers can still remove other travelers on their own trip. |
+| Medium | The cost report, the cost table and the ledger exports wrote names and expense descriptions as typed. Text typed by another traveler that starts with `=`, `+`, `-` or `@` would run as a formula when the file is opened in a spreadsheet. The trip data and admin exports already guarded against this. | All three exports use one cell helper (`escapeCsvCell` in `app/utils/csv.ts`) that puts an apostrophe before such text. Numbers, negative ones included, stay numbers. |
+
+Checked and found sound in this pass: internal, webhook and metrics endpoints compare their secrets in constant time; outbound requests go only to fixed providers, never to an address a person typed; sign-in, registration, password reset, password change and session sign-out are rate limited; notification links open only app pages, never a stored address; chat messages are capped at 2,000 characters.
+
+`removeTravelerFromTrip` in the Firestore adapter has the same missing check but is not called anywhere (Postgres's version only throws), so it was left alone.
+
+`server/__tests__/memberRemovalScope.test.ts` fails on Firestore without the fix and passes with it; `app/tests/costReportCsv.test.tsx` covers the cell helper.
+
 ## Left as is
 
 - Public blog media include the uploader's internal user ID, which is used to build storage paths. It identifies no one outside the app.

@@ -77,7 +77,7 @@ const IngestionTab = lazy(() => import('./tabs/ingestion'));
 import OverviewTab from './tabs/overview';
 import CreateTripWizard from './tabs/createTripWizard';
 import { buildAllExpenses, calculateAllTotals, type UnifiedExpense, computePayerTotals } from './utils/costs';
-import { convertExpensesToCsv as convertExpensesToCsvRows } from './utils/csv';
+import { convertExpensesToCsv as convertExpensesToCsvRows, escapeCsvCell } from './utils/csv';
 import { buildItineraryExpenseDescriptions } from './utils/expenseDescription';
 import { rollUpTotals, validateCoveringRules } from './utils/coveredBy';
 import ShareTripModal from './components/ShareTripModal';
@@ -1586,13 +1586,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     finalCost: number,
     getMemberName: (member: GroupMemberOption) => string
   ): string => {
-    const escapeCsvCell = (cell: string) => {
-      if (/[",\n]/.test(cell)) {
-        return `"${cell.replace(/"/g, '""')}"`;
-      }
-      return cell;
-    };
-
     const header = ['Category', ...members.map(getMemberName), 'Total'].map(escapeCsvCell);
     const rows = reportRows.map(row => {
         const shares = members.map(m => row.shares[m.id]?.toFixed(2) ?? '0.00');

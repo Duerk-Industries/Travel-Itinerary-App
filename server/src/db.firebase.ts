@@ -2580,8 +2580,11 @@ export const removeGroupMember = async (requesterId: string, groupId: string, me
   const authorized = await ensureMembership(groupId, requesterId);
   if (!authorized) throw new Error('Not authorized to remove members');
   const memberDoc = await db.collection('group_members').doc(memberId).get();
-  if (!memberDoc.exists) throw new Error('Member not found');
+  // A member id from another group is "not found" here, as in Postgres: one trip's
+  // members must never be able to remove someone from a different trip.
+  if (!memberDoc.exists || String((memberDoc.data() as any)?.groupId ?? '') !== groupId) throw new Error('Member not found');
   const removedMemberUserId = String((memberDoc.data() as any)?.userId ?? '').trim();
+  if (removedMemberUserId && removedMemberUserId === String(group.data()?.ownerId ?? '')) throw new Error('Owner cannot be removed');
   await db.collection('group_members').doc(memberId).set({ removedAt: nowIso() }, { merge: true });
   if (removedMemberUserId) {
     const visibleTrips = await countVisibleTripsForUserInGroup(removedMemberUserId, groupId);
