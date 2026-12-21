@@ -11,6 +11,7 @@ import {
   writeAuditLog,
 } from '../db';
 import type { AuditAction } from '../types';
+import { secretsEqual } from '../utils/secretCompare';
 
 const router = Router();
 router.use(bodyParser.json({ limit: '256kb' }));
@@ -23,7 +24,7 @@ const authenticateDeployWorker = (req: any, res: any, next: any) => {
     return;
   }
   const provided = String(req.header('X-Deploy-Worker-Secret') ?? '');
-  if (!provided || provided !== configured) {
+  if (!secretsEqual(provided, configured)) {
     logError('[deploy][internal] rejected request due to invalid shared secret');
     res.status(403).json({ error: 'Forbidden.' });
     return;

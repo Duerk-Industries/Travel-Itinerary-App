@@ -5,6 +5,7 @@ import { getEnvValue } from '../env';
 import { processMediaUpload } from '../services/blogMediaProcessingService';
 import { logError, logInfo } from '../logger';
 import { runBlogVisibilityJob } from '../services/blogBackgroundWorker';
+import { secretsEqual } from '../utils/secretCompare';
 
 const router = Router();
 router.use(bodyParser.json());
@@ -17,7 +18,7 @@ const authenticateWorker = (req: any, res: any, next: any) => {
     return;
   }
   const provided = String(req.header('X-Ingestion-Worker-Secret') ?? '');
-  if (!provided || provided !== configured) {
+  if (!secretsEqual(provided, configured)) {
     logError('[blog][worker] rejected request due to invalid shared secret');
     res.status(403).json({ error: 'Forbidden.' });
     return;

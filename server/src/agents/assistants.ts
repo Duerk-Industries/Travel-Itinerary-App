@@ -1,6 +1,8 @@
 // The assistants a traveler can connect (the "Ask your assistant" panel and the profile setting).
 // Instructions live here, not in the app, so a vendor's menu change is a server edit, not an app release.
 // Nothing here is a trust decision: connecting still goes through the OAuth consent screen.
+import { getEnvValue } from '../env';
+import { logError } from '../logger';
 import { getAgentConfig } from './config';
 
 export interface AssistantInfo {
@@ -16,6 +18,8 @@ export interface AssistantInfo {
   promptParam: string | null;
   /** A caveat worth showing, such as plan limits. */
   note: string | null;
+  /** The vendor's own page for the approved WanderBunnies listing, once there is one. */
+  listingUrl: string | null;
 }
 
 const ADD_AND_SIGN_IN = [
@@ -23,7 +27,7 @@ const ADD_AND_SIGN_IN = [
   'When the assistant sends you to WanderBunnies, sign in and choose which trips it may see.',
 ];
 
-export const ASSISTANTS: readonly AssistantInfo[] = [
+const ASSISTANTS: ReadonlyArray<Omit<AssistantInfo, 'listingUrl'>> = [
   {
     id: 'claude',
     name: 'Claude',
@@ -65,6 +69,49 @@ export const ASSISTANTS: readonly AssistantInfo[] = [
     note: null,
   },
 ];
+
+/** Only the vendor's own site may be linked as its listing. */
+const LISTING_HOSTS: Record<string, readonly string[]> = {
+  claude: ['claude.ai', 'claude.com'],
+  chatgpt: ['chatgpt.com', 'openai.com'],
+  gemini: ['gemini.google.com'],
+};
+
+/**
+ * ASSISTANT_LISTING_URLS_JSON, e.g. {"claude":"https://claude.ai/directory/..."}: set an entry when that vendor approves the
+ * listing. A wrong value is logged and ignored, so the custom-connector steps keep working.
+ */
+const listingUrls = (): Record<string, string> => {
+  const raw = getEnvValue('ASSISTANT_LISTING_URLS_JSON')?.trim();
+  if (!raw) return {};
+  const out: Record<string, string> = {};
+  try {
+    for (const [id, value] of Object.entries(JSON.parse(raw) as Record<string, unknown>)) {
+      const url = new URL(String(value));
+      if (url.protocol === 'https:' && LISTING_HOSTS[id]?.includes(url.hostname)) out[id] = url.href;
+      else logError(`[agents.assistants] ignored listing address for "${id}"`, new Error('not an https page on the vendor site'));
+    }
+  } catch (error) {
+    logError('[agents.assistants] ASSISTANT_LISTING_URLS_JSON is not valid', error);
+  }
+  return out;
+};
+
+/** The assistants to show: with the vendor's listing when there is one, else the steps for adding a custom connector. */
+export const listAssistants = (): AssistantInfo[] => {
+  const listings = listingUrls();
+  return ASSISTANTS.map((assistant) => {
+    const listingUrl = listings[assistant.id] ?? null;
+    if (!listingUrl) return { ...assistant, listingUrl };
+    return {
+      ...assistant,
+      listingUrl,
+      summary: `WanderBunnies is in ${assistant.name}'s own app directory.`,
+      steps: [`Open the WanderBunnies page in ${assistant.name} with the button below and choose to connect it.`, 'When you are sent to WanderBunnies, sign in and choose which trips it may see.'],
+      note: null,
+    };
+  });
+};
 
 export const isAssistantId = (value: unknown): value is string => typeof value === 'string' && ASSISTANTS.some((a) => a.id === value);
 

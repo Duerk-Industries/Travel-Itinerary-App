@@ -433,7 +433,7 @@ export const postgresDraftStore: DraftStore = {
     }
     const { rows } = await postgres.queryBlog(
       `SELECT data FROM itinerary_drafts
-       WHERE trip_id = $1 AND status NOT IN ('discarded', 'superseded') AND (visibility = 'group' OR created_by = $2) ${cursorSql}
+       WHERE trip_id = $1 ${options.includeClosed ? '' : "AND status NOT IN ('discarded', 'superseded')"} AND (visibility = 'group' OR created_by = $2) ${cursorSql}
        ORDER BY updated_at DESC, id DESC LIMIT $3`, params);
     const drafts = rows.map(mapDraftRow);
     const page = drafts.slice(0, limit);

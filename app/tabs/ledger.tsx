@@ -13,6 +13,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 
 import { fixedTableColumn } from '../utils/tableColumns';
+import { escapeCsvCell } from '../utils/csv';
 import {
   buildSettlementMatrix,
   formatCents,
@@ -374,13 +375,6 @@ const LedgerTab: React.FC<LedgerTabProps> = ({
   };
 
   const convertLedgerToCsv = (): string => {
-    const escapeCsvCell = (cell: string) => {
-      if (/[",\n]/.test(cell)) {
-        return `"${cell.replace(/"/g, '""')}"`;
-      }
-      return cell;
-    };
-
     const header = ['Person', 'Paid', 'Used', 'Paid to Other Travelers', 'Received from Other Travelers', 'Owed'].map(escapeCsvCell);
     const paidToOthers: Record<string, number> = {};
     const receivedFromOthers: Record<string, number> = {};

@@ -66,9 +66,9 @@ test.describe('Keyboard-only accessibility', () => {
     const credentials = await registerUser(page.request);
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('button', { name: 'Log In', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await blurFocus(page);
-    await tabUntilFocused(page, d => d.text === 'Log In', 'Open login form');
+    await tabUntilFocused(page, d => d.text === 'Sign in', 'Open login form');
     await page.keyboard.press('Enter');
     await expect(page.getByPlaceholder(/^Email/)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByPlaceholder('Password')).toBeVisible();
@@ -95,16 +95,16 @@ test.describe('Keyboard-only accessibility', () => {
     expect(onPassword).toBe(true);
     await page.keyboard.type(credentials.password, { delay: 10 });
 
-    // Tab forward until the Login button is focused, then activate it.
+    // Tab forward until the Sign in button is focused, then activate it.
     // RN-Web's TouchableOpacity renders as a div with role=button; the
     // accessible text is the inner Text's content. We tolerate either the
-    // button element itself or any descendant bearing the "Login" text.
+    // button element itself or any descendant bearing the "Sign in" text.
     const tabsToSubmit = await tabUntilFocused(
       page,
       (d) =>
         (d.role === 'button' || d.tag === 'button') &&
-        (d.text === 'Login' || d.ariaLabel === 'Login' || d.text.startsWith('Login')),
-      'Login button',
+        (d.text === 'Sign in' || d.ariaLabel === 'Sign in'),
+      'Sign in button',
     );
     expect(tabsToSubmit).toBeLessThan(MAX_TAB_PRESSES);
     await page.keyboard.press('Enter');

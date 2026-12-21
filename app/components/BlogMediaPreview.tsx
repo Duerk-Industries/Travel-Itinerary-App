@@ -7,8 +7,9 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // tripBlog.tsx (which re-exports both names for backward compatibility) so the gallery/lightbox
 // components can import it without a circular tabs<->components import.
 import React, { useEffect, useState } from 'react';
-import { Image, Linking, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Platform, Text, TouchableOpacity, View } from 'react-native';
 import NativeVideoPlayer from './NativeVideoPlayer';
+import { openSafeExternalUrl } from '../utils/safeExternalUrl';
 
 export const resolveMediaAspectRatio = (width, height) => {
   const numericWidth = Number(width);
@@ -63,7 +64,7 @@ export const BlogMediaPreview = ({ item, backgroundColor, tileHeight = null }) =
     }
     return (
       <View style={themeStyle('components_BlogMediaPreview_3', { backgroundColor: backgroundColor }, _styleTheme)}>
-        <TouchableOpacity accessibilityRole="button" disabled={!mediaUrl} onPress={() => mediaUrl && Linking.openURL(mediaUrl)} style={themeStyle('components_BlogMediaPreview_4', {  }, _styleTheme)}>
+        <TouchableOpacity accessibilityRole="button" disabled={!mediaUrl} onPress={() => mediaUrl && void openSafeExternalUrl(mediaUrl)} style={themeStyle('components_BlogMediaPreview_4', {  }, _styleTheme)}>
           <IconText style={themeStyle('components_BlogMediaPreview_5', {  }, _styleTheme)}>▶ Play voice note</IconText>
         </TouchableOpacity>
       </View>

@@ -106,7 +106,46 @@ export interface UserDataExport {
     feedback: Array<{ draftId: string; revision: number; kind: string; itemRef: string | null; questionId: string | null; value: string; createdAt: string }>;
   };
   /** Outside assistants the user connected: what they were allowed, never a credential. */
-  connectedAssistants: Array<{ id: string; clientName: string | null; clientId: string; scopes: string[]; allTrips: boolean; tripIds: string[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; revokedReason: string | null }>;
+  connectedAssistants: Array<{
+    id: string;
+    clientName: string | null;
+    clientVerified: boolean;
+    redirectHost: string | null;
+    clientId: string;
+    scopes: string[];
+    allTrips: boolean;
+    tripIds: string[];
+    createdAt: string;
+    lastUsedAt: string | null;
+    revokedAt: string | null;
+    revokedReason: string | null;
+  }>;
+  /** Share requests staged by outside assistants on the user's behalf (retained up to 30 days). */
+  agentShareRequests: Array<{
+    id: string;
+    tripId: string;
+    clientId: string;
+    clientName: string | null;
+    clientVerified: boolean;
+    mode: string;
+    recipients: Array<{ email: string; role: string }>;
+    status: string;
+    createdAt: string;
+    expiresAt: string;
+    decidedAt: string | null;
+  }>;
+  /** Recent A2A tasks initiated under the user's grants (retained up to 30 days). */
+  agentA2aTasks: Array<{
+    id: string;
+    tripId: string;
+    grantId: string;
+    contextId: string;
+    state: string;
+    skill: string | null;
+    createdAt: string;
+    updatedAt: string;
+    expiresAt: string;
+  }>;
   analytics: Record<string, unknown>;
 }
 
@@ -114,6 +153,42 @@ const exportConnectedAssistants = async (userId: string): Promise<UserDataExport
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { listAgentGrantSummaries } = require('../agents/auth/agentGrantService') as typeof import('../agents/auth/agentGrantService');
   return listAgentGrantSummaries(userId);
+};
+
+const exportAgentShareRequests = async (userId: string): Promise<UserDataExport['agentShareRequests']> => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { agentAuthStore } = require('../db') as typeof import('../db');
+  const rows = await agentAuthStore().listShareRequestsForUser(userId, 200);
+  return rows.map((r) => ({
+    id: r.id,
+    tripId: r.tripId,
+    clientId: r.clientId,
+    clientName: r.clientName,
+    clientVerified: Boolean(r.clientVerified),
+    mode: r.mode,
+    recipients: r.recipients,
+    status: r.status,
+    createdAt: r.createdAt,
+    expiresAt: r.expiresAt,
+    decidedAt: r.decidedAt,
+  }));
+};
+
+const exportAgentA2aTasks = async (userId: string): Promise<UserDataExport['agentA2aTasks']> => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { agentAuthStore } = require('../db') as typeof import('../db');
+  const rows = await agentAuthStore().listA2aTasksForUser(userId, 200);
+  return rows.map((t) => ({
+    id: t.id,
+    tripId: t.tripId,
+    grantId: t.grantId,
+    contextId: t.contextId,
+    state: t.state,
+    skill: t.skill,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    expiresAt: t.expiresAt,
+  }));
 };
 
 const exportItineraryDrafts = async (userId: string): Promise<UserDataExport['itineraryDrafts']> => {
@@ -174,8 +249,12 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
     listItineraryGenerationMetricsForUser(userId).catch(() => []),
   ]);
 
-  const itineraryDrafts = await exportItineraryDrafts(userId).catch(() => ({ drafts: [], feedback: [] }));
-  const connectedAssistants = await exportConnectedAssistants(userId).catch(() => []);
+  const [itineraryDrafts, connectedAssistants, agentShareRequests, agentA2aTasks] = await Promise.all([
+    exportItineraryDrafts(userId).catch(() => ({ drafts: [], feedback: [] })),
+    exportConnectedAssistants(userId).catch(() => []),
+    exportAgentShareRequests(userId).catch(() => []),
+    exportAgentA2aTasks(userId).catch(() => []),
+  ]);
   const subjects = await listAnalyticsSubjectsForUser(userId).catch(() => [] as string[]);
   const productEvents = await listAnalyticsEventsForSubjects(subjects).catch(() => []);
   const analytics: Record<string, unknown> = {
@@ -255,6 +334,8 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
     diagnostics: { itineraryGenerations },
     itineraryDrafts,
     connectedAssistants,
+    agentShareRequests,
+    agentA2aTasks,
     analytics,
   };
 };

@@ -4,7 +4,7 @@
  * the decoded user payload to `socket.data.user`.
  */
 import type { Socket } from 'socket.io';
-import { verifyToken } from '../auth';
+import { verifyCurrentToken } from '../auth';
 
 export interface SocketUser {
   id: string;
@@ -17,13 +17,15 @@ declare module 'socket.io' {
     user: SocketUser;
     /** Active trip rooms the socket has joined */
     tripId?: string;
+    sessionIssuedAtMs?: number;
+    sessionExpiresAtMs?: number;
   }
 }
 
-export const socketAuthMiddleware = (
+export const socketAuthMiddleware = async (
   socket: Socket,
   next: (err?: Error) => void,
-): void => {
+): Promise<void> => {
   const token =
     (socket.handshake.auth as Record<string, string>)?.token ??
     (socket.handshake.headers['authorization'] as string | undefined)?.replace(/^Bearer /i, '');
@@ -33,14 +35,16 @@ export const socketAuthMiddleware = (
   }
 
   try {
-    const payload = verifyToken(token);
+    const payload = await verifyCurrentToken(token);
+    socket.data.sessionIssuedAtMs = payload.iatMs ?? (payload.iat ?? 0) * 1000;
+    socket.data.sessionExpiresAtMs = payload.exp ? payload.exp * 1000 : undefined;
     socket.data.user = {
       id: String(payload.userId ?? ''),
       email: String(payload.email ?? ''),
       role: String(payload.role ?? 'user'),
     };
-    next();
   } catch {
-    next(new Error('Invalid or expired token'));
+    return next(new Error('Invalid or expired token'));
   }
+  next();
 };

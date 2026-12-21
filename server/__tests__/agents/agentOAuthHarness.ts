@@ -57,16 +57,19 @@ export interface Connected { clientId: string; accessToken: string; refreshToken
 
 /** Registers a client, runs authorize, consent (as the signed-in person) and the token exchange. */
 export const connectAssistant = async (h: Harness, sessionToken: string, options: {
-  scope?: string; tripIds?: string[]; allTrips?: boolean; clientName?: string; deny?: boolean; redirectUri?: string; resource?: string;
+  clientId?: string; scope?: string; tripIds?: string[]; allTrips?: boolean; clientName?: string; deny?: boolean; redirectUri?: string; resource?: string;
 } = {}): Promise<Connected & { redirectedTo?: string; tokenResponse?: any }> => {
   const redirectUri = options.redirectUri ?? 'http://127.0.0.1:9/callback';
   const scope = options.scope ?? 'trips:read';
-  const reg = await fetch(`${h.issuer}/reg`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ redirect_uris: [redirectUri], token_endpoint_auth_method: 'none', client_name: options.clientName ?? 'Test Assistant', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
-  });
-  if (reg.status !== 201) throw new Error(`register failed ${reg.status} ${await reg.text()}`);
-  const clientId = (await reg.json()).client_id as string;
+  let clientId = options.clientId;
+  if (!clientId) {
+    const reg = await fetch(`${h.issuer}/reg`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ redirect_uris: [redirectUri], token_endpoint_auth_method: 'none', client_name: options.clientName ?? 'Test Assistant', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
+    });
+    if (reg.status !== 201) throw new Error(`register failed ${reg.status} ${await reg.text()}`);
+    clientId = (await reg.json()).client_id as string;
+  }
   const { verifier, challenge } = pkce();
   const jar = new Jar();
   const authUrl = `${h.issuer}/auth?${new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: redirectUri, scope: `${scope} offline_access`, code_challenge: challenge, code_challenge_method: 'S256', resource: options.resource ?? h.mcpUrl, state: 'st-1' })}`;

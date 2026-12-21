@@ -1,3 +1,4 @@
+import { followerPlanningResponse } from '../services/followerPlanningService';
 import { EntitlementError } from '../errors';
 import { withAirportCoordinates } from '../services/planningPointsService';
 import { Router } from 'express';
@@ -25,6 +26,7 @@ import { applyVoteSummary } from '../services/itemVoteService';
 import { rateItem } from '../services/itemRatingService';
 import { itemRatingDto } from './itemRatingDto';
 import { readDto } from '../utils/dtoParse';
+import { HttpRateLimitExceededError, reserveTransferShareRateLimit } from '../services/httpRateLimitService';
 import { getUserRoleForToken, isFeatureEnabled } from '../services/entitlementService';
 import { assertCanUseParsingOption } from '../services/premiumOptionsService';
 import { ApiLimitExceededError, reserveApiUsageOrThrow } from '../apis/usageLimiter';
@@ -65,7 +67,7 @@ router.get('/', async (req, res) => {
   const flights = (await listFlights(userId, tripId)).map(withAirportCoordinates);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'flight', flights as any[]);
-    res.json(withVotes);
+    res.json(await followerPlanningResponse(userId, 'transfer', withVotes));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -81,7 +83,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'flight', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? merged : flights);
+  res.json(await followerPlanningResponse(userId, 'transfer', merged.length ? merged : flights));
 });
 
 router.get('/locations', async (req, res) => {
@@ -481,12 +483,18 @@ router.delete('/:id', async (req, res) => {
 
 router.post('/:id/share', async (req, res) => {
   const user = (req as any).user as { userId: string; email: string };
-  const { email } = req.body;
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
   if (!email) {
     res.status(400).json({ error: 'email is required' });
     return;
   }
+  // One plain address: the mailer would also accept a comma-separated list.
+  if (email.length > 254 || !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(email)) {
+    res.status(400).json({ error: 'Enter a valid email address' });
+    return;
+  }
   try {
+    await reserveTransferShareRateLimit(user.userId, req.ip);
     await shareFlight(req.params.id, user.userId, email);
 
     const flight = await getFlightForUser(req.params.id, user.userId);
@@ -511,13 +519,16 @@ router.post('/:id/share', async (req, res) => {
       `Departure: ${flight.departureDate} at ${flight.departureTime}`,
       `Arrival: ${flight.arrivalTime}`,
       `Booking Reference: ${flight.bookingReference}`,
-      ``,
-      `You can view this transfer in the Shared Trip Planner using this email address.`,
     ].join('\n');
 
     await sendShareEmail(email, subject, body);
     res.status(204).send();
   } catch (err) {
+    if (err instanceof HttpRateLimitExceededError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      res.status(429).json({ error: err.message });
+      return;
+    }
     res.status(400).json({ error: (err as Error).message });
   }
 });

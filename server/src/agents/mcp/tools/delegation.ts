@@ -39,7 +39,7 @@ export const registerDelegationTools = (server: McpServer, auth: AgentAuth): voi
         operationIds: z.array(id).min(1).max(120).optional().describe('Change ids from the diff. Omit to apply every change you may apply.'),
         operationKey,
       }).strict(),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     }, async (args: { tripId: string; draftId: string; revision?: number; operationIds?: string[]; operationKey: string }) => {
       try {
         requireScope(auth, 'itinerary:apply');
@@ -102,7 +102,7 @@ export const registerDelegationTools = (server: McpServer, auth: AgentAuth): voi
         mode: z.enum(['follow_link', 'invites']),
         recipients: z.array(z.object({ email: z.string().min(3).max(254), role: z.enum(['member', 'follower']) }).strict()).max(10).optional().describe('Required for invites; leave out for a follow link.'),
       }).strict(),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, async (args: { tripId: string; mode: 'follow_link' | 'invites'; recipients?: Array<{ email: string; role: 'member' | 'follower' }> }) => {
       try {
         return jsonResult(await shareItineraryOp(auth, args));

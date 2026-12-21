@@ -1,3 +1,4 @@
+import { MEMBER_ITEM_RULES, planMemberRemoval } from './utils/memberRemoval';
 import { validateSpendBatch, validateActualSpend } from './utils/apiSpendValidation';
 import { migrateBlogVisibilityTestUsers } from './blog/visibilityFirebase';
 import { planningFirestore } from './services/planningFirestore';
@@ -88,6 +89,7 @@ import type {
   UserItineraryMetricSummary,
 } from './types';
 import { scrubIdentity } from './utils/scrubIdentity';
+import { classifyEmailOwnership, emailTakenError, isGoogleEmailConfirmed, isUnclaimedFamilyProfile, type EmailOwnership } from './utils/emailOwnership';
 import { logError, logInfo } from './logger';
 import { getEnvFlag, getEnvValue, isLocalEnv } from './env';
 import { normalizeItineraryStatus } from './utils/itineraryStatus';
@@ -510,7 +512,13 @@ const upsertUserEmail = async (
   const normalizedEmail = normalizeEmail(email);
   const ref = getUserEmailDocRef(normalizedEmail);
   const existing = await ref.get();
-  const existingData = existing.exists ? (existing.data() as any) : null;
+  let existingData = existing.exists ? (existing.data() as any) : null;
+  if (existingData && String(existingData.userId ?? '') !== userId) {
+    // Another account's confirmed address is never reassigned, and its confirmation never carries over to this one.
+    const owner = await findEmailOwner(normalizedEmail);
+    if (owner && owner.id !== userId && owner.ownership === 'confirmed') throw emailTakenError();
+    existingData = null;
+  }
   const isPrimary = options.isPrimary ?? false;
   const isVerified = options.isVerified ?? false;
   const verifiedAt = options.verifiedAt ?? (isVerified ? nowIso() : existingData?.verifiedAt ?? null);
@@ -553,23 +561,90 @@ const listStoredUserEmails = async (userId: string): Promise<Array<{ email: stri
     });
 };
 
-const findUserByEmailDoc = async (email: string): Promise<{ id: string; data: any } | null> => {
+type EmailOwner = { id: string; data: any; ownership: EmailOwnership };
+
+/** The account holding an address, and whether it ever proved that the address is its own. */
+const findEmailOwner = async (email: string): Promise<EmailOwner | null> => {
   const normalized = normalizeEmail(email);
+  const db = getDb();
+  const describe = async (doc: FirebaseFirestore.DocumentSnapshot, addressConfirmed: boolean): Promise<EmailOwner> => {
+    const data = mapUserDoc(doc) as any;
+    const webUser = data.provider === 'family' ? (await db.collection('web_users').doc(doc.id).get()).data() as any : null;
+    return {
+      id: doc.id,
+      data,
+      ownership: classifyEmailOwnership({
+        isAccountEmail: normalizeEmail(String(data.email ?? '')) === normalized,
+        addressConfirmed,
+        accountConfirmed: data.emailVerified,
+        unclaimedFamilyProfile: isUnclaimedFamilyProfile({
+          provider: data.provider, googleId: data.google_id, appleId: data.apple_id, firstLoginAt: webUser?.firstLoginAt,
+        }),
+      }),
+    };
+  };
+  let listed: EmailOwner | null = null;
   const userEmailDoc = await getUserEmailDocRef(normalized).get();
-  if (userEmailDoc.exists) {
-    const userId = String((userEmailDoc.data() as any).userId ?? '').trim();
-    if (userId) {
-      const userDoc = await getDb().collection('users').doc(userId).get();
-      if (userDoc.exists) {
-        return { id: userDoc.id, data: userDoc.data() as any };
-      }
-    }
+  const linkedUserId = userEmailDoc.exists ? String((userEmailDoc.data() as any).userId ?? '').trim() : '';
+  if (linkedUserId) {
+    const userDoc = await db.collection('users').doc(linkedUserId).get();
+    if (userDoc.exists) listed = await describe(userDoc, Boolean((userEmailDoc.data() as any).isVerified));
   }
-  const snapshot = await getDb().collection('users').where('email', '==', normalized).limit(1).get();
-  if (snapshot.empty) return null;
-  const doc = snapshot.docs[0];
-  const mapped = mapUserDoc(doc);
-  return mapped ? { id: mapped.id, data: mapped } : null;
+  if (listed && listed.ownership !== 'unconfirmed_extra') return listed;
+  // An account whose main address this is comes before one that merely lists it.
+  const snapshot = await db.collection('users').where('email', '==', normalized).limit(1).get();
+  return snapshot.empty ? listed : describe(snapshot.docs[0], false);
+};
+
+/** The account an address stands for. An address somebody merely added to their account, unconfirmed, stands for nobody. */
+const findUserByEmailDoc = async (email: string): Promise<{ id: string; data: any } | null> => {
+  const owner = await findEmailOwner(email);
+  return owner && owner.ownership !== 'unconfirmed_extra' ? { id: owner.id, data: owner.data } : null;
+};
+
+/** Takes an address off an account that added it but never confirmed it, so its real owner can use it. */
+const releaseUnconfirmedExtraEmail = async (email: string, keepForUserId?: string): Promise<void> => {
+  const ref = getUserEmailDocRef(email);
+  const userId = String(((await ref.get()).data() as any)?.userId ?? '');
+  if (!userId || userId === keepForUserId) return;
+  const owner = await findEmailOwner(email);
+  if (!owner || owner.id !== userId || owner.ownership === 'unconfirmed_extra') await ref.delete();
+};
+
+/**
+ * Hands an account nobody confirmed to the person who just proved they own its address. Whoever created it may have
+ * been somebody else: its password, sessions, pending links and declared age stop counting.
+ */
+const takeOverUnconfirmedAccount = async (
+  owner: EmailOwner,
+  provider: User['provider'],
+  names: { firstName?: string; lastName?: string }
+): Promise<void> => {
+  const db = getDb();
+  const webUserRef = db.collection('web_users').doc(owner.id);
+  const [webUser, confirmations] = await Promise.all([
+    webUserRef.get(),
+    db.collection('email_verifications').where('userId', '==', owner.id).where('usedAt', '==', null).get(),
+  ]);
+  if (webUser.exists) {
+    const salt = randomBytes(16).toString('hex');
+    await webUserRef.update(stripUndefined({
+      salt,
+      passwordHash: hashPassword(randomBytes(32).toString('hex'), salt),
+      passwordSetupRequired: false,
+      sessionsValidAfter: Date.now(),
+      firstName: names.firstName || undefined,
+      lastName: names.lastName || undefined,
+    }));
+  }
+  await Promise.all(confirmations.docs.map((doc) => doc.ref.update({ usedAt: nowIso() })));
+  await db.collection('password_resets').doc(owner.id).delete();
+  await db.collection('users').doc(owner.id).update({
+    dateOfBirth: FieldValue.delete(),
+    ageVerificationSource: FieldValue.delete(),
+    ageVerifiedAt: FieldValue.delete(),
+    ...(owner.data.provider === 'family' ? { provider } : {}),
+  });
 };
 
 const getDayKey = (iso: string): string => String(iso ?? '').slice(0, 10);
@@ -1301,6 +1376,7 @@ export const findOrCreateUser = async (email: string, provider: User['provider']
     const data = existing.data as User;
     return { id: existing.id, email: data.email, provider: data.provider, role: (data.role ?? 'user') as UserRole };
   }
+  await releaseUnconfirmedExtraEmail(normalized);
   const id = randomUUID();
   const username = await generateUniqueUsername('', '', normalized);
   await db.collection('users').doc(id).set({
@@ -1388,53 +1464,12 @@ export const createWebUser = async (
 ): Promise<WebUser> => {
   const db = getDb();
   const normalizedEmail = normalizeEmail(email);
-  const existingUser = await findUserByEmail(normalizedEmail);
-  if (existingUser) {
-    const webUserDoc = await db.collection('web_users').doc(existingUser.id).get();
-    if (webUserDoc.exists) {
-      const err: any = new Error('User already exists');
-      err.code = 'USER_EXISTS';
-      throw err;
-    }
-    // User from another provider, upgrade to email/password
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = hashPassword(password, salt);
-    await db.collection('web_users').doc(existingUser.id).set({
-      email: normalizedEmail,
-      firstName,
-      lastName,
-      passwordHash,
-      salt,
-      passwordSetupRequired: false,
-      createdAt: nowIso(),
-    });
-    const userDoc = await db.collection('users').doc(existingUser.id).get();
-    const userData = userDoc.exists ? (userDoc.data() as any) : {};
-    const username = userData.username ?? await generateUniqueUsername(firstName, lastName, normalizedEmail, usernameInput, existingUser.id);
-    await db.collection('users').doc(existingUser.id).update({
-      firstName,
-      lastName,
-      email: normalizedEmail,
-      emailVerified: userData.emailVerified ?? false,
-      username,
-      ...(dateOfBirth ? { dateOfBirth } : {}),
-    });
-    await upsertUserEmail(existingUser.id, normalizedEmail, {
-      isPrimary: true,
-      isVerified: Boolean(userData.emailVerified ?? false),
-      verifiedAt: userData.emailVerifiedAt ?? null,
-    });
-    const updatedUserDoc = await db.collection('users').doc(existingUser.id).get();
-    const updatedUserData = updatedUserDoc.exists ? (updatedUserDoc.data() as any) : {};
-    return {
-      id: existingUser.id,
-      email: normalizedEmail,
-      firstName,
-      lastName,
-      emailVerified: Boolean(updatedUserData.emailVerified),
-      dateOfBirth: updatedUserData.dateOfBirth ?? dateOfBirth ?? null,
-    };
+  // Registering never sets a password on an account that exists, even one without a password: the person typing the
+  // address has proved nothing yet. "Forgot password" sets one through the mailbox.
+  if (await findUserByEmailDoc(normalizedEmail)) {
+    throw Object.assign(new Error('User already exists'), { code: 'USER_EXISTS' });
   }
+  await releaseUnconfirmedExtraEmail(normalizedEmail);
   const id = randomUUID();
   const salt = randomBytes(16).toString('hex');
   const passwordHash = hashPassword(password, salt);
@@ -1668,13 +1703,18 @@ export const listUserEmails = async (userId: string): Promise<AccountEmail[]> =>
 
 export const addUserEmail = async (userId: string, email: string): Promise<AccountEmail> => {
   const normalizedEmail = normalizeEmail(email);
-  const existing = await getUserEmailDocRef(normalizedEmail).get();
-  if (existing.exists && String((existing.data() as any).userId ?? '') !== userId) {
+  const owner = await findUserByEmailDoc(normalizedEmail);
+  if (owner && owner.id !== userId) {
     const err: any = new Error('Email is already associated with another account');
     err.code = 'EMAIL_TAKEN';
     throw err;
   }
-  await upsertUserEmail(userId, normalizedEmail, { isPrimary: false, isVerified: false, verifiedAt: null });
+  // Adding the account's own main address again changes nothing.
+  const current = await getUserEmailDocRef(normalizedEmail).get();
+  if (!current.exists || (current.data() as any).userId !== userId) {
+    await releaseUnconfirmedExtraEmail(normalizedEmail, userId);
+    await upsertUserEmail(userId, normalizedEmail, { isPrimary: false, isVerified: false, verifiedAt: null });
+  }
   const saved = (await getUserEmailDocRef(normalizedEmail).get()).data() as any;
   return {
     email: normalizedEmail,
@@ -1726,6 +1766,9 @@ export const consumeUserEmailVerificationToken = async (
   if (snapshot.empty) return null;
   const doc = snapshot.docs[0];
   const data = doc.data() as any;
+  // The address may have gone to its real owner since the link was sent.
+  const address = await getUserEmailDocRef(String(data.email ?? '')).get();
+  if (!address.exists || (address.data() as any).userId !== data.userId) return null;
   return {
     id: doc.id,
     userId: String(data.userId ?? ''),
@@ -1800,6 +1843,8 @@ export const deleteUserRecord = async (userId: string): Promise<void> => {
     db.collection('privacy_preferences').doc(userId),
     ...choiceEvents.docs.map((doc) => doc.ref),
   ]);
+  const userEmails = await db.collection('user_emails').where('userId', '==', userId).get();
+  await deleteDocRefsInBatches([...userEmails.docs.map((doc) => doc.ref), db.collection('password_resets').doc(userId)]);
   await db.collection('web_users').doc(userId).delete();
   await db.collection('users').doc(userId).delete();
 };
@@ -1865,8 +1910,16 @@ export const updateWebUserProfile = async (
   const db = getDb();
   const doc = await db.collection('web_users').doc(userId).get();
   if (!doc.exists) throw new Error('User not found');
+  // The main address changes only to one this account has confirmed; saving the profile unchanged sends the current one.
+  const requestedEmail = payload.email ? normalizeEmail(payload.email) : null;
+  if (requestedEmail && requestedEmail !== normalizeEmail(String((doc.data() as any).email ?? ''))) {
+    const owner = await findUserByEmailDoc(requestedEmail);
+    if (owner && owner.id !== userId) throw emailTakenError();
+    await setPrimaryUserEmail(userId, requestedEmail);
+  }
   const updates = stripUndefined({
     ...payload,
+    email: undefined,
     homeAddress: typeof (payload as any).homeAddress === 'string' && !(payload as any).homeAddress.trim() ? null : (payload as any).homeAddress,
     preferredAirport:
       typeof (payload as any).preferredAirport === 'string' && !(payload as any).preferredAirport.trim()
@@ -1895,7 +1948,7 @@ export const updateWebUserProfile = async (
           : null,
     timeFormat: payload.timeFormat === '12h' || payload.timeFormat === '24h' ? payload.timeFormat : undefined,
   });
-  await db.collection('web_users').doc(userId).update(updates);
+  if (Object.keys(updates).length) await db.collection('web_users').doc(userId).update(updates);
   const updated = await db.collection('web_users').doc(userId).get();
   const data = updated.data() as any;
   return {
@@ -1926,7 +1979,72 @@ export const updateWebUserPassword = async (userId: string, oldPassword: string,
   }
   const salt = randomBytes(16).toString('hex');
   const passwordHash = hashPassword(newPassword, salt);
-  await db.collection('web_users').doc(userId).update({ salt, passwordHash, passwordSetupRequired: false });
+  // Sessions issued before this moment stop working (auth.ts).
+  await db.collection('web_users').doc(userId).update({ salt, passwordHash, passwordSetupRequired: false, sessionsValidAfter: Date.now() });
+};
+
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+/** Starts a password reset for the account's current main address. Only the newest link works; only its hash is kept. */
+export const createPasswordReset = async (userId: string, email: string, ttlMs = PASSWORD_RESET_TTL_MS): Promise<{ token: string }> => {
+  const token = randomBytes(32).toString('base64url');
+  await getDb().collection('password_resets').doc(userId).set({
+    userId,
+    email: normalizeEmail(email),
+    tokenHash: hashToken(token),
+    expiresAt: Date.now() + ttlMs,
+    createdAt: nowIso(),
+  });
+  return { token };
+};
+
+/**
+ * Sets a new password with a reset link, once. Following the link proves the person reads mail at the account's
+ * address, so it also confirms the address. Null when the link is unknown, used, expired or for an older address.
+ */
+export const completePasswordReset = async (token: string, newPassword: string): Promise<{ userId: string; email: string } | null> => {
+  const db = getDb();
+  const found = await db.collection('password_resets').where('tokenHash', '==', hashToken(token)).limit(1).get();
+  if (found.empty) return null;
+  const userId = found.docs[0].id;
+  const salt = randomBytes(16).toString('hex');
+  const passwordHash = hashPassword(newPassword, salt);
+  const email = await db.runTransaction(async (tx) => {
+    const resetRef = db.collection('password_resets').doc(userId);
+    const userRef = db.collection('users').doc(userId);
+    const webUserRef = db.collection('web_users').doc(userId);
+    const [reset, userDoc, webUser] = await Promise.all([tx.get(resetRef), tx.get(userRef), tx.get(webUserRef)]);
+    const data = reset.data() as any;
+    const user = userDoc.data() as any;
+    if (!data || data.tokenHash !== hashToken(token) || !user) return null;
+    tx.delete(resetRef);
+    if (data.expiresAt <= Date.now() || data.email !== normalizeEmail(String(user.email ?? ''))) return null;
+    const password = { salt, passwordHash, passwordSetupRequired: false, sessionsValidAfter: Date.now() };
+    if (webUser.exists) tx.update(webUserRef, password);
+    else tx.set(webUserRef, { email: data.email, firstName: user.firstName ?? '', lastName: user.lastName ?? '', createdAt: nowIso(), ...password });
+    const unclaimedFamilyProfile = isUnclaimedFamilyProfile({
+      provider: user.provider, googleId: user.google_id, appleId: user.apple_id, firstLoginAt: (webUser.data() as any)?.firstLoginAt,
+    });
+    tx.update(userRef, {
+      emailVerified: true,
+      emailVerifiedAt: nowIso(),
+      ...(unclaimedFamilyProfile ? { provider: 'email' } : {}),
+      // An age declared before the address was confirmed may be somebody else's.
+      ...(user.emailVerified === false || unclaimedFamilyProfile
+        ? { dateOfBirth: FieldValue.delete(), ageVerificationSource: FieldValue.delete(), ageVerifiedAt: FieldValue.delete() }
+        : {}),
+    });
+    return data.email as string;
+  });
+  if (!email) return null;
+  await releaseUnconfirmedExtraEmail(email, userId);
+  await upsertUserEmail(userId, email, { isPrimary: true, isVerified: true, verifiedAt: nowIso() });
+  return { userId, email };
+};
+
+/** Ends every session issued before now (auth.ts). */
+export const endUserSessions = async (userId: string): Promise<void> => {
+  await getDb().collection('web_users').doc(userId).update({ sessionsValidAfter: Date.now() });
 };
 
 export const setInitialWebUserPassword = async (userId: string, newPassword: string): Promise<void> => {
@@ -1950,6 +2068,13 @@ export const isPasswordSetupRequired = async (userId: string): Promise<boolean> 
   if (!doc.exists) return false;
   const data = doc.data() as any;
   return Boolean(data.passwordSetupRequired);
+};
+
+/** What authentication checks on every request: a pending password setup, and when older sessions were ended (epoch ms). */
+export const getSessionSecurity = async (userId: string): Promise<{ passwordSetupRequired: boolean; sessionsValidAfter: number | null }> => {
+  const doc = await getDb().collection('web_users').doc(userId).get();
+  const data = (doc.exists ? doc.data() : {}) as { passwordSetupRequired?: boolean; sessionsValidAfter?: number };
+  return { passwordSetupRequired: Boolean(data.passwordSetupRequired), sessionsValidAfter: data.sessionsValidAfter ?? null };
 };
 
 export const hasUserDateOfBirth = async (userId: string): Promise<boolean> => {
@@ -2082,6 +2207,7 @@ export const deleteWebUserAndCleanup = async (userId: string): Promise<void> => 
     ...userEmails.docs.map((doc) => doc.ref),
     db.collection('billing_customers').doc(userId),
     db.collection('privacy_preferences').doc(userId),
+    db.collection('password_resets').doc(userId),
     ...privacyChoiceEvents.docs.map((doc) => doc.ref),
     ...billingSubscriptions.docs.map((doc) => doc.ref),
   ];
@@ -2455,8 +2581,11 @@ export const removeGroupMember = async (requesterId: string, groupId: string, me
   const authorized = await ensureMembership(groupId, requesterId);
   if (!authorized) throw new Error('Not authorized to remove members');
   const memberDoc = await db.collection('group_members').doc(memberId).get();
-  if (!memberDoc.exists) throw new Error('Member not found');
+  // A member id from another group is "not found" here, as in Postgres: one trip's
+  // members must never be able to remove someone from a different trip.
+  if (!memberDoc.exists || String((memberDoc.data() as any)?.groupId ?? '') !== groupId) throw new Error('Member not found');
   const removedMemberUserId = String((memberDoc.data() as any)?.userId ?? '').trim();
+  if (removedMemberUserId && removedMemberUserId === String(group.data()?.ownerId ?? '')) throw new Error('Owner cannot be removed');
   await db.collection('group_members').doc(memberId).set({ removedAt: nowIso() }, { merge: true });
   if (removedMemberUserId) {
     const visibleTrips = await countVisibleTripsForUserInGroup(removedMemberUserId, groupId);
@@ -2474,53 +2603,10 @@ export const removeGroupMember = async (requesterId: string, groupId: string, me
   const requesterMemberId = requesterSnap.empty ? null : requesterSnap.docs[0].id;
   const tripsSnap = await db.collection('trips').where('groupId', '==', groupId).get();
   const tripIds = tripsSnap.docs.map((d) => d.id);
-  if (!tripIds.length) return;
-  const fallbackPayerId = requesterMemberId;
   for (const tripId of tripIds) {
-    const flightsSnap = await db.collection('flights').where('tripId', '==', tripId).get();
-    for (const doc of flightsSnap.docs) {
-      const data = doc.data() as any;
-      const passengerIds = Array.isArray(data.passengerIds) ? data.passengerIds.filter((id: string) => id !== memberId) : [];
-      if (!passengerIds.length) {
-        await doc.ref.delete();
-        continue;
-      }
-      let paidBy = Array.isArray(data.paidBy) ? data.paidBy.filter((id: string) => id !== memberId) : [];
-      if (!paidBy.length && fallbackPayerId) {
-        paidBy = [fallbackPayerId];
-      }
-      await doc.ref.update({ passengerIds, paidBy });
-    }
-
-    const lodgingsSnap = await db.collection('lodgings').where('trip_id', '==', tripId).get();
-    for (const doc of lodgingsSnap.docs) {
-      const data = doc.data() as any;
-      let paidBy = Array.isArray(data.paid_by) ? data.paid_by.filter((id: string) => id !== memberId) : [];
-      if (!paidBy.length && fallbackPayerId) {
-        paidBy = [fallbackPayerId];
-      }
-      const travelerIds = Array.isArray(data.traveler_ids)
-        ? data.traveler_ids.filter((id: string) => id !== memberId)
-        : Array.isArray(data.travelerIds)
-          ? data.travelerIds.filter((id: string) => id !== memberId)
-          : [];
-      if (!travelerIds.length) {
-        await doc.ref.delete();
-        continue;
-      }
-      await doc.ref.update({ paid_by: paidBy, traveler_ids: travelerIds });
-    }
-
-    const toursSnap = await db.collection('tours').where('tripId', '==', tripId).get();
-    for (const doc of toursSnap.docs) {
-      const data = doc.data() as any;
-      let paidBy = Array.isArray(data.paidBy) ? data.paidBy.filter((id: string) => id !== memberId) : [];
-      if (!paidBy.length && fallbackPayerId) {
-        paidBy = [fallbackPayerId];
-      }
-      await doc.ref.update({ paidBy });
-    }
+    await removeMemberFromTripItems(tripId, memberId, { leaving: false, fallbackPayerId: requesterMemberId });
   }
+  // Always rebuilt, even with no trips yet: otherwise the removed person keeps their access to the group.
   await rebuildGroupAccessForGroup(groupId);
   await rebuildTripAccessForGroup(groupId);
 };
@@ -2850,7 +2936,7 @@ export const deleteTrip = async (userId: string, tripId: string): Promise<void> 
     await incrementAdminUserTripCount(userId, -1);
   }
 
-  await removeMemberFromTripData(tripId, memberDoc.id);
+  await removeMemberFromTripItems(tripId, memberDoc.id, { leaving: true });
   await rebuildTripAccessForTrip(tripId);
 };
 
@@ -3074,65 +3160,49 @@ export const attachInviteToTrip = async (inviteId: string, tripId: string): Prom
   await db.collection('group_invites').doc(inviteId).update({ tripId });
 };
 
-const removeMemberFromTripData = async (tripId: string, memberId: string) => {
+/** Takes a person off one trip's items; items they were not on are untouched. See planMemberRemoval. */
+const removeMemberFromTripItems = async (
+  tripId: string,
+  memberId: string,
+  mode: { leaving: true } | { leaving: false; fallbackPayerId: string | null }
+): Promise<void> => {
   const db = getDb();
-  const batch = db.batch();
-
-  const flightsSnap = await db.collection('flights').where('tripId', '==', tripId).get();
-  flightsSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const passengerIds: string[] = Array.isArray(data.passengerIds) ? data.passengerIds : [];
-    const paidBy: string[] = Array.isArray(data.paidBy) ? data.paidBy : [];
-    const nextPassengers = passengerIds.filter((id) => id !== memberId);
-    const nextPaidBy = paidBy.filter((id) => id !== memberId);
-    if (!nextPassengers.length) {
-      batch.delete(doc.ref);
-      return;
+  const writes: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+  const apply = async (
+    collection: string,
+    tripField: 'tripId' | 'trip_id',
+    peopleFields: [string, ...string[]],
+    payersFields: [string, ...string[]],
+    options: Parameters<typeof planMemberRemoval>[2]
+  ) => {
+    const snap = await db.collection(collection).where(tripField, '==', tripId).get();
+    for (const doc of snap.docs) {
+      const data = doc.data() as any;
+      const stored = (fields: string[]) => fields.map((field) => data[field]).find(Array.isArray);
+      const outcome = planMemberRemoval({ people: stored(peopleFields), payers: stored(payersFields) }, memberId, options);
+      if (outcome.action === 'delete') writes.push((batch) => batch.delete(doc.ref));
+      if (outcome.action === 'update') {
+        writes.push((batch) => batch.update(doc.ref, { [peopleFields[0]]: outcome.people, [payersFields[0]]: outcome.payers }));
+      }
     }
-    batch.update(doc.ref, { passengerIds: nextPassengers, paidBy: nextPaidBy });
+  };
+  const fallbackPayerId = mode.leaving ? null : mode.fallbackPayerId;
+  await apply('flights', 'tripId', ['passengerIds'], ['paidBy'], { ...MEMBER_ITEM_RULES.flights, fallbackPayerId });
+  await apply('lodgings', 'trip_id', ['traveler_ids', 'travelerIds'], ['paid_by', 'paidBy'], {
+    ...MEMBER_ITEM_RULES.lodgings,
+    fallbackPayerId,
   });
-
-  const lodgingsSnap = await db.collection('lodgings').where('trip_id', '==', tripId).get();
-  lodgingsSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const travelerIds: string[] = Array.isArray(data.traveler_ids) ? data.traveler_ids : [];
-    const paidBy: string[] = Array.isArray(data.paid_by) ? data.paid_by : [];
-    const nextTravelers = travelerIds.filter((id) => id !== memberId);
-    const nextPaidBy = paidBy.filter((id) => id !== memberId);
-    if (!nextTravelers.length) {
-      batch.delete(doc.ref);
-      return;
-    }
-    batch.update(doc.ref, { traveler_ids: nextTravelers, paid_by: nextPaidBy });
-  });
-
-  const toursSnap = await db.collection('tours').where('tripId', '==', tripId).get();
-  toursSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const paidBy: string[] = Array.isArray(data.paidBy) ? data.paidBy : [];
-    const nextPaidBy = paidBy.filter((id) => id !== memberId);
-    if (!nextPaidBy.length) {
-      batch.delete(doc.ref);
-      return;
-    }
-    batch.update(doc.ref, { paidBy: nextPaidBy });
-  });
-
-  const expensesSnap = await db.collection('expenses').where('tripId', '==', tripId).get();
-  expensesSnap.docs.forEach((doc) => {
-    const data = doc.data() as any;
-    const payerIds: string[] = Array.isArray(data.payerIds) ? data.payerIds : [];
-    const forIds: string[] = Array.isArray(data.forIds) ? data.forIds : [];
-    const nextPayers = payerIds.filter((id) => id !== memberId);
-    const nextFor = forIds.filter((id) => id !== memberId);
-    if (!nextPayers.length || !nextFor.length) {
-      batch.delete(doc.ref);
-      return;
-    }
-    batch.update(doc.ref, { payerIds: nextPayers, forIds: nextFor });
-  });
-
-  await batch.commit();
+  await apply('tours', 'tripId', ['travelerIds'], ['paidBy'], { ...MEMBER_ITEM_RULES.tours, fallbackPayerId });
+  await apply('car_rentals', 'tripId', ['travelerIds'], ['paidBy'], { ...MEMBER_ITEM_RULES.car_rentals, fallbackPayerId });
+  if (mode.leaving) {
+    await apply('expenses', 'tripId', ['forIds'], ['payerIds'], { deleteWithoutPeople: true, deleteWithoutPayers: true });
+  }
+  // A Firestore batch holds at most 500 writes.
+  for (let start = 0; start < writes.length; start += 400) {
+    const batch = db.batch();
+    writes.slice(start, start + 400).forEach((write) => write(batch));
+    await batch.commit();
+  }
 };
 
 export const acceptGroupInvite = async (inviteId: string, userId: string, email?: string): Promise<void> => {
@@ -3145,6 +3215,8 @@ export const acceptGroupInvite = async (inviteId: string, userId: string, email?
   if (!inviteEmailMatches && !inviteUserMatches) {
     throw new Error('Invite not found');
   }
+  // An invite works once. Otherwise someone taken off the trip could reuse theirs to get back in.
+  if (String(data.status ?? 'pending') !== 'pending') throw new Error('Invite already processed');
   const memberSnap = await db
     .collection('group_members')
     .where('groupId', '==', data.groupId)
@@ -3227,7 +3299,7 @@ export const rejectGroupInvite = async (inviteId: string, userId: string, email?
   }
 
   if (memberId && tripId) {
-    await removeMemberFromTripData(tripId, memberId);
+    await removeMemberFromTripItems(tripId, memberId, { leaving: true });
     await db.collection('group_members').doc(memberId).update({ removedAt: nowIso() });
   } else if (memberId) {
     await db.collection('group_members').doc(memberId).update({ removedAt: nowIso() });
@@ -4138,16 +4210,21 @@ export const deleteFlight = async (flightId: string, userId: string): Promise<vo
   await db.collection('flights').doc(flightId).delete();
 };
 
+/** Editing an item needs access to the trip it is in, and to the trip it is moved to. */
+const canMoveBetweenTrips = async (currentTripId: string, targetTripId: string, userId: string): Promise<boolean> =>
+  Boolean(await ensureUserInTrip(currentTripId, userId)) &&
+  (targetTripId === currentTripId || Boolean(await ensureUserInTrip(targetTripId, userId)));
+
 export const updateFlight = async (flightId: string, userId: string, updates: Partial<Flight>): Promise<Flight> => {
   updates = normalizeFlightLocations(updates);
   const db = getDb();
   const doc = await db.collection('flights').doc(flightId).get();
   if (!doc.exists) throw new Error('Flight not found');
   const data = doc.data() as any;
-  const tripId = (updates as any).tripId ?? (updates as any).trip_id ?? data.tripId ?? data.trip_id;
-  if (!tripId) throw new Error('Flight not found');
-  const membership = await ensureUserInTrip(tripId, userId);
-  if (!membership) throw new Error('Not authorized to update');
+  const currentTripId = data.tripId ?? data.trip_id;
+  const tripId = (updates as any).tripId ?? (updates as any).trip_id ?? currentTripId;
+  if (!currentTripId || !tripId) throw new Error('Flight not found');
+  if (!(await canMoveBetweenTrips(currentTripId, tripId, userId))) throw new Error('Not authorized to update');
   const updatePayload = stripUndefined(updates);
   await db.collection('flights').doc(flightId).update(updatePayload);
   const updated = await db.collection('flights').doc(flightId).get();
@@ -4217,11 +4294,16 @@ export const listFlights = async (userId: string, tripId?: string): Promise<Flig
   });
 };
 
-export const shareFlight = async (flightId: string, sharedEmail: string): Promise<void> => {
+export const shareFlight = async (flightId: string, ownerId: string, sharedEmail: string): Promise<void> => {
   const db = getDb();
-  const email = normalizeEmail(sharedEmail);
-  const user = await findOrCreateUser(email, 'email');
-  await db.collection('flight_shares').doc(randomUUID()).set({ flightId, userId: user.id, createdAt: nowIso() });
+  const flight = await db.collection('flights').doc(flightId).get();
+  if (!flight.exists || (flight.data() as any).userId !== ownerId || !(await getFlightForUser(flightId, ownerId))) {
+    throw new Error('Flight not found');
+  }
+  // Only someone who already has an account gets a stored share. Typing an address must never create one.
+  const user = await findUserByEmail(sharedEmail);
+  if (!user) return;
+  await db.collection('flight_shares').doc(`${flightId}_${user.id}`).set({ flightId, userId: user.id, createdAt: nowIso() });
 };
 
 export const getAirportByIataCode = async (iataCode: string): Promise<{ iataCode: string; name: string; city: string; country: string; lat: number | null; lng: number | null } | null> => {
@@ -5011,10 +5093,9 @@ export const updateLodging = async (lodgingId: string, userId: string, updates: 
   const doc = await db.collection('lodgings').doc(lodgingId).get();
   if (!doc.exists) return null;
   const data = doc.data() as any;
-  const tripId = (updates as any).trip_id ?? data.trip_id ?? data.tripId;
-  if (!tripId) return null;
-  const membership = await ensureUserInTrip(tripId, userId);
-  if (!membership) return null;
+  const currentTripId = data.trip_id ?? data.tripId;
+  const tripId = (updates as any).trip_id ?? currentTripId;
+  if (!currentTripId || !tripId || !(await canMoveBetweenTrips(currentTripId, tripId, userId))) return null;
 
   const placeId = updates.place_id || (updates as any).placeId;
   if (placeId) {
@@ -5959,7 +6040,7 @@ export const updateTrait = async (userId: string, traitId: string, updates: Part
   const db = getDb();
   const doc = await db.collection('traits').doc(traitId).get();
   if (!doc.exists) throw new Error('Trait not found');
-  if ((doc.data() as any).userId !== userId) throw new Error('Not authorized');
+  if ((doc.data() as any).userId !== userId) throw new Error('Trait not found');
   await db.collection('traits').doc(traitId).update(updates);
   const updated = await db.collection('traits').doc(traitId).get();
   return updated.data() as Trait;
@@ -5968,8 +6049,8 @@ export const updateTrait = async (userId: string, traitId: string, updates: Part
 export const deleteTrait = async (userId: string, traitId: string): Promise<void> => {
   const db = getDb();
   const doc = await db.collection('traits').doc(traitId).get();
-  if (!doc.exists) return;
-  if ((doc.data() as any).userId !== userId) throw new Error('Not authorized');
+  if (!doc.exists) throw new Error('Trait not found');
+  if ((doc.data() as any).userId !== userId) throw new Error('Trait not found');
   await db.collection('traits').doc(traitId).delete();
 };
 
@@ -6034,70 +6115,119 @@ export const refreshAirportsDaily = async (): Promise<void> => {
   logInfo(`[airports] Refreshed ${filtered.length} airports in Firestore`);
 };
 
-// Search matches any part of a name or email, which Firestore cannot query, so the search reads every user. It
-// keeps that read for a minute instead of repeating it on each keystroke.
-const USER_SEARCH_INDEX_MS = 60_000;
-// When nothing matches, an index older than this is read again once, so someone who just signed up is found.
-const USER_SEARCH_RECHECK_MS = 5_000;
-let userSearchIndex: { startedAt: number; entries: Promise<Array<{ haystack: string; user: User }>> } | null = null;
-
-const userSearchEntries = (): Promise<Array<{ haystack: string; user: User }>> => {
-  if (!userSearchIndex || Date.now() - userSearchIndex.startedAt >= USER_SEARCH_INDEX_MS) {
-    const entry = { startedAt: Date.now(), entries: readUserSearchIndex() };
-    entry.entries.catch(() => {
-      if (userSearchIndex === entry) userSearchIndex = null;
-    });
-    userSearchIndex = entry;
-  }
-  return userSearchIndex.entries;
-};
-
-export const searchUsersByEmail = async (query: string): Promise<User[]> => {
+export const searchUsersByEmail = async (
+  query: string,
+  requesterUserId: string
+): Promise<Array<Pick<User, 'id' | 'email' | 'provider'>>> => {
   const normalized = query.trim().toLowerCase();
-  if (!normalized) return [];
-  const search = async () => (await userSearchEntries()).filter((entry) => entry.haystack.includes(normalized)).slice(0, 10).map((entry) => entry.user);
-  const found = await search();
-  if (found.length || !userSearchIndex || Date.now() - userSearchIndex.startedAt < USER_SEARCH_RECHECK_MS) return found;
-  userSearchIndex = null;
-  return search();
-};
-
-const readUserSearchIndex = async (): Promise<Array<{ haystack: string; user: User }>> => {
+  if (!normalized || !requesterUserId) return [];
   const db = getDb();
-  const [userSnap, webUserSnap, userEmailSnap] = await Promise.all([
-    db.collection('users').get(),
-    db.collection('web_users').get(),
-    db.collection('user_emails').get(),
+
+  const [myMembershipsSnap, reqFamilySnap, relFamilySnap, fellowSnap] = await Promise.all([
+    db.collection('group_members').where('userId', '==', requesterUserId).where('removedAt', '==', null).get(),
+    db.collection('family_relationships').where('requesterId', '==', requesterUserId).get(),
+    db.collection('family_relationships').where('relativeId', '==', requesterUserId).get(),
+    db.collection('fellow_travelers').where('ownerId', '==', requesterUserId).get(),
   ]);
-  const webUsersById = new Map(webUserSnap.docs.map((doc) => [doc.id, doc.data()] as const));
-  const userEmailsByUserId = new Map<string, string[]>();
 
-  userEmailSnap.docs.forEach((doc) => {
+  const allowedUserIds = new Set<string>([requesterUserId]);
+  const groupIds = Array.from(
+    new Set(
+      myMembershipsSnap.docs
+        .map((doc) => String((doc.data() as any)?.groupId ?? '').trim())
+        .filter(Boolean)
+    )
+  );
+  if (groupIds.length) {
+    const groupMemberSnaps = await Promise.all(
+      groupIds.map((groupId) =>
+        db.collection('group_members').where('groupId', '==', groupId).where('removedAt', '==', null).get()
+      )
+    );
+    for (const snap of groupMemberSnaps) {
+      for (const doc of snap.docs) {
+        const uid = String((doc.data() as any)?.userId ?? '').trim();
+        if (uid) allowedUserIds.add(uid);
+      }
+    }
+  }
+
+  for (const doc of [...reqFamilySnap.docs, ...relFamilySnap.docs]) {
     const data = doc.data() as any;
-    const userId = String(data.userId ?? '');
-    const email = String(data.email ?? '').toLowerCase();
-    if (!userId || !email) return;
-    const existing = userEmailsByUserId.get(userId) ?? [];
-    existing.push(email);
-    userEmailsByUserId.set(userId, existing);
-  });
+    if (data?.status !== 'accepted') continue;
+    const reqId = String(data.requesterId ?? '').trim();
+    const relId = String(data.relativeId ?? '').trim();
+    if (reqId) allowedUserIds.add(reqId);
+    if (relId) allowedUserIds.add(relId);
+  }
 
-  return userSnap.docs
-    .map((d) => {
-      const user = d.data() as any;
-      const webUser = webUsersById.get(d.id) as any;
+  const fellowEmails = Array.from(
+    new Set(
+      fellowSnap.docs
+        .map((doc) => normalizeEmail((doc.data() as any)?.email ?? ''))
+        .filter(Boolean)
+    )
+  );
+  if (fellowEmails.length) {
+    await Promise.all(
+      fellowEmails.map(async (email) => {
+        const [emailDoc, primarySnap] = await Promise.all([
+          getUserEmailDocRef(email).get(),
+          db.collection('users').where('email', '==', email).limit(1).get(),
+        ]);
+        if (emailDoc.exists) {
+          const emailData = emailDoc.data() as any;
+          if (emailData?.isVerified && typeof emailData.userId === 'string' && emailData.userId) {
+            allowedUserIds.add(emailData.userId);
+          }
+        }
+        if (!primarySnap.empty) {
+          allowedUserIds.add(primarySnap.docs[0].id);
+        }
+      })
+    );
+  }
+
+  const matches: User[] = [];
+  const candidateIds = Array.from(allowedUserIds);
+  const candidates = await Promise.all(
+    candidateIds.map(async (uid) => {
+      const [userDoc, webUserDoc, emailsSnap] = await Promise.all([
+        db.collection('users').doc(uid).get(),
+        db.collection('web_users').doc(uid).get(),
+        db.collection('user_emails').where('userId', '==', uid).get(),
+      ]);
+      if (!userDoc.exists) return null;
+      const user = userDoc.data() as any;
+      const webUser = webUserDoc.exists ? (webUserDoc.data() as any) : null;
+      const extraEmails = emailsSnap.docs
+        .map((d) => d.data() as any)
+        .filter((d) => Boolean(d?.isVerified) || uid === requesterUserId)
+        .map((d) => String(d?.email ?? ''));
       const haystack = [
-        String(user.email ?? ''),
-        String(user.firstName ?? ''),
-        String(user.lastName ?? ''),
+        String(user?.email ?? ''),
+        String(user?.firstName ?? ''),
+        String(user?.lastName ?? ''),
         String(webUser?.firstName ?? ''),
         String(webUser?.lastName ?? ''),
-        ...(userEmailsByUserId.get(d.id) ?? []),
+        ...extraEmails,
       ]
         .join(' ')
         .toLowerCase();
-      return { haystack, user: { id: d.id, ...user } as User };
-    });
+      if (!haystack.includes(normalized)) return null;
+      return {
+        id: userDoc.id,
+        email: String(user?.email ?? ''),
+        provider: (user?.provider ?? 'email') as User['provider'],
+      } as User;
+    })
+  );
+
+  for (const item of candidates) {
+    if (item) matches.push(item);
+  }
+  matches.sort((a, b) => a.id.localeCompare(b.id) || a.email.localeCompare(b.email));
+  return matches.slice(0, 10);
 };
 
 export const listTraitsForGroupTrip = async (
@@ -6625,11 +6755,17 @@ export const upsertPlaceLookupCache = async (entry: {
 // Family & fellow travelers
 export const listFamilyRelationships = async (userId: string) => {
   const db = getDb();
-  const [requested, inboundPending] = await Promise.all([
+  const [requested, inboundAll] = await Promise.all([
     db.collection('family_relationships').where('requesterId', '==', userId).get(),
-    db.collection('family_relationships').where('relativeId', '==', userId).where('status', '==', 'pending').get(),
+    db.collection('family_relationships').where('relativeId', '==', userId).get(),
   ]);
-  const docs = [...requested.docs, ...inboundPending.docs];
+  // A link accepted before both directions were stored has only the other person's record, so show that one.
+  const linkedIds = new Set(requested.docs.map((doc) => (doc.data() as any).relativeId));
+  const inbound = inboundAll.docs.filter((doc) => {
+    const data = doc.data() as any;
+    return data.status === 'pending' || (data.status === 'accepted' && !linkedIds.has(data.requesterId));
+  });
+  const docs = [...requested.docs, ...inbound];
   const otherUserIds = Array.from(
     new Set(
       docs
@@ -6664,7 +6800,9 @@ export const listFamilyRelationships = async (userId: string) => {
       relationship: data.relationship,
       status: data.status,
       direction,
-      editableProfile: direction === 'outbound' && provider === 'family',
+      editableProfile: direction === 'outbound' && isUnclaimedFamilyProfile({
+        provider, googleId: user.google_id, appleId: user.apple_id, firstLoginAt: webUser.firstLoginAt,
+      }),
       relative: {
         id: otherUserId,
         email: user.email ?? webUser.email ?? null,
@@ -6721,6 +6859,33 @@ export const searchTripContacts = async (ownerId: string, query: string) => {
   return travelers.filter((t) => `${t.firstName} ${t.lastName}`.toLowerCase().includes(normalized));
 };
 
+const familyLinksBetween = async (requesterId: string, relativeId: string) =>
+  (await getDb().collection('family_relationships').where('requesterId', '==', requesterId).get())
+    .docs.filter((doc) => (doc.data() as any).relativeId === relativeId);
+
+/** One record per direction, as the unique key does on Postgres; adding someone again updates it. */
+const saveFamilyLink = async (
+  requesterId: string,
+  relativeId: string,
+  relationship: string,
+  status: 'pending' | 'accepted'
+): Promise<string> => {
+  const [existing] = await familyLinksBetween(requesterId, relativeId);
+  if (existing) {
+    await existing.ref.update({ relationship, status });
+    return existing.id;
+  }
+  const id = randomUUID();
+  await getDb().collection('family_relationships').doc(id).set({ requesterId, relativeId, relationship, status, createdAt: nowIso() });
+  return id;
+};
+
+/** The link is stored once for each person; ending it ends it for both. */
+const deleteFamilyLinks = async (personId: string, otherId: string): Promise<void> => {
+  const docs = [...await familyLinksBetween(personId, otherId), ...await familyLinksBetween(otherId, personId)];
+  await Promise.all(docs.map((doc) => doc.ref.delete()));
+};
+
 export const createFamilyRelationship = async (
   requesterId: string,
   payloadOrEmail: { givenName: string; middleName?: string | null; familyName: string; email: string; relationship: string } | string,
@@ -6774,27 +6939,13 @@ export const createFamilyRelationship = async (
       passwordSetupRequired: false,
       createdAt: nowIso(),
     }, { merge: true });
+    await releaseUnconfirmedExtraEmail(email);
     await upsertUserEmail(id, email, { isPrimary: true, isVerified: !rawEmail, verifiedAt: !rawEmail ? nowIso() : null });
     user = { id, email, provider: 'family', role: 'user' };
   }
-  const id = randomUUID();
   const status: 'pending' | 'accepted' = rawEmail && user.provider !== 'family' ? 'pending' : 'accepted';
-  await getDb().collection('family_relationships').doc(id).set({
-    requesterId,
-    relativeId: user.id,
-    relationship,
-    status,
-    createdAt: nowIso(),
-  });
-  if (status === 'accepted') {
-    await getDb().collection('family_relationships').doc(randomUUID()).set({
-      requesterId: user.id,
-      relativeId: requesterId,
-      relationship,
-      status: 'accepted',
-      createdAt: nowIso(),
-    });
-  }
+  const id = await saveFamilyLink(requesterId, user.id, relationship, status);
+  if (status === 'accepted') await saveFamilyLink(user.id, requesterId, relationship, 'accepted');
   return { id, status, relativeId: user.id, needsAcceptance: status === 'pending' };
 };
 
@@ -6803,7 +6954,9 @@ export const acceptFamilyRelationship = async (userId: string, relationshipId: s
   if (!rel.exists) throw new Error('Relationship not found');
   const data = rel.data() as any;
   if (data.relativeId !== userId) throw new Error('Not authorized');
-  await getDb().collection('family_relationships').doc(relationshipId).update({ status: 'accepted' });
+  if (data.status !== 'pending') throw new Error('Relationship already handled');
+  await rel.ref.update({ status: 'accepted' });
+  await saveFamilyLink(userId, data.requesterId, data.relationship, 'accepted');
 };
 
 export const rejectFamilyRelationship = async (userId: string, relationshipId: string) => {
@@ -6811,7 +6964,7 @@ export const rejectFamilyRelationship = async (userId: string, relationshipId: s
   if (!rel.exists) throw new Error('Relationship not found');
   const data = rel.data() as any;
   if (data.relativeId !== userId) throw new Error('Not authorized');
-  await getDb().collection('family_relationships').doc(relationshipId).update({ status: 'rejected' });
+  await deleteFamilyLinks(data.requesterId, data.relativeId);
 };
 
 export const removeFamilyRelationship = async (userId: string, relationshipId: string) => {
@@ -6819,7 +6972,7 @@ export const removeFamilyRelationship = async (userId: string, relationshipId: s
   if (!rel.exists) return;
   const data = rel.data() as any;
   if (data.relativeId !== userId && data.requesterId !== userId) throw new Error('Not authorized');
-  await getDb().collection('family_relationships').doc(relationshipId).delete();
+  await deleteFamilyLinks(data.requesterId, data.relativeId);
 };
 
 export const removeTravelerFromTrip = async (userId: string, tripId: string, travelerId: string): Promise<void> => {
@@ -6954,9 +7107,27 @@ export const updateFamilyProfile = async (
   if (!rel.exists) throw new Error('Relationship not found');
   const data = rel.data() as any;
   if (data.requesterId !== userId) throw new Error('Not authorized to edit this relationship');
-  const updateFields: any = {};
-  if (updates.relationship) updateFields.relationship = updates.relationship;
-  await getDb().collection('family_relationships').doc(relationshipId).update(updateFields);
+  const [relative, relativeWebUser] = await Promise.all([
+    getDb().collection('users').doc(data.relativeId).get(),
+    getDb().collection('web_users').doc(data.relativeId).get(),
+  ]);
+  const relativeData = (relative.data() ?? {}) as any;
+  // Only a profile nobody signs in to may be edited by someone else; a real person's name and address are theirs.
+  if (!isUnclaimedFamilyProfile({
+    provider: relativeData.provider, googleId: relativeData.google_id, appleId: relativeData.apple_id,
+    firstLoginAt: (relativeWebUser.data() as any)?.firstLoginAt,
+  })) {
+    throw new Error('Only non-user family profiles can be edited');
+  }
+  const newEmail = updates.email ? normalizeEmail(updates.email) : null;
+  const emailChanged = Boolean(newEmail) && newEmail !== normalizeEmail(String(relativeData.email ?? ''));
+  if (emailChanged) {
+    const owner = await findUserByEmailDoc(newEmail!);
+    if (owner && owner.id !== data.relativeId) throw emailTakenError();
+  }
+  if (updates.relationship) {
+    await getDb().collection('family_relationships').doc(relationshipId).update({ relationship: updates.relationship });
+  }
   const profileUpdates = stripUndefined({
     firstName: typeof updates.givenName === 'string' ? updates.givenName.trim() || undefined : undefined,
     middleName: typeof updates.middleName === 'undefined' ? undefined : updates.middleName,
@@ -6966,12 +7137,23 @@ export const updateFamilyProfile = async (
     await getDb().collection('users').doc(data.relativeId).set(profileUpdates, { merge: true });
     await getDb().collection('web_users').doc(data.relativeId).set(profileUpdates, { merge: true });
   }
-  if (updates.email) {
-    const normalized = normalizeEmail(updates.email);
-    await getDb().collection('users').doc(data.relativeId).set({ email: normalized }, { merge: true });
-    await getDb().collection('web_users').doc(data.relativeId).set({ email: normalized }, { merge: true });
-    await upsertUserEmail(data.relativeId, normalized, { isPrimary: true, isVerified: true, verifiedAt: nowIso() });
+  if (emailChanged && newEmail) {
+    const previous = await getDb().collection('user_emails').where('userId', '==', data.relativeId).get();
+    await deleteDocRefsInBatches(previous.docs.map((doc) => doc.ref));
+    await releaseUnconfirmedExtraEmail(newEmail);
+    // Somebody typed this address for a relative: that proves nothing about who owns it.
+    await getDb().collection('users').doc(data.relativeId).set({ email: newEmail, emailVerified: false, emailVerifiedAt: null }, { merge: true });
+    await getDb().collection('web_users').doc(data.relativeId).set({ email: newEmail }, { merge: true });
+    await upsertUserEmail(data.relativeId, newEmail, { isPrimary: true, isVerified: false, verifiedAt: null });
   }
+};
+
+/** Whether an account may take an address its sign-in provider confirmed: free, its own, or only listed by somebody else. */
+const canAdoptProviderEmail = async (userId: string, email: string): Promise<boolean> => {
+  const owner = await findEmailOwner(email);
+  if (owner && owner.id !== userId && owner.ownership !== 'unconfirmed_extra') return false;
+  await releaseUnconfirmedExtraEmail(email, userId);
+  return true;
 };
 
 export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
@@ -6988,25 +7170,31 @@ export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
     if (!existing.empty) {
         const doc = existing.docs[0];
         const currentData = doc.data() as any;
+        const adoptEmail = isGoogleEmailConfirmed(profile) && await canAdoptProviderEmail(doc.id, normalizedEmail);
         const updateData = {
-            email: normalizedEmail,
+            ...(adoptEmail ? { email: normalizedEmail, emailVerified: true, emailVerifiedAt: nowIso() } : {}),
             picture: photos?.[0]?.value,
             firstName: name?.givenName,
             lastName: name?.familyName,
-            emailVerified: true,
-            emailVerifiedAt: nowIso(),
             username: currentData.username ?? await generateUniqueUsername(name?.givenName ?? '', name?.familyName ?? '', normalizedEmail, undefined, doc.id),
             username_normalized: normalizeUsername(currentData.username ?? await generateUniqueUsername(name?.givenName ?? '', name?.familyName ?? '', normalizedEmail, undefined, doc.id)),
         };
         await doc.ref.update(updateData);
-        await upsertUserEmail(doc.id, normalizedEmail, { isPrimary: true, isVerified: true, verifiedAt: nowIso() });
+        if (adoptEmail) await upsertUserEmail(doc.id, normalizedEmail, { isPrimary: true, isVerified: true, verifiedAt: nowIso() });
         const updatedDoc = await doc.ref.get();
         const data = updatedDoc.data() as User;
         return { ...data, id: doc.id };
     }
 
-    const existingByEmail = await findUserByEmailDoc(normalizedEmail);
-    if (existingByEmail) {
+    if (!isGoogleEmailConfirmed(profile)) {
+        throw new Error('Google sign-in email is not verified');
+    }
+
+    const existingByEmail = await findEmailOwner(normalizedEmail);
+    if (existingByEmail && existingByEmail.ownership !== 'unconfirmed_extra') {
+        if (existingByEmail.ownership === 'unconfirmed_account') {
+            await takeOverUnconfirmedAccount(existingByEmail, 'google', { firstName: name?.givenName, lastName: name?.familyName });
+        }
         const doc = db.collection('users').doc(existingByEmail.id);
         const currentData = existingByEmail.data as any;
         const username = currentData.username ?? await generateUniqueUsername(name?.givenName ?? '', name?.familyName ?? '', normalizedEmail, undefined, existingByEmail.id);
@@ -7027,6 +7215,7 @@ export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
         return { ...data, id: existingByEmail.id };
     }
 
+    await releaseUnconfirmedExtraEmail(normalizedEmail);
     const newUserId = randomUUID();
     const username = await generateUniqueUsername(name?.givenName ?? '', name?.familyName ?? '', normalizedEmail);
     const newUser = {
@@ -7063,7 +7252,7 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
     if (!existing.empty) {
         const doc = existing.docs[0];
         const currentData = doc.data() as any;
-        if (normalizedEmail && emailVerified) {
+        if (normalizedEmail && emailVerified && await canAdoptProviderEmail(doc.id, normalizedEmail)) {
             const updateData = {
                 email: normalizedEmail,
                 firstName: firstName ?? currentData.firstName,
@@ -7087,8 +7276,11 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
         throw new Error('Apple sign-in did not return an email for a new user');
     }
 
-    const existingByEmail = await findUserByEmailDoc(normalizedEmail);
-    if (existingByEmail) {
+    const existingByEmail = await findEmailOwner(normalizedEmail);
+    if (existingByEmail && existingByEmail.ownership !== 'unconfirmed_extra') {
+        if (existingByEmail.ownership === 'unconfirmed_account') {
+            await takeOverUnconfirmedAccount(existingByEmail, 'apple', { firstName, lastName });
+        }
         const doc = db.collection('users').doc(existingByEmail.id);
         const currentData = existingByEmail.data as any;
         const username = currentData.username ?? await generateUniqueUsername(firstName ?? '', lastName ?? '', normalizedEmail, undefined, existingByEmail.id);
@@ -7108,6 +7300,7 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
         return { ...data, id: existingByEmail.id };
     }
 
+    await releaseUnconfirmedExtraEmail(normalizedEmail);
     const newUserId = randomUUID();
     const username = await generateUniqueUsername(firstName ?? '', lastName ?? '', normalizedEmail);
     const newUser = {
@@ -7139,7 +7332,12 @@ export const getUserRole = async (userId: string): Promise<UserRole> => {
 
 export const setUserRole = async (userId: string, role: UserRole): Promise<void> => {
   const db = getDb();
-  await db.collection('users').doc(userId).update({ role });
+  await db.runTransaction(async tx => {
+    const web = db.collection('web_users').doc(userId);
+    const snapshot = await tx.get(web);
+    tx.update(db.collection('users').doc(userId), { role });
+    if (snapshot.exists) tx.update(web, { sessionsValidAfter: Date.now() });
+  });
 };
 
 export const listTiers = async (): Promise<Tier[]> => {
@@ -10091,7 +10289,7 @@ export const getErasureJob = async (id: string): Promise<PrivacyErasureJob | nul
   return doc.exists ? (doc.data() as PrivacyErasureJob) : null;
 };
 
-export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number } = {}): Promise<PrivacyErasureJob[]> => {
+export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number; maxAttemptsExclusive?: number; minAttempts?: number; oldestFirst?: boolean } = {}): Promise<PrivacyErasureJob[]> => {
   let query: FirebaseFirestore.Query = getDb().collection(ERASURE_JOBS);
   if (opts.subjectHash) query = query.where('subjectHash', '==', opts.subjectHash);
   else if (opts.status) query = query.where('status', '==', opts.status);
@@ -10099,7 +10297,9 @@ export const listErasureJobs = async (opts: { status?: string; subjectHash?: str
   return snap.docs
     .map((doc) => doc.data() as PrivacyErasureJob)
     .filter((job) => !opts.status || job.status === opts.status)
-    .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+    .filter((job) => opts.maxAttemptsExclusive === undefined || job.attempts < opts.maxAttemptsExclusive)
+    .filter((job) => opts.minAttempts === undefined || job.attempts >= opts.minAttempts)
+    .sort((a, b) => (opts.oldestFirst ? a.requestedAt.localeCompare(b.requestedAt) : b.requestedAt.localeCompare(a.requestedAt)) || a.id.localeCompare(b.id))
     .slice(0, Math.min(Math.max(opts.limit ?? 100, 1), 500));
 };
 

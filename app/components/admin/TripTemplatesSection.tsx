@@ -252,7 +252,7 @@ export const TripTemplatesSection: React.FC<Props> = ({ backendUrl, headers, the
           <TouchableOpacity testID="trip-templates-import" accessibilityRole="button" accessibilityState={{ disabled: !canImport }} style={canImport ? s.button : s.disabledButton} onPress={() => void importNow()} disabled={!canImport}>
             <Text style={canImport ? s.buttonText : s.disabledButtonText}>Import</Text>
           </TouchableOpacity>
-          {busy ? <ActivityIndicator accessibilityLabel="Working" /> : null}
+          {busy ? <ActivityIndicator color={theme.colors.textMuted} accessibilityLabel="Working" /> : null}
         </View>
 
         {report ? (

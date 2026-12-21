@@ -167,7 +167,7 @@ const AgeVerificationDialog: React.FC<AgeVerificationDialogProps> = ({
             accessibilityRole="button"
             accessibilityLabel="Delete my account"
           >
-            <Text style={styles.buttonText}>{busy ? 'Deleting...' : 'Delete my account'}</Text>
+            <Text style={styles.buttonText}>{busy ? 'Deleting…' : 'Delete my account'}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.button, styles.smallButton, styles.secondaryButton, themeStyle('components_AgeVerificationDialog_2', {  }, (theme ?? _styleTheme))]}
@@ -214,7 +214,7 @@ const AgeVerificationDialog: React.FC<AgeVerificationDialogProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Continue"
         >
-          <Text style={styles.buttonText}>{busy ? 'Saving...' : 'Continue'}</Text>
+          <Text style={styles.buttonText}>{busy ? 'Saving…' : 'Continue'}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.button, styles.smallButton, styles.secondaryButton, themeStyle('components_AgeVerificationDialog_4', {  }, (theme ?? _styleTheme))]}

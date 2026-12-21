@@ -10,10 +10,10 @@ describe('ActionDropdown as the top-bar name menu', () => {
     const onLogout = jest.fn();
     const view = render(
       <ActionDropdown testID="topbar-user-menu" label="Alex Traveler" accessibilityLabel="Account menu" styles={styles}
-        actions={[{ id: 'topbar-profile', label: 'Profile', onSelect: onProfile }, { id: 'topbar-logout', label: 'Log out', onSelect: onLogout }]} />
+        actions={[{ id: 'topbar-profile', label: 'Profile', onSelect: onProfile }, { id: 'topbar-logout', label: 'Sign out', onSelect: onLogout }]} />
     );
     expect(view.getByText(/Alex Traveler/)).toBeTruthy();
-    expect(view.queryByText('Log out')).toBeNull();
+    expect(view.queryByText('Sign out')).toBeNull();
     fireEvent.press(view.getByTestId('topbar-user-menu'));
     expect(view.getByText('Profile')).toBeTruthy();
     fireEvent.press(view.getByTestId('topbar-logout'));

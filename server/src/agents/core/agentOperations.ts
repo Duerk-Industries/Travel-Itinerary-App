@@ -4,14 +4,15 @@
 // already map.
 import * as db from '../../db';
 import { logError } from '../../logger';
-import { assertCanUseFeature } from '../../services/entitlementService';
+import { assertCanUseFeature, isFeatureEnabled } from '../../services/entitlementService';
 import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../services/httpRateLimitService';
 import { canonicalOperationHash, PlanningError } from '../../services/planningOperations';
-import { restoreRedactedEstimates, restoreRedactedReferences } from '../../routes/itineraryDraftDtos';
+import { restoreRedactedBookingNotes, restoreRedactedEstimates, restoreRedactedReferences } from '../../routes/itineraryDraftDtos';
 import { WB_ITINERARY_SCHEMA, type ActivityType, type ItineraryDraft, type WbActivityItem, type WbBooking, type WbItinerary, type WbLocation, type WbPlaceDetails, type WbProposedStatus, type WbTarget } from '../../types';
 import { getAgentConfig } from '../config';
 import { applicationIdForHash } from '../store/draftStoreTypes';
 import type { AgentAuth } from '../auth/authenticateAgent';
+import { SHARE_REQUESTS_FLAG } from '../auth/scopes';
 import { AgentToolError, mayReadCosts, requireScope, requireTripAccess } from '../mcp/access';
 import { getFeedbackSince } from './agentFeedbackService';
 import { shareReviewUrlPath, stageShareRequest } from './agentShareService';
@@ -130,6 +131,7 @@ export const proposeItineraryOp = async (auth: AgentAuth, channel: AgentChannel,
     requireOwnDraft(auth, current.draft);
     if (!allowEstimates) payload = restoreRedactedEstimates(payload, current.revision.payload) as WbItinerary;
     payload = restoreRedactedReferences(payload, current.revision.payload) as WbItinerary;
+    payload = restoreRedactedBookingNotes(payload, current.revision.payload);
     const { draft, revision, replayed } = await addRevision(actor, args.tripId, args.draftId, payload, { operationHash });
     finishWrite(auth, args.tripId, draft.id, revision.revision, 'propose');
     return writeResult(actor, args.tripId, draft, revision.revision, Boolean(replayed));
@@ -247,15 +249,23 @@ const liveDayFinder = async (tripId: string, inputs: Array<{ wbTarget?: WbTarget
   };
 };
 
-/** This connection's latest open draft that can still take items. One written for dates the trip no longer has cannot. */
-const appendableDraft = async (auth: AgentAuth, tripId: string): Promise<ItineraryDraft | null> => {
+/**
+ * Where a save without a draftId goes: this connection's latest private open draft that can still take items (one written for
+ * dates the trip no longer has cannot). Never a shared draft, because the group would see the items at once; but a retry of a
+ * save that landed before its draft was shared still finds it.
+ */
+const appendTarget = async (auth: AgentAuth, tripId: string, replayOf: (draft: ItineraryDraft) => Promise<number | null>): Promise<{ draft: ItineraryDraft; replayed: number | null } | null> => {
   const { drafts } = await db.itineraryDraftStore().listItineraryDraftsForTrip(tripId, auth.userId, { limit: 25 });
   const trip = await db.getTripById(tripId);
-  for (const draft of drafts) {
-    if (draft.status !== 'open' && draft.status !== 'partially_applied') continue;
-    if (draft.createdBy !== auth.userId || draft.source.grantId !== auth.grantId || draft.source.purpose === 'trip_changes') continue;
+  const own = drafts.filter((draft) => (draft.status === 'open' || draft.status === 'partially_applied')
+    && draft.createdBy === auth.userId && draft.source.grantId === auth.grantId && draft.source.purpose !== 'trip_changes');
+  for (const draft of own.filter((d) => d.visibility === 'group')) {
+    const replayed = await replayOf(draft);
+    if (replayed !== null) return { draft, replayed };
+  }
+  for (const draft of own.filter((d) => d.visibility === 'private')) {
     const latest = await db.itineraryDraftStore().getItineraryDraftRevision(draft.id, draft.latestRevision);
-    if (trip && latest && validateItineraryPayload(latest.payload, trip).ok) return draft;
+    if (trip && latest && validateItineraryPayload(latest.payload, trip).ok) return { draft, replayed: null };
   }
   return null;
 };
@@ -373,9 +383,10 @@ export const savePlacesToDraftOp = async (auth: AgentAuth, channel: AgentChannel
     return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
   }
 
-  const target = await appendableDraft(auth, args.tripId);
+  const target = await appendTarget(auth, args.tripId, checkExistingDraftReplay);
+  if (target?.replayed != null) return { ...(await writeResult(actor, args.tripId, target.draft, target.replayed, true)), addedRefs };
   if (target) {
-    return appendToDraft(target.id);
+    return appendToDraft(target.draft.id);
   }
 
   await rateLimited(auth, args.tripId);
@@ -498,9 +509,10 @@ export const saveBookingsToDraftOp = async (auth: AgentAuth, channel: AgentChann
     return { ...(await writeResult(actor, args.tripId, existingByKey, first.revision, true)), addedRefs };
   }
 
-  const target = await appendableDraft(auth, args.tripId);
+  const target = await appendTarget(auth, args.tripId, checkExistingDraftReplay);
+  if (target?.replayed != null) return { ...(await writeResult(actor, args.tripId, target.draft, target.replayed, true)), addedRefs };
   if (target) {
-    return appendToDraft(target.id);
+    return appendToDraft(target.draft.id);
   }
 
   await rateLimited(auth, args.tripId);
@@ -608,9 +620,17 @@ export interface ShareArgs { tripId: string; mode: 'follow_link' | 'invites'; re
 
 export const shareItineraryOp = async (auth: AgentAuth, args: ShareArgs) => {
   requireScope(auth, 'share:manage');
+  if (!(await isFeatureEnabled(SHARE_REQUESTS_FLAG))) throw new AgentToolError('FEATURE_OFF', 'Asking to share a trip is switched off. The traveler can share it in WanderBunnies.');
   await requireTripAccess(auth, args.tripId);
   await rateLimited(auth, args.tripId);
-  const { request, created } = await stageShareRequest({ userId: auth.userId, grantId: auth.grantId, clientId: auth.clientId, clientName: auth.clientName }, args.tripId, args);
+  const { request, created } = await stageShareRequest({
+    userId: auth.userId,
+    grantId: auth.grantId,
+    clientId: auth.clientId,
+    clientName: auth.clientName,
+    clientVerified: Boolean(auth.clientVerified),
+    redirectHost: auth.redirectHost ?? null,
+  }, args.tripId, args);
   return {
     notice: 'Nothing has been shared or sent. The group owner must approve this request in WanderBunnies before anything happens. Give them the link.',
     requestId: request.id,

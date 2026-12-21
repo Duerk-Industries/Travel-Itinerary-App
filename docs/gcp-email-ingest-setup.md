@@ -214,7 +214,10 @@ If you explicitly set `GOOGLE_GMAIL_CALLBACK_URL`, that exact URL must be regist
 2. Open the Ingestion screen.
 3. Click `Connect Gmail`.
 4. Complete Google consent.
-5. Return to the app and confirm Gmail shows as connected.
+5. The app finishes the connection and shows the connected address. Google's answer goes to the callback, which stores
+   nothing: it passes the one-time code to the app, and `POST /api/ingestion/gmail/complete` accepts it only from the
+   signed-in person who pressed `Connect Gmail`. Finish in a browser signed in to the same WanderBunnies account. App
+   versions from before this change cannot finish a new connection; existing connections keep working.
 6. Run `Dry Run` first.
 7. Then run `Import`.
 

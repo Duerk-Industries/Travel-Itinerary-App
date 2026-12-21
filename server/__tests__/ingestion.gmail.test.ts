@@ -90,12 +90,31 @@ describe('ingestion Gmail routes', () => {
       throw new Error(`Unexpected fetch URL: ${url}`);
     });
 
-    await request(app)
+    // Google's answer reaches a browser we cannot identify: nothing is stored, the app gets the code to finish with.
+    const callback = await request(app)
       .get('/api/ingestion/gmail/callback')
       .query({ code: 'gmail-auth-code', state })
       .expect(302);
+    const returned = new URLSearchParams(new URL(callback.headers.location).hash.slice(1));
+    expect(returned.get('gmail_import_code')).toBe('gmail-auth-code');
+    expect(new URL(callback.headers.location).search).toBe('');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await getProviderConnection(userId, 'gmail')).toBeNull();
 
+    // Somebody who was sent this approval link cannot connect their Gmail to the account that started it.
+    const other = await helpers.registerAndLoginWebUser({ ...user, email: 'gmail-other@example.com' });
+    await helpers.setUserTierInDb(other.userId, 'premium');
+    const finish = (auth: string) => request(app)
+      .post('/api/ingestion/gmail/complete')
+      .set({ Authorization: `Bearer ${auth}` })
+      .send({ code: returned.get('gmail_import_code'), state: returned.get('gmail_import_state') });
+    expect((await finish(other.token).expect(403)).body.code).toBe('GMAIL_STATE_OTHER_ACCOUNT');
+    await request(app).post('/api/ingestion/gmail/complete').send({ code: 'x', state }).expect(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect((await finish(token).expect(200)).body).toEqual({ connected: true, emailAddress: user.email });
     expect(fetchMock).toHaveBeenCalled();
+    expect(await getProviderConnection(other.userId, 'gmail')).toBeNull();
     const connection = await getProviderConnection(userId, 'gmail');
     expect(connection).not.toBeNull();
     expect(connection?.accessToken).toBe('gmail-access-token');

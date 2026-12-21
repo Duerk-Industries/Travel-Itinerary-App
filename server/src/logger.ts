@@ -68,10 +68,15 @@ const shouldRedactKey = (key: string): boolean => {
   return REDACT_KEYS.some((r) => normalized.includes(r.replace(/[-_]/g, '')));
 };
 
+/** Error strings can contain request URLs even when structured keys are safe. */
+const redactLogText = (value: string): string =>
+  value.replace(/((?:https?:\/\/|\/)[^\s"'<>?]+)\?[^\s"'<>]*/g, '$1?[REDACTED]');
+
 const redactValue = (value: unknown, depth = 0): unknown => {
   if (depth > 4) return '[Redacted: depth]';
   if (value == null) return value;
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+  if (typeof value === 'string') return redactLogText(value);
+  if (typeof value === 'number' || typeof value === 'boolean') {
     return value;
   }
   if (Array.isArray(value)) {
@@ -94,9 +99,9 @@ const redactValue = (value: unknown, depth = 0): unknown => {
 const formatErrorForText = (err: unknown): string => {
   if (err instanceof Error) {
     const stack = err.stack ? `\n${err.stack}` : '';
-    return `${err.message}${stack}`;
+    return redactLogText(`${err.message}${stack}`);
   }
-  if (typeof err === 'string') return err;
+  if (typeof err === 'string') return redactLogText(err);
   try {
     return JSON.stringify(redactValue(err));
   } catch {
@@ -109,13 +114,13 @@ const errorToJsonFields = (err: unknown): Record<string, unknown> => {
     return {
       error: {
         name: err.name,
-        message: err.message,
-        stack: err.stack,
+        message: redactLogText(err.message),
+        stack: err.stack ? redactLogText(err.stack) : undefined,
       },
     };
   }
   if (typeof err === 'string') {
-    return { error: err };
+    return { error: redactLogText(err) };
   }
   return { error: redactValue(err) };
 };
@@ -137,6 +142,7 @@ const contextSuffixText = (): string => {
 };
 
 export const logInfo = (message: string): void => {
+  message = redactLogText(message);
   const timestamp = new Date().toISOString();
   if (isStructuredOutput()) {
     const entry = {
@@ -158,6 +164,7 @@ export const logInfo = (message: string): void => {
 };
 
 export const logError = (message: string, err?: unknown): void => {
+  message = redactLogText(message);
   const timestamp = new Date().toISOString();
   if (isStructuredOutput()) {
     const entry = {

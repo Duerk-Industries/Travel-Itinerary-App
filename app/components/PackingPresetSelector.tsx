@@ -98,7 +98,7 @@ const PackingPresetSelector: React.FC<PackingPresetSelectorProps> = ({ backendUr
   if (available === null) {
     return (
       <View style={[localStyles(_styleTheme).card, themeStyle('components_PackingPresetSelector_1', { theme: theme }, _styleTheme)]} testID="account-packing-presets-loading">
-        <ActivityIndicator />
+        <ActivityIndicator color={(theme ?? _styleTheme).colors.textMuted} />
       </View>
     );
   }

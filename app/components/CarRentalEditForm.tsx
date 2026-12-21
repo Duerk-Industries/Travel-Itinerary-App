@@ -76,7 +76,7 @@ const CarRentalEditForm: React.FC<CarRentalEditFormProps> = ({
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onCancel}>
       <View style={styles.modalOverlay} testID="car-rental-form-modal">
-        <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={onCancel} />
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close car rental form" style={styles.passengerOverlayBackdrop} onPress={onCancel} />
         <View style={[styles.modalCard, themeStyle('components_CarRentalEditForm_5', {  }, (theme ?? _styleTheme))]}>
           <Text style={styles.sectionTitle}>{isNew ? 'Add Car Rental' : 'Edit Car Rental'}</Text>
           <ScrollView scrollPolicy="dialog" style={themeStyle('components_CarRentalEditForm_6', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_CarRentalEditForm_7', {  }, (theme ?? _styleTheme))}>

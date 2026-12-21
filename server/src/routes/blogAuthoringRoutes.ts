@@ -25,7 +25,8 @@ const errorResponse = (res: any, err: any): void => {
   const message = String(err?.message ?? 'Unable to process blog request');
   if (/not authorized/i.test(message)) res.status(403).json({ error: message });
   else if (/outside|too large|too many|at most|must be|required|characters or fewer/i.test(message)) res.status(400).json({ error: message });
-  else { logError('[blog-authoring] request failed', err); res.status(500).json({ error: message }); }
+  else if (/not found/i.test(message)) res.status(404).json({ error: message });
+  else { logError('[blog-authoring] request failed', err); res.status(500).json({ error: 'Unable to process blog request' }); }
 };
 
 router.patch('/:tripId/blog/days/:dayDate', async (req, res) => {

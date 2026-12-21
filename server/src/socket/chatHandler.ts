@@ -1,3 +1,4 @@
+import { emitToAuthorizedTripRoom } from './tripRoomAccess';
 /**
  * Socket.IO chat event handler.
  * Manages message send/receive and read-receipt lifecycle for a single socket.
@@ -60,7 +61,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
       const oldTrip = socket.data.tripId;
       socket.leave(`trip:${oldTrip}`);
       userLeft(oldTrip, user.id, (list) => {
-        io.to(`trip:${oldTrip}`).emit(SERVER_EVENTS.PRESENCE_UPDATE, list);
+        void emitToAuthorizedTripRoom(io, oldTrip, SERVER_EVENTS.PRESENCE_UPDATE, list);
       });
     }
 
@@ -72,7 +73,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
 
     // Update presence
     const presence = userJoined(tripId, user.id, displayName);
-    io.to(`trip:${tripId}`).emit(SERVER_EVENTS.PRESENCE_UPDATE, presence);
+    void emitToAuthorizedTripRoom(io, tripId, SERVER_EVENTS.PRESENCE_UPDATE, presence);
 
     // Send the most recent page of messages to this socket only. Older
     // messages are fetched on demand via LOAD_OLDER.
@@ -114,7 +115,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
     socket.leave(`trip:${tripId}`);
     if (socket.data.tripId === tripId) socket.data.tripId = undefined;
     userLeft(tripId, user.id, (list) => {
-      io.to(`trip:${tripId}`).emit(SERVER_EVENTS.PRESENCE_UPDATE, list);
+      void emitToAuthorizedTripRoom(io, tripId, SERVER_EVENTS.PRESENCE_UPDATE, list);
     });
   });
 
@@ -129,6 +130,11 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
       // Only serve history for a room the socket has joined.
       if (socket.data.tripId !== tripId) return;
       try {
+        if (!(await ensureUserCanReadTrip(tripId, user.id))) {
+          socket.leave(`trip:${tripId}`);
+          socket.data.tripId = undefined;
+          return;
+        }
         const page = await listTripMessagesPage(tripId, {
           beforeId,
           limit: Math.max(1, Math.min(limit ?? OLDER_PAGE_SIZE, 200)),
@@ -190,7 +196,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
         });
 
         // Broadcast to all members of the trip room (including sender)
-        io.to(`trip:${tripId}`).emit(SERVER_EVENTS.NEW_MESSAGE, saved);
+        void emitToAuthorizedTripRoom(io, tripId, SERVER_EVENTS.NEW_MESSAGE, saved);
         // Resolve supplied identities against current trip access; never trust recipient IDs.
         const groupMentions = new Set([...body.matchAll(/(?:^|\s)@(all|travelers)(?![\p{L}\p{N}_-])/giu)].map(match => match[1].toLowerCase()));
         if (groupMentions.size || (Array.isArray(payload.mentions) && payload.mentions.length)) {
@@ -215,6 +221,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
             return typeof id === 'string' && id !== user.id ? [id] : [];
           }));
           await Promise.all([...recipients].map(async recipientId => {
+            if (!(await ensureUserCanReadTrip(tripId, recipientId))) return;
             const count = await countUnreadMessages(tripId, recipientId);
             io.to(`user:${recipientId}`).emit(SERVER_EVENTS.UNREAD_COUNT, { tripId, count });
           }));
@@ -249,7 +256,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
       try {
         await markMessagesRead(tripId, user.id, messageId);
         // Broadcast updated read receipt to the room
-        io.to(`trip:${tripId}`).emit(SERVER_EVENTS.READ_RECEIPT, {
+        void emitToAuthorizedTripRoom(io, tripId, SERVER_EVENTS.READ_RECEIPT, {
           messageId,
           userId: user.id,
         });
@@ -278,7 +285,7 @@ export const registerChatHandlers = (io: Server, socket: Socket): void => {
     const tripId = socket.data.tripId;
     if (!tripId) return;
     userLeft(tripId, user.id, (list) => {
-      io.to(`trip:${tripId}`).emit(SERVER_EVENTS.PRESENCE_UPDATE, list);
+      void emitToAuthorizedTripRoom(io, tripId, SERVER_EVENTS.PRESENCE_UPDATE, list);
     });
   });
 };

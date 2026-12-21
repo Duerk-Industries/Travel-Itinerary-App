@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Text, TouchableOpacity, View } from 'react-native';
 import IconText from '../components/IconText';
+import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { copyToClipboard } from '../utils/clipboard';
 import { assistantOpenUrl, buildAssistantPrompt, buildDayAssistantPrompt, type AssistantOption, type PromptDay, type PromptTrip } from '../utils/connectedAssistantPrompt';
 import { AgentApiError, agentApi } from './oauthConsent';
@@ -16,6 +17,8 @@ export type ShareRequestView = {
   recipients: Array<{ email: string; role: 'member' | 'follower' }>;
   status: 'pending' | 'executing' | 'executed' | 'rejected' | 'expired';
   clientName: string | null;
+  clientVerified?: boolean;
+  redirectHost?: string | null;
   planningRevision: string;
   expiresAt: string;
   receipt: null | { kind: 'follow_link'; revealed: true } | { kind: 'invites'; results: Array<{ email: string; role: string; inviteId: string | null; error: string | null }> };
@@ -25,7 +28,9 @@ export type DirectApplyOverview = {
   isOwner: boolean;
   allowDirectApply: boolean;
   featureOn: boolean;
-  connections: Array<{ grantId: string; clientName: string | null; person: string; approved: boolean; approvedAt: string | null }>;
+  /** Every assistant travelers connected to this trip. Missing from an older server. */
+  assistants?: Array<{ clientName: string | null; clientVerified?: boolean; redirectHost?: string | null; person: string }>;
+  connections: Array<{ grantId: string; clientName: string | null; clientVerified?: boolean; redirectHost?: string | null; person: string; approved: boolean; approvedAt: string | null }>;
 };
 
 const base = (tripId: string) => `/trips/${encodeURIComponent(tripId)}`;
@@ -49,6 +54,7 @@ const roleLabel = (role: string) => (role === 'member' ? 'a traveler (can edit)'
 
 /** The group owner decides on one share request. A traveler who connected the assistant may only withdraw it. */
 export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = ({ backendUrl, headers, styles, onClose, requestId }) => {
+  const _styleTheme = useStyleTheme();
   const [data, setData] = useState<{ isOwner: boolean; request: ShareRequestView } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,7 +97,7 @@ export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = (
         <TouchableOpacity style={styles.button} onPress={onClose} accessibilityRole="button" testID="share-request-close"><Text style={styles.buttonText}>Back to WanderBunnies</Text></TouchableOpacity>
       </View>
     ) : (
-      <View style={styles.card} testID="share-request-loading"><ActivityIndicator /></View>
+      <View style={styles.card} testID="share-request-loading"><ActivityIndicator color={_styleTheme.colors.textMuted} /></View>
     );
   }
 
@@ -101,6 +107,13 @@ export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = (
   return (
     <View style={styles.card} testID="share-request">
       <Text style={styles.sectionTitle}>{request.mode === 'follow_link' ? `${who} asked for a follow link` : `${who} asked to invite people`}</Text>
+      {request.clientVerified ? (
+        <Text style={styles.helperText} testID="share-request-verified">{`Verified assistant (${who}).`}</Text>
+      ) : (
+        <Text style={styles.warningText} testID="share-request-unverified">
+          {`Unverified assistant: this name was supplied by the app itself${request.redirectHost ? ` (${request.redirectHost})` : ''}. Only approve if you recognize and trust it.`}
+        </Text>
+      )}
       <Text style={styles.helperText}>
         {request.mode === 'follow_link'
           ? 'A follow link lets anyone who has it follow this trip. Nothing has been shared yet. If you approve, the link is shown to you here and you decide where to send it.'
@@ -140,8 +153,41 @@ export const ShareRequestReview: React.FC<PageProps & { requestId: string }> = (
   );
 };
 
+const AssistantList: React.FC<{ assistants: NonNullable<DirectApplyOverview['assistants']>; styles: any }> = ({ assistants, styles }) => (
+  <>
+    {assistants.map((assistant, index) => (
+      <Text key={index} style={styles.cellText} testID={`trip-assistant-${index}`}>
+        {`• ${assistant.clientName ?? 'Unnamed assistant'}${assistant.clientVerified ? '' : ` (unverified${assistant.redirectHost ? `, ${assistant.redirectHost}` : ''})`}, connected by ${assistant.person}`}
+      </Text>
+    ))}
+  </>
+);
+
+/** On the trip, for every traveler: which assistants can read it. Nothing is shown when there are none. */
+export const TripAssistantsNotice: React.FC<Pick<PageProps, 'backendUrl' | 'headers' | 'styles'> & { tripId: string }> = ({ backendUrl, headers, styles, tripId }) => {
+  const [assistants, setAssistants] = useState<NonNullable<DirectApplyOverview['assistants']>>([]);
+  useEffect(() => {
+    let live = true;
+    setAssistants([]);
+    fetchDirectApply(backendUrl, headers, tripId)
+      .then((value) => { if (live) setAssistants(value.assistants ?? []); })
+      .catch(() => undefined); // informational: the trip works without it
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backendUrl, tripId]);
+  if (!assistants.length) return null;
+  return (
+    <View style={styles.card} testID="trip-assistants-notice">
+      <Text style={styles.sectionTitle}>AI assistants that can read this trip</Text>
+      <AssistantList assistants={assistants} styles={styles} />
+      <Text style={styles.helperText}>They see the plan, bookings and notes, but not confirmation numbers or booking notes. Only the person who connected one can disconnect it.</Text>
+    </View>
+  );
+};
+
 /** The owner's per-trip switch and per-connection approval for assistants applying changes directly. */
 export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ backendUrl, headers, styles, onClose, tripId }) => {
+  const _styleTheme = useStyleTheme();
   const [data, setData] = useState<DirectApplyOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -169,7 +215,7 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
         <TouchableOpacity style={styles.button} onPress={onClose} accessibilityRole="button" testID="trip-assistants-close"><Text style={styles.buttonText}>Back to WanderBunnies</Text></TouchableOpacity>
       </View>
     ) : (
-      <View style={styles.card} testID="trip-assistants-loading"><ActivityIndicator /></View>
+      <View style={styles.card} testID="trip-assistants-loading"><ActivityIndicator color={_styleTheme.colors.textMuted} /></View>
     );
   }
 
@@ -177,6 +223,12 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
     <View style={styles.card} testID="trip-assistants">
       <Text style={styles.sectionTitle}>Assistants on this trip</Text>
       <Text style={styles.helperText}>Connected assistants normally save drafts that appear for one-tap review in your trip. Turning this on lets an approved assistant add Proposed or Needs Booking suggestions directly to the trip — while Booked confirmations, real costs, confirmation numbers, and removals still always require a person to review and accept them.</Text>
+      {data.assistants?.length ? (
+        <>
+          <Text style={styles.sectionTitle}>Can read this trip</Text>
+          <AssistantList assistants={data.assistants} styles={styles} />
+        </>
+      ) : null}
       {!data.isOwner ? <Text style={styles.helperText} testID="trip-assistants-not-owner">Only the group owner can change this. Direct apply is currently {data.allowDirectApply ? 'on' : 'off'}.</Text> : null}
       {data.isOwner && !data.featureOn ? <Text style={styles.warningText}>This feature isn't switched on yet.</Text> : null}
       {data.isOwner ? (
@@ -199,6 +251,13 @@ export const TripAssistantAccess: React.FC<PageProps & { tripId: string }> = ({ 
               <View>
                 <Text style={styles.cellText}>{connection.clientName ?? 'Unnamed assistant'}</Text>
                 <Text style={styles.helperText}>{`Connected by ${connection.person}${connection.approved ? ' · approved' : ''}`}</Text>
+                {connection.clientVerified ? (
+                  <Text style={styles.helperText} testID={`trip-assistants-verified-${connection.grantId}`}>Verified assistant</Text>
+                ) : (
+                  <Text style={styles.warningText} testID={`trip-assistants-unverified-${connection.grantId}`}>
+                    {`Unverified: self-claimed name${connection.redirectHost ? ` (${connection.redirectHost})` : ''}`}
+                  </Text>
+                )}
               </View>
               <TouchableOpacity
                 style={[styles.button, connection.approved ? styles.dangerButton : null]}
@@ -266,6 +325,7 @@ type SetupProps = { backendUrl: string; headers: Headers; styles: any };
 const AssistantSetupBody: React.FC<{ data: AssistantsData; choose: (id: string | null) => void; styles: any; idPrefix: string }> = ({ data, choose, styles, idPrefix }) => {
   const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   const selected = data.assistants.find((assistant) => assistant.id === data.preferred) ?? null;
+  const listingUrl = selected?.listingUrl && /^https:\/\//i.test(selected.listingUrl) ? selected.listingUrl : null;
   const copy = async () => setCopied((await copyToClipboard(data.connectorUrl)) === 'copied' ? 'copied' : 'failed');
   return (
     <View>
@@ -287,7 +347,12 @@ const AssistantSetupBody: React.FC<{ data: AssistantsData; choose: (id: string |
       {selected ? (
         <View testID={`${idPrefix}-steps`}>
           <Text style={styles.helperText}>{selected.summary}</Text>
-          <Text style={styles.modalLabel}>Connector address</Text>
+          {listingUrl ? (
+            <TouchableOpacity style={styles.button} onPress={() => openLink(listingUrl)} accessibilityRole="link" testID={`${idPrefix}-listing`}>
+              <Text style={styles.buttonText}>{`Connect in ${selected.name}`}</Text>
+            </TouchableOpacity>
+          ) : null}
+          <Text style={styles.modalLabel}>{listingUrl ? 'Connector address (only if you add it yourself)' : 'Connector address'}</Text>
           <Text style={styles.cellText} selectable testID={`${idPrefix}-address`}>{data.connectorUrl}</Text>
           <TouchableOpacity onPress={copy} accessibilityRole="button" testID={`${idPrefix}-copy-address`}>
             <Text style={styles.linkText ?? styles.buttonText}>{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed: select the address above' : 'Copy address'}</Text>

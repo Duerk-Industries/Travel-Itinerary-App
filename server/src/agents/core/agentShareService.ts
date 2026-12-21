@@ -32,6 +32,8 @@ export interface StagingActor {
   grantId: string;
   clientId: string;
   clientName: string | null;
+  clientVerified?: boolean;
+  redirectHost?: string | null;
 }
 
 const audit = (actorUserId: string, action: AuditAction, afterState: Record<string, unknown>): void => {
@@ -70,6 +72,7 @@ export const stageShareRequest = async (actor: StagingActor, tripId: string, inp
   }
   const request: AgentShareRequest = {
     id: randomUUID(), tripId, groupId, grantId: actor.grantId, clientId: actor.clientId, clientName: actor.clientName?.slice(0, 100) ?? null,
+    clientVerified: Boolean(actor.clientVerified), redirectHost: actor.redirectHost ?? null,
     requestedBy: actor.userId, mode: input.mode, recipients,
     planningRevision: (await loadLiveItinerary(tripId)).basePlanningRevision ?? '',
     requestHash, status: 'pending', createdAt: now(), expiresAt: new Date(Date.now() + SHARE_REQUEST_TTL_MS).toISOString(),
@@ -88,6 +91,8 @@ export const shareRequestDto = (request: AgentShareRequest) => ({
   recipients: request.recipients,
   status: request.status === 'pending' && request.expiresAt <= now() ? 'expired' : request.status,
   clientName: request.clientName,
+  clientVerified: Boolean(request.clientVerified),
+  redirectHost: request.redirectHost ?? null,
   planningRevision: request.planningRevision,
   createdAt: request.createdAt,
   expiresAt: request.expiresAt,

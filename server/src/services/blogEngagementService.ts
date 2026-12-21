@@ -1,3 +1,4 @@
+import { emitToAuthorizedTripRoom } from '../socket/tripRoomAccess';
 import { ensureUserInTrip, ensureUserFollowsTrip, getCurrentDbProvider, getUserById } from '../db';
 import { queryBlog } from '../db.postgres';
 import { blogRepository } from '../blog/repository';
@@ -145,9 +146,9 @@ export const visibleAudiencesForMembership = (membership: EngagementMembership):
 const broadcastEngagement = (tripId: string, audience: BlogAudience, event: string, payload: any) => {
   const io = getIo();
   if (!io) return;
-  io.to(`trip:${tripId}:travelers`).emit(event, payload);
+  void emitToAuthorizedTripRoom(io, tripId, event, payload, 'travelers');
   if (audience === 'followers' || audience === 'public') {
-    io.to(`trip:${tripId}:followers`).emit(event, payload);
+    void emitToAuthorizedTripRoom(io, tripId, event, payload, 'followers');
   }
 };
 

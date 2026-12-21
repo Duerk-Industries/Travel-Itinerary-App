@@ -1,3 +1,4 @@
+import { visiblePlanningDetails } from '../utils/planningPrivacy';
 // @ts-nocheck
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { formatMoney } from '../../packages/domain/src/money';
@@ -332,6 +333,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
   const toggleGridDelete = (rowId: string) => { const next = new Set(gridDeleteIds); if (next.has(rowId)) next.delete(rowId); else next.add(rowId); recordGridChange(gridRows, next); };
   const saveGridEdit = async () => {
     if (gridSaving || gridErrors.length) { if (gridErrors.length) setGridMessage('Fix the highlighted cells before saving.'); return; }
+    if (!activeTripId) { setGridMessage('Select a trip before saving.'); return; }
     setGridSaving(true);
     try {
       const originalById = new Map(gridOriginalRows.map((row) => [row.id, row]));
@@ -378,10 +380,10 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
             {tableEditing ? <>
               <TouchableOpacity style={[styles.button, styles.dangerButton]} onPress={cancelGridEdit} disabled={gridSaving} testID="lodging-table-cancel"><Text style={styles.dangerButtonText}>Cancel</Text></TouchableOpacity>
               <TouchableOpacity style={styles.button} onPress={saveGridEdit} disabled={gridSaving} testID="lodging-table-save"><Text style={styles.buttonText}>{gridSaving ? 'Saving…' : 'Save changes'}</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.button, themeStyle('tabs_LodgingTab_14', {  }, (theme ?? _styleTheme))]} onPress={undoGridChange} disabled={gridSaving || !gridHistory.length} testID="lodging-table-undo"><IconText style={styles.buttonText}>↶</IconText></TouchableOpacity>
-              <TouchableOpacity style={[styles.button, themeStyle('tabs_LodgingTab_15', {  }, (theme ?? _styleTheme))]} onPress={redoGridChange} disabled={gridSaving || !gridRedo.length} testID="lodging-table-redo"><IconText style={styles.buttonText}>↷</IconText></TouchableOpacity>
+              <TouchableOpacity style={[styles.button, themeStyle('tabs_LodgingTab_14', {  }, (theme ?? _styleTheme))]} onPress={undoGridChange} disabled={gridSaving || !gridHistory.length} testID="lodging-table-undo" accessibilityRole="button" accessibilityLabel="Undo lodging table change"><IconText style={styles.buttonText}>↶</IconText></TouchableOpacity>
+              <TouchableOpacity style={[styles.button, themeStyle('tabs_LodgingTab_15', {  }, (theme ?? _styleTheme))]} onPress={redoGridChange} disabled={gridSaving || !gridRedo.length} testID="lodging-table-redo" accessibilityRole="button" accessibilityLabel="Redo lodging table change"><IconText style={styles.buttonText}>↷</IconText></TouchableOpacity>
             </> : null}
-            {!tableEditing && !isPhoneLayout ? <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={openAddDialog} testID="lodging-add"><IconText style={styles.buttonText}>+</IconText></TouchableOpacity> : null}
+            {!tableEditing && !isPhoneLayout ? <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={openAddDialog} testID="lodging-add" accessibilityRole="button" accessibilityLabel="Add lodging"><IconText style={styles.buttonText}>+</IconText></TouchableOpacity> : null}
             {!tableEditing ? <CsvTransferControls entity="lodgings" backendUrl={backendUrl} headers={jsonHeaders} tripId={activeTripId} tripStart={trip?.startDate} tripEnd={trip?.endDate} rows={lodgings} styles={styles} theme={theme} enabledImport={featureActivityLodgingCsvImport} enabledExport={featureActivityLodgingCsvExport} readOnly={readOnly} onImported={onRefreshLodgings} /> : null}
           </View>
         ) : null}
@@ -490,7 +492,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
           kind="lodging"
           title={selectedLodging.name}
           status={normalizeItineraryStatus(selectedLodging.status, LEGACY_ITINERARY_STATUS)}
-          rows={[
+          rows={visiblePlanningDetails(selectedLodging.privateFieldsHidden, [
             { label: 'Check-in', value: formatShortDate(selectedLodging.checkInDate) },
             { label: 'Check-out', value: formatShortDate(selectedLodging.checkOutDate) },
             { label: 'Rooms', value: selectedLodging.rooms || '1' },
@@ -501,7 +503,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
             { label: 'Total cost', value: selectedLodging.totalCost ? formatMoney(Number(selectedLodging.totalCost), selectedLodging.currency ?? 'USD') : '-' },
             { label: 'Cost per night', value: selectedLodging.costPerNight ? formatMoney(Number(selectedLodging.costPerNight), selectedLodging.currency ?? 'USD') : '-' },
             { label: 'Rating', value: null, content: <ItemRating status={selectedLodging.status} averageRating={selectedLodging.averageRating} ratingCount={selectedLodging.ratingCount} userStars={selectedLodging.userStars} readOnly={readOnly} onRate={(stars) => rateOnLodging(selectedLodging.id, stars)} name={selectedLodging.name} testID={`lodging-details-rating-${selectedLodging.id}`} theme={theme} /> },
-          ]}
+          ])}
           styles={styles}
           theme={theme}
           readOnly={readOnly}
@@ -515,6 +517,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
           testID="lodging-details-dialog"
           visible={showDetails}
           lodging={selectedLodging}
+          attendees={groupMembers}
           backendUrl={backendUrl}
           requestHeaders={requestHeaders}
           styles={styles}
@@ -536,7 +539,7 @@ const LodgingTab: React.FC<LodgingTabProps> = ({
           visible={showEditor}
           title={editingLodging ? 'Lodging Details' : 'Add Lodging'}
           draft={lodgingDraft}
-          setDraft={setLodgingDraft}
+          setDraft={update => setLodgingDraft(previous => previous ? (typeof update === 'function' ? update(previous) : update) : previous)}
           groupMembers={groupMembers}
           formatMemberName={formatUserDisplayName}
           payerName={payerName}

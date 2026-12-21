@@ -4,7 +4,9 @@
 // - Authorization code with PKCE S256 only, exact redirect matching, public or confidential clients.
 // - Dynamic Client Registration, and Client ID Metadata Documents fetched through the SSRF guard.
 // - Opaque access tokens (1 hour) bound to the one MCP resource; refresh tokens rotate (30 days,
-//   sliding); presenting a used refresh token revokes the whole family.
+//   sliding); presenting a used refresh token revokes the whole family. The one exception is an
+//   operator-registered client with a secret and rotate_refresh_token: false (Google's account
+//   linking requires a stable token); its token keeps its value and its expiry slides instead.
 // - Every authorization request shows the WanderBunnies consent screen. Approval happens in the web
 //   app (consentService.ts), never on a page served by this module.
 import { createHash, createHmac, createPrivateKey } from 'crypto';
@@ -74,6 +76,20 @@ const renderError: Configuration['renderError'] = async (ctx, out) => {
   ctx.body = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Connection failed</title></head><body><h1>The assistant could not connect</h1><p>${safe(out.error)}: ${safe(out.error_description)}</p><p>Go back to the assistant and try again.</p></body></html>`;
 };
 
+/** True (rotate) for every client except an operator-registered confidential one that opted out. */
+const shouldRotateRefreshToken = async (ctx: KoaContextWithOIDC): Promise<boolean> => {
+  const clientId = ctx.oidc.client?.clientId;
+  const keepsToken = getAgentConfig().staticClients.some((client) => client.client_id === clientId && client.client_secret && client.rotate_refresh_token === false);
+  if (!keepsToken) return true;
+  const token = ctx.oidc.entities.RefreshToken;
+  if (token) {
+    // Same token, full lifetime again. oidc-provider saves nothing itself when it does not rotate.
+    token.exp = Math.floor(Date.now() / 1000) + REFRESH_TOKEN_TTL_SECONDS;
+    await token.save();
+  }
+  return false;
+};
+
 const buildConfiguration = (oidc: OidcModule): Configuration => {
   const config = getAgentConfig();
   // One authorization server, two protected resources. A token is bound to the one it was issued for.
@@ -87,7 +103,7 @@ const buildConfiguration = (oidc: OidcModule): Configuration => {
   const cookieOptions = { httpOnly: true, sameSite: 'lax' as const, secure: secureCookies, overwrite: true };
   return {
     adapter: WanderBunniesOidcAdapter as unknown as Configuration['adapter'],
-    ...(config.staticClients.length ? { clients: config.staticClients as unknown as Configuration['clients'] } : {}),
+    ...(config.staticClients.length ? { clients: config.staticClients.map(({ rotate_refresh_token: _ours, ...client }) => client) as unknown as Configuration['clients'] } : {}),
     jwks: signingJwks() as Configuration['jwks'],
     enabledJWA: { idTokenSigningAlgValues: ['EdDSA'] } as Configuration['enabledJWA'],
     findAccount: async (_ctx, sub) => {
@@ -147,7 +163,7 @@ const buildConfiguration = (oidc: OidcModule): Configuration => {
       },
     } as Configuration['features'],
     issueRefreshToken: async (_ctx, client) => client.grantTypeAllowed('refresh_token'),
-    rotateRefreshToken: true,
+    rotateRefreshToken: shouldRotateRefreshToken,
     expiresWithSession: async () => false,
     ttl: {
       AccessToken: ACCESS_TOKEN_TTL_SECONDS,

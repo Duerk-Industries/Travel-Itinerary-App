@@ -30,6 +30,29 @@ describe('virus scan adapter — per-file wiring', () => {
     getVirusScannerSpy = null;
   });
 
+  it('rejects unscanned production manual and webhook intake before storing bytes', async () => {
+    const previousNode = process.env.NODE_ENV;
+    const previousApp = process.env.APP_ENV;
+    const previousProvider = process.env.INGESTION_VIRUS_SCAN_PROVIDER;
+    const { buildManualUploadPayloads, buildWebhookPayload } = require('../src/ingestion/intake') as typeof import('../src/ingestion/intake');
+    const storage = require('../src/ingestion/shared/tempStorage') as typeof import('../src/ingestion/shared/tempStorage');
+    const write = jest.spyOn(storage, 'writeTempBytes');
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.APP_ENV = 'production';
+      process.env.INGESTION_VIRUS_SCAN_PROVIDER = 'stub';
+      const buffer = Buffer.from('synthetic document');
+      await expect(buildManualUploadPayloads({ files: [{ buffer, size: buffer.length, mimetype: 'application/pdf', originalname: 'document.pdf' }] } as unknown as import('express').Request, 'user-1')).rejects.toMatchObject({ code: 'virus_scan_failed' });
+      await expect(buildWebhookPayload({ sourceType: 'GMAIL_IMPORT', userId: 'user-1', filename: 'document.pdf', mimeType: 'application/pdf', bytes: buffer, externalMessageId: 'test' })).rejects.toMatchObject({ code: 'virus_scan_failed' });
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+      process.env.NODE_ENV = previousNode;
+      if (previousApp === undefined) delete process.env.APP_ENV; else process.env.APP_ENV = previousApp;
+      if (previousProvider === undefined) delete process.env.INGESTION_VIRUS_SCAN_PROVIDER; else process.env.INGESTION_VIRUS_SCAN_PROVIDER = previousProvider;
+    }
+  });
+
   it('buildWebhookPayload calls scanBuffer on the active adapter with the file bytes + name', async () => {
     const { buildWebhookPayload } = require('../src/ingestion/intake') as typeof import('../src/ingestion/intake');
     const providers = require('../src/ingestion/virusScanProviders') as typeof import('../src/ingestion/virusScanProviders');

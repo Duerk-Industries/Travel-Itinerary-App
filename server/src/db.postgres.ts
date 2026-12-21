@@ -1,3 +1,4 @@
+import { MEMBER_ITEM_RULES, planMemberRemoval } from './utils/memberRemoval';
 import { validateSpendBatch, validateActualSpend } from './utils/apiSpendValidation';
 import { memoryPlanningRevision, trackMemoryPlanningWrites } from './services/planningMemoryRevision';
 import { AsyncLocalStorage } from 'async_hooks';
@@ -18,6 +19,7 @@ import type {
   UserItineraryMetricSummary,
 } from './types';
 import { scrubIdentity } from './utils/scrubIdentity';
+import { classifyEmailOwnership, emailTakenError, isGoogleEmailConfirmed, isUnclaimedFamilyProfile, type EmailOwnership } from './utils/emailOwnership';
 import { Pool, PoolClient } from 'pg';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'crypto';
 import {
@@ -1784,6 +1786,9 @@ export const initDb = async (): Promise<void> => {
       isPrimary: true,
       isVerified: Boolean(user.emailVerified ?? true),
       verifiedAt: user.emailVerifiedAt ? new Date(user.emailVerifiedAt) : null,
+    }).catch((error) => {
+      // Another account confirmed this address; it stays there, and startup goes on.
+      if ((error as { code?: string }).code !== 'EMAIL_TAKEN') throw error;
     });
   }
 
@@ -1811,15 +1816,9 @@ export const findOrCreateUser = async (
 ): Promise<User> => {
   const p = getPool();
   const normalizedEmail = normalizeEmail(email);
-  const existing = await p.query<User>(
-    `SELECT u.*
-     FROM users u
-     JOIN user_emails ue ON ue.user_id = u.id
-     WHERE ue.email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  if (existing.rows.length) return existing.rows[0];
+  const existing = await findEmailOwner(p, normalizedEmail);
+  if (existing && existing.ownership !== 'unconfirmed_extra') return existing.user;
+  await releaseUnconfirmedExtraEmail(p, normalizedEmail);
   const id = randomUUID();
   const username = await generateUniqueUsername(p, '', '', normalizedEmail);
   await p.query(
@@ -1834,6 +1833,77 @@ export const findOrCreateUser = async (
 
 type Queryable = Pick<Pool, 'query'>;
 
+type EmailOwner = { id: string; user: User; ownership: EmailOwnership };
+
+/** The account holding an address, and whether it ever proved that the address is its own. */
+const findEmailOwner = async (db: Queryable, email: string): Promise<EmailOwner | null> => {
+  const normalized = normalizeEmail(email);
+  const describe = async (user: any, addressConfirmed: boolean): Promise<EmailOwner> => {
+    const firstLoginAt = user.provider === 'family'
+      ? (await db.query(`SELECT first_login_at FROM web_users WHERE id = $1`, [user.id])).rows[0]?.first_login_at
+      : null;
+    return {
+      id: user.id,
+      user,
+      ownership: classifyEmailOwnership({
+        isAccountEmail: normalizeEmail(String(user.email ?? '')) === normalized,
+        addressConfirmed,
+        accountConfirmed: user.email_verified,
+        unclaimedFamilyProfile: isUnclaimedFamilyProfile({
+          provider: user.provider, googleId: user.google_id, appleId: user.apple_id, firstLoginAt,
+        }),
+      }),
+    };
+  };
+  const listed = await db.query(`SELECT user_id, is_verified FROM user_emails WHERE email_normalized = $1 LIMIT 1`, [normalized]);
+  let owner: EmailOwner | null = null;
+  if (listed.rows.length) {
+    const { rows } = await db.query(`SELECT * FROM users WHERE id = $1`, [listed.rows[0].user_id]);
+    if (rows.length) owner = await describe(rows[0], Boolean(listed.rows[0].is_verified));
+  }
+  if (owner && owner.ownership !== 'unconfirmed_extra') return owner;
+  // An account whose main address this is comes before one that merely lists it.
+  const main = await db.query(`SELECT * FROM users WHERE LOWER(email) = $1 LIMIT 1`, [normalized]);
+  return main.rows.length ? describe(main.rows[0], false) : owner;
+};
+
+/** Takes an address off an account that added it but never confirmed it, so its real owner can use it. */
+const releaseUnconfirmedExtraEmail = async (db: Queryable, email: string, keepForUserId?: string): Promise<void> => {
+  const normalized = normalizeEmail(email);
+  const { rows } = await db.query(`SELECT user_id FROM user_emails WHERE email_normalized = $1 LIMIT 1`, [normalized]);
+  if (!rows.length || rows[0].user_id === keepForUserId) return;
+  const owner = await findEmailOwner(db, normalized);
+  if (!owner || owner.id !== rows[0].user_id || owner.ownership === 'unconfirmed_extra') {
+    await db.query(`DELETE FROM user_emails WHERE email_normalized = $1`, [normalized]);
+  }
+};
+
+/**
+ * Hands an account nobody confirmed to the person who just proved they own its address. Whoever created it may have
+ * been somebody else: its password, sessions, pending links and declared age stop counting.
+ */
+const takeOverUnconfirmedAccount = async (
+  db: Queryable,
+  owner: EmailOwner,
+  provider: User['provider'],
+  names: { firstName?: string; lastName?: string }
+): Promise<void> => {
+  const salt = randomBytes(16).toString('hex');
+  await db.query(
+    `UPDATE web_users
+     SET password_hash = $2, salt = $3, password_setup_required = FALSE, sessions_valid_after = $4,
+         first_name = COALESCE($5, first_name), last_name = COALESCE($6, last_name)
+     WHERE id = $1`,
+    [owner.id, hashPassword(randomBytes(32).toString('hex'), salt), salt, Date.now(), names.firstName || null, names.lastName || null]
+  );
+  await db.query(`UPDATE email_verifications SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`, [owner.id]);
+  await db.query(`DELETE FROM password_resets WHERE user_id = $1`, [owner.id]);
+  await db.query(
+    `UPDATE users SET date_of_birth = NULL, age_verification_source = NULL, age_verified_at = NULL, provider = $2 WHERE id = $1`,
+    [owner.id, owner.user.provider === 'family' ? provider : owner.user.provider]
+  );
+};
+
 const upsertUserEmail = async (
   db: Queryable,
   userId: string,
@@ -1844,6 +1914,14 @@ const upsertUserEmail = async (
   const isPrimary = options.isPrimary ?? false;
   const isVerified = options.isVerified ?? false;
   const verifiedAt = options.verifiedAt ?? (isVerified ? new Date() : null);
+
+  const { rows: held } = await db.query(`SELECT user_id FROM user_emails WHERE email_normalized = $1 LIMIT 1`, [normalizedEmail]);
+  if (held.length && held[0].user_id !== userId) {
+    // Another account's confirmed address is never reassigned, and its confirmation never carries over to this one.
+    const owner = await findEmailOwner(db, normalizedEmail);
+    if (owner && owner.id !== userId && owner.ownership === 'confirmed') throw emailTakenError();
+    await db.query(`DELETE FROM user_emails WHERE email_normalized = $1`, [normalizedEmail]);
+  }
 
   await db.query(
     `INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary, is_verified, verified_at)
@@ -1919,18 +1997,10 @@ export const ensureDefaultGroupForUser = async (userId: string, email: string): 
 };
 
 export const findUserByEmail = async (email: string): Promise<User | null> => {
-  const p = getPool();
-  const normalizedEmail = normalizeEmail(email);
-  const { rows } = await p.query<User>(
-    `SELECT u.*
-     FROM users u
-     JOIN user_emails ue ON ue.user_id = u.id
-     WHERE ue.email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  const row = rows[0] as any;
-  if (!row) return null;
+  // An address somebody merely added to their account, unconfirmed, stands for nobody.
+  const owner = await findEmailOwner(getPool(), email);
+  if (!owner || owner.ownership === 'unconfirmed_extra') return null;
+  const row = owner.user as any;
   return { ...row, passengerIds: Array.isArray(row.passenger_ids) ? row.passenger_ids : [] };
 };
 
@@ -1967,16 +2037,8 @@ export const findUserByIdentifier = async (identifier: string): Promise<User | n
   const p = getPool();
   const normalized = normalizeLoginIdentifier(identifier);
   if (!normalized) return null;
-  const usingEmail = isEmailLikeIdentifier(normalized);
-  const { rows } = await p.query<User>(
-    `SELECT u.*
-     FROM users u
-     LEFT JOIN user_emails ue ON ue.user_id = u.id AND ue.email_normalized = $1
-     WHERE ($2::boolean = true AND ue.email_normalized IS NOT NULL)
-        OR ($2::boolean = false AND u.username_normalized = $1)
-     LIMIT 1`,
-    [normalized, usingEmail]
-  );
+  if (isEmailLikeIdentifier(normalized)) return findUserByEmail(normalized);
+  const { rows } = await p.query<User>(`SELECT * FROM users WHERE username_normalized = $1 LIMIT 1`, [normalized]);
   const row = rows[0] as any;
   if (!row) return null;
   return { ...row, passengerIds: Array.isArray(row.passenger_ids) ? row.passenger_ids : [] };
@@ -2007,51 +2069,12 @@ export const createWebUser = async (
   const p = getPool();
   const normalizedEmail = normalizeEmail(email);
 
-  const existingUser = await p.query<{ id: string; emailVerified: boolean }>(
-    `SELECT u.id, COALESCE(u.email_verified, TRUE) as "emailVerified"
-     FROM users u
-     JOIN user_emails ue ON ue.user_id = u.id
-     WHERE ue.email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  if (existingUser.rows.length) {
-    const user = existingUser.rows[0];
-    const existingWebUser = await p.query(`SELECT 1 FROM web_users WHERE id = $1`, [user.id]);
-    if (existingWebUser.rowCount) {
-      const err = new Error('User already exists');
-      (err as any).code = 'USER_EXISTS';
-      throw err;
-    }
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = hashPassword(password, salt);
-    await p.query(
-      `INSERT INTO web_users (id, email, first_name, last_name, password_hash, salt, password_setup_required)
-       VALUES ($1, $2, $3, $4, $5, $6, FALSE)`,
-      [user.id, normalizedEmail, firstName, lastName, passwordHash, salt]
-    );
-    const username = await generateUniqueUsername(p, firstName, lastName, normalizedEmail, usernameInput, user.id);
-    await p.query(
-      `UPDATE users
-       SET username = COALESCE(username, $1),
-           username_normalized = COALESCE(username_normalized, $2),
-           first_name = COALESCE($3, first_name),
-           last_name = COALESCE($4, last_name),
-           email = COALESCE($5, email),
-           email_verified = COALESCE(email_verified, TRUE),
-           email_verified_at = CASE WHEN COALESCE(email_verified, TRUE) THEN COALESCE(email_verified_at, NOW()) ELSE email_verified_at END,
-           date_of_birth = COALESCE(date_of_birth, $7::date)
-       WHERE id = $6`,
-      [username, username, firstName, lastName, normalizedEmail, user.id, dateOfBirth ?? null]
-    );
-    await upsertUserEmail(p, user.id, normalizedEmail, {
-      isPrimary: true,
-      isVerified: Boolean(user.emailVerified),
-      verifiedAt: user.emailVerified ? new Date() : null,
-    });
-    await ensurePackingListForUserWithRunner(p, user.id);
-    return { id: user.id, email: normalizedEmail, firstName, lastName, emailVerified: user.emailVerified, dateOfBirth: dateOfBirth ?? null };
+  // Registering never sets a password on an account that exists, even one without a password: the person typing the
+  // address has proved nothing yet. "Forgot password" sets one through the mailbox.
+  if (await findUserByEmail(normalizedEmail)) {
+    throw Object.assign(new Error('User already exists'), { code: 'USER_EXISTS' });
   }
+  await releaseUnconfirmedExtraEmail(p, normalizedEmail);
 
   const id = randomUUID();
   const username = await generateUniqueUsername(p, firstName, lastName, normalizedEmail, usernameInput);
@@ -2299,19 +2322,14 @@ export const listUserEmails = async (userId: string): Promise<AccountEmail[]> =>
 export const addUserEmail = async (userId: string, email: string): Promise<AccountEmail> => {
   const p = getPool();
   const normalizedEmail = normalizeEmail(email);
-  const existing = await p.query<{ userId: string }>(
-    `SELECT user_id as "userId"
-     FROM user_emails
-     WHERE email_normalized = $1
-     LIMIT 1`,
-    [normalizedEmail]
-  );
-  if (existing.rowCount && existing.rows[0].userId !== userId) {
+  const owner = await findEmailOwner(p, normalizedEmail);
+  if (owner && owner.id !== userId && owner.ownership !== 'unconfirmed_extra') {
     const err = new Error('Email is already associated with another account');
     (err as any).code = 'EMAIL_TAKEN';
     throw err;
   }
 
+  await releaseUnconfirmedExtraEmail(p, normalizedEmail, userId);
   await upsertUserEmail(p, userId, normalizedEmail, { isPrimary: false, isVerified: false, verifiedAt: null });
   const { rows } = await p.query<{
     email: string;
@@ -2698,7 +2716,87 @@ export const updateWebUserPassword = async (
 
   const newSalt = randomBytes(16).toString('hex');
   const newHash = hashPassword(newPassword, newSalt);
-  await p.query(`UPDATE web_users SET password_hash = $1, salt = $2, password_setup_required = FALSE WHERE id = $3`, [newHash, newSalt, userId]);
+  // Sessions issued before this moment stop working (auth.ts).
+  await p.query(`UPDATE web_users SET password_hash = $1, salt = $2, password_setup_required = FALSE, sessions_valid_after = $4 WHERE id = $3`, [newHash, newSalt, userId, Date.now()]);
+};
+
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+/** Starts a password reset for the account's current main address. Only the newest link works; only its hash is kept. */
+export const createPasswordReset = async (userId: string, email: string, ttlMs = PASSWORD_RESET_TTL_MS): Promise<{ token: string }> => {
+  const token = randomBytes(32).toString('base64url');
+  await getPool().query(
+    `INSERT INTO password_resets (user_id, email, token_hash, expires_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (user_id) DO UPDATE
+     SET email = EXCLUDED.email, token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at, created_at = NOW()`,
+    [userId, normalizeEmail(email), hashToken(token), Date.now() + ttlMs]
+  );
+  return { token };
+};
+
+/**
+ * Sets a new password with a reset link, once. Following the link proves the person reads mail at the account's
+ * address, so it also confirms the address. Null when the link is unknown, used, expired or for an older address.
+ */
+export const completePasswordReset = async (token: string, newPassword: string): Promise<{ userId: string; email: string } | null> => {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `DELETE FROM password_resets WHERE token_hash = $1 RETURNING user_id, email, expires_at`,
+      [hashToken(token)]
+    );
+    const reset = rows[0];
+    const user = reset ? (await client.query(`SELECT * FROM users WHERE id = $1`, [reset.user_id])).rows[0] : null;
+    if (!user || Number(reset.expires_at) <= Date.now() || reset.email !== normalizeEmail(String(user.email ?? ''))) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const salt = randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(newPassword, salt);
+    const webUser = (await client.query(`SELECT first_login_at FROM web_users WHERE id = $1`, [user.id])).rows[0];
+    if (webUser) {
+      await client.query(
+        `UPDATE web_users SET password_hash = $2, salt = $3, password_setup_required = FALSE, sessions_valid_after = $4 WHERE id = $1`,
+        [user.id, passwordHash, salt, Date.now()]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO web_users (id, email, first_name, last_name, password_hash, salt, password_setup_required, sessions_valid_after)
+         VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7)`,
+        [user.id, reset.email, user.first_name ?? '', user.last_name ?? '', passwordHash, salt, Date.now()]
+      );
+    }
+    const unclaimedFamilyProfile = isUnclaimedFamilyProfile({
+      provider: user.provider, googleId: user.google_id, appleId: user.apple_id, firstLoginAt: webUser?.first_login_at,
+    });
+    await client.query(
+      `UPDATE users SET email_verified = TRUE, email_verified_at = NOW(), provider = $2 WHERE id = $1`,
+      [user.id, unclaimedFamilyProfile ? 'email' : user.provider]
+    );
+    if (user.email_verified === false || unclaimedFamilyProfile) {
+      // An age declared before the address was confirmed may be somebody else's.
+      await client.query(
+        `UPDATE users SET date_of_birth = NULL, age_verification_source = NULL, age_verified_at = NULL WHERE id = $1`,
+        [user.id]
+      );
+    }
+    await releaseUnconfirmedExtraEmail(client, reset.email, user.id);
+    await upsertUserEmail(client, user.id, reset.email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
+    await client.query('COMMIT');
+    return { userId: user.id, email: reset.email };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+/** Ends every session issued before now (auth.ts). */
+export const endUserSessions = async (userId: string): Promise<void> => {
+  await getPool().query(`UPDATE web_users SET sessions_valid_after = $2 WHERE id = $1`, [userId, Date.now()]);
 };
 
 export const setInitialWebUserPassword = async (userId: string, newPassword: string): Promise<void> => {
@@ -2732,6 +2830,16 @@ export const isPasswordSetupRequired = async (userId: string): Promise<boolean> 
     [userId]
   );
   return Boolean(rows[0]?.passwordSetupRequired);
+};
+
+/** What authentication checks on every request: a pending password setup, and when older sessions were ended (epoch ms). */
+export const getSessionSecurity = async (userId: string): Promise<{ passwordSetupRequired: boolean; sessionsValidAfter: number | null }> => {
+  const { rows } = await getPool().query<{ passwordSetupRequired: boolean; sessionsValidAfter: string | number | null }>(
+    `SELECT password_setup_required as "passwordSetupRequired", sessions_valid_after as "sessionsValidAfter" FROM web_users WHERE id = $1 LIMIT 1`,
+    [userId]
+  );
+  const after = rows[0]?.sessionsValidAfter;
+  return { passwordSetupRequired: Boolean(rows[0]?.passwordSetupRequired), sessionsValidAfter: after == null ? null : Number(after) };
 };
 
 export const hasUserDateOfBirth = async (userId: string): Promise<boolean> => {
@@ -4734,6 +4842,11 @@ export const updateLodging = async (
   const p = getPool();
   const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
 
+  // Editing needs access to the trip the lodging is in, and to the trip it is moved to.
+  const { rows: current } = await p.query<{ trip_id: string }>(`SELECT trip_id FROM lodgings WHERE id = $1`, [lodgingId]);
+  if (!current.length || !(await ensureUserInTrip(current[0].trip_id, userId))) return null;
+  if (updates.trip_id && updates.trip_id !== current[0].trip_id && !(await ensureUserInTrip(updates.trip_id, userId))) return null;
+
   if (updates.place_id) {
     const { ensureLodgingLocation } = require('./services/lodgingLocationService');
     await ensureLodgingLocation(updates.place_id, updates.name || '', updates.address);
@@ -5355,52 +5468,50 @@ export const updateCarRental = async (id: string, userId: string, updates: Parti
   const p = getPool();
   const { rows } = await p.query(
     `
-      UPDATE car_rentals c
+      UPDATE car_rentals
       SET
-        status = COALESCE($3, c.status),
-        lat = CASE WHEN $4 IS NOT NULL AND ($4 <> c.pickup_location OR c.pickup_location IS NULL) THEN NULL ELSE c.lat END,
-        lng = CASE WHEN $4 IS NOT NULL AND ($4 <> c.pickup_location OR c.pickup_location IS NULL) THEN NULL ELSE c.lng END,
-        dropoff_lat = CASE WHEN $6 IS NOT NULL AND ($6 <> c.dropoff_location OR c.dropoff_location IS NULL) THEN NULL ELSE c.dropoff_lat END,
-        dropoff_lng = CASE WHEN $6 IS NOT NULL AND ($6 <> c.dropoff_location OR c.dropoff_location IS NULL) THEN NULL ELSE c.dropoff_lng END,
-        pickup_location = COALESCE($4, c.pickup_location),
-        pickup_date = COALESCE(NULLIF($5, '')::date, c.pickup_date),
-        dropoff_location = COALESCE($6, c.dropoff_location),
-        dropoff_date = COALESCE(NULLIF($7, '')::date, c.dropoff_date),
-        reference = COALESCE($8, c.reference),
-        vendor = COALESCE($9, c.vendor),
-        prepaid = COALESCE($10, c.prepaid),
-        cost = COALESCE($11, c.cost),
-        model = COALESCE($12, c.model),
-        notes = COALESCE($13, c.notes),
-        paid_by = COALESCE($14::jsonb, c.paid_by),
-        traveler_ids = COALESCE($15::jsonb, c.traveler_ids)
-      FROM trips t
-      WHERE c.id = $1
-        AND t.id = c.trip_id
-        AND EXISTS (
-          SELECT 1 FROM group_members gm
-          WHERE gm.group_id = t.group_id
-            AND gm.user_id = $2
+        status = COALESCE($3, car_rentals.status),
+        lat = CASE WHEN $4 IS NOT NULL AND ($4 <> car_rentals.pickup_location OR car_rentals.pickup_location IS NULL) THEN NULL ELSE car_rentals.lat END,
+        lng = CASE WHEN $4 IS NOT NULL AND ($4 <> car_rentals.pickup_location OR car_rentals.pickup_location IS NULL) THEN NULL ELSE car_rentals.lng END,
+        dropoff_lat = CASE WHEN $6 IS NOT NULL AND ($6 <> car_rentals.dropoff_location OR car_rentals.dropoff_location IS NULL) THEN NULL ELSE car_rentals.dropoff_lat END,
+        dropoff_lng = CASE WHEN $6 IS NOT NULL AND ($6 <> car_rentals.dropoff_location OR car_rentals.dropoff_location IS NULL) THEN NULL ELSE car_rentals.dropoff_lng END,
+        pickup_location = COALESCE($4, car_rentals.pickup_location),
+        pickup_date = COALESCE(NULLIF($5, '')::date, car_rentals.pickup_date),
+        dropoff_location = COALESCE($6, car_rentals.dropoff_location),
+        dropoff_date = COALESCE(NULLIF($7, '')::date, car_rentals.dropoff_date),
+        reference = COALESCE($8, car_rentals.reference),
+        vendor = COALESCE($9, car_rentals.vendor),
+        prepaid = COALESCE($10, car_rentals.prepaid),
+        cost = COALESCE($11, car_rentals.cost),
+        model = COALESCE($12, car_rentals.model),
+        notes = COALESCE($13, car_rentals.notes),
+        paid_by = COALESCE($14::jsonb, car_rentals.paid_by),
+        traveler_ids = COALESCE($15::jsonb, car_rentals.traveler_ids)
+      WHERE car_rentals.id = $1
+        AND car_rentals.trip_id IN (
+          SELECT t.id FROM trips t
+          JOIN group_members gm ON gm.group_id = t.group_id
+          WHERE gm.user_id = $2
             AND gm.removed_at IS NULL
         )
-      RETURNING c.id,
-                c.user_id as "userId",
-                c.trip_id as "tripId",
-                c.status,
-                c.lat, c.lng, c.dropoff_lat as "dropoffLat", c.dropoff_lng as "dropoffLng", c.geo_city as "geoCity", c.coordinate_source as "coordinateSource",
-             c.pickup_location as "pickupLocation",
-                to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate", c.pickup_time as "pickupTime", c.dropoff_time as "dropoffTime",
-                c.dropoff_location as "dropoffLocation",
-                to_char(c.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
-                c.reference,
-                c.vendor,
-                c.prepaid,
-                c.cost::numeric as cost,
-                c.model,
-                c.notes,
-                COALESCE(c.paid_by, '[]'::jsonb) as "paidBy",
-                COALESCE(c.traveler_ids, '[]'::jsonb) as "travelerIds",
-                c.created_at as "createdAt"
+      RETURNING car_rentals.id,
+                car_rentals.user_id as "userId",
+                car_rentals.trip_id as "tripId",
+                car_rentals.status,
+                car_rentals.lat, car_rentals.lng, car_rentals.dropoff_lat as "dropoffLat", car_rentals.dropoff_lng as "dropoffLng", car_rentals.geo_city as "geoCity", car_rentals.coordinate_source as "coordinateSource",
+             car_rentals.pickup_location as "pickupLocation",
+                to_char(car_rentals.pickup_date, 'YYYY-MM-DD') as "pickupDate", car_rentals.pickup_time as "pickupTime", car_rentals.dropoff_time as "dropoffTime",
+                car_rentals.dropoff_location as "dropoffLocation",
+                to_char(car_rentals.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
+                car_rentals.reference,
+                car_rentals.vendor,
+                car_rentals.prepaid,
+                car_rentals.cost::numeric as cost,
+                car_rentals.model,
+                car_rentals.notes,
+                COALESCE(car_rentals.paid_by, '[]'::jsonb) as "paidBy",
+                COALESCE(car_rentals.traveler_ids, '[]'::jsonb) as "travelerIds",
+                car_rentals.created_at as "createdAt"
     `,
     [
       id,
@@ -6284,32 +6395,14 @@ export const insertTripPayment = async (payment: {
 
 export const deleteTripPayment = async (paymentId: string, userId: string): Promise<void> => {
   const p = getPool();
-  const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
-  if (useInMemory) {
-    const { rows } = await p.query(
-      `SELECT tp.id FROM trip_payments tp
-       JOIN trips t ON tp.trip_id = t.id
-       WHERE tp.id = $1
-         AND t.group_id IN (SELECT group_id FROM group_members WHERE user_id = $2)`,
-      [paymentId, userId]
-    );
-    if (!rows.length) throw new Error('Payment not found');
-    await p.query(`DELETE FROM trip_payments WHERE id = $1`, [paymentId]);
-    return;
-  }
-  const { rowCount } = await p.query(
-    `
-      DELETE FROM trip_payments tp
-      USING trips t
-      WHERE tp.id = $1
-        AND t.id = tp.trip_id
-        AND EXISTS (
-          SELECT 1 FROM group_members gm WHERE gm.group_id = t.group_id AND gm.user_id = $2
-        )
-    `,
-    [paymentId, userId]
+  const { rows } = await p.query<{ id: string; tripId: string }>(
+    `SELECT id, trip_id AS "tripId" FROM trip_payments WHERE id = $1 LIMIT 1`,
+    [paymentId]
   );
-  if (!rowCount) throw new Error('Payment not found');
+  if (!rows.length) throw new Error('Payment not found');
+  const authorized = await ensureUserInTrip(rows[0].tripId, userId);
+  if (!authorized) throw new Error('Payment not found');
+  await p.query(`DELETE FROM trip_payments WHERE id = $1`, [paymentId]);
 };
 
 
@@ -6325,8 +6418,9 @@ export const shareFlight = async (
   if (!flight.rowCount) throw new Error('Flight not found');
 
 
-  const user = await findOrCreateUser(sharedEmail, 'email');
-
+  // Only someone who already has an account gets a stored share. Typing an address must never create one.
+  const user = await findUserByEmail(sharedEmail);
+  if (!user) return;
 
   await p.query(
     `INSERT INTO flight_shares (flight_id, user_id)
@@ -6677,7 +6771,7 @@ export const removeGroupMember = async (
     if (!memberRows.length) throw new Error('Member not found');
     if (memberRows[0].userId === groupRows[0].ownerId) throw new Error('Owner cannot be removed');
 
-    const removeResult = await client.query(
+    await client.query(
       `UPDATE group_members SET removed_at = NOW() WHERE id = $1 AND group_id = $2`,
       [memberId, groupId]
     );
@@ -6696,195 +6790,8 @@ export const removeGroupMember = async (
     const tripIds = tripRows.map((r) => r.id);
     const fallbackPayerId = requesterRows[0]?.id ?? remainingIds[0] ?? null;
 
-    if (tripIds.length) {
-      const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
-      if (useInMemory) {
-        const jsonbRemoveMemberExpr = (column: string) => `
-          COALESCE(
-            (
-              replace(
-                replace(
-                  replace(
-                    replace(
-                      replace(
-                        replace(COALESCE(${column}::text, '[]'), ',"' || $2 || '"', ''),
-                        ', \"' || $2 || '\"',
-                        ''
-                      ),
-                      '"' || $2 || '", ',
-                      ''
-                    ),
-                    '"' || $2 || '",',
-                    ''
-                  ),
-                  '"' || $2 || '"',
-                  ''
-                ),
-                '"' || $2 || '" ',
-                ''
-              )
-            ),
-            '[]'
-          )::jsonb
-        `;
-
-        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours', tripId: string) => {
-          await client.query(
-            `
-            UPDATE ${table}
-            SET paid_by = ${jsonbRemoveMemberExpr('paid_by')}
-            WHERE trip_id = $1
-            `,
-            [tripId, memberId]
-          );
-          if (fallbackPayerId) {
-            await client.query(
-              `
-              UPDATE ${table}
-              SET paid_by = $2::jsonb
-              WHERE trip_id = $1
-                AND COALESCE(paid_by::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-              `,
-              [tripId, JSON.stringify([fallbackPayerId])]
-            );
-          }
-        };
-
-        const updateTravelerIdsForLodgings = async (tripId: string) => {
-          await client.query(
-            `
-            UPDATE lodgings
-            SET traveler_ids = ${jsonbRemoveMemberExpr('traveler_ids')}
-            WHERE trip_id = $1
-            `,
-            [tripId, memberId]
-          );
-          await client.query(
-            `
-            DELETE FROM lodgings
-            WHERE trip_id = $1
-              AND COALESCE(traveler_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-            `,
-            [tripId]
-          );
-        };
-
-        for (const tripId of tripIds) {
-          await client.query(
-            `
-            UPDATE flights
-            SET passenger_ids = ${jsonbRemoveMemberExpr('passenger_ids')}
-            WHERE trip_id = $1
-            `,
-            [tripId, memberId]
-          );
-
-          const deleteResult = await client.query(
-            `
-            DELETE FROM flights
-            WHERE trip_id = $1
-              AND (
-                COALESCE(passenger_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-                OR (
-                  passenger_ids::text LIKE '%' || $2 || '%'
-                  AND passenger_ids::text NOT LIKE '%,%'
-                )
-              )
-            `,
-            [tripId, memberId]
-          );
-
-          await updatePaidByForTable('flights', tripId);
-          await updatePaidByForTable('lodgings', tripId);
-          await updatePaidByForTable('tours', tripId);
-          await updateTravelerIdsForLodgings(tripId);
-        }
-      } else {
-        await client.query(
-          `
-          UPDATE flights
-          SET passenger_ids = COALESCE(
-            (
-              SELECT jsonb_agg(elem.value)
-              FROM jsonb_array_elements_text(COALESCE(passenger_ids, '[]'::jsonb)) elem
-              WHERE elem.value <> $2::text
-            ),
-            '[]'::jsonb
-          )
-          WHERE trip_id = ANY($1::uuid[])
-          `,
-          [tripIds, memberId]
-        );
-
-        const deleteResult = await client.query(
-          `
-          DELETE FROM flights
-          WHERE trip_id = ANY($1::uuid[])
-            AND jsonb_array_length(COALESCE(passenger_ids, '[]'::jsonb)) = 0
-          `,
-          [tripIds]
-        );
-
-        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours') => {
-          await client.query(
-            `
-            UPDATE ${table}
-            SET paid_by = COALESCE(
-              (
-                SELECT jsonb_agg(elem.value) FROM (
-                  SELECT value
-                  FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) value
-                  WHERE value <> $2::text
-                ) elem
-              ),
-              '[]'::jsonb
-            )
-            WHERE trip_id = ANY($1::uuid[])
-            `,
-            [tripIds, memberId]
-          );
-          if (fallbackPayerId) {
-            await client.query(
-              `
-              UPDATE ${table}
-              SET paid_by = $2::jsonb
-              WHERE trip_id = ANY($1::uuid[])
-                AND jsonb_array_length(COALESCE(paid_by, '[]'::jsonb)) = 0
-              `,
-              [tripIds, JSON.stringify([fallbackPayerId])]
-            );
-          }
-        };
-        await updatePaidByForTable('flights');
-        await updatePaidByForTable('lodgings');
-        await updatePaidByForTable('tours');
-        await client.query(
-          `
-          UPDATE lodgings
-          SET traveler_ids = COALESCE(
-            (
-              SELECT jsonb_agg(elem.value)
-              FROM (
-                SELECT value
-                FROM jsonb_array_elements_text(COALESCE(traveler_ids, '[]'::jsonb)) value
-                WHERE value <> $2::text
-              ) elem
-            ),
-            '[]'::jsonb
-          )
-          WHERE trip_id = ANY($1::uuid[])
-          `,
-          [tripIds, memberId]
-        );
-        await client.query(
-          `
-          DELETE FROM lodgings
-          WHERE trip_id = ANY($1::uuid[])
-            AND jsonb_array_length(COALESCE(traveler_ids, '[]'::jsonb)) = 0
-          `,
-          [tripIds]
-        );
-      }
+    for (const tripId of tripIds) {
+      await removeMemberFromTripItems(client, tripId, memberId, { leaving: false, fallbackPayerId });
     }
 
     await client.query('COMMIT');
@@ -7115,7 +7022,7 @@ export const deleteTrip = async (userId: string, tripId: string): Promise<void> 
       [tripId, userId]
     );
 
-    await removeMemberFromTripData(client, tripId, memberId);
+    await removeMemberFromTripItems(client, tripId, memberId, { leaving: true });
 
     const { rows: remainingMembers } = await client.query<{ user_id: string | null }>(
       `SELECT user_id FROM group_members WHERE group_id = $1 AND removed_at IS NULL`,
@@ -7481,201 +7388,43 @@ export const attachInviteToTrip = async (inviteId: string, tripId: string): Prom
   await p.query(`UPDATE group_invites SET trip_id = $2 WHERE id = $1`, [inviteId, tripId]);
 };
 
-const removeMemberFromTripData = async (client: any, tripId: string, memberId: string) => {
-  const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
-  if (useInMemory) {
-    const jsonbRemoveMemberExpr = (column: string) => `
-      COALESCE(
-        (
-          replace(
-            replace(
-              replace(
-                replace(
-                  replace(
-                    replace(COALESCE(${column}::text, '[]'), ',"' || $2 || '"', ''),
-                    ', \"' || $2 || '\"',
-                    ''
-                  ),
-                  '"' || $2 || '", ',
-                  ''
-                ),
-                '"' || $2 || '",',
-                ''
-              ),
-              '"' || $2 || '"',
-              ''
-            ),
-            '"' || $2 || '" ',
-            ''
-          )
-        ),
-        '[]'
-      )::jsonb
-    `;
-
-    const updateJsonArray = async (table: string, column: string) => {
-      await client.query(
-        `
-        UPDATE ${table}
-        SET ${column} = ${jsonbRemoveMemberExpr(column)}
-        WHERE trip_id = $1
-        `,
-        [tripId, memberId]
-      );
-    };
-
-    await updateJsonArray('flights', 'passenger_ids');
-    await updateJsonArray('flights', 'paid_by');
-    await updateJsonArray('lodgings', 'traveler_ids');
-    await updateJsonArray('lodgings', 'paid_by');
-    await updateJsonArray('tours', 'paid_by');
-    await updateJsonArray('expenses', 'payer_ids');
-    await updateJsonArray('expenses', 'for_ids');
-
-    await client.query(
-      `DELETE FROM flights WHERE trip_id = $1 AND COALESCE(passenger_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')`,
+/** Takes a person off one trip's items; items they were not on are untouched. See planMemberRemoval. */
+const removeMemberFromTripItems = async (
+  client: any,
+  tripId: string,
+  memberId: string,
+  mode: { leaving: true } | { leaving: false; fallbackPayerId: string | null }
+): Promise<void> => {
+  const apply = async (
+    table: string,
+    peopleColumn: string,
+    payersColumn: string,
+    options: Parameters<typeof planMemberRemoval>[2]
+  ) => {
+    const { rows } = await client.query(
+      `SELECT id, ${peopleColumn} as "people", ${payersColumn} as "payers" FROM ${table} WHERE trip_id = $1`,
       [tripId]
     );
-    await client.query(
-      `DELETE FROM lodgings WHERE trip_id = $1 AND COALESCE(traveler_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')`,
-      [tripId]
-    );
-    await client.query(
-      `DELETE FROM tours WHERE trip_id = $1 AND COALESCE(paid_by::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')`,
-      [tripId]
-    );
-    await client.query(
-      `DELETE FROM expenses
-       WHERE trip_id = $1
-         AND (
-           COALESCE(payer_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-           OR COALESCE(for_ids::text, '[]') IN ('[]', '[ ]', '[  ]', 'null')
-         )`,
-      [tripId]
-    );
-    return;
+    for (const row of rows as Array<{ id: string; people: unknown; payers: unknown }>) {
+      const outcome = planMemberRemoval(row, memberId, options);
+      if (outcome.action === 'delete') {
+        await client.query(`DELETE FROM ${table} WHERE id = $1`, [row.id]);
+      } else if (outcome.action === 'update') {
+        await client.query(
+          `UPDATE ${table} SET ${peopleColumn} = $2::jsonb, ${payersColumn} = $3::jsonb WHERE id = $1`,
+          [row.id, JSON.stringify(outcome.people), JSON.stringify(outcome.payers)]
+        );
+      }
+    }
+  };
+  const fallbackPayerId = mode.leaving ? null : mode.fallbackPayerId;
+  await apply('flights', 'passenger_ids', 'paid_by', { ...MEMBER_ITEM_RULES.flights, fallbackPayerId });
+  await apply('lodgings', 'traveler_ids', 'paid_by', { ...MEMBER_ITEM_RULES.lodgings, fallbackPayerId });
+  await apply('tours', 'traveler_ids', 'paid_by', { ...MEMBER_ITEM_RULES.tours, fallbackPayerId });
+  await apply('car_rentals', 'traveler_ids', 'paid_by', { ...MEMBER_ITEM_RULES.car_rentals, fallbackPayerId });
+  if (mode.leaving) {
+    await apply('expenses', 'for_ids', 'payer_ids', { deleteWithoutPeople: true, deleteWithoutPayers: true });
   }
-
-  await client.query(
-    `
-    UPDATE flights
-    SET passenger_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(passenger_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE flights
-    SET paid_by = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE lodgings
-    SET traveler_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(traveler_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE lodgings
-    SET paid_by = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE tours
-    SET paid_by = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(paid_by, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-  await client.query(
-    `
-    UPDATE expenses
-    SET payer_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(payer_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    ),
-    for_ids = COALESCE(
-      (
-        SELECT jsonb_agg(elem.value)
-        FROM jsonb_array_elements_text(COALESCE(for_ids, '[]'::jsonb)) elem
-        WHERE elem.value <> $2::text
-      ),
-      '[]'::jsonb
-    )
-    WHERE trip_id = $1
-    `,
-    [tripId, memberId]
-  );
-
-  await client.query(
-    `DELETE FROM flights WHERE trip_id = $1 AND jsonb_array_length(COALESCE(passenger_ids, '[]'::jsonb)) = 0`,
-    [tripId]
-  );
-  await client.query(
-    `DELETE FROM lodgings WHERE trip_id = $1 AND jsonb_array_length(COALESCE(traveler_ids, '[]'::jsonb)) = 0`,
-    [tripId]
-  );
-  await client.query(
-    `DELETE FROM tours WHERE trip_id = $1 AND jsonb_array_length(COALESCE(paid_by, '[]'::jsonb)) = 0`,
-    [tripId]
-  );
-  await client.query(
-    `DELETE FROM expenses
-     WHERE trip_id = $1
-       AND (
-         jsonb_array_length(COALESCE(payer_ids, '[]'::jsonb)) = 0
-         OR jsonb_array_length(COALESCE(for_ids, '[]'::jsonb)) = 0
-       )`,
-    [tripId]
-  );
 };
 
 export const rejectGroupInvite = async (inviteId: string, userId: string, email?: string): Promise<void> => {
@@ -7720,7 +7469,7 @@ export const rejectGroupInvite = async (inviteId: string, userId: string, email?
         )).rows[0]?.id ?? null;
 
     if (memberId && tripId) {
-      await removeMemberFromTripData(client, tripId, memberId);
+      await removeMemberFromTripItems(client, tripId, memberId, { leaving: true });
       await client.query(`UPDATE group_members SET removed_at = NOW() WHERE id = $1`, [memberId]);
     } else if (memberId) {
       await client.query(`UPDATE group_members SET removed_at = NOW() WHERE id = $1`, [memberId]);
@@ -8478,7 +8227,7 @@ export const updateTrait = async (
     `UPDATE traits
      SET name = COALESCE($1, name),
          level = COALESCE($2, level),
-         notes = COALESCE($3, notes)
+         notes = CASE WHEN $6 THEN $3 ELSE notes END
      WHERE id = $4 AND user_id = $5
      RETURNING id, user_id as "userId", name, level, notes, created_at as "createdAt"`,
     [
@@ -8487,6 +8236,7 @@ export const updateTrait = async (
       updates.notes ?? null,
       traitId,
       userId,
+      updates.notes !== undefined,
     ]
   );
   if (!rows.length) throw new Error('Trait not found');
@@ -8562,24 +8312,116 @@ export const refreshAirportsDaily = async (): Promise<void> => {
   }
 };
 
-export const searchUsersByEmail = async (query: string): Promise<User[]> => {
+export const searchUsersByEmail = async (
+  query: string,
+  requesterUserId: string
+): Promise<Array<Pick<User, 'id' | 'email' | 'provider'>>> => {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized || !requesterUserId) return [];
   const p = getPool();
-  const like = `%${query.toLowerCase()}%`;
-  const { rows } = await p.query<User>(
-    `SELECT DISTINCT ON (u.id) u.id, u.email, u.provider
-     FROM users u
-     LEFT JOIN web_users wu ON wu.id = u.id
-     LEFT JOIN user_emails ue ON ue.user_id = u.id
-     WHERE LOWER(u.email) LIKE $1
-        OR LOWER(COALESCE(wu.first_name, u.first_name, '')) LIKE $1
-        OR LOWER(COALESCE(wu.last_name, u.last_name, '')) LIKE $1
-        OR LOWER(COALESCE(wu.first_name, u.first_name, '') || ' ' || COALESCE(wu.last_name, u.last_name, '')) LIKE $1
-        OR LOWER(COALESCE(ue.email, '')) LIKE $1
-     ORDER BY u.id, u.email
-     LIMIT 10`,
-    [like]
-  );
-  return rows;
+
+  const [coMembersRes, familyRes, fellowRes] = await Promise.all([
+    p.query<{ userId: string }>(
+      `SELECT DISTINCT gm2.user_id AS "userId"
+       FROM group_members gm1
+       JOIN group_members gm2 ON gm2.group_id = gm1.group_id
+       WHERE gm1.user_id = $1
+         AND gm1.removed_at IS NULL
+         AND gm2.user_id IS NOT NULL
+         AND gm2.removed_at IS NULL`,
+      [requesterUserId]
+    ),
+    p.query<{ requesterId: string; relativeId: string }>(
+      `SELECT requester_id AS "requesterId", relative_id AS "relativeId"
+       FROM family_relationships
+       WHERE status = 'accepted'
+         AND (requester_id = $1 OR relative_id = $1)`,
+      [requesterUserId]
+    ),
+    p.query<{ email: string }>(
+      `SELECT LOWER(email) AS email
+       FROM fellow_travelers
+       WHERE owner_id = $1
+         AND email IS NOT NULL
+         AND TRIM(email) <> ''`,
+      [requesterUserId]
+    ),
+  ]);
+
+  const allowedUserIds = new Set<string>([requesterUserId]);
+  for (const row of coMembersRes.rows) {
+    if (row.userId) allowedUserIds.add(row.userId);
+  }
+  for (const row of familyRes.rows) {
+    if (row.requesterId) allowedUserIds.add(row.requesterId);
+    if (row.relativeId) allowedUserIds.add(row.relativeId);
+  }
+  const fellowEmails = Array.from(new Set(fellowRes.rows.map((r) => r.email.trim()).filter(Boolean)));
+  if (fellowEmails.length) {
+    const emailPlaceholders = fellowEmails.map((_, idx) => `$${idx + 1}`).join(', ');
+    const [byPrimary, byVerifiedAlt] = await Promise.all([
+      p.query<{ id: string }>(`SELECT id FROM users WHERE LOWER(email) IN (${emailPlaceholders})`, fellowEmails),
+      p.query<{ userId: string }>(
+        `SELECT user_id AS "userId" FROM user_emails WHERE email_normalized IN (${emailPlaceholders}) AND is_verified = TRUE`,
+        fellowEmails
+      ),
+    ]);
+    for (const row of byPrimary.rows) allowedUserIds.add(row.id);
+    for (const row of byVerifiedAlt.rows) allowedUserIds.add(row.userId);
+  }
+
+  const allowedList = Array.from(allowedUserIds);
+  const idPlaceholders = allowedList.map((_, idx) => `$${idx + 1}`).join(', ');
+  const [usersRes, webUsersRes, emailsRes] = await Promise.all([
+    p.query<{ id: string; email: string; provider: User['provider']; firstName: string | null; lastName: string | null }>(
+      `SELECT id, email, provider, first_name AS "firstName", last_name AS "lastName"
+       FROM users
+       WHERE id IN (${idPlaceholders})`,
+      allowedList
+    ),
+    p.query<{ id: string; firstName: string | null; lastName: string | null }>(
+      `SELECT id, first_name AS "firstName", last_name AS "lastName"
+       FROM web_users
+       WHERE id IN (${idPlaceholders})`,
+      allowedList
+    ),
+    p.query<{ userId: string; email: string; isVerified: boolean }>(
+      `SELECT user_id AS "userId", email, is_verified AS "isVerified"
+       FROM user_emails
+       WHERE user_id IN (${idPlaceholders})`,
+      allowedList
+    ),
+  ]);
+
+  const webById = new Map(webUsersRes.rows.map((row) => [row.id, row] as const));
+  const emailsByUser = new Map<string, string[]>();
+  for (const row of emailsRes.rows) {
+    if (!row.isVerified && row.userId !== requesterUserId) continue;
+    const list = emailsByUser.get(row.userId) ?? [];
+    list.push(row.email);
+    emailsByUser.set(row.userId, list);
+  }
+
+  return usersRes.rows
+    .filter((u) => {
+      const wu = webById.get(u.id);
+      const first = (wu?.firstName ?? u.firstName ?? '').trim();
+      const last = (wu?.lastName ?? u.lastName ?? '').trim();
+      const fullName = `${first} ${last}`.trim();
+      const haystack = [
+        u.email ?? '',
+        first,
+        last,
+        fullName,
+        ...(emailsByUser.get(u.id) ?? []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalized);
+    })
+    .sort((a, b) => a.id.localeCompare(b.id) || (a.email ?? '').localeCompare(b.email ?? ''))
+    .slice(0, 10)
+    .map((u) => ({ id: u.id, email: u.email, provider: u.provider }));
 };
 
 export const listTraitsForGroupTrip = async (
@@ -9338,9 +9180,9 @@ export const createFamilyRelationship = async (
     let status: 'pending' | 'accepted' = 'accepted';
 
     if (rawEmail) {
-      const existing = await client.query<{ id: string; provider: string }>('SELECT id, provider FROM users WHERE email = $1', [rawEmail]);
-      relativeId = existing.rows[0]?.id ?? null;
-      status = existing.rows.length ? 'pending' : 'accepted';
+      const owner = await findEmailOwner(client, rawEmail);
+      relativeId = owner && owner.ownership !== 'unconfirmed_extra' ? owner.id : null;
+      status = relativeId ? 'pending' : 'accepted';
     }
     if (relativeId === ownerId) {
       throw new Error('Cannot add yourself as a family member');
@@ -9451,7 +9293,17 @@ export const rejectFamilyRelationship = async (userId: string, relationshipId: s
 
 export const removeFamilyRelationship = async (userId: string, relationshipId: string): Promise<void> => {
   const p = getPool();
-  await p.query('DELETE FROM family_relationships WHERE id = $1 AND (requester_id = $2 OR relative_id = $2)', [relationshipId, userId]);
+  const { rows } = await p.query(
+    'SELECT requester_id, relative_id FROM family_relationships WHERE id = $1 AND (requester_id = $2 OR relative_id = $2)',
+    [relationshipId, userId]
+  );
+  if (!rows.length) return;
+  // The link is stored once for each person; ending it ends it for both.
+  await p.query(
+    `DELETE FROM family_relationships
+     WHERE (requester_id = $1 AND relative_id = $2) OR (requester_id = $2 AND relative_id = $1)`,
+    [rows[0].requester_id, rows[0].relative_id]
+  );
 };
 
 export const removeTravelerFromTrip = async (userId: string, tripId: string, travelerId: string): Promise<void> => {
@@ -9479,24 +9331,19 @@ export const updateFamilyProfile = async (
     const rel = rows[0];
     if (rel.requester_id !== userId) throw new Error('Not authorized to edit this relationship');
 
-    const { rows: userRows } = await client.query<{ provider: string }>(
-      `SELECT provider FROM users WHERE id = $1`,
-      [rel.relative_id]
-    );
-    if (!userRows.length || userRows[0].provider !== 'family') {
+    const relative = (await client.query(`SELECT * FROM users WHERE id = $1`, [rel.relative_id])).rows[0];
+    const relativeWebUser = (await client.query(`SELECT first_login_at FROM web_users WHERE id = $1`, [rel.relative_id])).rows[0];
+    // Only a profile nobody signs in to may be edited by someone else; a real person's name and address are theirs.
+    if (!relative || !isUnclaimedFamilyProfile({
+      provider: relative.provider, googleId: relative.google_id, appleId: relative.apple_id, firstLoginAt: relativeWebUser?.first_login_at,
+    })) {
       throw new Error('Only non-user family profiles can be edited');
     }
 
-    if (updates.email) {
-      const emailExists = await client.query(
-        `SELECT 1 FROM web_users WHERE email = $1 AND id <> $2`,
-        [updates.email.toLowerCase(), rel.relative_id]
-      );
-      if (emailExists.rowCount) {
-        const err = new Error('Email already in use');
-        (err as any).code = 'EMAIL_TAKEN';
-        throw err;
-      }
+    const emailChanged = Boolean(updates.email) && normalizeEmail(updates.email!) !== normalizeEmail(String(relative.email ?? ''));
+    if (emailChanged) {
+      const owner = await findEmailOwner(client, updates.email!);
+      if (owner && owner.id !== rel.relative_id && owner.ownership !== 'unconfirmed_extra') throw emailTakenError();
     }
 
     await client.query(
@@ -9514,8 +9361,10 @@ export const updateFamilyProfile = async (
         updates.email ? updates.email.toLowerCase() : null,
       ]
     );
-    if (updates.email) {
-      await client.query(`UPDATE users SET email = $2 WHERE id = $1`, [rel.relative_id, updates.email.toLowerCase()]);
+    if (emailChanged) {
+      // Somebody typed this address for a relative: that proves nothing about who owns it.
+      await client.query(`UPDATE users SET email = $2, email_verified = FALSE, email_verified_at = NULL WHERE id = $1`, [rel.relative_id, normalizeEmail(updates.email!)]);
+      await client.query(`DELETE FROM user_emails WHERE user_id = $1`, [rel.relative_id]);
     }
     if (updates.relationship) {
       await client.query(`UPDATE family_relationships SET relationship = $2 WHERE requester_id = $1 AND relative_id = $3`, [
@@ -10421,6 +10270,14 @@ export const reconcileUserPackingListsV2 = async (userId: string): Promise<{ tri
 // Backwards-compatible export; call poolClient() when you need the Pool instance.
 export const poolClient = (): Pool => getPool();
 
+/** Whether an account may take an address its sign-in provider confirmed: free, its own, or only listed by somebody else. */
+const canAdoptProviderEmail = async (db: Queryable, userId: string, email: string): Promise<boolean> => {
+  const owner = await findEmailOwner(db, email);
+  if (owner && owner.id !== userId && owner.ownership !== 'unconfirmed_extra') return false;
+  await releaseUnconfirmedExtraEmail(db, email, userId);
+  return true;
+};
+
 export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
     const p = getPool();
     const { id, displayName, emails, photos, name } = profile;
@@ -10433,25 +10290,25 @@ export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
     const existing = await p.query<User>(`SELECT * FROM users WHERE google_id = $1`, [id]);
     if (existing.rows.length) {
         const user = existing.rows[0];
-        await p.query(
-            `UPDATE users SET email = $1, picture = $2, first_name = $3, last_name = $4, email_verified = true, email_verified_at = NOW() WHERE id = $5`,
-            [email, photos?.[0]?.value, name?.givenName, name?.familyName, user.id]
-        );
-        await upsertUserEmail(p, user.id, email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
+        await p.query(`UPDATE users SET picture = $1, first_name = $2, last_name = $3 WHERE id = $4`, [photos?.[0]?.value, name?.givenName, name?.familyName, user.id]);
+        if (isGoogleEmailConfirmed(profile) && await canAdoptProviderEmail(p, user.id, email)) {
+            await p.query(`UPDATE users SET email = $1, email_verified = true, email_verified_at = NOW() WHERE id = $2`, [email, user.id]);
+            await upsertUserEmail(p, user.id, email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
+        }
         await ensurePackingListForUserWithRunner(p, user.id);
         return user;
     }
 
-    const existingByEmail = await p.query<User>(
-      `SELECT u.*
-       FROM users u
-       JOIN user_emails ue ON ue.user_id = u.id
-       WHERE ue.email_normalized = $1
-       LIMIT 1`,
-      [email]
-    );
-    if (existingByEmail.rows.length) {
-        const user = existingByEmail.rows[0];
+    if (!isGoogleEmailConfirmed(profile)) {
+        throw new Error('Google sign-in email is not verified');
+    }
+
+    const existingByEmail = await findEmailOwner(p, email);
+    if (existingByEmail && existingByEmail.ownership !== 'unconfirmed_extra') {
+        const user = existingByEmail.user;
+        if (existingByEmail.ownership === 'unconfirmed_account') {
+            await takeOverUnconfirmedAccount(p, existingByEmail, 'google', { firstName: name?.givenName, lastName: name?.familyName });
+        }
         await p.query(
             `UPDATE users SET google_id = $1, picture = $2, first_name = $3, last_name = $4, email_verified = true, email_verified_at = NOW() WHERE id = $5`,
             [id, photos?.[0]?.value, name?.givenName, name?.familyName, user.id]
@@ -10461,6 +10318,7 @@ export const findOrCreateGoogleUser = async (profile: any): Promise<User> => {
         return user;
     }
 
+    await releaseUnconfirmedExtraEmail(p, email);
     const newUserId = randomUUID();
     const username = await generateUniqueUsername(p, name?.givenName ?? '', name?.familyName ?? '', email);
     await p.query(
@@ -10495,7 +10353,8 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
     const existing = await p.query<User>(`SELECT * FROM users WHERE apple_id = $1`, [appleId]);
     if (existing.rows.length) {
         const user = existing.rows[0];
-        if (email && emailVerified) {
+        const adoptEmail = Boolean(email && emailVerified) && await canAdoptProviderEmail(p, user.id, email!);
+        if (email && adoptEmail) {
             await p.query(
                 `UPDATE users SET email = $1, first_name = COALESCE($2, first_name), last_name = COALESCE($3, last_name), email_verified = true, email_verified_at = NOW() WHERE id = $4`,
                 [email, firstName, lastName, user.id]
@@ -10503,7 +10362,7 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
             await upsertUserEmail(p, user.id, email, { isPrimary: true, isVerified: true, verifiedAt: new Date() });
         }
         await ensurePackingListForUserWithRunner(p, user.id);
-        return email && emailVerified ? { ...user, email, firstName: firstName ?? user.firstName, lastName: lastName ?? user.lastName } : user;
+        return email && adoptEmail ? { ...user, email, firstName: firstName ?? user.firstName, lastName: lastName ?? user.lastName } : user;
     }
 
     if (email && !emailVerified) {
@@ -10514,16 +10373,12 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
         throw new Error('Apple sign-in did not return an email for a new user');
     }
 
-    const existingByEmail = await p.query<User>(
-      `SELECT u.*
-       FROM users u
-       JOIN user_emails ue ON ue.user_id = u.id
-       WHERE ue.email_normalized = $1
-       LIMIT 1`,
-      [email]
-    );
-    if (existingByEmail.rows.length) {
-        const user = existingByEmail.rows[0];
+    const existingByEmail = await findEmailOwner(p, email);
+    if (existingByEmail && existingByEmail.ownership !== 'unconfirmed_extra') {
+        const user = existingByEmail.user;
+        if (existingByEmail.ownership === 'unconfirmed_account') {
+            await takeOverUnconfirmedAccount(p, existingByEmail, 'apple', { firstName, lastName });
+        }
         await p.query(
             `UPDATE users SET apple_id = $1, first_name = COALESCE($2, first_name), last_name = COALESCE($3, last_name), email_verified = true, email_verified_at = NOW() WHERE id = $4`,
             [appleId, firstName, lastName, user.id]
@@ -10533,6 +10388,7 @@ export const findOrCreateAppleUser = async (profile: AppleProfile): Promise<User
         return user;
     }
 
+    await releaseUnconfirmedExtraEmail(p, email);
     const newUserId = randomUUID();
     const username = await generateUniqueUsername(p, firstName ?? '', lastName ?? '', email);
     await p.query(
@@ -10562,6 +10418,7 @@ export const getUserRole = async (userId: string): Promise<UserRole> => {
 export const setUserRole = async (userId: string, role: UserRole): Promise<void> => {
   const p = getPool();
   await p.query(`UPDATE users SET role = $1 WHERE id = $2`, [role, userId]);
+  await p.query('UPDATE web_users SET sessions_valid_after = $2 WHERE id = $1', [userId, Date.now()]);
 };
 
 export const listTiers = async (): Promise<Tier[]> => {
@@ -13931,7 +13788,7 @@ export const getErasureJob = async (id: string): Promise<PrivacyErasureJob | nul
   return rows[0] ? rowToErasureJob(rows[0]) : null;
 };
 
-export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number } = {}): Promise<PrivacyErasureJob[]> => {
+export const listErasureJobs = async (opts: { status?: string; subjectHash?: string; limit?: number; maxAttemptsExclusive?: number; minAttempts?: number; oldestFirst?: boolean } = {}): Promise<PrivacyErasureJob[]> => {
   const where: string[] = [];
   const params: unknown[] = [];
   if (opts.status) {
@@ -13942,10 +13799,18 @@ export const listErasureJobs = async (opts: { status?: string; subjectHash?: str
     params.push(opts.subjectHash);
     where.push('subject_hash = $' + params.length);
   }
+  if (opts.maxAttemptsExclusive !== undefined) {
+    params.push(opts.maxAttemptsExclusive);
+    where.push('attempts < $' + params.length);
+  }
+  if (opts.minAttempts !== undefined) {
+    params.push(opts.minAttempts);
+    where.push('attempts >= $' + params.length);
+  }
   params.push(Math.min(Math.max(opts.limit ?? 100, 1), 500));
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const { rows } = await getPool().query(
-    'SELECT * FROM privacy_erasure_jobs ' + whereSql + ' ORDER BY requested_at DESC LIMIT $' + params.length,
+    'SELECT * FROM privacy_erasure_jobs ' + whereSql + ' ORDER BY requested_at ' + (opts.oldestFirst ? 'ASC' : 'DESC') + ', id ASC LIMIT $' + params.length,
     params,
   );
   return rows.map(rowToErasureJob);

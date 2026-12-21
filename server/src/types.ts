@@ -329,6 +329,8 @@ export interface WebUser {
 }
 
 export interface Flight {
+  /** Booking fields were intentionally omitted for a follower. */
+  privateFieldsHidden?: boolean;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
   amountInTripCurrency?: number | null;
@@ -659,6 +661,8 @@ export type ImportReviewSuggestion = {
 };
 
 export interface Lodging extends PlanningCoordinates {
+  /** Booking fields were intentionally omitted for a follower. */
+  privateFieldsHidden?: boolean;
   checkInTime?: string | null;
   checkOutTime?: string | null;
   conversionCurrency?: string | null;
@@ -695,6 +699,8 @@ export interface Lodging extends PlanningCoordinates {
 }
 
 export interface Activity extends PlanningCoordinates {
+  /** Booking fields were intentionally omitted for a follower. */
+  privateFieldsHidden?: boolean;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
   amountInTripCurrency?: number | null;
@@ -753,6 +759,8 @@ export type PublicActivityCopy = {
 export type Tour = Activity;
 
 export interface CarRental extends PlanningCoordinates {
+  /** Booking fields were intentionally omitted for a follower. */
+  privateFieldsHidden?: boolean;
   pickupTime?: string | null;
   dropoffTime?: string | null;
   conversionCurrency?: string | null;
@@ -1631,6 +1639,7 @@ export interface WbSourceEvidence {
   kind: 'email' | 'web' | 'user' | 'ai';
   provider?: string | null;
   messageId?: string | null;
+  /** Only in drafts saved before 2026-12-20; no longer accepted. */
   accountId?: string | null;
   itemKey?: string | null;
   subject?: string | null;

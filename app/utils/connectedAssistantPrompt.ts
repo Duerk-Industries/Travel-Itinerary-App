@@ -18,6 +18,8 @@ export type AssistantOption = {
   openUrl: string;
   promptParam: string | null;
   note: string | null;
+  /** The vendor's page for the approved listing. Missing on older servers. */
+  listingUrl?: string | null;
 };
 
 const clean = (value: unknown, max: number): string => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);

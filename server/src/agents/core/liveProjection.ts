@@ -241,8 +241,12 @@ const itemFromFields = (item: LiveItem): WbItem => {
   switch (f.kind) {
     case 'activity': {
       const status = f.status === 'Proposed' || f.status === 'Needs Booking' || f.status === 'Booked' ? f.status as WbProposedStatus : null;
+      // Booked/Completed/Cancelled activity notes may hold ticket URLs, door codes, or voucher secrets.
+      const omitNotes = f.status === 'Booked' || f.status === 'Completed' || f.status === 'Cancelled';
+      const { notes: _omitted, ...commonWithoutNotes } = common;
       return {
-        ...common, kind: 'activity', activityType: (f.activityType as never) ?? null, durationMinutes: f.durationMinutes,
+        ...(omitNotes ? commonWithoutNotes : common),
+        kind: 'activity', activityType: (f.activityType as never) ?? null, durationMinutes: f.durationMinutes,
         location: f.locationText || f.lat != null ? { name: f.locationText, lat: f.lat, lng: f.lng } : null,
         estimatedCost: f.estimatedCost, estimatedCostCurrency: f.estimatedCostCurrency, needsBooking: f.needsBooking,
         ...(status ? { status } : {}),

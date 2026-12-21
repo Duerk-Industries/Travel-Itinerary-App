@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 /// <reference types="node" />
-import { convertExpensesToCsv } from '../utils/csv';
+import { convertExpensesToCsv, escapeCsvCell } from '../utils/csv';
 
 describe('CSV Conversion', () => {
   const members = [
@@ -56,5 +56,21 @@ describe('CSV Conversion', () => {
     ].join('\n');
 
     expect(csv).toBe(expectedCsv);
+  });
+  it('never lets a traveler-typed name or description run as a spreadsheet formula', () => {
+    expect(escapeCsvCell('=HYPERLINK("http://x","y")')).toBe('"\'=HYPERLINK(""http://x"",""y"")"');
+    expect(escapeCsvCell('+1 night')).toBe("'+1 night");
+    expect(escapeCsvCell('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(escapeCsvCell(' -cmd')).toBe("' -cmd");
+    expect(escapeCsvCell('-12.50')).toBe('-12.50');
+    expect(escapeCsvCell('Hotel')).toBe('Hotel');
+    const csv = convertExpensesToCsv({
+      expenses: [{ date: '2025-01-01', category: 'Other', description: '=1+1', amount: 10, payerIds: ['m1'], forIds: ['m1'] }],
+      members: [{ id: 'm1', firstName: '=Evil', lastName: 'Name' }],
+      formatMemberName,
+      coveredBy: {},
+      expenseType: 'paid',
+    });
+    expect(csv).toBe(["Date,Category,Description,'=Evil Name", "2025-01-01,Other,'=1+1,10.00"].join('\n'));
   });
 });

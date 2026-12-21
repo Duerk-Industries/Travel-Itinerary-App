@@ -230,7 +230,7 @@ const PremiumPlanComparisonDialog: React.FC<PremiumPlanComparisonDialogProps> = 
           )}
         </View>
 
-        {loadingPlans ? <Text style={styles.helperText}>Loading current Premium prices...</Text> : null}
+        {loadingPlans ? <Text style={styles.helperText}>Loading current Premium prices…</Text> : null}
         {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
       </ScrollView>
 

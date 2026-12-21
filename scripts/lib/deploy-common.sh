@@ -187,11 +187,13 @@ const csp = [
   `media-src 'self' https://${host} https://storage.googleapis.com blob:`,
   `style-src 'self' 'unsafe-inline' https://fonts.googleapis.com`,
   `font-src 'self' https://fonts.gstatic.com`,
-  `frame-src 'self' https://www.google.com https://recaptcha.google.com https://www.openstreetmap.org`,
+  `frame-src 'self' https://www.google.com https://recaptcha.google.com`,
   `worker-src 'self' blob:`,
+  `object-src 'none'`,
   `base-uri 'self'`,
   `frame-ancestors 'self'`,
   `form-action 'self'`,
+  `upgrade-insecure-requests`,
 ].join('; ') + ';';
 const config = {
   hosting: {
@@ -200,12 +202,25 @@ const config = {
     ignore: ['firebase.json', '**/.*', '**/node_modules/**'],
     headers: [
       {
+        source: '/sw.js',
+        headers: [{ key: 'Cache-Control', value: 'no-cache, max-age=0' }, { key: 'Service-Worker-Allowed', value: '/' }],
+      },
+      {
         source: '/index.html',
         headers: [{ key: 'Cache-Control', value: 'no-store, max-age=0' }],
       },
       {
         source: '**',
-        headers: [{ key: 'Content-Security-Policy', value: csp }, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
+        headers: [
+          { key: 'Content-Security-Policy', value: csp },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+      {
+        source: '/oauth/**',
+        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }, { key: 'Cache-Control', value: 'no-store, max-age=0' }],
       },
     ],
     rewrites: [
@@ -216,6 +231,8 @@ const config = {
       { source: '/a2a', run: { serviceId, region } },
       { source: '/a2a/**', run: { serviceId, region } },
       { source: '/.well-known/agent-card.json', run: { serviceId, region } },
+      { source: '/.well-known/openai-apps-challenge', run: { serviceId, region } },
+      { source: '/.well-known/google-connected-apps', run: { serviceId, region } },
       { source: '/.well-known/oauth-protected-resource/**', run: { serviceId, region } },
       { source: '/.well-known/oauth-authorization-server/**', run: { serviceId, region } },
       { source: '/socket.io/**', run: { serviceId, region } },

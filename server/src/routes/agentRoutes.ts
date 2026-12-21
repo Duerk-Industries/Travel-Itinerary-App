@@ -13,24 +13,13 @@ import { listAgentGrantSummaries, revokeAgentGrant } from '../agents/auth/agentG
 import { approveConnection, getDirectApplyOverview, revokeConnection, setDirectApplyEnabled } from '../agents/core/agentDelegationService';
 import { approveShareRequest, listShareRequestsFor, loadShareRequestFor, rejectShareRequest, shareRequestDto } from '../agents/core/agentShareService';
 import { PlanningError } from '../services/planningOperations';
-import { ASSISTANTS, connectorUrl, isAssistantId } from '../agents/assistants';
+import { connectorUrl, listAssistants, isAssistantId } from '../agents/assistants';
 
 const router = Router();
 router.use(authenticate);
 router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
 const userOf = (req: Request): TokenPayload => (req as Request & { user: TokenPayload }).user;
-
-// Flag off: the feature does not exist (404). Tier denial: 402 like every other entitlement.
-router.use((req, res, next) => {
-  const user = userOf(req);
-  assertCanUseFeature(user.userId, AGENT_FEATURE_FLAG, user.role).then(() => next()).catch((error: unknown) => {
-    if (error instanceof EntitlementError && error.code === 'FEATURE_DISABLED') { res.status(404).json({ error: 'Not found' }); return; }
-    if (error instanceof EntitlementError) { res.status(402).json({ error: error.message, code: error.code }); return; }
-    logError('[agents.routes] entitlement check failed', error);
-    res.status(500).json({ error: 'Something went wrong.' });
-  });
-});
 
 const fail = (res: Response, error: unknown): void => {
   if (error instanceof ConsentError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
@@ -39,6 +28,88 @@ const fail = (res: Response, error: unknown): void => {
   logError('[agents.routes] request failed', error);
   res.status(500).json({ error: 'Something went wrong.' });
 };
+
+// Flag off for the top-level plugin surface: the feature does not exist (404). Tier denial: 402.
+const failAgentFeatureGate = (res: Response, error: unknown): void => {
+  if (error instanceof EntitlementError && error.code === 'FEATURE_DISABLED') { res.status(404).json({ error: 'Not found' }); return; }
+  if (error instanceof EntitlementError) { res.status(402).json({ error: error.message, code: error.code }); return; }
+  logError('[agents.routes] entitlement check failed', error);
+  res.status(500).json({ error: 'Something went wrong.' });
+};
+
+const requireAgentFeature = async (req: Request): Promise<void> => {
+  const user = userOf(req);
+  await assertCanUseFeature(user.userId, AGENT_FEATURE_FLAG, user.role);
+};
+
+// Managing existing access remains available even while plugin access is disabled or a user's tier changes:
+// travelers can always disconnect their own apps, and group owners can always inspect/disable direct-apply
+// or reject/withdraw staged share requests.
+router.get('/grants', async (req, res) => {
+  try {
+    const grants = (await listAgentGrantSummaries(userOf(req).userId)).filter((grant) => !grant.revokedAt);
+    const trips = await db.listTrips(userOf(req).userId);
+    const names = new Map(trips.map((trip) => [trip.id, String(trip.name ?? '')]));
+    res.json({ grants: grants.map((grant) => ({ ...grant, trips: grant.tripIds.map((id) => ({ id, name: names.get(id) ?? null })) })) });
+  } catch (error) { fail(res, error); }
+});
+
+router.delete('/grants/:id', async (req, res) => {
+  try {
+    const grant = await db.agentAuthStore().getAgentGrant(req.params.id);
+    // Same answer for someone else's grant and a missing one.
+    if (!grant || grant.userId !== userOf(req).userId) { res.status(404).json({ error: 'Not found' }); return; }
+    await revokeAgentGrant(grant.id, 'user', { actorUserId: userOf(req).userId });
+    res.status(204).end();
+  } catch (error) { fail(res, error); }
+});
+
+// --- Direct apply: inspecting, turning OFF, and revoking approvals remain available without tier/flag gating ---
+
+router.get('/trips/:tripId/direct-apply', async (req, res) => {
+  try { res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId)); } catch (error) { fail(res, error); }
+});
+
+router.put('/trips/:tripId/direct-apply', async (req, res) => {
+  const parsed = z.strictObject({ allow: z.boolean() }).safeParse(req.body ?? {});
+  if (!parsed.success) { res.status(400).json({ error: 'Send { allow: true | false }.', code: 'INVALID_INPUT' }); return; }
+  if (parsed.data.allow) {
+    try { await requireAgentFeature(req); } catch (error) { failAgentFeatureGate(res, error); return; }
+  }
+  try {
+    await setDirectApplyEnabled(userOf(req).userId, userOf(req).role, req.params.tripId, parsed.data.allow);
+    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
+  } catch (error) { fail(res, error); }
+});
+
+router.delete('/trips/:tripId/direct-apply/connections/:grantId', async (req, res) => {
+  try {
+    await revokeConnection(userOf(req).userId, req.params.tripId, req.params.grantId);
+    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
+  } catch (error) { fail(res, error); }
+});
+
+// --- Share requests: inspecting and rejecting/withdrawing remain available without tier/flag gating ---
+
+router.get('/trips/:tripId/share-requests', async (req, res) => {
+  try { res.json(await listShareRequestsFor(userOf(req).userId, req.params.tripId)); } catch (error) { fail(res, error); }
+});
+
+router.get('/share-requests/:id', async (req, res) => {
+  try {
+    const { request, isOwner } = await loadShareRequestFor(userOf(req).userId, req.params.id);
+    res.json({ isOwner, request: shareRequestDto(request) });
+  } catch (error) { fail(res, error); }
+});
+
+router.post('/share-requests/:id/reject', async (req, res) => {
+  try { res.json({ request: await rejectShareRequest(userOf(req).userId, req.params.id) }); } catch (error) { fail(res, error); }
+});
+
+// Flag off: the feature does not exist (404). Tier denial: 402 like every other entitlement.
+router.use((req, res, next) => {
+  requireAgentFeature(req).then(() => next()).catch((error: unknown) => failAgentFeatureGate(res, error));
+});
 
 router.get('/consent/:uid', async (req, res) => {
   try { res.json(await getConsentDetails(req.params.uid, userOf(req).userId)); } catch (error) { fail(res, error); }
@@ -64,7 +135,7 @@ router.post('/consent/:uid/deny', async (req, res) => {
 router.get('/assistants', async (req, res) => {
   try {
     const stored = await db.getUserPreferredAssistant(userOf(req).userId);
-    res.json({ connectorUrl: connectorUrl(), assistants: ASSISTANTS, preferred: isAssistantId(stored) ? stored : null });
+    res.json({ connectorUrl: connectorUrl(), assistants: listAssistants(), preferred: isAssistantId(stored) ? stored : null });
   } catch (error) { fail(res, error); }
 });
 
@@ -80,40 +151,6 @@ router.put('/assistants/preferred', async (req, res) => {
   } catch (error) { fail(res, error); }
 });
 
-router.get('/grants', async (req, res) => {
-  try {
-    const grants = (await listAgentGrantSummaries(userOf(req).userId)).filter((grant) => !grant.revokedAt);
-    const trips = await db.listTrips(userOf(req).userId);
-    const names = new Map(trips.map((trip) => [trip.id, String(trip.name ?? '')]));
-    res.json({ grants: grants.map((grant) => ({ ...grant, trips: grant.tripIds.map((id) => ({ id, name: names.get(id) ?? null })) })) });
-  } catch (error) { fail(res, error); }
-});
-
-router.delete('/grants/:id', async (req, res) => {
-  try {
-    const grant = await db.agentAuthStore().getAgentGrant(req.params.id);
-    // Same answer for someone else's grant and a missing one.
-    if (!grant || grant.userId !== userOf(req).userId) { res.status(404).json({ error: 'Not found' }); return; }
-    await revokeAgentGrant(grant.id, 'user', { actorUserId: userOf(req).userId });
-    res.status(204).end();
-  } catch (error) { fail(res, error); }
-});
-
-// --- Direct apply: the group owner's switch and per-connection approval (plan 4.4) ---
-
-router.get('/trips/:tripId/direct-apply', async (req, res) => {
-  try { res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId)); } catch (error) { fail(res, error); }
-});
-
-router.put('/trips/:tripId/direct-apply', async (req, res) => {
-  const parsed = z.strictObject({ allow: z.boolean() }).safeParse(req.body ?? {});
-  if (!parsed.success) { res.status(400).json({ error: 'Send { allow: true | false }.', code: 'INVALID_INPUT' }); return; }
-  try {
-    await setDirectApplyEnabled(userOf(req).userId, userOf(req).role, req.params.tripId, parsed.data.allow);
-    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
-  } catch (error) { fail(res, error); }
-});
-
 router.post('/trips/:tripId/direct-apply/connections/:grantId', async (req, res) => {
   try {
     await approveConnection(userOf(req).userId, userOf(req).role, req.params.tripId, req.params.grantId);
@@ -121,34 +158,10 @@ router.post('/trips/:tripId/direct-apply/connections/:grantId', async (req, res)
   } catch (error) { fail(res, error); }
 });
 
-router.delete('/trips/:tripId/direct-apply/connections/:grantId', async (req, res) => {
-  try {
-    await revokeConnection(userOf(req).userId, req.params.tripId, req.params.grantId);
-    res.json(await getDirectApplyOverview(userOf(req).userId, userOf(req).role, req.params.tripId));
-  } catch (error) { fail(res, error); }
-});
-
-// --- Share requests an assistant staged: the group owner approves or rejects (plan 4.2, 4.3) ---
-
-router.get('/trips/:tripId/share-requests', async (req, res) => {
-  try { res.json(await listShareRequestsFor(userOf(req).userId, req.params.tripId)); } catch (error) { fail(res, error); }
-});
-
-router.get('/share-requests/:id', async (req, res) => {
-  try {
-    const { request, isOwner } = await loadShareRequestFor(userOf(req).userId, req.params.id);
-    res.json({ isOwner, request: shareRequestDto(request) });
-  } catch (error) { fail(res, error); }
-});
-
 router.post('/share-requests/:id/approve', async (req, res) => {
   const parsed = z.strictObject({ planningRevision: z.string().max(4096).optional() }).safeParse(req.body ?? {});
   if (!parsed.success) { res.status(400).json({ error: 'Invalid request.', code: 'INVALID_INPUT' }); return; }
   try { res.json(await approveShareRequest(userOf(req).userId, userOf(req).role, req.params.id, parsed.data.planningRevision)); } catch (error) { fail(res, error); }
-});
-
-router.post('/share-requests/:id/reject', async (req, res) => {
-  try { res.json({ request: await rejectShareRequest(userOf(req).userId, req.params.id) }); } catch (error) { fail(res, error); }
 });
 
 export default router;

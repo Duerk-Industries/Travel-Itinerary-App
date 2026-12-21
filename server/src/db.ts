@@ -116,6 +116,15 @@ export const updateWebUserPassword = async (...args: Parameters<ReturnType<typeo
   adapter().updateWebUserPassword(...args);
 export const setInitialWebUserPassword = async (...args: Parameters<ReturnType<typeof adapter>['setInitialWebUserPassword']>) =>
   adapter().setInitialWebUserPassword(...args);
+export const createPasswordReset = async (...args: Parameters<ReturnType<typeof adapter>['createPasswordReset']>) =>
+  adapter().createPasswordReset(...args);
+export const completePasswordReset = async (...args: Parameters<ReturnType<typeof adapter>['completePasswordReset']>) =>
+  adapter().completePasswordReset(...args);
+export const endUserSessions = async (...args: Parameters<ReturnType<typeof adapter>['endUserSessions']>) =>
+  adapter().endUserSessions(...args);
+export const getSessionSecurity = async (...args: Parameters<ReturnType<typeof adapter>['getSessionSecurity']>) =>
+  adapter().getSessionSecurity(...args);
+
 export const isPasswordSetupRequired = async (...args: Parameters<ReturnType<typeof adapter>['isPasswordSetupRequired']>) =>
   adapter().isPasswordSetupRequired(...args);
 export const getUserBlogDefaultPublic = async (...args: Parameters<ReturnType<typeof adapter>['getUserBlogDefaultPublic']>) =>

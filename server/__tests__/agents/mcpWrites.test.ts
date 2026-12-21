@@ -4,6 +4,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import * as db from '../../src/db';
 import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
+import { shareDraft } from '../../src/agents/core/itineraryDraftService';
 import { notificationRepository } from '../../src/services/notificationRepository';
 import { dispatchDraftEvents } from '../../src/agents/core/draftOutboxDispatcher';
 import { makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
@@ -38,6 +39,9 @@ describe('MCP write tools', () => {
   };
   const propose = (client: any, extra: Record<string, unknown> = {}) =>
     callTool(client, 'propose_itinerary', { tripId, operationKey: key(), itinerary: itinerary(tripId), ...extra });
+  /** Only a person can share: the app calls this with the traveler's own session. */
+  const shareAsPerson = async (trip: string, draftId: string, revision = 1) =>
+    expect(await post(owner.token, `/api/trips/${trip}/itinerary-drafts/${draftId}/share`, { revision })).toMatchObject({ status: 200, body: { draft: { visibility: 'group' } } });
   const liveCounts = async () => ({
     activities: (await db.listActivities(owner.userId, tripId)).length,
     expenses: (await db.listExpenses(owner.userId, tripId)).length,
@@ -185,8 +189,7 @@ describe('MCP write tools', () => {
     // Private: the member cannot even fork it.
     expect((await callTool(theirs, 'fork_itinerary_draft', { tripId, draftId, operationKey: key() })).body.error.code).toBe('DRAFT_NOT_FOUND');
 
-    const shared = await callTool(first, 'share_draft_with_group', { tripId, draftId });
-    expect(shared.body).toMatchObject({ visibility: 'group' });
+    await shareAsPerson(tripId, draftId);
     // Shared: the member sees it but cannot revise someone else's draft.
     expect((await callTool(theirs, 'get_itinerary', { tripId, draftId })).isError).toBe(false);
     expect((await callTool(theirs, 'revise_itinerary', { ...patch, operationKey: key() })).body.error.code).toBe('DRAFT_NOT_YOURS');
@@ -206,6 +209,46 @@ describe('MCP write tools', () => {
     await first.close(); await second.close(); await theirs.close();
   });
 
+  it('cannot share a draft: it only returns the link where the traveler decides', async () => {
+    const writer = await connect(owner, [tripId]);
+    const draftId = (await propose(writer)).body.draftId;
+    const asked = await callTool(writer, 'share_draft_with_group', { tripId, draftId });
+    expect(asked.body).toMatchObject({ requiresHumanApproval: true, visibility: 'private' });
+    expect(asked.body.reviewUrl).toContain(draftId);
+    expect((await fetch(`${h.origin}/api/trips/${tripId}/itinerary-drafts/${draftId}`, { headers: { authorization: `Bearer ${member.token}` } })).status).toBe(404);
+    await expect(shareDraft({ userId: owner.userId, kind: 'agent' } as any, tripId, draftId)).rejects.toMatchObject({ code: 'HUMAN_REVIEW_REQUIRED' });
+
+    // The person approves what they saw: a revision written meanwhile stops the sharing.
+    const patch = { tripId, draftId, operations: [{ op: 'set_day_theme', day: { date: '2027-04-12' }, theme: 'Newer' }] };
+    expect((await callTool(writer, 'revise_itinerary', { ...patch, basedOnRevision: 1, operationKey: key() })).body.revision).toBe(2);
+    expect(await post(owner.token, `/api/trips/${tripId}/itinerary-drafts/${draftId}/share`, { revision: 1 })).toMatchObject({ status: 409, body: { code: 'REVISION_CONFLICT' } });
+    await shareAsPerson(tripId, draftId, 2);
+    expect((await callTool(writer, 'share_draft_with_group', { tripId, draftId })).body).toMatchObject({ requiresHumanApproval: false, visibility: 'group' });
+
+    // Once the group sees it, the assistant continues in a private copy.
+    expect((await callTool(writer, 'revise_itinerary', { ...patch, basedOnRevision: 2, operationKey: key() })).body.error.code).toBe('DRAFT_SHARED');
+    const copy = await callTool(writer, 'fork_itinerary_draft', { tripId, draftId, operationKey: key() });
+    expect(copy.body.visibility).toBe('private');
+    expect((await callTool(writer, 'revise_itinerary', { ...patch, draftId: copy.body.draftId, basedOnRevision: 1, operationKey: key() })).body.revision).toBe(2);
+    await writer.close();
+  });
+
+  it('never adds saved places to a draft the group can see, and still recognises a retry', async () => {
+    const writer = await connect(owner, [tripId]);
+    const save = { tripId, operationKey: key(), day: { date: '2027-04-12' }, places: [{ title: 'Cafe One' }] };
+    const first = await callTool(writer, 'save_places_to_draft', save);
+    const more = { tripId, operationKey: key(), day: { date: '2027-04-12' }, places: [{ title: 'Cafe Two' }] };
+    expect((await callTool(writer, 'save_places_to_draft', more)).body).toMatchObject({ draftId: first.body.draftId, revision: 2 });
+    await shareAsPerson(tripId, first.body.draftId, 2);
+
+    expect((await callTool(writer, 'save_places_to_draft', save)).body).toMatchObject({ draftId: first.body.draftId, replayed: true });
+    expect((await callTool(writer, 'save_places_to_draft', more)).body).toMatchObject({ draftId: first.body.draftId, revision: 2, replayed: true });
+    const next = await callTool(writer, 'save_places_to_draft', { tripId, operationKey: key(), day: { date: '2027-04-13' }, places: [{ title: 'Cafe Three' }] });
+    expect(next.body).toMatchObject({ visibility: 'private' });
+    expect(next.body.draftId).not.toBe(first.body.draftId);
+    await writer.close();
+  });
+
   it('notifies the group exactly once when a draft is shared, and only in-app for revisions', async () => {
     const tripForNotice = await newTrip('Notice trip');
     const writer = await connectAssistant(h, owner.token, { scope: WRITE_SCOPES, tripIds: [tripForNotice] }).then((c) => mcpClient(h, c.accessToken));
@@ -214,12 +257,12 @@ describe('MCP write tools', () => {
     const inboxOf = async () => (await notificationRepository().listNotifications(member.userId, { limit: 100 })).filter((n: any) => JSON.stringify(n).includes(tripForNotice));
     expect(await inboxOf()).toHaveLength(0); // private: nothing reaches the group
 
-    await callTool(writer, 'share_draft_with_group', { tripId: tripForNotice, draftId: made.body.draftId });
-    await callTool(writer, 'share_draft_with_group', { tripId: tripForNotice, draftId: made.body.draftId }); // idempotent
+    await shareAsPerson(tripForNotice, made.body.draftId);
+    await shareAsPerson(tripForNotice, made.body.draftId); // idempotent
     await drain();
     expect((await inboxOf()).filter((n: any) => n.category === 'itinerary_draft_shared')).toHaveLength(1);
 
-    await callTool(writer, 'revise_itinerary', { tripId: tripForNotice, draftId: made.body.draftId, basedOnRevision: 1, operationKey: key(), operations: [{ op: 'set_day_theme', day: { date: '2027-04-12' }, theme: 'Changed' }] });
+    expect((await post(owner.token, `/api/trips/${tripForNotice}/itinerary-drafts/${made.body.draftId}/revisions`, { payload: { ...itinerary(tripForNotice), basedOnRevision: 1 } })).status).toBe(201);
     await drain();
     const after = await inboxOf();
     expect(after.filter((n: any) => n.category === 'itinerary_draft_shared')).toHaveLength(1);
@@ -238,7 +281,7 @@ describe('MCP write tools', () => {
   it('returns feedback without other travelers\' identities, and advances with its cursor', async () => {
     const writer = await connect(owner, [tripId]);
     const draftId = (await propose(writer)).body.draftId;
-    await callTool(writer, 'share_draft_with_group', { tripId, draftId });
+    await shareAsPerson(tripId, draftId);
     const react = await post(member.token, `/api/trips/${tripId}/itinerary-drafts/${draftId}/feedback`, { revision: 1, kind: 'reaction', itemRef: 'itm_louvre', value: -1 });
     expect(react).toMatchObject({ status: 201 });
     await post(member.token, `/api/trips/${tripId}/itinerary-drafts/${draftId}/feedback`, { revision: 1, kind: 'comment', itemRef: 'itm_louvre', value: 'Too early for us.' });
@@ -321,7 +364,7 @@ describe('MCP write tools', () => {
 
   it('never gives an assistant a confirmation number, and keeps it when the draft is replaced', async () => {
     const writer = await allTripsWriter();
-    const booking = { kind: 'lodging', ref: 'hotel', title: 'Hotel Montmartre', checkInDate: '2027-04-12', checkOutDate: '2027-04-14', status: 'Booked', reference: 'SECRET-889', source: { kind: 'user', evidence: 'confirmation' } };
+    const booking = { kind: 'lodging', ref: 'hotel', title: 'Hotel Montmartre', checkInDate: '2027-04-12', checkOutDate: '2027-04-14', status: 'Booked', notes: 'PRIVATE-ROOM-NOTE-889', reference: 'SECRET-889', source: { kind: 'user', evidence: 'confirmation' } };
     const made = await callTool(writer, 'propose_itinerary', { tripId, operationKey: key(), itinerary: { ...itinerary(tripId), bookings: [booking] } });
     expect(made.isError).toBe(false);
     const draftId = made.body.draftId;
@@ -331,17 +374,20 @@ describe('MCP write tools', () => {
     const read = await callTool(writer, 'get_itinerary', { tripId, draftId });
     expect(read.body.itinerary.bookings[0].title).toBe('Hotel Montmartre');
     expect(JSON.stringify(read.body)).not.toContain('SECRET-889');
+    expect(JSON.stringify(read.body)).not.toContain('PRIVATE-ROOM-NOTE-889');
     const resource = await writer.readResource({ uri: `wanderbunnies://trips/${tripId}/drafts/${draftId}` });
     expect(JSON.stringify(resource)).toContain('Hotel Montmartre');
     expect(JSON.stringify(resource)).not.toContain('SECRET-889');
+    expect(JSON.stringify(resource)).not.toContain('PRIVATE-ROOM-NOTE-889');
 
     // What it read goes back with a change: the number it was not shown survives. An explicit null clears it.
     const { basePlanningRevision: _ignored, ...copy } = read.body.itinerary;
     const replace = (basedOnRevision: number, over: object) => callTool(writer, 'propose_itinerary', { tripId, draftId, operationKey: key(), itinerary: { ...copy, basedOnRevision, bookings: [{ ...copy.bookings[0], title: 'Hotel Montmartre, late arrival', ...over }] } });
     expect(await replace(1, {})).toMatchObject({ isError: false });
-    expect(await stored()).toMatchObject({ title: 'Hotel Montmartre, late arrival', reference: 'SECRET-889' });
-    expect(await replace(2, { reference: null })).toMatchObject({ isError: false });
+    expect(await stored()).toMatchObject({ title: 'Hotel Montmartre, late arrival', reference: 'SECRET-889', notes: 'PRIVATE-ROOM-NOTE-889' });
+    expect(await replace(2, { reference: null, notes: null })).toMatchObject({ isError: false });
     expect((await stored()).reference ?? null).toBeNull();
+    expect((await stored()).notes ?? null).toBeNull();
   });
 
   it('saves discovered places to a private draft, appends subsequent saves, replays safely, and preserves mapsUrl on apply', async () => {

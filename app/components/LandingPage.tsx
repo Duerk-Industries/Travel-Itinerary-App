@@ -239,7 +239,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                   testID="landing-login"
                   style={themeStyle('landingLoginButton', {}, (theme ?? _styleTheme))}
                 >
-                  <Text style={themeStyle('components_LandingPage_15', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>Log In</Text>
+                  <Text style={themeStyle('components_LandingPage_15', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>Sign in</Text>
                 </TouchableOpacity>
               </View>
             </>
@@ -268,7 +268,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                   style={themeStyle('components_LandingPage_14', { colors: colors, spacing: spacing }, (theme ?? _styleTheme))}
                 >
                   <Text style={themeStyle('components_LandingPage_15', { colors: colors, typography: typography }, (theme ?? _styleTheme))}>
-                    Log In
+                    Sign in
                   </Text>
                 </TouchableOpacity>
               </View>

@@ -180,6 +180,10 @@ const seedBaseDocuments = async (
       name: 'Owner Trip',
       createdAt: '2026-04-22T00:00:00.000Z',
     }),
+    db.collection('expenses').doc('expense-1').set({ tripId: 'trip-1', notes: 'Private financial note', amount: 123 }),
+    db.collection('lodgings').doc('lodging-1').set({ tripId: 'trip-1', notes: 'Private booking note' }),
+    db.collection('car_rentals').doc('rental-1').set({ tripId: 'trip-1', reference: 'Private booking reference' }),
+    db.collection('tours').doc('tour-1').set({ tripId: 'trip-1', reference: 'Private activity booking' }),
     db.collection('flights').doc('flight-1').set({
       tripId: 'trip-1',
       createdAt: '2026-04-22T00:00:00.000Z',
@@ -273,6 +277,18 @@ const seedBaseDocuments = async (
       actorUserId: owner.uid,
       createdAt: '2026-04-22T00:00:00.000Z',
     }),
+    db.collection('provider_connections').doc('conn-1').set({
+      userId: owner.uid,
+      provider: 'gmail',
+      encryptedAccessToken: 'ciphertext',
+      encryptedRefreshToken: 'ciphertext',
+    }),
+    db.collection('group_invites').doc('invite-email-only').set({
+      groupId: 'group-1',
+      inviteeUserId: null,
+      inviteeEmail: outsider.email,
+      status: 'pending',
+    }),
   ]);
 };
 
@@ -334,10 +350,10 @@ describe('firestore security rules', () => {
     await expectDenied(setDoc(doc(anon.db, 'airports', 'JFK'), { name: 'Blocked' }));
   });
 
-  it('allows users to read only their own profile documents', async () => {
+  it('allows users to read only their own profile documents and denies web_users', async () => {
     if (!emulatorReady) return;
     await expect(getDoc(doc(owner.db, 'users', owner.uid))).resolves.toMatchObject({ id: owner.uid });
-    await expect(getDoc(doc(owner.db, 'web_users', owner.uid))).resolves.toMatchObject({ id: owner.uid });
+    await expectDenied(getDoc(doc(owner.db, 'web_users', owner.uid)));
     await expectDenied(getDoc(doc(other.db, 'users', owner.uid)));
     await expectDenied(getDoc(doc(other.db, 'web_users', owner.uid)));
   });
@@ -370,6 +386,11 @@ describe('firestore security rules', () => {
     if (!emulatorReady) return;
     await expect(getDoc(doc(owner.db, 'trips', 'trip-1'))).resolves.toMatchObject({ id: 'trip-1' });
     await expect(getDoc(doc(owner.db, 'flights', 'flight-1'))).resolves.toMatchObject({ id: 'flight-1' });
+    for (const client of [owner, other]) {
+      for (const [collection, id] of [['expenses', 'expense-1'], ['lodgings', 'lodging-1'], ['car_rentals', 'rental-1'], ['tours', 'tour-1']]) {
+        await expect(getDoc(doc(client.db, collection, id))).resolves.toMatchObject({ id });
+      }
+    }
     await expect(getDoc(doc(owner.db, 'trip_activity', 'activity-1'))).resolves.toMatchObject({ id: 'activity-1' });
     await expect(getDoc(doc(owner.db, 'trip_comments', 'comment-1'))).resolves.toMatchObject({ id: 'comment-1' });
     await expect(getDoc(doc(owner.db, 'trip_payments', 'payment-1'))).resolves.toMatchObject({ id: 'payment-1' });
@@ -387,10 +408,13 @@ describe('firestore security rules', () => {
   it('allows follower read-only access through trip_access', async () => {
     if (!emulatorReady) return;
     await expect(getDoc(doc(follower.db, 'trips', 'trip-1'))).resolves.toMatchObject({ id: 'trip-1' });
-    await expect(getDoc(doc(follower.db, 'flights', 'flight-1'))).resolves.toMatchObject({ id: 'flight-1' });
+    await expectDenied(getDoc(doc(follower.db, 'flights', 'flight-1')));
     await expect(getDoc(doc(follower.db, 'trip_activity', 'activity-1'))).resolves.toMatchObject({ id: 'activity-1' });
     await expect(getDoc(doc(follower.db, 'trip_comments', 'comment-1'))).resolves.toMatchObject({ id: 'comment-1' });
-    await expect(getDoc(doc(follower.db, 'trip_payments', 'payment-1'))).resolves.toMatchObject({ id: 'payment-1' });
+    await expectDenied(getDoc(doc(follower.db, 'trip_payments', 'payment-1')));
+    for (const [collection, id] of [['expenses', 'expense-1'], ['lodgings', 'lodging-1'], ['car_rentals', 'rental-1'], ['tours', 'tour-1']]) {
+      await expectDenied(getDoc(doc(follower.db, collection, id)));
+    }
     await expectDenied(setDoc(doc(follower.db, 'trips', 'trip-1'), { name: 'blocked overwrite' }));
     await expectDenied(getDoc(doc(follower.db, 'follow_codes', 'FOLLOW1')));
     await expectDenied(getDoc(doc(follower.db, 'trip_share_invites', 'tsi-1')));
@@ -428,13 +452,16 @@ describe('firestore security rules', () => {
     await expectDenied(getDoc(doc(outsider.db, 'trip_access', `trip-1_${other.uid}`)));
   });
 
-  it('denies direct access to audit and system collections', async () => {
+  it('denies direct access to audit, credential, and system collections', async () => {
     if (!emulatorReady) return;
     await expectDenied(getDoc(doc(owner.db, 'audit_log', 'audit-1')));
+    await expectDenied(getDoc(doc(owner.db, 'provider_connections', 'conn-1')));
+    await expectDenied(getDoc(doc(outsider.db, 'group_invites', 'invite-email-only')));
     await expect(getDoc(doc(other.db, 'flight_shares', 'share-1'))).resolves.toMatchObject({ id: 'share-1' });
     await expectDenied(getDoc(doc(owner.db, 'flight_shares', 'share-1')));
     await expectDenied(getDoc(doc(owner.db, 'email_verifications', 'verification-1')));
     await expectDenied(getDoc(doc(owner.db, 'user_email_verifications', 'verification-1')));
+    await expectDenied(getDoc(doc(owner.db, 'password_resets', owner.uid)));
     await expectDenied(setDoc(doc(owner.db, 'trips', 'trip-2'), { groupId: 'group-1', name: 'Direct write' }));
   });
 });

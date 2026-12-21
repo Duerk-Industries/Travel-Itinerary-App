@@ -312,6 +312,8 @@ const HomeTab: React.FC<HomeTabProps> = ({
                 <Text style={styles.homeModalTitle}>Select a trip</Text>
                 <Pressable
                   onPress={() => setShowTripPicker(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close trip picker"
                   style={({ pressed }: { pressed: boolean }) => [styles.homeModalClose, pressed && styles.homeModalClosePressed]}
                 >
                   <IconText style={styles.homeModalCloseText}>✕</IconText>

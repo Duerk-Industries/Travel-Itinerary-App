@@ -72,6 +72,17 @@ registerErasureStep({
   }),
 });
 registerErasureStep({
+  name: 'ingestion_data',
+  scopes: ['account'],
+  run: async (userId) => {
+    // Persist this step's failure before removing the account. Retries must work
+    // after the identity row is gone, including partially deleted collections.
+    const { deleteUserIngestionData } = await import('../ingestion/shared/repository');
+    await deleteUserIngestionData(userId);
+    return { note: 'Imports, ingestion sources and provider connection records deleted.' };
+  },
+});
+registerErasureStep({
   name: 'itinerary_generation_metrics',
   scopes: ['analytics', 'account'],
   run: async (userId) => ({
@@ -153,6 +164,34 @@ registerErasureStep({
     return { affected: events, note: 'Product analytics events and their pseudonyms deleted.' };
   },
 });
+registerErasureStep({
+  // Firestore does not cascade-delete subcollections when users/{userId} is removed.
+  name: 'plaid_data',
+  scopes: ['account'],
+  run: async (userId) => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getCurrentDbProvider } = require('../db') as typeof import('../db');
+    if (getCurrentDbProvider() !== 'firebase') {
+      return { notApplicable: true, note: 'Plaid subcollections only exist on the Firebase database provider.' };
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getDb } = require('../db.firebase') as typeof import('../db.firebase');
+    const db = getDb();
+    let deleted = 0;
+    for (const subcollection of ['plaidTransactions', 'plaidItems']) {
+      for (;;) {
+        const snap = await db.collection('users').doc(userId).collection(subcollection).limit(400).get();
+        if (snap.empty) break;
+        const batch = db.batch();
+        for (const docSnap of snap.docs) batch.delete(docSnap.ref);
+        await batch.commit();
+        deleted += snap.size;
+        if (snap.size < 400) break;
+      }
+    }
+    return { affected: deleted, note: 'Plaid transaction candidates and linked bank item records deleted.' };
+  },
+});
 
 const addDays = (iso: string, days: number): string => new Date(new Date(iso).getTime() + days * 86_400_000).toISOString();
 
@@ -225,20 +264,21 @@ export const requestErasure = async (
 /** Retention-tick step: retries failed or interrupted jobs (bounded attempts). */
 export const processPendingErasureJobs = async (): Promise<{ retried: number; completed: number; exhausted: number }> => {
   const candidates = [
-    ...(await listErasureJobs({ status: 'failed', limit: 100 })),
-    ...(await listErasureJobs({ status: 'pending', limit: 100 })),
+    ...(await listErasureJobs({ status: 'failed', maxAttemptsExclusive: MAX_ERASURE_ATTEMPTS, oldestFirst: true, limit: 100 })),
+    ...(await listErasureJobs({ status: 'pending', maxAttemptsExclusive: MAX_ERASURE_ATTEMPTS, oldestFirst: true, limit: 100 })),
   ];
   let completed = 0;
-  let exhausted = 0;
+  const exhausted = (await listErasureJobs({ status: 'failed', minAttempts: MAX_ERASURE_ATTEMPTS, limit: 100 })).length;
   let retried = 0;
   for (const job of candidates) {
-    if (job.attempts >= MAX_ERASURE_ATTEMPTS) {
-      exhausted += 1;
-      continue;
-    }
     retried += 1;
-    const result = await runErasureJob(job);
-    if (result.status === 'completed') completed += 1;
+    try {
+      const result = await runErasureJob(job);
+      if (result.status === 'completed') completed += 1;
+    } catch (err) {
+      // A storage outage for one subject must not stop the rest of the batch.
+      logError('[privacy] erasure retry failed', { jobId: job.id, error: err });
+    }
   }
   if (exhausted) incrementMetric('privacy.erasure_job_exhausted', undefined, exhausted);
   return { retried, completed, exhausted };

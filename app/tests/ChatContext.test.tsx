@@ -153,6 +153,24 @@ describe('ChatContext', () => {
     expect(last.chatUnread).toBe(0);
   });
 
+  it('resets unread count when switching activeTripId', () => {
+    socketMock.connected = true;
+    const seen: number[] = [];
+    const Probe: React.FC = () => {
+      seen.push(useChat().chatUnread);
+      return null;
+    };
+    const { rerender } = render(
+      <Wrapper activeTripId="t-1" userToken="tok"><Probe /></Wrapper>
+    );
+    act(() => {
+      fireEvent('unread_count', { tripId: 't-1', count: 4 });
+    });
+    expect(seen[seen.length - 1]).toBe(4);
+    rerender(<Wrapper activeTripId="t-2" userToken="tok"><Probe /></Wrapper>);
+    expect(seen[seen.length - 1]).toBe(0);
+  });
+
   it('removes the unread listener on unmount', () => {
     socketMock.connected = true;
     const { unmount } = renderHook(() => useChat(), {

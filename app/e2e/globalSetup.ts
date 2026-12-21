@@ -7,7 +7,7 @@ export default async function globalSetup(config: FullConfig) {
   try {
     const page = await browser.newPage();
     await page.goto(String(use.baseURL), { waitUntil: 'domcontentloaded', timeout: 90_000 });
-    await expect(page.getByRole('button', { name: 'Log In', exact: true })).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 90_000 });
   } finally {
     await browser.close();
   }

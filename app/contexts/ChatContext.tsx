@@ -33,10 +33,10 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ activeTripId, userTo
   const [chatUnread, setChatUnread] = useState(0);
 
   useEffect(() => {
+    setChatUnread(0);
     if (!userToken || !activeTripId) {
       setChatOpen(false);
       setChatMinimized(false);
-      setChatUnread(0);
       return;
     }
     const socket = getSocket();

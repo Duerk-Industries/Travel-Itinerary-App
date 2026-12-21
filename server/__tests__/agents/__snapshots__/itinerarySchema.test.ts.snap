@@ -202,12 +202,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   {
                     "additionalProperties": false,
                     "properties": {
-                      "accountId": {
-                        "type": [
-                          "string",
-                          "null",
-                        ],
-                      },
                       "evidence": {
                         "anyOf": [
                           {
@@ -454,12 +448,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   {
                     "additionalProperties": false,
                     "properties": {
-                      "accountId": {
-                        "type": [
-                          "string",
-                          "null",
-                        ],
-                      },
                       "evidence": {
                         "anyOf": [
                           {
@@ -736,12 +724,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                   {
                     "additionalProperties": false,
                     "properties": {
-                      "accountId": {
-                        "type": [
-                          "string",
-                          "null",
-                        ],
-                      },
                       "evidence": {
                         "anyOf": [
                           {
@@ -1225,12 +1207,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         {
                           "additionalProperties": false,
                           "properties": {
-                            "accountId": {
-                              "type": [
-                                "string",
-                                "null",
-                              ],
-                            },
                             "evidence": {
                               "anyOf": [
                                 {
@@ -1594,12 +1570,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         {
                           "additionalProperties": false,
                           "properties": {
-                            "accountId": {
-                              "type": [
-                                "string",
-                                "null",
-                              ],
-                            },
                             "evidence": {
                               "anyOf": [
                                 {
@@ -1762,12 +1732,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         {
                           "additionalProperties": false,
                           "properties": {
-                            "accountId": {
-                              "type": [
-                                "string",
-                                "null",
-                              ],
-                            },
                             "evidence": {
                               "anyOf": [
                                 {
@@ -1946,12 +1910,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
                         {
                           "additionalProperties": false,
                           "properties": {
-                            "accountId": {
-                              "type": [
-                                "string",
-                                "null",
-                              ],
-                            },
                             "evidence": {
                               "anyOf": [
                                 {
@@ -2561,12 +2519,6 @@ exports[`published JSON Schema matches the checked-in snapshot (change the schem
               {
                 "additionalProperties": false,
                 "properties": {
-                  "accountId": {
-                    "type": [
-                      "string",
-                      "null",
-                    ],
-                  },
                   "evidence": {
                     "anyOf": [
                       {

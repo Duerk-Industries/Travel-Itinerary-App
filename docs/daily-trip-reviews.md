@@ -26,7 +26,6 @@ No scheduler job is created merely by deploying the code. The HTTP worker suppor
   "kind": "email",
   "provider": "gmail",
   "messageId": "opaque-provider-message-id",
-  "accountId": "opaque-mailbox-id",
   "itemKey": "hotel-reservation-1",
   "subject": "Your hotel confirmation",
   "receivedAt": "2027-04-01T12:00:00Z",
@@ -35,7 +34,7 @@ No scheduler job is created merely by deploying the code. The HTTP worker suppor
 }
 ```
 
-Use the mailbox provider, not the AI's name, in `provider`. Keep message/account/item keys stable across connections. Give separate reservations or flight legs in the same email different `itemKey` values. The draft engine hashes these identifiers with the trip and traveler to prevent a second accepted import creating another live record. This does not deduplicate unrelated emails or different travelers' messages; possible duplicate warnings still require human review. When known, `wbTarget` remains the explicit way to update an existing record.
+Use the mailbox provider, not the AI's name, in `provider`. Keep message and item keys stable across connections. An `accountId` (mailbox id) is no longer used: it is dropped if sent. Give separate reservations or flight legs in the same email different `itemKey` values. The draft engine hashes these identifiers with the trip and traveler to prevent a second accepted import creating another live record. This does not deduplicate unrelated emails or different travelers' messages; possible duplicate warnings still require human review. When known, `wbTarget` remains the explicit way to update an existing record.
 
 An assistant that newly marks an item Booked must give a `source` with `evidence: "confirmation"` (`CONFIRMATION_REQUIRED` otherwise): `kind: "email"` with its `messageId` (`EMAIL_ID_REQUIRED` otherwise), `web`, or `user` when the traveler says it is booked. Items already Booked in the trip or in the draft's previous revision need nothing new. For email items, quotes, cancellation messages and suggestions cannot be marked Booked this way. Source claims are supplied by the assistant and are not verified by WanderBunnies, so proposal cards say "(as reported by the assistant)" next to them. Optional HTTPS `url` links are opened by the traveler and never fetched by the server. Mailbox source metadata is excluded from external trip context. Lodging supports `checkInTime`/`checkOutTime`, and rentals support `pickupTime`/`dropoffTime`, as local `HH:mm` times.
 

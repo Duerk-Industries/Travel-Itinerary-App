@@ -100,7 +100,7 @@ const ActivityEditForm: React.FC<ActivityEditFormProps> = ({
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onCancel}>
       <View style={styles.modalOverlay} testID="activity-form-modal">
-        <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={onCancel} />
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close activity form" style={styles.passengerOverlayBackdrop} onPress={onCancel} />
         <View style={[styles.modalCard, themeStyle('components_ActivityEditForm_5', {  }, (theme ?? _styleTheme))]}>
           <Text style={styles.sectionTitle}>{isNew ? (schedulingMode === 'scheduled' ? 'Add Activity' : 'Add Optional Activity') : 'Edit Activity'}</Text>
           <ScrollView scrollPolicy="dialog" style={themeStyle('components_ActivityEditForm_6', {  }, (theme ?? _styleTheme))} contentContainerStyle={themeStyle('components_ActivityEditForm_7', {  }, (theme ?? _styleTheme))}>

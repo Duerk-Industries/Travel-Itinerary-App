@@ -136,15 +136,22 @@ export const placeDetailsSchema = z.strictObject({
   savedList: placeDetailText.nullish(),
 });
 
-export const sourceEvidenceSchema = z.strictObject({
+const sourceEvidenceFields = z.strictObject({
   kind: z.enum(['email', 'web', 'user', 'ai']),
   provider: boundedText(100).nullish(), messageId: boundedText(500).nullish(),
-  accountId: boundedText(200).nullish(), itemKey: boundedText(200).nullish(),
+  itemKey: boundedText(200).nullish(),
   subject: boundedText(300).nullish(), url: httpsUrl.nullish(),
   receivedAt: z.string().datetime({ offset: true }).nullish(),
   evidence: z.enum(['confirmation', 'quote', 'cancellation', 'suggestion']).nullish(),
   reason: boundedText(500).nullish(),
 });
+
+/** Earlier assistants also sent a mailbox id (accountId). It is not needed, so it is dropped rather than refused or stored. */
+export const sourceEvidenceSchema = z.preprocess((value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('accountId' in value)) return value;
+  const { accountId: _dropped, ...rest } = value as Record<string, unknown>;
+  return rest;
+}, sourceEvidenceFields);
 
 const itemBase = {
   ref: key,

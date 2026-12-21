@@ -7,11 +7,20 @@ import { BlogVisibilityError, changeBlogPrivacy, evaluateBlogVisibility, release
 import { ensureBlogPublicNotice } from '../services/blogVisibilityNoticeService';
 import { loadPublicBlogDocument } from './publicBlogRoutes';
 import { ApiLimitExceededError, reserveApiUsageOrThrow } from '../apis/usageLimiter';
+import { logError } from '../logger';
 
 const router = Router();
 const errorResponse = (res: import('express').Response, error: unknown) => {
-  const known = error instanceof BlogVisibilityError;
-  res.status(known ? error.status : error instanceof ApiLimitExceededError ? 429 : 400).json({ error: (error as Error).message, ...(known ? { code: error.code } : {}) });
+  if (error instanceof BlogVisibilityError) {
+    res.status(error.status).json({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof ApiLimitExceededError) {
+    res.status(429).json({ error: error.message });
+    return;
+  }
+  logError('[blog-publication] request failed', error);
+  res.status(500).json({ error: 'Unable to update trip blog publication settings' });
 };
 
 // Kept for callers of the old worker helper; opening the private blog no longer calls it.

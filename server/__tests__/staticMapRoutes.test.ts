@@ -1,20 +1,20 @@
 import express from 'express';
 import request from 'supertest';
 jest.mock('../src/auth', () => ({ authenticate: (req: any, _res: any, next: any) => { req.user = { userId: 'viewer' }; next(); } }));
-jest.mock('../src/db', () => ({ ensureUserCanReadTrip: jest.fn(async () => ({ access: 'member' })), getLodgingById: jest.fn(async () => ({ id: 'lodging', tripId: 'trip', address: 'Stored hotel address' })) }));
+jest.mock('../src/db', () => ({ ensureUserInTrip: jest.fn(async () => ({ groupId: 'group' })), getLodgingById: jest.fn(async () => ({ id: 'lodging', tripId: 'trip', address: 'Stored hotel address' })) }));
 jest.mock('../src/services/planningPointsService', () => ({ getPlanningDayPoints: jest.fn() }));
 jest.mock('../src/services/httpRateLimitService', () => ({ ...jest.requireActual('../src/services/httpRateLimitService'), reserveMapRenderRateLimit: jest.fn(async () => undefined) }));
 jest.mock('../src/apis/usageLimiter', () => ({ ...jest.requireActual('../src/apis/usageLimiter'), reserveApiUsageOrThrow: jest.fn(async () => undefined) }));
 jest.mock('../src/apis/providerBudgeting', () => ({ recordProviderRequestCost: jest.fn(async () => undefined) }));
 import router from '../src/routes/staticMapRoutes';
-import { ensureUserCanReadTrip } from '../src/db';
+import { ensureUserInTrip } from '../src/db';
 const app = express().use('/maps', router);
-it('requires an authorized stored lodging, never an arbitrary address', async () => {
+it('requires an authorized stored lodging for a trip member, never an arbitrary address', async () => {
   process.env.GOOGLE_STATIC_MAPS_API_KEY = 'server-key';
   const provider = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('png', { headers: { 'Content-Type': 'image/png' } }));
   await request(app).get('/maps/static?address=Injected').expect(400);
   const path = '/maps/static?lodgingId=11111111-1111-4111-8111-111111111111';
-  jest.mocked(ensureUserCanReadTrip).mockResolvedValueOnce(null);
+  jest.mocked(ensureUserInTrip).mockResolvedValueOnce(null);
   await request(app).get(path).expect(403); expect(provider).not.toHaveBeenCalled();
   for (let i=0;i<2;i++) await request(app).get(path).expect('Cache-Control','private, no-store').expect(200);
   expect(provider).toHaveBeenCalledTimes(2);

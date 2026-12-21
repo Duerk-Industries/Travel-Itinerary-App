@@ -2,6 +2,7 @@
 // once a tool that uses it exists and is tested: Phase 2 ships the read tools, so only
 // `trips:read` and `costs:read` are live. Later phases add their scopes to ACTIVE_AGENT_SCOPES.
 import type { AgentScope } from '../store/agentAuthStoreTypes';
+import { isFeatureEnabled } from '../../services/entitlementService';
 
 export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
   'trips:read',
@@ -15,11 +16,25 @@ export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
 
 export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage'];
 
+/** Asking to share a trip is held back from new connections until this flag is on. */
+export const SHARE_REQUESTS_FLAG = 'agent_share_requests';
+
+const SCOPE_FLAGS: Partial<Record<AgentScope, string>> = { 'itinerary:apply': 'agent_direct_apply', 'share:manage': SHARE_REQUESTS_FLAG };
+
+/**
+ * The scopes a new connection may ask for right now: a scope whose feature is switched off is neither advertised nor
+ * granted, so people are not asked to allow something that cannot work. Turning a flag on later needs a reconnect.
+ */
+export const offeredAgentScopes = async (): Promise<AgentScope[]> => {
+  const on = await Promise.all(ACTIVE_AGENT_SCOPES.map((scope) => (SCOPE_FLAGS[scope] ? isFeatureEnabled(SCOPE_FLAGS[scope]!) : true)));
+  return ACTIVE_AGENT_SCOPES.filter((_scope, index) => on[index]);
+};
+
 /** Plain-language descriptions shown on the consent screen and in Connected apps. */
 export const AGENT_SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {
-  'trips:read': 'See the trips you choose: dates, places, bookings without confirmation codes, and the itinerary.',
+  'trips:read': 'See the trips you choose: dates, places, bookings without confirmation codes, and the itinerary. It can also open your own itinerary drafts for those trips and drafts shared with the group.',
   'trips:create': 'Create new, empty trips in your groups. Everyone in the group can see a trip it creates, and it is added to this connection automatically.',
-  'itinerary:draft': 'Write itinerary drafts for you to review. A draft is private to you until you, or the assistant if you ask it to, shares it with the other travelers. Nothing in a draft changes a trip until it is applied.',
+  'itinerary:draft': 'Write itinerary drafts for you to review. A draft is private to you until you share it with the other travelers in WanderBunnies. Nothing in a draft changes a trip until it is applied.',
   'itinerary:apply': 'Apply its own drafts to a trip without asking you, but only on a trip whose group owner turned this on and approved this connection. New items arrive as Proposed or Needs Booking. It can never remove anything.',
   'feedback:read': 'Read what you and your fellow travelers said about drafts you can see.',
   'share:manage': 'Ask to share a trip (a follow link or email invitations). Nothing is shared until the group owner approves each request in WanderBunnies.',

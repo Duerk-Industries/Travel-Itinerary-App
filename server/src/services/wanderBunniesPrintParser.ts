@@ -62,7 +62,7 @@ const TRANSFER_KINDS: Record<string, { type: ItineraryDocumentCandidate['type'];
 };
 const DETAIL_KINDS = ['ACTIVITY', 'PLACE', 'NOTE', 'CHECKLIST'] as const;
 // Extractors either glue the kind to its title ("FLIGHTBOS → NRT") or separate them ("FLIGHT BOS → NRT").
-const ITEM_START = new RegExp(`^(${[...Object.keys(TRANSFER_KINDS), 'ACCOMMODATION', 'CAR RENTAL', ...DETAIL_KINDS].join('|')})(.*)$`);
+const ITEM_START = new RegExp(`^(${[...Object.keys(TRANSFER_KINDS), 'ACCOMMODATION', 'LODGING', 'CAR RENTAL', ...DETAIL_KINDS].join('|')})(.*)$`);
 
 // Labels are additive between format versions: v2 appends to the end of each list (and puts Status
 // before Notes on rentals), so a v1 printout still walks the same labels in the same order.
@@ -157,7 +157,7 @@ const startsWithLabel = (line: string, labels: string[]): boolean => labels.some
 
 const labelsFor = (kind: string, lines: string[]): string[] | null => {
   if (kind in TRANSFER_KINDS) return TRANSFER_LABELS;
-  if (kind === 'ACCOMMODATION') return LODGING_LABELS;
+  if (kind === 'ACCOMMODATION' || kind === 'LODGING') return LODGING_LABELS;
   if (kind === 'CAR RENTAL') return RENTAL_LABELS;
   // A tour activity prints Time/Location/Duration/Status; a day-plan item does not.
   // Any field may be empty (an activity with no start time begins at "Location"), but Status is always printed.
@@ -312,7 +312,7 @@ export const parseWanderBunniesPrint = (text: string): ParsedWanderBunniesPrint 
         }
       }
       transferGroups.set(key, groups);
-    } else if (item.kind === 'ACCOMMODATION') {
+    } else if (item.kind === 'ACCOMMODATION' || item.kind === 'LODGING') {
       const fields = splitFields(item.fieldText, LODGING_LABELS);
       const checkIn = isoFromLongDate(fields['Check-in']);
       const checkOut = isoFromLongDate(fields['Check-out']);

@@ -1,7 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { createHash } from 'crypto';
 import { atomicIncrementApiUsageIfUnderLimit } from '../db';
-import { isLocalEnv } from '../env';
+import { getEnvValue, isLocalEnv } from '../env';
 import { getApiCacheSetting } from '../config/apiLimits';
 
 const PROVIDER = 'HTTP_RATE_LIMIT';
@@ -202,6 +202,54 @@ export const authLoginRateLimit: RequestHandler = async (req: Request, res: Resp
   }
 };
 
+const authSafeDefault = (productionDefault: number): number => {
+  if (getEnvValue('NODE_ENV') === 'test') return 100_000;
+  const production = getEnvValue('NODE_ENV') === 'production' ||
+    getEnvValue('APP_ENV') === 'production' || Boolean(getEnvValue('K_SERVICE'));
+  return production ? productionDefault : testSafeDefault(productionDefault);
+};
+
+/** Shared namespaces across web, device and legacy aliases prevent quota bypass. */
+const authAdmission = (name: string, prefix: string): RequestHandler => async (req, res, next) => {
+  const rawRecipient = name === 'auth_register' ? req.body?.email : req.body?.identifier ?? req.body?.email;
+  const recipient = typeof rawRecipient === 'string' ? rawRecipient.trim().toLowerCase() : '';
+  try {
+    await reserveRequestRateLimits({
+      name, identities: [`ip:${clientIp(req)}`, recipient ? `recipient:${recipient}` : null],
+      limit: parsePositiveInt(getEnvValue(`${prefix}_MAX`), authSafeDefault(10)),
+      windowMs: parsePositiveInt(getEnvValue(`${prefix}_WINDOW_MS`), 15 * 60_000),
+    });
+    next();
+  } catch (error) {
+    if (error instanceof HttpRateLimitExceededError) {
+      res.setHeader('Retry-After', String(error.retryAfterSeconds));
+      res.status(429).json({ error: error.message });
+      return;
+    }
+    next(error);
+  }
+};
+
+export const authRegistrationRateLimit = authAdmission('auth_register', 'AUTH_REGISTER_RATE_LIMIT');
+export const authConfirmationRateLimit = authAdmission('auth_confirmation', 'AUTH_CONFIRMATION_RATE_LIMIT');
+
+export const passwordResetRateLimit = authAdmission('auth_password_reset', 'AUTH_PASSWORD_RESET_RATE_LIMIT');
+
+/** One reset email per account per minute, whichever address or username was typed. */
+export const reservePasswordResetCooldown = (recipient: string): Promise<void> =>
+  reserveHttpRateLimitOrThrow({
+    name: 'auth_password_reset_cooldown', identity: recipient, limit: authSafeDefault(1), windowMs: 60_000,
+  }).then(() => undefined);
+
+/** Resolve aliases before reserving a cooldown so one recipient cannot be emailed through several names. */
+export const reserveConfirmationCooldown = async (recipient: string): Promise<void> => {
+  await reserveHttpRateLimitOrThrow({
+    name: 'auth_confirmation_cooldown', identity: recipient.trim().toLowerCase(),
+    limit: parsePositiveInt(getEnvValue('AUTH_CONFIRMATION_COOLDOWN_MAX'), authSafeDefault(1)),
+    windowMs: parsePositiveInt(getEnvValue('AUTH_CONFIRMATION_COOLDOWN_MS'), 60_000),
+  });
+};
+
 export const accountPasswordRateLimit: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
   const userId = String((req as any).user?.userId ?? '').trim();
   try {
@@ -221,6 +269,12 @@ export const accountPasswordRateLimit: RequestHandler = async (req: Request, res
     next(err);
   }
 };
+
+/** Sharing a transfer emails whatever address was typed, so each person is limited. */
+export const reserveTransferShareRateLimit = (userId: string, ip?: string | null): Promise<void> => reserveRequestRateLimits({
+  name: 'transfer_share', identities: [`user:${userId}`, ip ? `ip:${ip}` : null],
+  limit: testSafeDefault(20), windowMs: 60 * 60_000,
+});
 
 /** Only called after cheap request validation and trip authorization. */
 export const reserveMapRenderRateLimit = (userId: string, ip?: string | null): Promise<void> => reserveRequestRateLimits({

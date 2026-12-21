@@ -75,6 +75,40 @@ describe('AccountProfileManagement', () => {
     expect(getByText('Save Profile')).toBeTruthy();
   });
 
+  it('continues with the new session after a password change and disconnects assistants unless told not to', async () => {
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ message: 'Password updated', token: 'fresh', assistantsDisconnected: 1 }) }));
+    const original = global.fetch;
+    (global as any).fetch = fetchMock;
+    try {
+      const setUserToken = jest.fn(); const saveSession = jest.fn();
+      const screen = render(<AccountProfileManagement {...defaultProps} setUserToken={setUserToken} saveSession={saveSession} />);
+      fireEvent.press(screen.getByText('Change Password'));
+      expect(screen.getByTestId('password-disconnect-assistants').props.accessibilityState).toMatchObject({ checked: true });
+      fireEvent.changeText(screen.getByPlaceholderText('Current password'), 'old-pass');
+      fireEvent.changeText(screen.getByPlaceholderText('New password'), 'new-pass');
+      fireEvent.changeText(screen.getByPlaceholderText('Confirm new password'), 'new-pass');
+      fireEvent.press(screen.getByText('Update Password'));
+      await waitFor(() => expect(setUserToken).toHaveBeenCalledWith('fresh'));
+      expect(JSON.parse((fetchMock.mock.calls as any).find(([url]: [string]) => String(url).endsWith('/password'))[1].body)).toMatchObject({ disconnectAssistants: true });
+      expect(saveSession).toHaveBeenCalledWith('fresh', 'Test User', 'account', 'test@test.com');
+      expect(screen.getByText(/1 AI assistant connection was removed/)).toBeTruthy();
+    } finally { global.fetch = original; }
+  });
+
+  it('signs out other devices and carries on here with the new session', async () => {
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ token: 'fresh' }) }));
+    const original = global.fetch;
+    (global as any).fetch = fetchMock;
+    try {
+      const setUserToken = jest.fn(); const saveSession = jest.fn();
+      const screen = render(<AccountProfileManagement {...defaultProps} setUserToken={setUserToken} saveSession={saveSession} />);
+      fireEvent.press(screen.getByTestId('account-sign-out-other-devices'));
+      await waitFor(() => expect(setUserToken).toHaveBeenCalledWith('fresh'));
+      expect((fetchMock.mock.calls as any).some(([url, init]: any) => String(url).endsWith('/api/account/sessions/revoke') && init.method === 'POST')).toBe(true);
+      expect(saveSession).toHaveBeenCalledWith('fresh', 'Test User', 'account', 'test@test.com');
+    } finally { global.fetch = original; }
+  });
+
   it('sets the calendar preference beside maps on Preferences', () => {
     const setAccountProfile = jest.fn();
     const { getByText } = render(<AccountProfileManagement {...defaultProps} activePage="account-preferences" setAccountProfile={setAccountProfile} />);
@@ -99,14 +133,14 @@ describe('AccountProfileManagement', () => {
     });
   });
 
-  it('switches between 24-hour and 12-hour times', () => {
-    const setAccountProfile = jest.fn();
-    const view = render(<AccountProfileManagement {...defaultProps} activePage="account-preferences" setAccountProfile={setAccountProfile} />);
-    expect(view.getByTestId('preferences-time-format-24h').props.accessibilityState).toMatchObject({ selected: true });
-    fireEvent.press(view.getByText('12-hour (2:30 PM)'));
-    expect(setAccountProfile.mock.calls[0][0](defaultProps.accountProfile)).toEqual({ ...defaultProps.accountProfile, timeFormat: '12h' });
-  });
-
+  it('switches between 24-hour and 12-hour times', () => {
+    const setAccountProfile = jest.fn();
+    const view = render(<AccountProfileManagement {...defaultProps} activePage="account-preferences" setAccountProfile={setAccountProfile} />);
+    expect(view.getByTestId('preferences-time-format-24h').props.accessibilityState).toMatchObject({ selected: true });
+    fireEvent.press(view.getByText('12-hour (2:30 PM)'));
+    expect(setAccountProfile.mock.calls[0][0](defaultProps.accountProfile)).toEqual({ ...defaultProps.accountProfile, timeFormat: '12h' });
+  });
+
   it('moves all preference controls off Profile and onto Preferences', () => {
     const view = render(<AccountProfileManagement {...defaultProps} />);
     for (const label of ['Preferred maps app', 'Preferred calendar app', 'Appearance', 'Temperature', 'Time format', 'Update saved trips']) {

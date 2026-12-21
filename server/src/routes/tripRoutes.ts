@@ -1,3 +1,4 @@
+import { disconnectUser } from '../socket';
 import { defaultTripCurrency } from '../services/tripCurrencyDefaults';
 import { assertMayCreateTrip, PastTripDateError } from '../services/tripCreationChecks';
 import { ensureUserInTrip, getFeatureFlag } from '../db';
@@ -118,7 +119,7 @@ router.use(bodyParser.json());
 router.use(authenticate);
 
 router.get('/:id/bundle', async (req, res) => {
-  res.set({ 'Cache-Control': 'private, no-cache', Vary: 'Authorization' });
+  res.set({ 'Cache-Control': 'private, no-store', Vary: 'Authorization' });
   if (!z.string().uuid().safeParse(req.params.id).success) { res.status(400).json({ error: 'Invalid trip' }); return; }
   try {
     if (!getEnvFlag('TRIP_BUNDLE_VERSIONING') || !(await isFeatureEnabled('trip_bundle', (req as any).user.userId))) { res.status(404).json({ error: 'Bundle unavailable' }); return; }
@@ -177,7 +178,8 @@ router.get('/share/invites/pending', async (req, res) => {
     const invites = await listPendingTripShareInvitesForUser(userId, email);
     res.json({ invites });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message || 'Unable to load pending invites' });
+    logError('[trips] pending invites failed', err);
+    res.status(500).json({ error: 'Unable to load pending invites' });
   }
 });
 
@@ -198,7 +200,8 @@ router.post('/share/invites/:inviteId/accept', async (req, res) => {
       res.status(400).json({ error: message });
       return;
     }
-    res.status(500).json({ error: message || 'Unable to accept invite' });
+    logError('[trips] invite accept failed', err);
+    res.status(500).json({ error: 'Unable to accept invite' });
   }
 });
 
@@ -218,7 +221,8 @@ router.post('/share/invites/:inviteId/reject', async (req, res) => {
       res.status(400).json({ error: message });
       return;
     }
-    res.status(500).json({ error: message || 'Unable to reject invite' });
+    logError('[trips] invite reject failed', err);
+    res.status(500).json({ error: 'Unable to reject invite' });
   }
 });
 
@@ -244,7 +248,8 @@ router.post('/share/invites/:token/accept', async (req, res) => {
       res.status(400).json({ error: message });
       return;
     }
-    res.status(500).json({ error: message || 'Unable to accept invite' });
+    logError('[trips] invite accept failed', err);
+    res.status(500).json({ error: 'Unable to accept invite' });
   }
 });
 
@@ -313,6 +318,7 @@ router.delete('/:id/share/followers/:followerUserId', async (req, res) => {
   const userId = (req as any).user.userId as string;
   try {
     await removeTripFollower(userId, req.params.id, req.params.followerUserId);
+    disconnectUser(req.params.followerUserId);
     res.status(204).send();
   } catch (err) {
     const message = (err as Error).message;
@@ -577,8 +583,18 @@ router.get('/:id', async (req, res) => {
     res.status(404).json({ error: 'Trip not found' });
     return;
   }
-  res.json({ ...trip, access: access.access });
+  // Followers do not receive private traveler expense coverage maps or private trip notes.
+  const payload = access.access === 'member'
+    ? { ...trip, access: access.access }
+    : { ...trip, coveredBy: {}, notes: null, access: access.access };
+  res.json(payload);
 });
+
+const MEMBER_ONLY_ACTIVITY_TYPES = new Set([
+  'ITINERARY_DRAFT_SHARED',
+  'FLIGHT_ADDED',
+  'LODGING_ADDED',
+]);
 
 router.get('/:id/activity', async (req, res) => {
   const userId = (req as any).user.userId as string;
@@ -598,7 +614,10 @@ router.get('/:id/activity', async (req, res) => {
   }
 
   const result = await listTripActivity(req.params.id, { limit, cursor });
-  const events = grouped ? aggregateTripActivity(result.events) : result.events;
+  const visibleEvents = access.access === 'member'
+    ? result.events
+    : result.events.filter((event) => !MEMBER_ONLY_ACTIVITY_TYPES.has(event.type));
+  const events = grouped ? aggregateTripActivity(visibleEvents) : visibleEvents;
   res.json({
     tripId: req.params.id,
     grouped,
@@ -950,6 +969,7 @@ router.delete('/:id', async (req, res) => {
 router.delete('/:id/follow', async (req, res) => {
   const userId = (req as any).user.userId as string;
   await unfollowTrip(userId, req.params.id);
+  disconnectUser(userId);
   res.status(204).send();
 });
 

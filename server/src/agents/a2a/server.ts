@@ -3,6 +3,7 @@
 // persistence around it.
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import express from 'express';
+import { offeredAgentScopes } from '../auth/scopes';
 import { DefaultRequestHandler, defaultServerCallContextBuilder, type ServerCallContext, type User } from '@a2a-js/sdk/server';
 import { agentCardHandler, jsonRpcHandler } from '@a2a-js/sdk/server/express';
 import type { CancelTaskRequest, GetTaskRequest, ListTasksRequest, ListTasksResponse, SendMessageRequest, Task, Message } from '@a2a-js/sdk';
@@ -63,7 +64,7 @@ const build = () => {
     { keepBusAliveStates: [] },
   );
   handlers = {
-    card: agentCardHandler({ agentCardProvider: async () => buildAgentCardJson() as never, cache: { maxAge: 300 } }),
+    card: agentCardHandler({ agentCardProvider: async () => buildAgentCardJson(await offeredAgentScopes()) as never, cache: { maxAge: 300 } }),
     rpc: jsonRpcHandler({
       requestHandler,
       // Authentication already ran: the grant is on the request. The SDK still wants a User.

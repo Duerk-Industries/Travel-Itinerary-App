@@ -39,6 +39,11 @@ export const createSocketServer = (httpServer: HttpServer): Server => {
   io.use(socketAuthMiddleware);
 
   io.on('connection', (socket) => {
+    // A connected client must not keep issuing reads after its session is revoked.
+    socket.use((_packet, next) => socketAuthMiddleware(socket, error => {
+      if (error) socket.disconnect(true);
+      next(error);
+    }));
     logInfo(`[socket] connected: ${socket.id} user=${socket.data.user?.id}`);
     if (socket.data.user?.id) void socket.join(`user:${socket.data.user.id}`);
     registerChatHandlers(io!, socket);
@@ -51,3 +56,8 @@ export const createSocketServer = (httpServer: HttpServer): Server => {
 
 /** Returns the active Socket.IO server instance (or null if not yet created). */
 export const getIo = (): Server | null => io;
+
+/** Closes a person's live connections, for example when a password change ends their sessions. */
+export const disconnectUser = (userId: string): void => {
+  io?.in(`user:${userId}`).disconnectSockets(true);
+};

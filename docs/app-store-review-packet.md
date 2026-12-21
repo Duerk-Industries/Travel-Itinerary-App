@@ -77,7 +77,7 @@ The app gives a group a shared source of truth before and during travel. It redu
 ### Setup
 
 1. Install the submitted build on a supported physical device and connect to the internet.
-2. Launch WanderBunnies and choose **Login**.
+2. Launch WanderBunnies and choose **Sign in**.
 3. Enter the reviewer credentials supplied in App Store Connect. The app supports email/password, Google sign-in, and Sign in with Apple when enabled.
 4. Use an account that is already verified and does not require an employee-controlled one-time code.
 5. Open the seeded demo trip from **Home**.

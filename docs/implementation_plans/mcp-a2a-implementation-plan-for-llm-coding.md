@@ -291,7 +291,7 @@ Built and tested on pg-mem and the Firestore emulator (`directApply`, `shareRequ
 
 - `itinerary:apply` and `share:manage` are now active scopes (all seven).
 - **Deviations.** The per-trip setting is its own record (`agent_trip_settings`), not a field on the trip or group. The delegation recheck runs immediately before `applyDraft`, not inside its transaction, so a revocation racing the very call can lose by milliseconds. Approvals for an all-trips grant are not revoked on a traveler's removal; live membership is checked on every call instead. A share request's approval claims it with a compare-and-swap (`pending → executing → executed`) and a retry returns the stored receipt.
-- Review screens: `/app/trips/<id>/share-requests/<id>` and `/app/trips/<id>/assistants` (`app/tabs/agentAccess.tsx`); Account → Privacy → Connected apps links to the second for apps holding `itinerary:apply` (web).
+- Review screens: `/app/trips/<id>/share-requests/<id>` and `/app/trips/<id>/assistants` (`app/tabs/agentAccess.tsx`); Account → Preferences → Connected apps links to the second for apps holding `itinerary:apply` (web).
 - New audit actions `AGENT_DRAFT_APPLIED`, `AGENT_DIRECT_APPLY_CHANGED`, `AGENT_SHARE_REQUESTED`, `AGENT_SHARE_DECIDED`; retention prunes share requests after 30 days.
 
 ---

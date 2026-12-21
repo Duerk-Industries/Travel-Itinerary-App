@@ -107,15 +107,25 @@ describe('ingestionMetricsService', () => {
 
     await svc.runIngestionMetricsTick();
 
-    const res = await request(app).get('/metrics').expect(200);
-    expect(res.text).toMatch(/# TYPE ingestion_jobs_by_state gauge/);
-    // Every gauge line carries an `instance` label merged in by the Prom
-    // renderer before the caller-supplied labels.
-    expect(res.text).toMatch(/ingestion_jobs_by_state\{instance="[^"]+",state="DEAD_LETTERED"\} 1/);
-    expect(res.text).toMatch(/ingestion_jobs_by_state\{instance="[^"]+",state="PENDING"\} 1/);
-    expect(res.text).toMatch(/# TYPE ingestion_dead_letter_depth gauge/);
-    expect(res.text).toMatch(/ingestion_dead_letter_depth\{instance="[^"]+"\} 1/);
-    expect(res.text).toMatch(/ingestion_pending_depth\{instance="[^"]+"\} 1/);
+    const prevSecret = process.env.METRICS_SCRAPE_SECRET;
+    process.env.METRICS_SCRAPE_SECRET = 'ingestion-metrics-test-secret';
+    try {
+      const res = await request(app)
+        .get('/metrics')
+        .set('Authorization', 'Bearer ingestion-metrics-test-secret')
+        .expect(200);
+      expect(res.text).toMatch(/# TYPE ingestion_jobs_by_state gauge/);
+      // Every gauge line carries an `instance` label merged in by the Prom
+      // renderer before the caller-supplied labels.
+      expect(res.text).toMatch(/ingestion_jobs_by_state\{instance="[^"]+",state="DEAD_LETTERED"\} 1/);
+      expect(res.text).toMatch(/ingestion_jobs_by_state\{instance="[^"]+",state="PENDING"\} 1/);
+      expect(res.text).toMatch(/# TYPE ingestion_dead_letter_depth gauge/);
+      expect(res.text).toMatch(/ingestion_dead_letter_depth\{instance="[^"]+"\} 1/);
+      expect(res.text).toMatch(/ingestion_pending_depth\{instance="[^"]+"\} 1/);
+    } finally {
+      if (prevSecret === undefined) delete process.env.METRICS_SCRAPE_SECRET;
+      else process.env.METRICS_SCRAPE_SECRET = prevSecret;
+    }
   });
 
   it('a later tick overwrites the previous gauge value (not cumulative)', async () => {

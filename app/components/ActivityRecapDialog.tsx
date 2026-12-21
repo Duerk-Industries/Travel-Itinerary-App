@@ -71,7 +71,7 @@ const ActivityRecapDialog: React.FC<Props> = ({ visible, activity, styles, theme
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.modalOverlay} testID="activity-recap-dialog">
-        <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={busy ? undefined : onClose} />
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close activity recap" style={styles.passengerOverlayBackdrop} onPress={busy ? undefined : onClose} />
         <View style={[styles.modalCard, themeStyle('components_ActivityRecapDialog_1', { surface: surface }, (theme ?? _styleTheme))]}>
 <ScrollView scrollPolicy="dialog">
           <Text style={[styles.sectionTitle, themeStyle('components_ActivityRecapDialog_2', { textColor: textColor }, (theme ?? _styleTheme))]}>Recap activity</Text>

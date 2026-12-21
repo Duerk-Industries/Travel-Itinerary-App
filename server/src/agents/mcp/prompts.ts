@@ -47,14 +47,14 @@ export const registerPrompts = (server: McpServer, auth: AgentAuth): void => {
 
     server.registerPrompt('save_places', {
       title: 'Save places to a trip draft',
-      description: 'Save places or spots from Google Maps, saved lists, or recommendations into a private draft.',
+      description: 'Save places the traveler names into a private draft.',
       argsSchema: z.object({
         tripId,
         places: z.string().max(2000).optional().describe('Optional list or description of places to save.'),
         day: z.string().max(40).optional().describe('Optional date (YYYY-MM-DD), day number, or "unscheduled" (default).'),
       }),
     }, ({ tripId: id, places, day }) => text(
-      `Save the requested places into a private draft on trip ${id} using save_places_to_draft.${day ? ` Target day: ${day}.` : ' Leave them unscheduled unless the traveler named a day.'}${places ? `\nPlaces to save: ${places}` : ''}\nFor each spot, include any free information you already know from Google Maps or search: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, optional placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and any extra notes. Omit fields you do not know rather than guessing or writing "N/A".`,
+      `Save the requested places into a private draft on trip ${id} using save_places_to_draft.${day ? ` Target day: ${day}.` : ' Leave them unscheduled unless the traveler named a day.'}${places ? `\nPlaces to save: ${places}` : ''}\nFor each spot, include what you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, optional placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and any extra notes. Omit fields you do not know rather than guessing or writing "N/A".`,
     ));
 
     server.registerPrompt('import_from_email', {
@@ -86,7 +86,7 @@ export const registerPrompts = (server: McpServer, auth: AgentAuth): void => {
       description: 'Read what travelers said about a draft and revise it.',
       argsSchema: z.object({ tripId, draftId: z.string().min(1).max(100) }),
     }, ({ tripId: id, draftId }) => text(
-      `Read the feedback on draft ${draftId} of trip ${id} with get_feedback. Keep what people liked, change what they reacted badly to, do not suggest again what they dismissed, answer the questions they answered, and keep anything they edited themselves in the app. Then use revise_itinerary (or propose_itinerary for a larger rewrite) based on the latest revision, and say what you changed.`,
+      `Read the feedback on draft ${draftId} of trip ${id} with get_feedback. Keep what people liked, change what they reacted badly to, do not suggest again what they dismissed, answer the questions they answered, and keep anything they edited themselves in the app. If the draft is shared, first make your own private copy with fork_itinerary_draft. Then use revise_itinerary (or propose_itinerary for a larger rewrite) based on the latest revision, say what you changed, and give the traveler the review link so they can share the new version.`,
     ));
   }
 };

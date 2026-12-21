@@ -1,14 +1,14 @@
 import express from 'express';
 import request from 'supertest';
 jest.mock('../src/auth', () => ({ authenticate: (req: any, res: any, next: any) => { if (!req.headers.authorization) return res.status(401).end(); req.user = { userId: 'viewer' }; next(); } }));
-jest.mock('../src/db', () => ({ ensureUserCanReadTrip: jest.fn(async () => ({ access: 'member' })), getLodgingById: jest.fn() }));
+jest.mock('../src/db', () => ({ ensureUserInTrip: jest.fn(async () => ({ groupId: 'group' })), getLodgingById: jest.fn() }));
 jest.mock('../src/services/planningPointsService', () => ({ getPlanningDayPoints: jest.fn(async () => [{ id: 'stop', kind: 'activity', title: 'Stored stop', address: 'Stored location', lat: 48.86, lng: 2.33, coordinateSource: 'catalog' }]) }));
 jest.mock('../src/services/entitlementService', () => ({ isFeatureEnabled: jest.fn(async () => true) }));
 jest.mock('../src/services/httpRateLimitService', () => ({ ...jest.requireActual('../src/services/httpRateLimitService'), reserveMapRenderRateLimit: jest.fn(async () => undefined) }));
 jest.mock('../src/apis/usageLimiter', () => ({ ...jest.requireActual('../src/apis/usageLimiter'), reserveApiUsageOrThrow: jest.fn(async () => undefined) }));
 jest.mock('../src/apis/providerBudgeting', () => ({ recordProviderRequestCost: jest.fn(async () => undefined) }));
 import router from '../src/routes/staticMapRoutes';
-import { ensureUserCanReadTrip } from '../src/db';
+import { ensureUserInTrip } from '../src/db';
 import { getPlanningDayPoints } from '../src/services/planningPointsService';
 import { isFeatureEnabled } from '../src/services/entitlementService';
 import { reserveApiUsageOrThrow } from '../src/apis/usageLimiter';
@@ -17,11 +17,11 @@ const path = '/maps/trip-day?tripId=11111111-1111-4111-8111-111111111111&dayDate
 const auth = { Authorization: 'Bearer test' };
 beforeEach(() => { jest.clearAllMocks(); process.env.GOOGLE_STATIC_MAPS_API_KEY = 'server-only-map-key'; });
 afterEach(() => { jest.restoreAllMocks(); });
-it('requires authentication and server-owned trip context before provider work', async () => {
+it('requires authentication and trip membership before provider work', async () => {
   const provider = jest.spyOn(globalThis, 'fetch');
   await request(app).get(path).expect(401);
   await request(app).get('/maps/trip-day?points=[]').set(auth).expect(400);
-  jest.mocked(ensureUserCanReadTrip).mockResolvedValueOnce(null);
+  jest.mocked(ensureUserInTrip).mockResolvedValueOnce(null);
   await request(app).get(path).set(auth).expect(403);
   expect(provider).not.toHaveBeenCalled(); expect(getPlanningDayPoints).not.toHaveBeenCalled();
 });

@@ -6,23 +6,29 @@
     <meta name="description" content="WanderBunnies Cookie and Device Storage Notice">
     <title>Cookie Notice - WanderBunnies</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 800px; margin: 0 auto; padding: 40px 20px; background-color: #f9fafb; }
-        h1 { color: #111827; border-bottom: 2px solid #e5e7eb; padding-bottom: 10px; }
-        h2 { color: #1f2937; margin-top: 30px; }
-        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
-        th, td { border: 1px solid #e5e7eb; padding: 12px; text-align: left; }
-        th { background-color: #f3f4f6; }
-        .footer { margin-top: 50px; font-size: 0.9em; color: #6b7280; text-align: center; border-top: 1px solid #e5e7eb; padding-top: 20px; }
+        :root { color-scheme: light dark; --text: #263238; --heading: #111827; --muted: #5b6875; --border: #dbe3ec; --head-bg: #eef4fb; --bg: #ffffff; --surface: #f8fafc; --link: #1d4ed8; --note-bg: #fff7ed; --note-border: #f97316; --code-bg: #eef4fb; }
+        @media (prefers-color-scheme: dark) { :root { --text: #e2e8f0; --heading: #f8fafc; --muted: #94a3b8; --border: #334155; --head-bg: #1e293b; --bg: #0f172a; --surface: #1e293b; --link: #93c5fd; --note-bg: #3b2410; --note-border: #fb923c; --code-bg: #1e293b; } }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.65; color: var(--text); background: var(--bg); max-width: 900px; margin: 0 auto; padding: 32px 16px; }
+        h1 { color: var(--heading); border-bottom: 2px solid var(--border); padding-bottom: 10px; }
+        h2 { color: var(--heading); margin-top: 34px; }
+        h3 { color: var(--heading); margin-top: 24px; }
+        p, li { max-width: 80ch; }
+        a { color: var(--link); }
+        code { background: var(--code-bg); padding: 2px 5px; border-radius: 4px; font-size: .92em; }
+        table { width: 100%; border-collapse: collapse; margin: 18px 0 24px; display: block; overflow-x: auto; }
+        th, td { border: 1px solid var(--border); padding: 10px; text-align: left; vertical-align: top; }
+        th { background: var(--head-bg); color: var(--heading); }
+        .footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: .92em; }
     </style>
 </head>
 <body>
     <h1>Cookie Notice</h1>
-    <p>Last Updated: October 9, 2026</p>
+    <p><strong>WanderBunnies</strong> — Last updated: December 21, 2026</p>
 
-    <p>This notice explains how Tristan Duerk, doing business as WanderBunnies, uses browser local storage, mobile application storage, cookies, and similar device technologies when you use the Service.</p>
+    <p>This notice explains how Tristan Duerk, doing business as WanderBunnies, uses browser local storage, encrypted mobile secure storage, mobile application storage, cookies, and similar device technologies when you use the Service.</p>
 
     <h2>1. Technologies we use</h2>
-    <p>Cookies are small data files stored by a browser. Browser local storage and mobile AsyncStorage also save information on your device, but are technically different from cookies. WanderBunnies currently relies primarily on local storage or AsyncStorage for session continuity, preferences, and pending app activity. Enabled security or diagnostics providers may use their own cookies or similar identifiers.</p>
+    <p>Cookies are small data files stored by a browser. Browser local storage, mobile secure storage (Expo SecureStore, backed by the iOS Keychain and Android Keystore), and mobile AsyncStorage also save information on your device, though they are technically different from cookies. WanderBunnies stores mobile sign-in sessions in Expo SecureStore (with a credential-free installation marker so reinstalled apps do not reuse old Keychain sessions) and uses browser local storage or AsyncStorage for web session continuity, preferences, and pending app activity. Enabled security or diagnostics providers may use their own cookies or similar identifiers.</p>
 
     <h2>2. Storage inventory</h2>
     <table>
@@ -35,9 +41,9 @@
         </thead>
         <tbody>
             <tr>
-                <td><code>stp.session</code> and <code>stp.session.token</code></td>
+                <td><code>stp.session</code> and <code>stp.session.token</code> (browser local storage on web; Expo SecureStore on mobile)</td>
                 <td>Strictly necessary authentication, account context, and session continuity.</td>
-                <td>Normally up to 12 hours, until logout, or until the stored session is invalidated.</td>
+                <td>Up to 30 days, until logout, or until the stored session is invalidated (such as on password change or app reinstall).</td>
             </tr>
             <tr>
                 <td><code>stp.session.lastTripByEmail</code></td>
@@ -47,12 +53,17 @@
             <tr>
                 <td><code>stp.session.asyncItinerary</code></td>
                 <td>Preserves the status of pending or recently completed AI itinerary activity across refreshes.</td>
-                <td>Until the activity is cleared, account cleanup, or clearing application storage.</td>
+                <td>Until the activity is cleared, logout, account cleanup, or clearing application storage.</td>
+            </tr>
+            <tr>
+                <td><code>stp.assistantChatHistory.&lt;userId&gt;</code></td>
+                <td>Saves your on-device guide chat conversation locally on this browser so you can resume it across refreshes. Contents stay on your device and are not sent to WanderBunnies servers.</td>
+                <td>Until you clear the conversation, sign out, or clear website data.</td>
             </tr>
             <tr>
                 <td>Preference, follow-code, and pending-write storage</td>
                 <td>Remembers display choices, followed trips, pending invitations, and offline or pending changes needed for requested functionality.</td>
-                <td>Until the associated choice or activity is removed or application storage is cleared.</td>
+                <td>Until the associated choice or activity is removed, logout (for user-scoped items), or clearing application storage.</td>
             </tr>
             <tr>
                 <td><code>wanderbunnies:public-reaction:…</code> in local storage</td>
@@ -92,8 +103,6 @@
     <p>Questions may be sent to <a href="mailto:support@wander-bunnies.com">support@wander-bunnies.com</a>. See the <a href="/privacy.html">Privacy Notice</a> for information about personal-data processing and your rights.</p>
     <p><a href="/terms.html">Consumer Terms</a> · <a href="/withdrawal.html">Withdrawal Form</a> · <a href="/content-moderation.html">Content Moderation Procedure</a> · <a href="/privacy-choices.html">Your Privacy Choices</a></p>
 
-    <div class="footer">
-        &copy; 2026 WanderBunnies · Owned and operated by Tristan Duerk
-    </div>
+    <div class="footer">&copy; 2026 WanderBunnies · Owned and operated by Tristan Duerk</div>
 </body>
 </html>

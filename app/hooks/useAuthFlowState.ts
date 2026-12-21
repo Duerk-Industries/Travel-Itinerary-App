@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ApiClientError, requestJson } from '../utils/apiClient';
+import { newPasswordProblem } from '../utils/passwordPolicy';
 
 export type PasswordSetupForm = {
   newPassword: string;
@@ -45,6 +46,7 @@ export const useAuthFlowState = ({ backendUrl, userToken }: UseAuthFlowStatePara
   const [deferFirstLoginRedirect, setDeferFirstLoginRedirect] = useState(false);
   const [showResendConfirmation, setShowResendConfirmation] = useState(false);
   const [resendConfirmationLoading, setResendConfirmationLoading] = useState(false);
+  const [passwordResetLoading, setPasswordResetLoading] = useState(false);
   const [requirePasswordSetup, setRequirePasswordSetup] = useState(false);
   const [passwordSetupLoading, setPasswordSetupLoading] = useState(false);
   const [passwordSetupForm, setPasswordSetupForm] = useState<PasswordSetupForm>(EMPTY_PASSWORD_FORM);
@@ -73,9 +75,8 @@ export const useAuthFlowState = ({ backendUrl, userToken }: UseAuthFlowStatePara
     if (passwordSetupForm.newPassword !== passwordSetupForm.newPasswordConfirm) {
       return { ok: false, error: 'Passwords do not match' };
     }
-    if (passwordSetupForm.newPassword.trim().length < 6) {
-      return { ok: false, error: 'New password must be at least 6 characters' };
-    }
+    const problem = newPasswordProblem(passwordSetupForm.newPassword);
+    if (problem) return { ok: false, error: problem };
     setPasswordSetupLoading(true);
     try {
       await requestJson(`${backendUrl}/api/account/password`, {
@@ -132,8 +133,29 @@ export const useAuthFlowState = ({ backendUrl, userToken }: UseAuthFlowStatePara
     [backendUrl]
   );
 
+  /** Emails a reset link. The answer is the same whether or not the account exists. */
+  const requestPasswordReset = useCallback(
+    async (identifier: string): Promise<AuthActionResult<{ message: string }>> => {
+      if (!identifier.trim()) return { ok: false, error: 'Enter your email or username first.' };
+      setPasswordResetLoading(true);
+      try {
+        const data = await requestJson<{ message?: string }>(`${backendUrl}/api/web-auth/password-reset/request`, {
+          method: 'POST',
+          body: { identifier: identifier.trim() },
+        });
+        return { ok: true, message: data?.message || 'If an account exists, we sent a link to its email address.' };
+      } catch (err) {
+        return { ok: false, error: (err as Error).message || 'The link could not be sent. Please try again.' };
+      } finally {
+        setPasswordResetLoading(false);
+      }
+    },
+    [backendUrl]
+  );
+
   return {
     // state
+    passwordResetLoading,
     deferFirstLoginRedirect,
     showResendConfirmation,
     resendConfirmationLoading,
@@ -159,5 +181,6 @@ export const useAuthFlowState = ({ backendUrl, userToken }: UseAuthFlowStatePara
     // actions
     completeInitialPasswordSetup,
     resendConfirmationEmail,
+    requestPasswordReset,
   };
 };

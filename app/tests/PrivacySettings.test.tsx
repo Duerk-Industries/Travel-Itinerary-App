@@ -1,12 +1,33 @@
 /** @jest-environment jsdom */
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Linking, Platform } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Linking, Platform, Share } from 'react-native';
 import { AccountPrivacySettings, PrivacyChoiceDialog } from '../components/PrivacySettings';
 import type { PrivacyController } from '../hooks/usePrivacyConsent';
 import { getAppTheme } from '../theme/theme';
 
 const theme = getAppTheme('light', 'light');
+
+describe('account export scope', () => {
+  const originalOS = Platform.OS;
+  afterEach(() => { Platform.OS = originalOS; jest.restoreAllMocks(); });
+  it.each(['account switch', 'unmount'])('does not share a delayed private export after %s', async mode => {
+    Platform.OS = 'ios';
+    let finish!: (data: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: () => pending } as Response);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+    const props = { privacy: controller(), backendUrl: 'https://api.test', token: 'account-a', theme };
+    const view = render(<AccountPrivacySettings {...props} />);
+    fireEvent.press(view.getByTestId('privacy-export-data'));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    if (mode === 'unmount') view.unmount();
+    else view.rerender(<AccountPrivacySettings {...props} token="account-b" />);
+    await act(async () => { finish({ email: 'private-account-a@example.com' }); });
+    expect(share).not.toHaveBeenCalled();
+    if (mode !== 'unmount') expect(view.queryByTestId('privacy-export-result')).toBeNull();
+  });
+});
 const flattenStyle = (style: any): Record<string, any> => Array.isArray(style)
   ? Object.assign({}, ...style.map(flattenStyle))
   : (style ?? {});
@@ -35,6 +56,20 @@ const controller = (overrides: Partial<PrivacyController> = {}): PrivacyControll
 });
 
 describe('PrivacyChoiceDialog', () => {
+  it('does not carry preselected optional choices into another account', async () => {
+    const first = controller();
+    const view = render(<PrivacyChoiceDialog privacy={first} token="account-a" backendUrl="http://api.test" theme={theme} />);
+    fireEvent.press(view.getByText('Customize'));
+    fireEvent(view.getByLabelText('Detailed diagnostics'), 'onValueChange', true);
+    const second = controller();
+    view.rerender(<PrivacyChoiceDialog privacy={second} token="account-b" backendUrl="http://api.test" theme={theme} />);
+    expect(view.queryByText('Save choices')).toBeNull();
+    fireEvent.press(view.getByText('Customize'));
+    expect(view.getByLabelText('Detailed diagnostics').props.value).toBe(false);
+    fireEvent.press(view.getByText('Save choices'));
+    await waitFor(() => expect(second.save).toHaveBeenCalledWith({ productAnalytics: false, optionalDiagnostics: false }));
+    expect(first.save).not.toHaveBeenCalled();
+  });
   it('offers equal accept, reject and customize actions and records refusal for both purposes', async () => {
     const privacy = controller();
     const view = render(<PrivacyChoiceDialog privacy={privacy} backendUrl="http://api.test" theme={theme} />);

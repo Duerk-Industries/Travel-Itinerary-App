@@ -26,6 +26,8 @@ export interface AgentAuth {
   grantId: string;
   clientId: string;
   clientName: string | null;
+  clientVerified?: boolean;
+  redirectHost?: string | null;
   scopes: AgentScope[];
   tripIds: string[];
   allTrips: boolean;
@@ -146,6 +148,8 @@ export const authenticateAgentFor = (target: AgentResource) => async (req: Reque
       grantId: grant.id,
       clientId: grant.clientId,
       clientName: grant.clientName,
+      clientVerified: Boolean(grant.clientVerified),
+      redirectHost: grant.redirectHost ?? null,
       scopes,
       tripIds: [...grant.tripIds],
       allTrips: grant.allTrips,

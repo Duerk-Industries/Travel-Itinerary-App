@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { app } from '../../src/app';
 import * as db from '../../src/db';
-import { buildTripContext, TRIP_CONTEXT_SCHEMA, UNTRUSTED_TEXT_NOTICE } from '../../src/agents/core/tripContextService';
+import { buildTripContext, redactItinerary, TRIP_CONTEXT_SCHEMA, UNTRUSTED_TEXT_NOTICE } from '../../src/agents/core/tripContextService';
 import { futureDateString, futureDateStringPlusDays, makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
 import { addTripMember } from '../providerRows';
 
@@ -20,6 +20,20 @@ const SECRETS = {
   passengerName: 'Passenger Zzlastname',
   cost: 987654,
 };
+
+it('omits every booking note and structured secret while retaining disclosed activity notes', () => {
+  const payload = {
+    schema: 'wb-itinerary/v1', tripId: 'test', days: [{ dayNumber: 1, date: null, items: [{ ref: 'walk', kind: 'activity', title: 'Walk', notes: 'Public planning text' }] }],
+    bookings: ['lodging', 'transfer', 'car_rental'].map(kind => ({ kind, ref: kind, title: kind, notes: `PRIVATE-${kind}`, reference: 'CONFIDENTIAL', source: { kind: 'email', messageId: 'PRIVATE-MESSAGE' }, cost: 123 })),
+  } as unknown as import('../../src/types').WbItinerary;
+  for (const includeCosts of [false, true]) {
+    const redacted = redactItinerary(payload, includeCosts);
+    const json = JSON.stringify(redacted);
+    expect(json).not.toMatch(/PRIVATE-|CONFIDENTIAL/);
+    expect(json).toContain('Public planning text');
+    expect(redacted.bookings?.[0].cost).toBe(includeCosts ? 123 : undefined);
+  }
+});
 
 describe('trip context DTO', () => {
   let ownerId: string; let memberId: string; let tripId: string; let ownerToken: string;

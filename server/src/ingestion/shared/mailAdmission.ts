@@ -303,11 +303,12 @@ export const deleteUserMailAdmissionData = async (userId: string): Promise<void>
   await ensureMailAdmissionSchema();
   if (firebase()) {
     const db = getFirebaseDb();
-    // Revoke first so no new delivery can be attributed during cleanup.
+    // Remove the alias before its owner pointer, so a partial failure leaves
+    // enough information for the next cleanup attempt to find the alias.
     const owner = db.collection('ingestion_alias_owners').doc(userId);
     const previous = await owner.get();
-    await owner.delete();
     if (previous.exists) await db.collection('ingestion_aliases').doc(String(previous.data()!.tokenHash)).delete();
+    await owner.delete();
     for (;;) {
       const docs = await db.collection('ingestion_mail_receipts').where('userId', '==', userId).limit(100).get();
       if (docs.empty) break;

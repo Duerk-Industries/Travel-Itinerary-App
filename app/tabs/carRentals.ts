@@ -11,6 +11,7 @@ import {
 } from '../utils/itineraryStatus';
 
 export type CarRental = PlanningCoordinates & {
+  privateFieldsHidden?: boolean;
   currency?: string | null;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
@@ -103,6 +104,7 @@ export const buildCarRentalFromDraft = (
 };
 
 export const normalizeCarRentalFromApi = (r: any): CarRental => ({
+  privateFieldsHidden: r.privateFieldsHidden === true,
   currency: r.currency,
   conversionCurrency: r.conversionCurrency,
   conversionStatus: r.conversionStatus,

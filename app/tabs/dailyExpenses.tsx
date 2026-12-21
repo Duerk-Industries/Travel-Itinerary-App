@@ -704,7 +704,7 @@ const DailyExpensesTab: React.FC<DailyExpensesTabProps> = ({
             disabled={receiptParsing || readOnly}
             testID="expense-scan-receipt-button"
           >
-            <Text style={styles.buttonText}>{receiptParsing ? 'Scanning...' : 'Scan Receipt'}</Text>
+            <Text style={styles.buttonText}>{receiptParsing ? 'Scanning…' : 'Scan Receipt'}</Text>
           </TouchableOpacity>
         ) : null}
         {canImportExpenses ? (

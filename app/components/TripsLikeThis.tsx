@@ -2,10 +2,11 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Linking, TouchableOpacity, View } from 'react-native';
+import { AppState, TouchableOpacity, View } from 'react-native';
 import { ThemedText as Text } from './ThemedText';
 import { randomUUID } from 'expo-crypto';
 import type { PublicTripInspiration, SharedActivityTemplate } from '../../server/src/types';
+import { isSafeHttpUrl, openSafeExternalUrl, resolveSafeBackendPathUrl } from '../utils/safeExternalUrl';
 
 export default function TripsLikeThis({ tripId, date, backendUrl, headers, onAdded }: {
   tripId: string; date: string; backendUrl: string; headers: Record<string, string>; onAdded: () => void;
@@ -92,18 +93,25 @@ export default function TripsLikeThis({ tripId, date, backendUrl, headers, onAdd
     <Text style={themeStyle('components_TripsLikeThis_2', {  }, _styleTheme)}>Trips like this</Text>
     <Text tone="muted">Ideas shared by public blogs visiting the same destination. Copies are proposed activities; check current opening hours and availability.</Text>
     {notice?.scope === scope && <Text accessibilityRole="alert" accessibilityLiveRegion="polite">{notice.text}</Text>}
-    {sharedTrips.map(source => <View key={`${source.username}/${source.tripSlug}`} style={themeStyle('components_TripsLikeThis_3', {  }, _styleTheme)}>
-      <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(`${backendUrl}${source.sourcePath}`)} style={themeStyle('components_TripsLikeThis_4', {  }, _styleTheme)}><Text tone="link" style={themeStyle('components_TripsLikeThis_5', {  }, _styleTheme)}>{source.title} · Source blog</Text></TouchableOpacity>
+    {sharedTrips.map(source => {
+      const sourceBlogUrl = resolveSafeBackendPathUrl(backendUrl, source.sourcePath);
+      return <View key={`${source.username}/${source.tripSlug}`} style={themeStyle('components_TripsLikeThis_3', {  }, _styleTheme)}>
+      {sourceBlogUrl ? (
+        <TouchableOpacity accessibilityRole="link" onPress={() => void openSafeExternalUrl(sourceBlogUrl)} style={themeStyle('components_TripsLikeThis_4', {  }, _styleTheme)}><Text tone="link" style={themeStyle('components_TripsLikeThis_5', {  }, _styleTheme)}>{source.title} · Source blog</Text></TouchableOpacity>
+      ) : (
+        <Text style={themeStyle('components_TripsLikeThis_5', {  }, _styleTheme)}>{source.title}</Text>
+      )}
       {source.activities.map(activity => {
         const identity = `${scope}:${source.username}/${source.tripSlug}/${activity.id}`;
         return <View key={activity.id} style={themeStyle('components_TripsLikeThis_6', {  }, _styleTheme)}><Text>{activity.name} · {activity.activityType} · about {activity.duration}</Text>
-          {activity.sourceUrl && <TouchableOpacity accessibilityRole="link" style={themeStyle('components_TripsLikeThis_7', {  }, _styleTheme)} onPress={() => void Linking.openURL(activity.sourceUrl!)}><Text tone="link">Catalog source</Text></TouchableOpacity>}
+          {isSafeHttpUrl(activity.sourceUrl) && <TouchableOpacity accessibilityRole="link" style={themeStyle('components_TripsLikeThis_7', {  }, _styleTheme)} onPress={() => void openSafeExternalUrl(activity.sourceUrl)}><Text tone="link">Catalog source</Text></TouchableOpacity>}
           <TouchableOpacity accessibilityRole="button" disabled={pending === identity} style={themeStyle('components_TripsLikeThis_8', {  }, _styleTheme)}
             onPress={() => void (added[identity] ? undo(identity) : copy(source, activity))}>
             <Text tone="link">{pending === identity ? 'Saving…' : added[identity] ? 'Added · Undo' : `Copy to ${date}`}</Text>
           </TouchableOpacity></View>;
       })}
-    </View>)}
+    </View>;
+    })}
     <TouchableOpacity accessibilityRole="button" onPress={() => void load(scope)} style={themeStyle('components_TripsLikeThis_9', {  }, _styleTheme)}><Text tone="link">Refresh shared trips</Text></TouchableOpacity>
   </View>;
 }

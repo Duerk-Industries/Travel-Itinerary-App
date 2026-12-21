@@ -1,3 +1,4 @@
+import { disconnectUser } from '../socket';
 import { COHORT_FEATURES, cohortSchema, cohortSettingKey, clearCohortCache } from '../services/featureCohorts';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
@@ -31,13 +32,15 @@ import {
 } from '../db';
 import {
   getPrivacyRightsRequest,
+  getErasureJob,
   listErasureJobs,
   listPrivacyRightsRequests,
   listProviderInvoiceRecords,
   savePrivacyRightsRequest,
+  saveErasureJob,
   upsertProviderInvoiceRecord,
 } from '../db';
-import { computeRightsDueDate, subjectHash as privacySubjectHash } from '../services/privacyRightsService';
+import { computeRightsDueDate, MAX_ERASURE_ATTEMPTS, runErasureJob, subjectHash as privacySubjectHash } from '../services/privacyRightsService';
 import type { PrivacyJurisdiction, PrivacyRightsRequest, PrivacyRightsRequestType } from '../types';
 import { buildCostLedgerReport } from '../services/costLedgerReportService';
 import { CSV_VIEWS, getAnalyticsReport, getReliabilityReport, isReportWindow, renderReportCsv } from '../analytics/reportService';
@@ -1353,6 +1356,7 @@ router.post('/users/bulk-role', async (req, res) => {
       }
       const previousRole = await getUserRole(targetId);
       await setUserRole(targetId, role);
+      disconnectUser(targetId);
       if (role === 'admin') {
         await setUserTier(targetId, 'pro', 'admin', actorId, 'Admin users are automatically assigned Pro tier');
       }
@@ -1395,6 +1399,7 @@ router.patch('/users/:userId/role', async (req, res) => {
     }
     const previousRole = await getUserRole(targetId);
     await setUserRole(targetId, role);
+    disconnectUser(targetId);
     if (role === 'admin') {
       await setUserTier(targetId, 'pro', 'admin', actorId, 'Admin users are automatically assigned Pro tier');
     }
@@ -2376,13 +2381,35 @@ router.get('/analytics/export.csv', async (req, res) => {
 router.get('/privacy/erasure-jobs', async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status : undefined;
   try {
-    const jobs = await listErasureJobs({ status, limit: 200 });
+    const needsAttention = req.query.needsAttention === 'true';
+    const jobs = await listErasureJobs({ status: needsAttention ? 'failed' : status, ...(needsAttention ? { minAttempts: MAX_ERASURE_ATTEMPTS, oldestFirst: true } : {}), limit: 200 });
     // Raw user IDs never leave the server; pending jobs still hold one for retries.
-    res.json({ jobs: jobs.map(({ userId: _userId, ...job }) => job) });
+    res.json({ jobs: jobs.map(({ userId: _userId, ...job }) => ({ ...job, needsAttention: job.status !== 'completed' && job.attempts >= MAX_ERASURE_ATTEMPTS })) });
   } catch (err) {
     logError('[admin] erasure job list failed', err);
     res.status(500).json({ error: 'Failed to list erasure jobs' });
   }
+});
+
+router.post('/privacy/erasure-jobs/:id/retry', async (req, res) => {
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (!reason || reason.length > 500) { res.status(400).json({ error: 'A reason of up to 500 characters is required.' }); return; }
+  const job = await getErasureJob(req.params.id);
+  if (!job) { res.status(404).json({ error: 'Erasure job not found.' }); return; }
+  if (!job.userId || job.status === 'completed' || job.attempts < MAX_ERASURE_ATTEMPTS) {
+    res.status(409).json({ error: 'Only exhausted erasure jobs can be resumed.' }); return;
+  }
+  await writeAuditLog({
+    actorUserId: (req as typeof req & { user: TokenPayload }).user.userId,
+    action: 'PRIVACY_ERASURE_REQUESTED',
+    afterState: { jobId: job.id, scope: job.scope, operation: 'resume_exhausted' },
+    reason,
+  });
+  // Completed steps stay completed; only the failed/pending work runs again.
+  const pending = { ...job, attempts: 0, status: 'pending' as const };
+  await saveErasureJob(pending);
+  const { userId: _userId, ...result } = await runErasureJob(pending);
+  res.status(result.status === 'completed' ? 200 : 202).json(result);
 });
 
 // ---------------------------------------------------------------------------

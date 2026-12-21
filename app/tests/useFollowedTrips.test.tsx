@@ -11,6 +11,8 @@ const loadFollowCodesMock = jest.fn(() => ({}));
 const saveFollowCodesMock = jest.fn();
 const loadFollowPayloadsMock = jest.fn(() => ({}));
 const saveFollowPayloadsMock = jest.fn();
+const clearFollowStorageMock = jest.fn();
+const clearFollowStorageAsyncMock = jest.fn(async () => undefined);
 
 jest.mock('../tabs/follow', () => ({
   fetchFollowedTripsApi: (backendUrl: string, headers: Record<string, string>) =>
@@ -19,6 +21,8 @@ jest.mock('../tabs/follow', () => ({
   saveFollowCodes: (codes: Record<string, string>) => saveFollowCodesMock(codes),
   loadFollowPayloads: () => loadFollowPayloadsMock(),
   saveFollowPayloads: (payloads: Record<string, unknown>) => saveFollowPayloadsMock(payloads),
+  clearFollowStorage: () => clearFollowStorageMock(),
+  clearFollowStorageAsync: () => clearFollowStorageAsyncMock(),
 }));
 
 import { useFollowedTrips, pendingFollowCodeStorageKey } from '../hooks/useFollowedTrips';
@@ -35,6 +39,8 @@ describe('useFollowedTrips', () => {
     loadFollowPayloadsMock.mockReset().mockReturnValue({});
     saveFollowCodesMock.mockReset();
     saveFollowPayloadsMock.mockReset();
+    clearFollowStorageMock.mockReset();
+    clearFollowStorageAsyncMock.mockReset().mockResolvedValue(undefined);
     fetchMock = jest.fn();
     (globalThis as any).fetch = fetchMock;
   });
@@ -117,7 +123,7 @@ describe('useFollowedTrips', () => {
       useFollowedTrips({ backendUrl: BACKEND, userToken: null })
     );
     const msg = await result.current.handleFollowTripByCode('CODE1');
-    expect(msg).toBe('You need to be logged in');
+    expect(msg).toBe('You need to be signed in');
   });
 
   it('handleFollowTripByCode POSTs to /api/trips/follow and refreshes the list on success', async () => {
@@ -216,5 +222,7 @@ describe('useFollowedTrips', () => {
     expect(result.current.followCodes).toEqual({});
     expect(result.current.followCodePayloads).toEqual({});
     expect(result.current.pendingFollowCode).toBeNull();
+    expect(clearFollowStorageMock).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(pendingFollowCodeStorageKey)).toBeNull();
   });
 });

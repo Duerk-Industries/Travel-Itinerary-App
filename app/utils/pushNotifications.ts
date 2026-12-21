@@ -14,11 +14,13 @@ import { resolveBackendUrl } from './backendUrl';
 // Best-effort throughout: a permission denial, a missing EAS project id, or a network hiccup here
 // must never block login or crash the app — push registration is a nice-to-have layered on top of
 // a session that already works without it.
-export const registerForPushNotificationsAsync = async (authToken: string | null): Promise<boolean> => {
-  if (Platform.OS === 'web' || !authToken) return false;
+export const registerForPushNotificationsAsync = async (authToken: string | null, options: { backendUrl?: string; isCurrent?: () => boolean } = {}): Promise<boolean> => {
+  const isCurrent = options.isCurrent ?? (() => true);
+  if (Platform.OS === 'web' || !authToken || !isCurrent()) return false;
 
   try {
     const Notifications = await import('expo-notifications');
+    if (!isCurrent()) return false;
 
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
@@ -27,22 +29,24 @@ export const registerForPushNotificationsAsync = async (authToken: string | null
       });
     }
 
+    if (!isCurrent()) return false;
     const existing = await Notifications.getPermissionsAsync();
+    if (!isCurrent()) return false;
     let status = existing.status;
     if (status !== 'granted') {
       const requested = await Notifications.requestPermissionsAsync();
       status = requested.status;
     }
-    if (status !== 'granted') return false;
+    if (status !== 'granted' || !isCurrent()) return false;
 
     const projectId = (Constants.expoConfig?.extra as any)?.eas?.projectId;
     if (!projectId) return false;
 
     const tokenResponse = await Notifications.getExpoPushTokenAsync({ projectId });
     const pushToken = tokenResponse.data;
-    if (!pushToken) return false;
+    if (!pushToken || !isCurrent()) return false;
 
-    const backendUrl = resolveBackendUrl({
+    const backendUrl = options.backendUrl ?? resolveBackendUrl({
       appConfigured: (Constants.expoConfig?.extra as any)?.backendUrl,
       envConfigured:
         (typeof process !== 'undefined' &&
@@ -69,7 +73,7 @@ export const registerForPushNotificationsAsync = async (authToken: string | null
         deviceLabel: `${Platform.OS} ${Platform.Version ?? ''}`.trim(),
       }),
     });
-    return response.ok;
+    return response.ok && isCurrent();
   } catch {
     // Swallowed deliberately — see the best-effort note above. Nothing here is worth surfacing to
     // the user; a failed registration just means this device falls back to no real-time delivery

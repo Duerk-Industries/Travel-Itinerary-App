@@ -1,3 +1,4 @@
+import { followerPlanningResponse } from '../services/followerPlanningService';
 import { Router } from 'express';
 import bodyParser from 'body-parser';
 import { authenticate } from '../auth';
@@ -17,6 +18,7 @@ import { applyVoteSummary } from '../services/itemVoteService';
 import { rateItem } from '../services/itemRatingService';
 import { itemRatingDto } from './itemRatingDto';
 import { readDto } from '../utils/dtoParse';
+import { checkTripPeople, TripPeopleError } from '../utils/tripPeople';
 import { createLodgingDto, updateLodgingDto } from './lodgingDtos';
 
 // Lodgings API: CRUD for lodgings scoped to the authenticated user / their group trips.
@@ -30,7 +32,7 @@ router.get('/', async (req, res) => {
   const lodgings = await listLodgings(userId, tripId);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'lodging', lodgings as any[]);
-    res.json(withVotes);
+    res.json(await followerPlanningResponse(userId, 'lodging', withVotes));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -46,7 +48,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'lodging', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? merged : lodgings);
+  res.json(await followerPlanningResponse(userId, 'lodging', merged.length ? merged : lodgings));
 });
 
 router.post('/', async (req, res) => {
@@ -76,7 +78,19 @@ router.post('/', async (req, res) => {
     console.error('Failed to fetch image for lodging:', error);
   }
   // Preserve legacy fallback: when traveler ids are omitted, inherit paidBy.
-  const travelerIds = dto.travelerIds.length ? dto.travelerIds : dto.paidBy;
+  let paidBy: string[];
+  let travelerIds: string[];
+  try {
+    const people = await checkTripPeople(tripGroup.groupId, userId, {
+      paidBy: dto.paidBy.map(String),
+      travelerIds: (dto.travelerIds.length ? dto.travelerIds : dto.paidBy).map(String),
+    });
+    paidBy = people.paidBy ?? [];
+    travelerIds = people.travelerIds ?? [];
+  } catch (err) {
+    if (err instanceof TripPeopleError) { res.status(400).json({ error: err.message }); return; }
+    throw err;
+  }
   const lodging = await insertLodging({
     userId,
     tripId: dto.tripId,
@@ -93,7 +107,7 @@ router.post('/', async (req, res) => {
     notes: dto.notes ?? null,
     features: dto.features,
     place_id: dto.placeId ?? undefined,
-    paid_by: dto.paidBy,
+    paid_by: paidBy,
     traveler_ids: travelerIds,
     imageUrl,
   });
@@ -105,7 +119,7 @@ router.post('/', async (req, res) => {
     category: 'Lodging',
     amount: Number(dto.totalCost) || 0,
     currency: undefined,
-    payerIds: dto.paidBy,
+    payerIds: paidBy,
     forIds: travelerIds,
     sourceType: 'lodging',
     sourceId: lodging.id,
@@ -148,6 +162,16 @@ router.put('/:id', async (req, res) => {
       }
     }
 
+    const current = await getLodgingById(req.params.id);
+    const currentTripId = (current as any)?.tripId ?? (current as any)?.trip_id;
+    const currentAccess = currentTripId ? await ensureUserInTrip(String(currentTripId), userId) : null;
+    const people = currentAccess
+      ? await checkTripPeople(currentAccess.groupId, userId, { paidBy: normalizedPaidBy, travelerIds: normalizedTravelerIds }, {
+          paidBy: (current as any)?.paidBy ?? (current as any)?.paid_by,
+          travelerIds: (current as any)?.travelerIds ?? (current as any)?.traveler_ids,
+        })
+      : { paidBy: normalizedPaidBy, travelerIds: normalizedTravelerIds };
+
     const updated = await updateLodging(req.params.id, userId, {
       name,
       check_in_date: checkInDate,
@@ -161,8 +185,8 @@ router.put('/:id', async (req, res) => {
       notes: dto.notes == null ? undefined : dto.notes,
       features: Array.isArray(dto.features) ? dto.features.map(String) : undefined,
       place_id: dto.placeId == null ? undefined : dto.placeId || undefined,
-      paid_by: normalizedPaidBy,
-      traveler_ids: normalizedTravelerIds,
+      paid_by: people.paidBy,
+      traveler_ids: people.travelerIds,
       trip_id: tripId,
       status: dto.status == null ? undefined : normalizeItineraryStatus(String(dto.status)),
       imageUrl: imageUrl ?? undefined,
@@ -237,6 +261,16 @@ router.patch('/:id', async (req, res) => {
       }
     }
 
+    const current = await getLodgingById(req.params.id);
+    const currentTripId = (current as any)?.tripId ?? (current as any)?.trip_id;
+    const currentAccess = currentTripId ? await ensureUserInTrip(String(currentTripId), userId) : null;
+    const people = currentAccess
+      ? await checkTripPeople(currentAccess.groupId, userId, { paidBy: normalizedPaidBy, travelerIds: normalizedTravelerIds }, {
+          paidBy: (current as any)?.paidBy ?? (current as any)?.paid_by,
+          travelerIds: (current as any)?.travelerIds ?? (current as any)?.traveler_ids,
+        })
+      : { paidBy: normalizedPaidBy, travelerIds: normalizedTravelerIds };
+
     const updated = await updateLodging(req.params.id, userId, {
       name,
       check_in_date: checkInDate,
@@ -250,8 +284,8 @@ router.patch('/:id', async (req, res) => {
       notes: dto.notes == null ? undefined : dto.notes,
       features: Array.isArray(dto.features) ? dto.features.map(String) : undefined,
       place_id: dto.placeId == null ? undefined : dto.placeId || undefined,
-      paid_by: normalizedPaidBy,
-      traveler_ids: normalizedTravelerIds,
+      paid_by: people.paidBy,
+      traveler_ids: people.travelerIds,
       trip_id: tripId,
       status: dto.status == null ? undefined : normalizeItineraryStatus(String(dto.status)),
       imageUrl: imageUrl ?? undefined,

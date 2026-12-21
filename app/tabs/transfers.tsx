@@ -50,6 +50,7 @@ import {
 } from '../utils/itineraryStatus';
 
 export interface Flight {
+  privateFieldsHidden?: boolean;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
   amountInTripCurrency?: number | null;
@@ -663,11 +664,12 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
   const sectionTitle = transferScope === 'ground' ? 'Ground Transfers' : transferScope === 'flights' ? 'Flights' : 'Transfers';
   const ground = transferScope === 'ground';
   const showTransferCards = compactTransferCards && transferScope !== 'all';
+  const privateFieldsHidden = flights.some(flight => flight.privateFieldsHidden);
   const tableColumns = useMemo(() => {
-    const visible = columns.filter(column => (Platform.OS !== 'web' || column.key !== 'actions') && (!ground || !['layover_duration', 'flight_number'].includes(column.key)))
+    const visible = columns.filter(column => (!privateFieldsHidden || !['passenger_name', 'passenger_ids', 'paidBy', 'paid_by', 'booking_reference', 'cost', 'costPerPerson'].includes(column.key)) && (Platform.OS !== 'web' || column.key !== 'actions') && (!ground || !['layover_duration', 'flight_number'].includes(column.key)))
       .map(column => ground && column.key === 'carrier' ? { ...column, label: 'Provider' } : column);
     return ground ? withGroundLeadingColumns(visible) : transferScope === 'flights' ? withFlightColumns(visible) : visible;
-  }, [ground, transferScope]);
+  }, [ground, transferScope, privateFieldsHidden]);
   const isWizard = mode === 'wizard';
   const containerRef = useRef<React.ElementRef<typeof View> | null>(null);
   const memberNames = useMemo(() => {
@@ -1644,13 +1646,13 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
             {tableEditing ? <>
               <TouchableOpacity style={[styles.button, styles.dangerButton]} onPress={cancelGridEdit} disabled={gridSaving} testID="transfer-table-cancel"><Text style={styles.dangerButtonText}>Cancel</Text></TouchableOpacity>
               <TouchableOpacity style={styles.button} onPress={saveGridEdit} disabled={gridSaving} testID="transfer-table-save"><Text style={styles.buttonText}>{gridSaving ? 'Saving…' : 'Save changes'}</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.button, themeStyle('tabs_transfers_11', {  }, (theme ?? _styleTheme))]} onPress={undoGridChange} disabled={gridSaving || !gridHistory.length} testID="transfer-table-undo"><IconText style={styles.buttonText}>↶</IconText></TouchableOpacity>
-              <TouchableOpacity style={[styles.button, themeStyle('tabs_transfers_12', {  }, (theme ?? _styleTheme))]} onPress={redoGridChange} disabled={gridSaving || !gridRedo.length} testID="transfer-table-redo"><IconText style={styles.buttonText}>↷</IconText></TouchableOpacity>
+              <TouchableOpacity style={[styles.button, themeStyle('tabs_transfers_11', {  }, (theme ?? _styleTheme))]} onPress={undoGridChange} disabled={gridSaving || !gridHistory.length} testID="transfer-table-undo" accessibilityRole="button" accessibilityLabel="Undo transfer table change"><IconText style={styles.buttonText}>↶</IconText></TouchableOpacity>
+              <TouchableOpacity style={[styles.button, themeStyle('tabs_transfers_12', {  }, (theme ?? _styleTheme))]} onPress={redoGridChange} disabled={gridSaving || !gridRedo.length} testID="transfer-table-redo" accessibilityRole="button" accessibilityLabel="Redo transfer table change"><IconText style={styles.buttonText}>↷</IconText></TouchableOpacity>
             </> : null}
             {!isPhoneLayout && pasteParsingAllowed ? <TouchableOpacity style={[styles.button, styles.outlineButton, themeStyle('tabs_transfers_13', {  }, (theme ?? _styleTheme))]} onPress={() => setShowPasteModal(true)} testID="transfer-paste">
               <Text style={styles.buttonText}>Paste Info</Text>
             </TouchableOpacity> : null}
-            {!isPhoneLayout || isWizard ? <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={handleAddPress} testID="transfer-add">
+            {!isPhoneLayout || isWizard ? <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={handleAddPress} testID="transfer-add" accessibilityRole="button" accessibilityLabel="Add transfer">
               <IconText style={styles.buttonText}>+</IconText>
             </TouchableOpacity> : null}
           </View>
@@ -2013,14 +2015,14 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
       </HorizontalTableScroll>
       </> : null}
       <View style={styles.totalRow}>
-        <Text style={styles.flightTitle}>Total {transferScope === 'ground' ? 'ground transfer' : transferScope === 'all' ? 'transfer' : 'flight'} cost: {formatMoney(flightsTotal, findActiveTrip()?.currency ?? 'USD')}</Text>
+        {privateFieldsHidden ? <Text style={styles.helperText}>Booking details are private to travelers.</Text> : <Text style={styles.flightTitle}>Total {transferScope === 'ground' ? 'ground transfer' : transferScope === 'all' ? 'transfer' : 'flight'} cost: {formatMoney(flightsTotal, findActiveTrip()?.currency ?? 'USD')}</Text>}
       </View>
         </>
       ) : null}
 
       {showLocationOverlay ? (
         <View style={styles.dropdownOverlay}>
-          <TouchableOpacity style={styles.dropdownBackdrop} onPress={closeLocationOverlay} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close location list" style={styles.dropdownBackdrop} onPress={closeLocationOverlay} />
           <View style={styles.dropdownPortal}>
             <TextInput
               style={[styles.input, styles.inlineInput]}
@@ -2068,7 +2070,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
 
       {showPassengerDropdown && passengerAnchor ? (
         <View style={styles.passengerOverlay}>
-          <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={() => setShowPassengerDropdown(false)} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close passenger list" style={styles.passengerOverlayBackdrop} onPress={() => setShowPassengerDropdown(false)} />
           <View
             style={[
               styles.passengerOverlayList,
@@ -2103,7 +2105,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
             themeStyle('tabs_transfers_27', {  }, (theme ?? _styleTheme)),
           ]}
         >
-          <TouchableOpacity style={[styles.passengerOverlayBackdrop, themeStyle('tabs_transfers_28', {  }, (theme ?? _styleTheme))]} onPress={hideAirportDropdown} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close airport list" style={[styles.passengerOverlayBackdrop, themeStyle('tabs_transfers_28', {  }, (theme ?? _styleTheme))]} onPress={hideAirportDropdown} />
           <View
             style={[
               styles.passengerOverlayList,
@@ -2131,14 +2133,14 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
       {!readOnly && showPasteModal ? (
         <Modal transparent visible={showPasteModal} animationType="fade" onRequestClose={() => setShowPasteModal(false)}>
           <View style={[styles.passengerOverlay, themeStyle('tabs_transfers_30', {  }, (theme ?? _styleTheme))]}>
-            <TouchableOpacity style={styles.passengerOverlayBackdrop} onPress={() => setShowPasteModal(false)} />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close booking info" style={styles.passengerOverlayBackdrop} onPress={() => setShowPasteModal(false)} />
             <View style={[styles.modalCard, themeStyle('tabs_transfers_31', {  }, (theme ?? _styleTheme))]}>
               <Text style={styles.sectionTitle}>Paste Booking Info</Text>
               <Text style={styles.helperText}>Paste your flight confirmation email or text below, and our AI will extract the details.</Text>
               <TextInput
                 style={[styles.input, themeStyle('tabs_transfers_32', {  }, (theme ?? _styleTheme))]}
                 multiline
-                placeholder="Paste email text or itinerary here..."
+                placeholder="Paste email text or itinerary here…"
                 value={pasteText}
                 onChangeText={setPasteText}
                 editable={!isParsing}
@@ -2148,7 +2150,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
                   <Text style={styles.dangerButtonText}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.button, isParsing && themeStyle('tabs_transfers_33', {  }, (theme ?? _styleTheme))]} onPress={handlePasteAndParse} disabled={isParsing}>
-                  <Text style={styles.buttonText}>{isParsing ? 'Parsing...' : 'Parse & Add'}</Text>
+                  <Text style={styles.buttonText}>{isParsing ? 'Parsing…' : 'Parse & Add'}</Text>
                 </TouchableOpacity>
               </View>
             </View>

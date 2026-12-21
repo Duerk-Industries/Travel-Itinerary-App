@@ -12,10 +12,9 @@ import type { ItineraryDraft, WbItinerary } from '../../../types';
 import { getAgentConfig } from '../../config';
 import { applicationIdForHash } from '../../store/draftStoreTypes';
 import type { AgentAuth } from '../../auth/authenticateAgent';
-import { kickDraftOutbox } from '../../core/draftOutboxDispatcher';
 import { draftReviewPath } from '../../core/draftLinks';
 import { pruneRevisionsAfterWrite } from '../../core/draftRevisionPruning';
-import { addRevision, forkDraft, previewDraft, shareDraft, type DraftActor } from '../../core/itineraryDraftService';
+import { addRevision, forkDraft, previewDraft, type DraftActor } from '../../core/itineraryDraftService';
 import {
   REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, finishWrite, getFeedbackOp, proposeItineraryOp, proposeTripChangesOp, rateLimited, requireOwnDraft, saveBookingsToDraftOp, savePlacesToDraftOp, writeResult,
   type ProposeArgs, type SaveBookingsArgs, type SavePlacesArgs, type TripChangesArgs,
@@ -27,6 +26,8 @@ import { AgentToolError, jsonResult, mayReadCosts, requireScope, requireTripAcce
 export { REVISIONS_PER_TRIP_PER_HOUR, REVISIONS_PER_USER_PER_DAY, draftUrl, rateLimited, requireOwnDraft };
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+/** Replaces, removes or cannot take back something, even if only in a draft: clients may ask the person first. */
+const OVERWRITE = { ...WRITE, destructiveHint: true } as const;
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const id = z.string().min(1).max(100);
 const operationKey = z.string().min(8).max(100).describe('A unique id you make up for this change (for example a UUID). Sending the same key again returns the first result instead of writing twice.');
@@ -58,7 +59,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
         title: z.string().min(1).max(200).optional(),
         itinerary: itinerarySchema,
       }).strict(),
-      annotations: WRITE,
+      annotations: OVERWRITE,
     }, async (args: ProposeArgs) => {
       try {
         return jsonResult(await proposeItineraryOp(auth, 'mcp', args));
@@ -69,7 +70,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
 
     server.registerTool('save_places_to_draft', {
       title: 'Save places to a draft',
-      description: 'Saves 1 to 20 discovered places or spots (for example from Google Maps, saved lists, or search results) into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Can also mark an activity Booked with source (evidence "confirmation"), cost, costCurrency, reference, freeCancelBy, bookedOn, or update an existing activity by wbTarget (what you leave out, including its day, stays as it is). New places are unscheduled unless you pass a day.',
+      description: 'Saves 1 to 20 places the traveler chose or asked for into a PRIVATE draft for the traveler to review in WanderBunnies. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically) without requiring a full wb-itinerary/v1 document. Include any free details you already know: location (name, address, lat, lng, mapsUrl), activityType, durationMinutes, needsBooking, placeDetails (openingHours, neighborhood, transit, rating, reviewCount, priceTier, highlights, bookingTips, websiteUrl, phone, accessibility, savedList), and notes. Leave out any field you do not know—unfilled details are hidden and filled details appear in notes. Can also mark an activity Booked with source (evidence "confirmation"), cost, costCurrency, reference, freeCancelBy, bookedOn, or update an existing activity by wbTarget (what you leave out, including its day, stays as it is). New places are unscheduled unless you pass a day.',
       inputSchema: z.object({
         tripId: id,
         operationKey,
@@ -89,7 +90,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
 
     server.registerTool('save_bookings_to_draft', {
       title: 'Save bookings or email confirmations to a draft',
-      description: 'Saves 1 to 20 lodging, transfer (flight/train/bus/ferry), car rental, or activity items—such as confirmations from Gmail or proposed options—into a PRIVATE draft without building a full wb-itinerary/v1 payload. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically). Set status "Booked" with real cost, costCurrency (foreign currencies are converted automatically when applied), reference, and refundBy/freeCancelBy for confirmed bookings, or status "Proposed"/"Needs Booking" for suggestions. Pass wbTarget (from get_trip_context) to update an existing booking or activity in place. The traveler reviews and applies booking changes in WanderBunnies. Include source evidence for email imports: kind email, provider gmail (the mailbox provider, not the AI), messageId, accountId (opaque mailbox id), itemKey (stable reservation or flight-leg key), subject, receivedAt, evidence confirmation/quote/cancellation/suggestion, url and reason. Every newly Booked item requires source.evidence "confirmation", and an email also its messageId; when the traveler tells you something is booked, use kind user. Quotes and suggestions must remain Proposed; cancellation emails require review rather than a new booking. Stable source keys prevent reimporting the same email item across AI connections. Lodging supports checkInTime/checkOutTime; car rentals support pickupTime/dropoffTime (HH:mm).',
+      description: 'Saves 1 to 20 lodging, transfer (flight/train/bus/ferry), car rental, or activity items (bookings the traveler has confirmed, or options to consider) into a PRIVATE draft without building a full wb-itinerary/v1 payload. Appends to this connection\'s latest open draft on the trip (or creates a new private draft automatically). Set status "Booked" with real cost, costCurrency (foreign currencies are converted automatically when applied), reference, and refundBy/freeCancelBy for confirmed bookings, or status "Proposed"/"Needs Booking" for suggestions. Pass wbTarget (from get_trip_context) to update an existing booking or activity in place. The traveler reviews and applies booking changes in WanderBunnies. Include source evidence for email imports: kind email, provider (the mailbox provider, not the AI), messageId, itemKey (stable reservation or flight-leg key), subject, receivedAt, evidence confirmation/quote/cancellation/suggestion, url and reason. Every newly Booked item requires source.evidence "confirmation", and an email also its messageId; when the traveler tells you something is booked, use kind user. Quotes and suggestions must remain Proposed; cancellation emails require review rather than a new booking. Stable source keys prevent reimporting the same email item across AI connections. Lodging supports checkInTime/checkOutTime; car rentals support pickupTime/dropoffTime (HH:mm).',
       inputSchema: z.object({
         tripId: id,
         operationKey,
@@ -120,7 +121,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
         destinations: z.array(z.string().min(2).max(120)).min(1).max(10).optional().describe('City, region or country names, for example "Lisbon".'),
         reason: z.string().min(1).max(500).optional().describe('One sentence the traveler reads, for example "Your return flight is on 20 April".'),
       }).strict(),
-      annotations: WRITE,
+      annotations: OVERWRITE,
     }, async (args: TripChangesArgs) => {
       try {
         return jsonResult(await proposeTripChangesOp(auth, 'mcp', args));
@@ -139,7 +140,7 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
         operationKey,
         operations: z.array(patchOperationSchema).min(1).max(ITINERARY_LIMITS.maxPatchOperations),
       }).strict(),
-      annotations: WRITE,
+      annotations: OVERWRITE,
     }, guarded(['itinerary:draft'], async (args: { tripId: string; draftId: string; basedOnRevision: number; operationKey: string; operations: PatchOperation[] }) => {
       const current = await previewDraft(actor, args.tripId, args.draftId, null);
       requireOwnDraft(auth, current.draft);
@@ -176,19 +177,26 @@ export const registerDraftTools = (server: McpServer, auth: AgentAuth): void => 
     }));
 
     server.registerTool('share_draft_with_group', {
-      title: 'Share a draft with the group',
-      description: 'Makes one of your private drafts visible to the other travelers on the trip, and notifies them once. This cannot be undone. Only share when the traveler asked you to. Sharing never applies anything to the trip.',
+      title: 'Ask the traveler to share a draft',
+      description: 'Returns the link where the traveler can share one of your private drafts with the group. NOTHING is shared by this call: only the traveler can share, in WanderBunnies, after reviewing the draft. Give them the link when they want the group to see it. Once a draft is shared you can no longer change it: fork it to continue.',
       inputSchema: z.object({ tripId: id, draftId: id }).strict(),
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations: READ,
     }, guarded(['itinerary:draft'], async (args: { tripId: string; draftId: string }) => {
       const current = await previewDraft(actor, args.tripId, args.draftId, null);
       // Only drafts an assistant wrote: a traveler's own pasted or edited drafts are shared in the app.
       if (current.draft.createdBy !== auth.userId || !current.draft.source.grantId) {
         throw new AgentToolError('DRAFT_NOT_YOURS', 'Only drafts written through an assistant connection can be shared this way.', 'The traveler can share their own drafts in WanderBunnies.');
       }
-      const shared = await shareDraft(actor, args.tripId, args.draftId);
-      kickDraftOutbox();
-      return { notice: 'The group can now see this draft and was notified. Nothing was applied to the trip.', draftId: shared.id, visibility: shared.visibility, reviewUrl: draftUrl(args.tripId, shared.id) };
+      const shared = current.draft.visibility === 'group';
+      return {
+        requiresHumanApproval: !shared,
+        notice: shared
+          ? 'The group can already see this draft.'
+          : 'Nothing was shared. Tell the traveler to open the link, review the draft and press "Share with group".',
+        draftId: current.draft.id,
+        visibility: current.draft.visibility,
+        reviewUrl: draftUrl(args.tripId, current.draft.id),
+      };
     }));
   }
 

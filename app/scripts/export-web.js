@@ -13,19 +13,19 @@ const APP_DESCRIPTION =
   'WanderBunnies is a collaborative trip-planning application that helps friends, families and travel groups create shared itineraries, organize flights and lodging, track expenses, and maintain packing lists.';
 
 const APP_STORE_URL = 'https://apps.apple.com/app/id6758962431';
-const card = 'background:#fff;padding:16px;border:1px solid #E6ECEF;border-radius:12px';
+const card = 'background:#FFFFFF;padding:16px;border:1px solid #E2E2DE;border-radius:12px';
 
 // Mirrors the sections of components/LandingPage.tsx so crawlers and Google's reviewers see the
 // same page before React loads. Keep the two in step.
 const STATIC_PUBLIC_SECTION = `
-      <div id="static-landing-preview" style="background:#f8fafc;color:#111827;padding:40px 20px;font-family:sans-serif;line-height:1.6;max-width:960px;margin:0 auto;text-align:center;">
+      <div id="static-landing-preview" style="background:#F6F6F3;color:#0A0A0A;padding:40px 20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.6;max-width:960px;margin:0 auto;text-align:center;">
         <header>
           <h1 style="font-size:32px;font-weight:bold;margin-bottom:8px">WanderBunnies</h1>
           <h2 style="font-size:26px;font-weight:bold;margin:4px 0 6px">Group trips without the chaos.</h2>
-          <p style="font-size:18px;font-weight:500;color:#6B7280;margin:0 0 24px">Plan the itinerary, chat, and split costs in one shared trip.</p>
-          <p style="margin:0 0 8px"><a href="${HOME_URL}" style="display:inline-block;background:#111827;color:#fff;font-weight:bold;padding:14px 48px;border-radius:10px;text-decoration:none">Plan a trip</a></p>
-          <p style="font-size:14px;color:#6B7280;margin:0 0 16px">Free to start. No credit card needed.</p>
-          <p style="margin:0 0 40px"><a href="${APP_STORE_URL}" style="color:#45B7C6;text-decoration:underline">Download on the App Store</a></p>
+          <p style="font-size:18px;font-weight:500;color:#4A4A48;margin:0 0 24px">Plan the itinerary, chat, and split costs in one shared trip.</p>
+          <p style="margin:0 0 8px"><a href="${HOME_URL}" style="display:inline-block;background:#0A0A0A;color:#FFFFFF;font-weight:bold;padding:14px 48px;border-radius:10px;text-decoration:none">Plan a trip</a></p>
+          <p style="font-size:14px;color:#4A4A48;margin:0 0 16px">Free to start. No credit card needed.</p>
+          <p style="margin:0 0 40px"><a href="${APP_STORE_URL}" style="color:#0A0A0A;text-decoration:underline">Download on the App Store</a></p>
         </header>
 
         <section style="text-align:left;margin-bottom:40px">
@@ -55,39 +55,39 @@ const STATIC_PUBLIC_SECTION = `
 
         <section style="margin-bottom:40px">
           <h2 style="font-size:22px;font-weight:bold;margin-bottom:8px">Pricing</h2>
-          <p style="color:#6B7280">Planning together and splitting costs are free. Premium is for frequent travelers and big groups.</p>
+          <p style="color:#4A4A48">Planning together and splitting costs are free. Premium is for frequent travelers and big groups.</p>
           <div style="display:grid;gap:12px;text-align:left">
             <div style="${card}"><strong>Free: $0 forever.</strong> Up to 3 active trips, up to 6 travelers per trip, shared itinerary, chat and packing lists, cost splitting and settle-up, and 5 AI itineraries a month.</div>
             <div style="${card}"><strong>Premium: $5 a month, or $35 a year.</strong> Everything in Free, plus up to 250 active trips and 200 travelers per trip, unlimited AI itineraries, receipt scanning, and importing bookings from your email and Gmail.</div>
           </div>
-          <p style="font-size:12px;color:#6B7280">Prices in US dollars. Sales tax may apply.</p>
+          <p style="font-size:12px;color:#4A4A48">Prices in US dollars. Sales tax may apply.</p>
         </section>
 
-        <section style="background:#f0f7ff;padding:32px;border-radius:12px;border:1px solid #bae6fd;text-align:left;margin-bottom:40px">
-          <h3 style="font-size:18px;font-weight:bold;color:#0369a1;margin-bottom:16px;text-align:center">Google User Data Disclosure</h3>
-          <p style="font-size:14px;color:#0c4a6e;margin-bottom:16px">
+        <section style="background:#ECECE8;padding:32px;border-radius:12px;border:1px solid #D5D5D0;text-align:left;margin-bottom:40px">
+          <h3 style="font-size:18px;font-weight:bold;color:#0A0A0A;margin-bottom:16px;text-align:center">Google User Data Disclosure</h3>
+          <p style="font-size:14px;color:#2E2E2C;margin-bottom:16px">
             WanderBunnies requests specific permissions from your Google Account to provide its core functionality.
-            We adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" style="font-weight:bold;color:#0369a1">Google API Services User Data Policy</a>, including Limited Use requirements.
+            We adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" style="font-weight:bold;color:#0A0A0A;text-decoration:underline">Google API Services User Data Policy</a>, including Limited Use requirements.
           </p>
           <div style="display:grid;gap:12px">
-            <div style="background:#fff;padding:12px;border-radius:8px">
+            <div style="background:#FFFFFF;padding:12px;border-radius:8px;border:1px solid #E2E2DE">
               <p style="font-size:14px;margin:0"><strong>Google Identity:</strong> We use your Google profile (name and email) to uniquely identify you within your travel groups and to provide a secure, password-less sign-in experience.</p>
             </div>
-            <div style="background:#fff;padding:12px;border-radius:8px">
+            <div style="background:#FFFFFF;padding:12px;border-radius:8px;border:1px solid #E2E2DE">
               <p style="font-size:14px;margin:0"><strong>Data Privacy:</strong> Your Google data is used exclusively for the features you authorize. We do not sell your data, use it for advertising, or allow any third-party access except as required to provide the service.</p>
             </div>
           </div>
-          <p style="font-size:14px;color:#0369a1;text-align:center;margin-top:24px;border-top:1px solid #bae6fd;padding-top:16px">
-            Full details are available in our <a href="${PRIVACY_URL}" style="font-weight:bold;text-decoration:underline;color:#2563eb">Privacy Policy</a>.
+          <p style="font-size:14px;color:#0A0A0A;text-align:center;margin-top:24px;border-top:1px solid #D5D5D0;padding-top:16px">
+            Full details are available in our <a href="${PRIVACY_URL}" style="font-weight:bold;text-decoration:underline;color:#0A0A0A">Privacy Policy</a>.
           </p>
         </section>
 
-        <footer style="margin-top:40px;padding-top:24px;border-top:1px solid #E6ECEF;font-size:14px;color:#6B7280">
+        <footer style="margin-top:40px;padding-top:24px;border-top:1px solid #E2E2DE;font-size:14px;color:#4A4A48">
           <nav style="margin-bottom:16px">
-            <a href="${PRIVACY_URL}" style="color:#45B7C6;text-decoration:underline">Privacy Policy</a> ·
-            <a href="${TERMS_URL}" style="color:#45B7C6;text-decoration:underline">Terms of Service</a> ·
-            <a href="https://wander-bunnies.com/cookies.html" style="color:#45B7C6;text-decoration:underline">Cookie Policy</a> ·
-            <a href="https://wander-bunnies.com/privacy-choices.html" style="color:#45B7C6;text-decoration:underline">Your Privacy Choices</a>
+            <a href="${PRIVACY_URL}" style="color:#0A0A0A;text-decoration:underline">Privacy Policy</a> ·
+            <a href="${TERMS_URL}" style="color:#0A0A0A;text-decoration:underline">Terms of Service</a> ·
+            <a href="https://wander-bunnies.com/cookies.html" style="color:#0A0A0A;text-decoration:underline">Cookie Policy</a> ·
+            <a href="https://wander-bunnies.com/privacy-choices.html" style="color:#0A0A0A;text-decoration:underline">Your Privacy Choices</a>
           </nav>
           <p>© 2026 WanderBunnies · Owned and operated by Tristan Duerk, all rights reserved</p>
         </footer>

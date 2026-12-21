@@ -108,13 +108,30 @@ if (process.env.NODE_ENV !== 'test') {
   }, 3600 * 1000); // run hourly
 }
 
-app.set('trust proxy', 1);
+export const resolveTrustProxyHops = (): number => {
+  const raw = getEnvValue('TRUST_PROXY_HOPS') ?? getEnvValue('AGENT_PROXY_HOPS');
+  if (!raw) return 1;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1;
+};
+
+app.set('trust proxy', resolveTrustProxyHops());
+// Don't announce the server framework to anyone probing for known weaknesses.
+app.disable('x-powered-by');
 
 app.use('/api/ingestion/webhooks', ingestionWebhookRoutes);
 app.use('/api/billing/webhooks', express.raw({ type: 'application/json' }), stripeWebhookRoutes);
 
 // No other site may show WanderBunnies in a frame, where a person could be tricked into pressing Allow.
-app.use((_req, res, next) => { res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
+app.use((_req, res, next) => {
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Browsers that have seen the site over HTTPS refuse a downgraded plain-HTTP copy. Not on a local machine,
+  // where the server is plain HTTP and the header would pin localhost.
+  if (!isLocalEnv()) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  next();
+});
 
 // Outside-assistant protocols (OAuth server, MCP): own CORS, body limits and logging, so they go
 // ahead of the global cors() and express.json() below.
@@ -185,24 +202,25 @@ app.use('/api/trips/:id/itinerary-drafts', express.json({ limit: ITINERARY_DRAFT
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-import { generateRequestId, runWithRequestContext } from './requestContext';
+import { generateRequestId, runWithRequestContext, safeRequestPath } from './requestContext';
 const REQUEST_ID_HEADER = 'x-request-id';
 const isStructuredOutput = process.env.LOG_FORMAT === 'json' || (process.env.LOG_FORMAT !== 'text' && (process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE)));
 
 app.use((req, res, next) => {
   const inbound = req.header(REQUEST_ID_HEADER);
-  const requestId = inbound && inbound.trim().length > 0 ? inbound.trim() : generateRequestId();
+  const requestId = inbound && /^[A-Za-z0-9_-]{1,100}$/.test(inbound) ? inbound : generateRequestId();
+  const logPath = safeRequestPath(req.originalUrl);
   res.setHeader('X-Request-Id', requestId);
   const start = Date.now();
   res.on('finish', () => {
     const ms = Date.now() - start;
     const timestamp = new Date().toISOString();
     const line = isStructuredOutput
-      ? JSON.stringify({ level: 'info', time: timestamp, channel: 'api', requestId, method: req.method, path: req.originalUrl, status: res.statusCode, durationMs: ms })
-      : `[api] ${timestamp} [req=${requestId}] ${req.method} ${req.originalUrl} ${res.statusCode} ${ms}ms`;
+      ? JSON.stringify({ level: 'info', time: timestamp, channel: 'api', requestId, method: req.method, path: logPath, status: res.statusCode, durationMs: ms })
+      : `[api] ${timestamp} [req=${requestId}] ${req.method} ${logPath} ${res.statusCode} ${ms}ms`;
     console.info(line);
   });
-  runWithRequestContext({ requestId, method: req.method, path: req.originalUrl }, () => next());
+  runWithRequestContext({ requestId, method: req.method, path: logPath }, () => next());
 });
 
 const publicDir = path.join(__dirname, '..', 'public');
@@ -264,15 +282,46 @@ import { ensureAdminBootstrap, getSeededTierForEmail } from './services/entitlem
 import { getAuthFlag } from './config/authFlags';
 import { isAppleOAuthConfigured, exchangeAppleAuthorizationCode, verifyAppleIdToken, parseAppleUserPayload } from './appleAuth';
 import { requireAdmin } from './middleware/requireAdmin';
-import { appendAuthCodeToRedirect, consumeRedirectTokenExchangeCode, createRedirectTokenExchangeCode, isRedirectUriAllowed, resolveAndValidateRedirectUri } from './redirects';
+import { appendAuthCodeToRedirect, isSignInChallenge, consumeRedirectTokenExchangeCode, createRedirectTokenExchangeCode, isRedirectUriAllowed, resolveAndValidateRedirectUri } from './redirects';
 import { assertNoPubliclyExposedServerSecrets } from './secrets';
 import { canarySafeMode } from './middleware/canarySafeMode';
+import { secretsEqual } from './utils/secretCompare';
 
 assertSafeAuthSecretConfig();
 assertNoPubliclyExposedServerSecrets();
 initPassport();
 app.use(passport.initialize());
 app.use(canarySafeMode);
+
+const GOOGLE_OAUTH_NONCE_COOKIE = 'google_oauth_nonce';
+const APPLE_OAUTH_NONCE_COOKIE = 'apple_oauth_nonce';
+
+const getRequestCookie = (req: express.Request, name: string): string | undefined => {
+  const header = req.headers.cookie;
+  if (!header) return undefined;
+  const prefix = `${name}=`;
+  const value = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
+  if (!value) return undefined;
+  try {
+    return decodeURIComponent(value.slice(prefix.length));
+  } catch {
+    return undefined;
+  }
+};
+
+const setGoogleOAuthNonceCookie = (res: express.Response, nonce: string): void => {
+  res.cookie(GOOGLE_OAUTH_NONCE_COOKIE, nonce, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: !isLocalEnv(),
+    maxAge: 10 * 60 * 1000,
+    path: '/',
+  });
+};
+
+const clearGoogleOAuthNonceCookie = (res: express.Response): void => {
+  res.clearCookie(GOOGLE_OAUTH_NONCE_COOKIE, { path: '/' });
+};
 
 const googleOAuthConfigured = Boolean(getEnvValue('GOOGLE_CLIENT_ID') && getEnvValue('GOOGLE_CLIENT_SECRET'));
 
@@ -281,14 +330,16 @@ app.get('/api/auth/google', (req, res, next) => {
   const rawRedirectUri = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : undefined;
   const { redirectUri, error } = resolveAndValidateRedirectUri(rawRedirectUri, webUrl);
   if (error) return res.status(400).json({ error });
-  const state = redirectUri ? createOAuthState({ redirectUri }) : undefined;
+  const nonce = createOAuthNonce();
+  const state = createOAuthState({ redirectUri, nonce, challenge: isSignInChallenge(req.query.challenge) ? req.query.challenge : undefined });
+  setGoogleOAuthNonceCookie(res, nonce);
   passport.authenticate('google', { scope: ['profile', 'email'], state })(req, res, next);
 });
 
 app.post('/api/auth/exchange', (req, res) => {
   const code = String(req.body?.code ?? '').trim();
   if (!code) return res.status(400).json({ error: 'code is required' });
-  const exchanged = consumeRedirectTokenExchangeCode(code);
+  const exchanged = consumeRedirectTokenExchangeCode(code, req.body?.verifier);
   if (!exchanged) return res.status(400).json({ error: 'Invalid exchange code' });
   res.json(exchanged);
 });
@@ -296,7 +347,10 @@ app.post('/api/auth/exchange', (req, res) => {
 app.get('/api/auth/google/callback', async (req, res, next) => {
   const rawState = typeof req.query.state === 'string' ? req.query.state : undefined;
   const state = rawState ? decodeOAuthState(rawState) : null;
-  if (rawState && !state) {
+  const cookieNonce = getRequestCookie(req, GOOGLE_OAUTH_NONCE_COOKIE);
+  clearGoogleOAuthNonceCookie(res);
+  // Every sign-in starts at /api/auth/google, which binds a signed state nonce to an HttpOnly cookie.
+  if (!state || !state.nonce || !secretsEqual(cookieNonce, state.nonce)) {
     redirectToLoginWithError(req, res, webUrl, 'google_callback_failed');
     return;
   }
@@ -312,7 +366,7 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
       await ensureAdminBootstrap(user.id, user.email);
       const role = await getUserRole(user.id);
       const token = createToken({ userId: user.id, email: user.email, provider: user.provider, role });
-      const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: requiresPasswordSetup });
+      const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: requiresPasswordSetup, challenge: state.challenge });
       if (redirectUri) {
         res.redirect(appendAuthCodeToRedirect(redirectUri, authCode));
         return;
@@ -346,20 +400,6 @@ const redirectToLoginWithError = (req: express.Request, res: express.Response, w
 };
 
 const appleOAuthConfigured = () => isAppleOAuthConfigured() && getAuthFlag('appleOAuthEnabled');
-const APPLE_OAUTH_NONCE_COOKIE = 'apple_oauth_nonce';
-
-const getRequestCookie = (req: express.Request, name: string): string | undefined => {
-  const header = req.headers.cookie;
-  if (!header) return undefined;
-  const prefix = `${name}=`;
-  const value = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
-  if (!value) return undefined;
-  try {
-    return decodeURIComponent(value.slice(prefix.length));
-  } catch {
-    return undefined;
-  }
-};
 
 const setAppleOAuthNonceCookie = (res: express.Response, nonce: string): void => {
   res.cookie(APPLE_OAUTH_NONCE_COOKIE, nonce, {
@@ -387,7 +427,7 @@ app.get('/api/auth/apple', (req, res) => {
     return;
   }
   const nonce = createOAuthNonce();
-  const state = createOAuthState({ redirectUri, nonce });
+  const state = createOAuthState({ redirectUri, nonce, challenge: isSignInChallenge(req.query.challenge) ? req.query.challenge : undefined });
   setAppleOAuthNonceCookie(res, nonce);
   const authorizeUrl = new URL('https://appleid.apple.com/auth/authorize');
   authorizeUrl.searchParams.set('response_type', 'code');
@@ -411,7 +451,7 @@ app.post('/api/auth/apple/callback', async (req, res) => {
   const stateRaw = typeof req.body?.state === 'string' ? req.body.state : undefined;
   const state = stateRaw ? decodeOAuthState(stateRaw) : null;
   const cookieNonce = getRequestCookie(req, APPLE_OAUTH_NONCE_COOKIE);
-  if (!stateRaw || !state || !cookieNonce || cookieNonce !== state.nonce) {
+  if (!stateRaw || !state || !state.nonce || !secretsEqual(cookieNonce, state.nonce)) {
     logError('[auth] Apple OAuth callback missing or invalid state');
     clearAppleOAuthNonceCookie(res);
     redirectToLoginWithError(req, res, webUrl, 'apple_callback_failed');
@@ -470,7 +510,7 @@ app.post('/api/auth/apple/callback', async (req, res) => {
     await ensureAdminBootstrap(user.id, user.email);
     const role = await getUserRole(user.id);
     const token = createToken({ userId: user.id, email: user.email, provider: user.provider, role });
-    const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: false });
+    const authCode = createRedirectTokenExchangeCode({ token, requirePasswordSetup: false, challenge: state.challenge });
     clearAppleOAuthNonceCookie(res);
     if (redirectUri) {
       const next = new URL(appendAuthCodeToRedirect(redirectUri, authCode));
@@ -488,6 +528,10 @@ app.post('/api/auth/apple/callback', async (req, res) => {
   }
 });
 
+app.use(['/api/auth', '/api/web-auth'], (_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+});
 app.use('/api/auth', authRoutes);
 app.use('/api/auth', webAuthRoutes);
 app.use('/api/web-auth', webAuthRoutes);

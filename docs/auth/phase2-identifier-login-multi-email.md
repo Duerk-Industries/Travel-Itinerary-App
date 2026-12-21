@@ -50,12 +50,39 @@ All below require auth and only operate when `multiEmailEnabled` is `true`.
   - only non-primary
   - blocked if it would violate "at least one verified email remains"
 
+## Who owns an address
+
+Anyone can type any address, so only a confirmed one counts (`server/src/utils/emailOwnership.ts`, both adapters).
+
+| State | Meaning | Effect |
+| --- | --- | --- |
+| Confirmed | The account proved it reads mail there | Links to Google/Apple sign-in, receives invites, cannot be taken by another account |
+| Unconfirmed account | Registered (or made as a family profile) for this address, never confirmed | Google/Apple sign-in or a password reset takes the account over; the earlier password, sessions, pending links and declared age stop counting |
+| Unconfirmed extra | Another account lists it without proof | Ignored, and removed from that account when someone else registers, adds, or signs in with the address |
+
+- An expired confirmation link deletes only a registration that was never confirmed.
+- Registering never sets a password on an existing account. "Forgot password" does, through the mailbox.
+- A family profile can be edited by the person who made it only until its own person signs in.
+
+## Passwords and sessions
+
+- `POST /api/web-auth/password-reset/request` (`{ identifier }`) emails a link to the account's main address and answers
+  the same for unknown accounts. `POST /api/web-auth/password-reset/confirm` (`{ token, newPassword, newPasswordConfirm }`)
+  sets the password once, within an hour, ends all sessions and disconnects assistants.
+- New passwords need 8 to 200 characters. Signing in still accepts older six-character passwords.
+- `POST /api/account/sessions/revoke` signs out every other device and returns a new session for this one.
+- Google and Apple sign-in carry a `challenge` (SHA-256 of a secret the app keeps); `POST /api/auth/exchange` needs the
+  matching `verifier`. App versions that send neither still work.
+
 ## Data model additions
 
 Postgres adds:
 
 - `user_email_verifications`
   - per-email verification token lifecycle for secondary emails
+
+- `password_resets`
+  - the latest reset link per account, hashed (Firestore: document per user id)
 
 ## App changes
 

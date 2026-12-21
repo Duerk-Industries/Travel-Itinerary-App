@@ -76,6 +76,25 @@ describe('itinerary draft store parity', () => {
     expect((await store.listItineraryDraftRevisions(draft.id))[0]).not.toHaveProperty('baseSnapshot');
   });
 
+  it('includes closed drafts in history without revealing another traveler’s private drafts', async () => {
+    const store = db.itineraryDraftStore();
+    const own = (await createDraft(human(owner), tripId, { payload: payloadFor(tripId), source: { kind: 'import' } })).draft;
+    const other = (await createDraft(human(member), tripId, { payload: payloadFor(tripId), source: { kind: 'import' } })).draft;
+    await discardDraft(human(owner), tripId, own.id);
+    await discardDraft(human(member), tripId, other.id);
+    expect((await store.listItineraryDraftsForTrip(tripId, owner)).drafts.map(d => d.id)).not.toContain(own.id);
+    const seen: string[] = [];
+    let cursor = null;
+    do {
+      const page = await store.listItineraryDraftsForTrip(tripId, owner, { includeClosed: true, limit: 1, cursor });
+      seen.push(...page.drafts.map(d => d.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toContain(own.id);
+    expect(seen).not.toContain(other.id);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
   it('claims each outbox event once and retries failures', async () => {
     const store = db.itineraryDraftStore();
     const now = new Date(Date.now() - 1000).toISOString();

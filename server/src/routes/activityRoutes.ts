@@ -1,3 +1,4 @@
+import { followerPlanningResponse } from '../services/followerPlanningService';
 import { Router, type Response } from 'express';
 import { isActivityType } from '../utils/activityTypes';
 import bodyParser from 'body-parser';
@@ -30,6 +31,7 @@ import { applyActivityPhotoOverrides } from '../services/activityPhotoOverrides'
 import { activityPhotoObjectKey, createActivityPhotoReadUrl, putActivityPhotoObject, removeActivityPhotoObject } from '../services/activityPhotoStorage';
 import { isAcceptableImage } from '../utils/imageUpload';
 import { logError } from '../logger';
+import { checkTripPeople, TripPeopleError, type TripPeople } from '../utils/tripPeople';
 import { rateItem } from '../services/itemRatingService';
 import { itemRatingDto } from './itemRatingDto';
 import type { ActivityType } from '../types';
@@ -110,7 +112,7 @@ router.get('/', async (req, res) => {
   const activities = await listActivities(userId, tripId);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'activity', activities as any[]);
-    res.json(await applyActivityPhotoOverrides(await attachActivityImages(withVotes)));
+    res.json(await followerPlanningResponse(userId, 'activity', await applyActivityPhotoOverrides(await attachActivityImages(withVotes))));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -126,7 +128,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'activity', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? await applyActivityPhotoOverrides(await attachActivityImages(merged)) : activities);
+  res.json(await followerPlanningResponse(userId, 'activity', merged.length ? await applyActivityPhotoOverrides(await attachActivityImages(merged)) : activities));
 });
 
 const nearLodgingIsValid = async (tripId: string, lodgingId?: string | null): Promise<boolean> => {
@@ -194,6 +196,15 @@ router.post('/', async (req, res) => {
     res.status(400).json({ error: 'Choose a hotel from this trip.' });
     return;
   }
+  let people: TripPeople;
+  try {
+    people = await checkTripPeople(tripGroup.groupId, userId, { paidBy: dto.paidBy, travelerIds: dto.travelerIds });
+  } catch (err) {
+    if (err instanceof TripPeopleError) { res.status(400).json({ error: err.message }); return; }
+    throw err;
+  }
+  const paidBy = people.paidBy ?? [];
+  const travelerIds = people.travelerIds ?? [];
   const activity = await insertActivity({
     userId,
     tripId: dto.tripId,
@@ -211,12 +222,12 @@ router.post('/', async (req, res) => {
     bookedOn: dto.bookedOn ?? '',
     reference: dto.reference ?? '',
     notes: dto.notes ?? '',
-    paidBy: dto.paidBy,
-    travelerIds: dto.travelerIds,
+    paidBy,
+    travelerIds,
   });
   const members = await listGroupMembers(tripGroup.groupId, userId).catch(() => []);
   const defaultTravelers = members.map((m) => String((m as any).id));
-  const forIds = dto.travelerIds.length ? dto.travelerIds : defaultTravelers;
+  const forIds = travelerIds.length ? travelerIds : defaultTravelers;
   if (dateVal) await upsertExpenseForSource({
     userId,
     tripId: dto.tripId,
@@ -225,7 +236,7 @@ router.post('/', async (req, res) => {
     category: 'Activities',
     amount: Number(dto.cost) || 0,
     currency: undefined,
-    payerIds: dto.paidBy,
+    payerIds: paidBy,
     forIds,
     sourceType: 'activity',
     sourceId: activity.id,
@@ -249,7 +260,8 @@ router.patch('/bulk', async (req, res) => {
       res.status(429).json({ error: err.message });
       return;
     }
-    res.status(500).json({ error: (err as Error).message });
+    logError('[activities] bulk save rate limit failed', err);
+    res.status(500).json({ error: 'Unable to save changes. Please try again.' });
     return;
   }
   try {
@@ -288,6 +300,10 @@ router.patch('/bulk', async (req, res) => {
       const normalizedTravelers = Array.isArray(fields.travelerIds)
         ? fields.travelerIds.map((id) => String(id)).filter(Boolean)
         : undefined;
+      const rowAccess = previous ? await ensureUserInTrip(previous.tripId, userId) : null;
+      const people: TripPeople = rowAccess
+        ? await checkTripPeople(rowAccess.groupId, userId, { paidBy: normalizedPaidBy, travelerIds: normalizedTravelers }, previous!)
+        : { paidBy: normalizedPaidBy, travelerIds: normalizedTravelers };
       const updated = await updateActivity(update.id, userId, {
         activityType: finalActivityType,
         status: fields.status == null ? undefined : normalizeItineraryStatus(String(fields.status)),
@@ -303,15 +319,15 @@ router.patch('/bulk', async (req, res) => {
         bookedOn: fields.bookedOn ?? undefined,
         reference: fields.reference ?? undefined,
         notes: fields.notes ?? undefined,
-        paidBy: normalizedPaidBy,
-        travelerIds: normalizedTravelers,
+        paidBy: people.paidBy,
+        travelerIds: people.travelerIds,
       });
       if (!updated) throw new Error('Activity not found or not authorized');
       const membership = await ensureUserInTrip(updated.tripId, userId);
       if (membership) {
         const members = await listGroupMembers(membership.groupId, userId).catch(() => []);
         const defaultTravelers = members.map((m) => String((m as any).id));
-        const forIds = normalizedTravelers && normalizedTravelers.length ? normalizedTravelers : defaultTravelers;
+        const forIds = people.travelerIds && people.travelerIds.length ? people.travelerIds : defaultTravelers;
         if (!updated.date) await deleteExpenseForSource('activity', updated.id, userId);
         else await upsertExpenseForSource({
           userId,
@@ -413,6 +429,16 @@ router.put('/:id', async (req, res) => {
   const normalizedTravelers = Array.isArray(dto.travelerIds)
     ? dto.travelerIds.map((id: any) => String(id)).filter(Boolean)
     : undefined;
+  const previousAccess = previous ? await ensureUserInTrip(previous.tripId, userId) : null;
+  let people: TripPeople = { paidBy: normalizedPaidBy, travelerIds: normalizedTravelers };
+  if (previousAccess) {
+    try {
+      people = await checkTripPeople(previousAccess.groupId, userId, people, previous!);
+    } catch (err) {
+      if (err instanceof TripPeopleError) { res.status(400).json({ error: err.message }); return; }
+      throw err;
+    }
+  }
   const updated = await updateActivity(id, userId, {
     activityType: finalActivityType,
     status: finalStatus,
@@ -428,8 +454,8 @@ router.put('/:id', async (req, res) => {
     bookedOn: dto.bookedOn ?? undefined,
     reference: dto.reference ?? undefined,
     notes: dto.notes ?? undefined,
-    paidBy: normalizedPaidBy,
-    travelerIds: normalizedTravelers,
+    paidBy: people.paidBy,
+    travelerIds: people.travelerIds,
   });
   if (!updated) {
     res.status(404).json({ error: 'Activity not found' });
@@ -439,7 +465,7 @@ router.put('/:id', async (req, res) => {
   if (membership) {
     const members = await listGroupMembers(membership.groupId, userId).catch(() => []);
     const defaultTravelers = members.map((m) => String((m as any).id));
-    const forIds = normalizedTravelers && normalizedTravelers.length ? normalizedTravelers : defaultTravelers;
+    const forIds = people.travelerIds && people.travelerIds.length ? people.travelerIds : defaultTravelers;
     if (!updated.date) await deleteExpenseForSource('activity', updated.id, userId);
     else await upsertExpenseForSource({
       userId,
@@ -488,6 +514,16 @@ router.patch('/:id', async (req, res) => {
   const normalizedTravelers = Array.isArray(dto.travelerIds)
     ? dto.travelerIds.map((id: any) => String(id)).filter(Boolean)
     : undefined;
+  const previousAccess = previous ? await ensureUserInTrip(previous.tripId, userId) : null;
+  let people: TripPeople = { paidBy: normalizedPaidBy, travelerIds: normalizedTravelers };
+  if (previousAccess) {
+    try {
+      people = await checkTripPeople(previousAccess.groupId, userId, people, previous!);
+    } catch (err) {
+      if (err instanceof TripPeopleError) { res.status(400).json({ error: err.message }); return; }
+      throw err;
+    }
+  }
   const updated = await updateActivity(id, userId, {
     activityType: finalActivityType,
     status: finalStatus,
@@ -503,8 +539,8 @@ router.patch('/:id', async (req, res) => {
     bookedOn: dto.bookedOn ?? undefined,
     reference: dto.reference ?? undefined,
     notes: dto.notes ?? undefined,
-    paidBy: normalizedPaidBy,
-    travelerIds: normalizedTravelers,
+    paidBy: people.paidBy,
+    travelerIds: people.travelerIds,
   });
   if (!updated) {
     res.status(404).json({ error: 'Activity not found' });
@@ -514,7 +550,7 @@ router.patch('/:id', async (req, res) => {
   if (membership) {
     const members = await listGroupMembers(membership.groupId, userId).catch(() => []);
     const defaultTravelers = members.map((m) => String((m as any).id));
-    const forIds = normalizedTravelers && normalizedTravelers.length ? normalizedTravelers : defaultTravelers;
+    const forIds = people.travelerIds && people.travelerIds.length ? people.travelerIds : defaultTravelers;
     if (!updated.date) await deleteExpenseForSource('activity', updated.id, userId);
     else await upsertExpenseForSource({
       userId,

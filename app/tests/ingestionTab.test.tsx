@@ -11,6 +11,8 @@ import IngestionTab from '../tabs/ingestion';
 // Settings/history have their own request and conflict tests. Keep this suite's
 // ordered HTTP fixture focused on upload polling and assignment refresh.
 jest.mock('../components/AutomaticImportSettings', () => () => null);
+jest.mock('expo-linking', () => ({ createURL: (path: string) => `travelitineraryplanner://${path}` }));
+jest.mock('expo-web-browser', () => ({ openAuthSessionAsync: jest.fn() }));
 
 jest.mock('react-native', () => {
   return {

@@ -113,7 +113,7 @@ const renderFlight = (flight: PrintableRecord, currency: string): string => {
 };
 
 const renderLodging = (lodging: PrintableRecord, currency: string): string => `<article class="item lodging">
-  <div class="item-heading"><span class="item-kind">Accommodation</span><h3>${text(lodging.name)}</h3></div>
+  <div class="item-heading"><span class="item-kind">Lodging</span><h3>${text(lodging.name)}</h3></div>
   <div class="fields">
     ${field('Check-in', formatDate(lodging.checkInDate))}${field('Check-out', formatDate(lodging.checkOutDate))}
     ${field('Address', lodging.address)}${field('Rooms', lodging.rooms)}${field('Status', lodging.status)}

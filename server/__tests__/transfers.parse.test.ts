@@ -35,9 +35,10 @@ describe('POST /api/transfers/parse', () => {
     await setUserTierInDb(premiumLogin.userId, 'premium');
 
     const adminLogin = await registerAndLoginWebUser({ email: adminEmail, password: 'TestPass1!', firstName: 'Admin', lastName: 'User' });
-    adminToken = adminLogin.token;
     adminId = adminLogin.userId;
     await setUserRole(adminId, 'admin');
+    // A role change ends earlier sessions, so sign in again.
+    adminToken = (await request(app).post('/api/web-auth/login').send({ identifier: adminEmail, password: 'TestPass1!' }).expect(200)).body.token;
     
     // Paste Info uses ingestion's shared extractor; no separate flight LLM.
     jest.spyOn(ingestion, 'previewIngestionPayload').mockResolvedValue({

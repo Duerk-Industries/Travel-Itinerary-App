@@ -10,18 +10,18 @@ import {
   findUserByIdentifier,
   getPendingEmailVerification,
   getUserRole,
-  markEmailVerificationUsed,
-  markUserEmailVerified,
   recordWebUserLogin,
   verifyWebUserCredentials,
-  consumeEmailVerificationToken,
 } from '../db';
 import { sendVerificationEmailBestEffort } from '../mailer';
 import { getAuthFlag } from '../config/authFlags';
 import { ensureAdminBootstrap, getSeededTierForEmail } from '../services/entitlementService';
 import { ensureCurrentUserTier } from '../db';
-import { authLoginRateLimit } from '../services/httpRateLimitService';
+import { authLoginRateLimit, authRegistrationRateLimit, authConfirmationRateLimit, reserveConfirmationCooldown, HttpRateLimitExceededError } from '../services/httpRateLimitService';
 import { validateRegistrationAge } from '../services/registrationAgeGate';
+import { newPasswordProblem } from '../utils/passwordPolicy';
+import { confirmAccountEmail, resendAccountConfirmation } from '../services/accountEmailService';
+import { getEnvValue, isLocalEnv } from '../env';
 
 // Auth routes for device-based auth tokens (non-web).
 const router = Router();
@@ -31,12 +31,18 @@ const isInvalid = (value?: unknown, min = 2): boolean => {
   return typeof value !== 'string' || value.trim().length < min;
 };
 
-router.post('/register', async (req, res) => {
+router.post('/register', authRegistrationRateLimit, async (req, res) => {
   const { firstName, lastName, email, password, passwordConfirm, dateOfBirth } = req.body ?? {};
   const confirmValue = typeof passwordConfirm === 'string' ? passwordConfirm : password;
 
-  if (isInvalid(firstName) || isInvalid(lastName) || isInvalid(email, 5) || isInvalid(password, 6)) {
-    res.status(400).json({ error: 'firstName, lastName, email (min 5 chars), and password (min 6 chars) are required' });
+  if (isInvalid(firstName) || isInvalid(lastName) || isInvalid(email, 5) || isInvalid(password, 1)) {
+    res.status(400).json({ error: 'firstName, lastName, email (min 5 chars), and password are required' });
+    return;
+  }
+
+  const passwordError = newPasswordProblem(password);
+  if (passwordError) {
+    res.status(400).json({ error: passwordError });
     return;
   }
 
@@ -66,17 +72,18 @@ router.post('/register', async (req, res) => {
     }
     const verification = await createEmailVerification(user.id);
     await sendVerificationEmailBestEffort(user.email, verification.token);
+    const isTestOrLocal = getEnvValue('NODE_ENV') === 'test' || isLocalEnv();
     res.status(201).json({
       message: 'Verification required. Check your email to confirm your account.',
       verificationRequired: true,
-      verificationToken: process.env.NODE_ENV !== 'production' ? verification.token : undefined,
+      verificationToken: isTestOrLocal ? verification.token : undefined,
     });
   } catch (err: any) {
     if (err?.code === 'USER_EXISTS') {
       res.status(409).json({ error: 'User already exists' });
       return;
     }
-    if (process.env.NODE_ENV === 'test') {
+    if (getEnvValue('NODE_ENV') === 'test') {
       res.status(500).json({ error: 'Failed to create user', details: (err as Error)?.message });
       return;
     }
@@ -84,7 +91,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/resend-confirmation', async (req, res) => {
+router.post('/resend-confirmation', authConfirmationRateLimit, async (req, res) => {
   const identifier = String(req.body?.identifier ?? req.body?.email ?? '').trim().toLowerCase();
   if (!identifier) {
     res.status(400).json({ error: 'identifier is required' });
@@ -92,16 +99,15 @@ router.post('/resend-confirmation', async (req, res) => {
   }
   try {
     const user = await findUserByIdentifier(identifier);
-    if (user && user.emailVerified) {
-      res.json({ message: 'This account is already confirmed.' });
+    await reserveConfirmationCooldown(user ? `account:${user.id}` : `identifier:${identifier}`);
+    if (user) await resendAccountConfirmation(user.id);
+    res.json({ message: 'If an account exists for this email, a confirmation link has been sent.' });
+  } catch (err) {
+    if (err instanceof HttpRateLimitExceededError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      res.status(429).json({ error: err.message });
       return;
     }
-    if (user) {
-      const verification = await createEmailVerification(user.id);
-      await sendVerificationEmailBestEffort(user.email, verification.token);
-    }
-    res.json({ message: 'If an account exists for this email, a confirmation link has been sent.' });
-  } catch {
     res.status(500).json({ error: 'Failed to resend confirmation email.' });
   }
 });
@@ -159,25 +165,8 @@ router.get('/confirm', async (req, res) => {
     return;
   }
   try {
-    const verification = await consumeEmailVerificationToken(token);
-    if (!verification) {
-      res.status(400).json({ error: 'Invalid or expired confirmation link.' });
-      return;
-    }
-    const expiresAt = new Date(verification.expiresAt).getTime();
-    if (expiresAt < Date.now()) {
-      await markEmailVerificationUsed(verification.id);
-      await deleteUserRecord(verification.userId);
-      res.status(410).json({ error: 'Confirmation link expired. Account deleted; please register again.' });
-      return;
-    }
-    await markUserEmailVerified(verification.userId);
-    await markEmailVerificationUsed(verification.id);
-    await ensureDefaultGroupForUser(verification.userId, verification.email);
-    await ensureCurrentUserTier(verification.userId, getSeededTierForEmail(verification.email));
-    await claimInvitesForUser(verification.email, verification.userId);
-    await ensureAdminBootstrap(verification.userId, verification.email);
-    res.json({ message: 'Email confirmed. You can now log in.' });
+    const { status, body } = await confirmAccountEmail(token);
+    res.status(status).json(body);
   } catch {
     res.status(500).json({ error: 'Failed to confirm email' });
   }

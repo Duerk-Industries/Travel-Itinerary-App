@@ -18,6 +18,7 @@ import {
   updateWebUserPassword,
   updateFamilyProfile,
   updateWebUserProfile,
+  endUserSessions,
   listFellowTravelers,
   createFellowTraveler,
   updateFellowTraveler,
@@ -46,12 +47,14 @@ import {
 } from '../db';
 import { sendShareEmailBestEffort, sendTripInviteEmailBestEffort, sendVerificationEmailBestEffort } from '../mailer';
 import { logError } from '../logger';
+import { revokeAllAgentGrantsForUser } from '../agents/auth/agentGrantService';
+import { disconnectUser } from '../socket';
 import { getAuthFlag } from '../config/authFlags';
 import { assertUnderTravelerLimit, canUseFeature, getUserTierKey } from '../services/entitlementService';
 import { getParsingAccess, isPremiumEnabled } from '../services/premiumOptionsService';
 import { EntitlementError } from '../errors';
 import { TokenPayload } from '../auth';
-import { deleteUserIngestionData } from '../ingestion/shared/repository';
+import { newPasswordProblem, normalizeNewPassword } from '../utils/passwordPolicy';
 import { buildUserDataExport } from '../services/userDataExport';
 import { getErasureJobForUser, listErasureJobsForUser, requestErasure } from '../services/privacyRightsService';
 import type { PrivacyErasureJob } from '../types';
@@ -660,13 +663,14 @@ router.delete('/emails/:email', async (req, res) => {
 
 router.patch('/password', accountPasswordRateLimit, async (req, res) => {
   const userId = (req as any).user.userId as string;
-  const { currentPassword, newPassword, newPasswordConfirm } = req.body ?? {};
+  const { currentPassword, newPassword, newPasswordConfirm, disconnectAssistants = true } = req.body ?? {};
   if (!newPassword || !newPasswordConfirm) {
     res.status(400).json({ error: 'newPassword and newPasswordConfirm are required' });
     return;
   }
-  if (String(newPassword).length < 6) {
-    res.status(400).json({ error: 'New password must be at least 6 characters' });
+  const passwordError = newPasswordProblem(newPassword);
+  if (passwordError) {
+    res.status(400).json({ error: passwordError });
     return;
   }
   if (newPassword !== newPasswordConfirm) {
@@ -676,17 +680,32 @@ router.patch('/password', accountPasswordRateLimit, async (req, res) => {
   try {
     const mode = typeof currentPassword === 'string' && currentPassword.trim().length > 0 ? 'change' : 'initial_setup';
     if (mode === 'change') {
-      await updateWebUserPassword(userId, currentPassword, newPassword);
+      await updateWebUserPassword(userId, currentPassword, normalizeNewPassword(newPassword));
     } else {
-      await setInitialWebUserPassword(userId, newPassword);
+      await setInitialWebUserPassword(userId, normalizeNewPassword(newPassword));
+    }
+    // A changed password ends every other session; assistants hold their own access, so they are disconnected too
+    // unless the person chose to keep them. The password is already changed, so a failure here is reported, not thrown.
+    let token: string | undefined;
+    let assistantsDisconnected: number | null = 0;
+    if (mode === 'change') {
+      const { email, provider, role } = (req as any).user as TokenPayload;
+      token = createToken({ userId, email, provider, role });
+      disconnectUser(userId);
+      if (disconnectAssistants !== false) {
+        assistantsDisconnected = await revokeAllAgentGrantsForUser(userId, 'password_changed').catch((error) => {
+          logError('[account] disconnecting assistants after a password change failed', error);
+          return null;
+        });
+      }
     }
     await auditAccountAction({
       userId,
       action: 'ACCOUNT_PASSWORD_CHANGED',
-      afterState: { mode },
+      afterState: { mode, assistantsDisconnected },
       reason: mode === 'change' ? 'User rotated their password' : 'User set initial password',
     });
-    res.json({ message: 'Password updated' });
+    res.json({ message: 'Password updated', ...(token ? { token, assistantsDisconnected } : {}) });
   } catch (err: any) {
     if (err?.code === 'INVALID_PASSWORD') {
       res.status(401).json({ error: 'Current password is incorrect' });
@@ -697,6 +716,21 @@ router.patch('/password', accountPasswordRateLimit, async (req, res) => {
       return;
     }
     res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+// Signs out every other device, for everyone: people who use only Google or Apple have no password to change.
+router.post('/sessions/revoke', accountPasswordRateLimit, async (req, res) => {
+  const { userId, email, provider, role } = (req as any).user as TokenPayload;
+  try {
+    await endUserSessions(userId);
+    disconnectUser(userId);
+    const token = createToken({ userId, email, provider, role });
+    await auditAccountAction({ userId, action: 'ACCOUNT_SESSIONS_REVOKED', reason: 'User signed out all other devices' });
+    res.json({ message: 'All other devices were signed out.', token });
+  } catch (err) {
+    logError('[account] signing out other devices failed', err);
+    res.status(500).json({ error: 'Other devices could not be signed out. Please try again.' });
   }
 });
 
@@ -822,12 +856,13 @@ router.delete('/', async (req, res) => {
     });
     // Cancel active Stripe subscriptions before wiping local records.
     await cancelAllSubscriptionsForUser(userId);
-    await deleteUserIngestionData(userId).catch(() => undefined);
     // Durable erasure job (analytics Phase 4): archives consent evidence before
     // the cascade below removes it, unlinks telemetry and the cost ledger, and
     // tombstones the subject so late writers cannot re-link data. A failed step
-    // is retried by the retention tick; it never blocks the deletion itself.
-    await requestErasure(userId, 'account', 'user').catch((err) => logError('[account] erasure job failed to start', err));
+    // is retried by the retention tick. Failure to persist the job must stop
+    // deletion; a failed cleanup step retains its subject for later recovery.
+    disconnectUser(userId);
+    const erasureJob = await requestErasure(userId, 'account', 'user');
     if (process.env.USE_IN_MEMORY_DB === '1') {
       const p = require('../db').poolClient();
       try {
@@ -886,7 +921,8 @@ router.delete('/', async (req, res) => {
         await p.query(`DELETE FROM users WHERE id = $1`, [userId]);
 
         await p.query('COMMIT');
-        res.status(204).send();
+        if (erasureJob.status === 'completed') res.status(204).send();
+        else res.status(202).json({ status: 'cleanup_pending', erasureJobId: erasureJob.id });
         return;
       } catch (err) {
         await p.query('ROLLBACK').catch(() => {});
@@ -895,9 +931,16 @@ router.delete('/', async (req, res) => {
     }
 
     await deleteWebUserAndCleanup(userId);
-    res.status(204).send();
+    if (erasureJob.status === 'completed') res.status(204).send();
+    else res.status(202).json({ status: 'cleanup_pending', erasureJobId: erasureJob.id });
   } catch (err) {
-    res.status(400).json({ error: (err as Error).message });
+    const message = err instanceof Error ? err.message : '';
+    if (message.startsWith('Unable to cancel Stripe subscriptions:')) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    logError('[account] account deletion failed', err);
+    res.status(500).json({ error: 'Failed to delete account.' });
   }
 });
 
@@ -1015,12 +1058,13 @@ groupsRouter.post('/invites/:id/reject', async (req, res) => {
 });
 
 groupsRouter.get('/search-users', async (req, res) => {
+  const userId = (req as any).user.userId as string;
   const q = String(req.query.q ?? '').trim();
   if (!q) {
     res.json([]);
     return;
   }
-  const users = await searchUsersByEmail(q);
+  const users = await searchUsersByEmail(q, userId);
   res.json(users);
 });
 
@@ -1051,7 +1095,7 @@ groupsRouter.post('/', async (req, res) => {
           `Hi,`,
           ``,
           `${user.email} invited you to join the group "${name}".`,
-          `Log in to Shared Trip Planner to accept this invitation.`, 
+          `Sign in to WanderBunnies to accept this invitation.`,
         ].join('\n');
         return sendShareEmailBestEffort(email, subject, body).catch(() => undefined);
       })
@@ -1087,7 +1131,7 @@ groupsRouter.post('/:id/members', async (req, res) => {
     });
     if (result.email && result.inviteId) {
       const subject = `${user.email} invited you to a group`;
-      const body = `${user.email} invited you to join a group. Log in to accept.`;
+      const body = `${user.email} invited you to join a group. Sign in to WanderBunnies to accept.`;
       await sendShareEmailBestEffort(result.email, subject, body);
     }
     res.status(201).json(result);

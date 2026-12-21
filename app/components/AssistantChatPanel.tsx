@@ -252,7 +252,7 @@ const AssistantChatPanel: React.FC<Props> = ({
       const pct = Math.round((loadProgress?.progress ?? 0) * 100);
       return (
         <View style={themedStyles.stateContainer} testID="assistant-loading-state">
-          <ActivityIndicator />
+          <ActivityIndicator color={(theme ?? _styleTheme).colors.textMuted} />
           <Text style={themedStyles.stateBody}>{loadProgress?.text || 'Loading assistant…'}</Text>
           <View style={themedStyles.progressTrack}>
             <View style={[themedStyles.progressFill, themeStyle('components_AssistantChatPanel_3', { pct: pct }, (theme ?? _styleTheme))]} />
@@ -360,7 +360,13 @@ const AssistantChatPanel: React.FC<Props> = ({
           </TouchableOpacity>
         )}
         {isWeb && (
-          <TouchableOpacity onPress={onClose} style={themedStyles.headerBtn} testID="assistant-close">
+          <TouchableOpacity
+            onPress={onClose}
+            style={themedStyles.headerBtn}
+            testID="assistant-close"
+            accessibilityRole="button"
+            accessibilityLabel="Close assistant"
+          >
             <IconText style={themedStyles.headerBtnText}>✕</IconText>
           </TouchableOpacity>
         )}

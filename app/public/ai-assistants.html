@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Connect Claude, ChatGPT or Gemini to WanderBunnies">
+    <title>Connect an AI assistant - WanderBunnies</title>
+    <style>
+        :root { color-scheme: light dark; --text: #263238; --heading: #111827; --muted: #5b6875; --border: #dbe3ec; --bg: #ffffff; --surface: #f8fafc; --link: #1d4ed8; --note-bg: #fff7ed; --note-border: #f97316; --code-bg: #eef4fb; }
+        @media (prefers-color-scheme: dark) { :root { --text: #e2e8f0; --heading: #f8fafc; --muted: #94a3b8; --border: #334155; --bg: #0f172a; --surface: #1e293b; --link: #93c5fd; --note-bg: #3b2410; --note-border: #fb923c; --code-bg: #1e293b; } }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.65; color: var(--text); background: var(--bg); max-width: 900px; margin: 0 auto; padding: 32px 16px; }
+        h1 { color: var(--heading); border-bottom: 2px solid var(--border); padding-bottom: 10px; }
+        h2 { color: var(--heading); margin-top: 34px; }
+        p, li { max-width: 80ch; }
+        a { color: var(--link); }
+        code { background: var(--code-bg); padding: 2px 5px; border-radius: 4px; font-size: .92em; }
+        .notice { background: var(--note-bg); border-left: 5px solid var(--note-border); margin: 18px 0; padding: 12px 16px; }
+        .contact-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; margin: 18px 0; }
+        .footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: .92em; }
+    </style>
+</head>
+<body>
+    <h1>Connect an AI assistant</h1>
+    <p>Connect Claude, ChatGPT, Gemini or another assistant to WanderBunnies, and it can read the trips you choose and save plans for you to review. You need a WanderBunnies account and at least one trip.</p>
+
+    <div class="contact-card">
+        <h2 style="margin-top:0">Connector address</h2>
+        <p><code>https://wander-bunnies.com/mcp</code></p>
+        <p>In WanderBunnies, <strong>Profile &gt; Preferences &gt; Your AI assistant</strong> shows the current steps for the assistant you use.</p>
+    </div>
+
+    <h2>How to connect</h2>
+    <ol>
+        <li>In your assistant's settings, find Connectors, Connected apps or Plugins. If WanderBunnies is listed there, choose it. If not, choose the option to add your own and paste the connector address above.</li>
+        <li>Your assistant sends you to WanderBunnies. Sign in.</li>
+        <li>Check what the assistant is asking for, choose which trips it may see, and choose <strong>Allow</strong>.</li>
+    </ol>
+    <p>Some assistants offer custom connectors only on certain plans, in certain countries, or on the web.</p>
+
+    <h2>What to ask</h2>
+    <ul>
+        <li>&ldquo;List my WanderBunnies trips and tell me what is already booked for Lisbon.&rdquo;</li>
+        <li>&ldquo;Plan three relaxed days for my Lisbon trip around my hotel, and save it as a draft in WanderBunnies.&rdquo;</li>
+        <li>&ldquo;Add a seafood dinner near our hotel to the second day of that draft.&rdquo;</li>
+        <li>&ldquo;What did my group say about the draft? Change it to match.&rdquo;</li>
+    </ul>
+
+    <h2>What it can and cannot do</h2>
+    <ul>
+        <li>It sees only the trips you choose: dates, places, bookings and the itinerary. It sees costs only if you allow that.</li>
+        <li>It never sees confirmation numbers already saved in your trip, passport details, or other travelers' emails, last names or dates of birth.</li>
+        <li>What it writes is a private draft. Your trip changes only when you review the draft in WanderBunnies and apply it.</li>
+        <li>It cannot share a draft with your group. It gives you a link, and you decide in WanderBunnies.</li>
+        <li>The other travelers on a trip can see that you connected an assistant to it.</li>
+        <li>If you allow it, it can create a new, empty trip in one of your groups. Everyone in that group can see that trip.</li>
+        <li>Your assistant's provider receives what it reads. See the <a href="/privacy.html">Privacy Notice</a>.</li>
+    </ul>
+
+    <h2>Disconnect</h2>
+    <p>In WanderBunnies, go to <strong>Profile &gt; Preferences &gt; Connected apps and agents</strong> and choose <strong>Disconnect</strong>. The assistant loses access at once. Drafts it saved stay until you discard them.</p>
+
+    <h2>Troubleshooting</h2>
+    <p><strong>It cannot find my trip.</strong><br>
+    It sees only the trips you chose when you connected. Connect it again and choose the trip. You must be a traveler on the trip, not a follower.</p>
+    <p><strong>The sign-in request has expired.</strong><br>
+    Requests last ten minutes. Start again from your assistant.</p>
+    <p><strong>The consent page says &ldquo;Unverified&rdquo;.</strong><br>
+    WanderBunnies could not confirm which company the request comes from. Continue only if you started it yourself and recognize the address it returns to.</p>
+    <p><strong>It says it saved a plan, but my trip looks the same.</strong><br>
+    The plan is a draft. Open the trip in WanderBunnies, review the draft and choose what to apply.</p>
+    <p><strong>It stopped working.</strong><br>
+    Disconnect it in both places, then connect it again. If that does not help, email <a href="mailto:support@wander-bunnies.com">support@wander-bunnies.com</a> with the assistant you use, what you asked, and any error you saw. Never send us your password.</p>
+
+    <h2>More information</h2>
+    <p><a href="/support.html">Support</a> · <a href="/privacy.html">Privacy Notice</a> · <a href="/terms.html">Consumer Terms</a></p>
+
+    <div class="footer">&copy; 2026 WanderBunnies · Owned and operated by Tristan Duerk</div>
+</body>
+</html>

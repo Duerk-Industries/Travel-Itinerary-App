@@ -209,6 +209,10 @@ describe('delegated apply', () => {
     expect(list.connections.map((c: any) => c.grantId)).toContain(grantId);
     expect(list.connections.map((c: any) => c.grantId)).not.toContain(readOnly.grantId);
     expect(list.connections[0].person).toBe('Ben Apply');
+    // Every traveler sees which assistants can read the trip, whatever they may do, without grant ids.
+    const seen = (await api(member.token, `/api/agents/trips/${tripId}/direct-apply`)).body;
+    expect(seen.assistants.length).toBeGreaterThan(list.connections.length);
+    expect(seen.assistants[0]).toEqual({ clientName: expect.any(String), clientVerified: expect.any(Boolean), redirectHost: expect.any(String), person: 'Ben Apply' });
     // A stranger gets "not found" for a trip they are not on.
     const stranger = await registerAndLoginWebUser({ firstName: 'Sam', lastName: 'Stranger', email: `apply-stranger-${Date.now()}@example.com`, password: 'secret123' });
     expect((await api(stranger.token, `/api/agents/trips/${tripId}/direct-apply`)).status).toBe(404);

@@ -58,7 +58,7 @@ describe('Password validation', () => {
       firstName: 'Change',
       lastName: 'User',
       email,
-      password: 'oldpass',
+      password: 'oldpass1',
     });
 
     await request(app)
@@ -70,13 +70,13 @@ describe('Password validation', () => {
     await request(app)
       .patch('/api/account/password')
       .set('Authorization', `Bearer ${token}`)
-      .send({ currentPassword: 'oldpass', newPassword: 'newpass1', newPasswordConfirm: 'newpass2' })
+      .send({ currentPassword: 'oldpass1', newPassword: 'newpass1', newPasswordConfirm: 'newpass2' })
       .expect(400);
 
     await request(app)
       .patch('/api/account/password')
       .set('Authorization', `Bearer ${token}`)
-      .send({ currentPassword: 'oldpass', newPassword: 'newpass1', newPasswordConfirm: 'newpass1' })
+      .send({ currentPassword: 'oldpass1', newPassword: 'newpass1', newPasswordConfirm: 'newpass1' })
       .expect(200);
 
     await request(app)
@@ -460,6 +460,40 @@ describe('Group user search', () => {
 
     expect(emailRes.body.some((user: any) => user.id === userId)).toBe(true);
   });
+
+  it('does not return strangers outside the caller groups, family, or fellow travelers', async () => {
+    const stamp = Date.now();
+    const callerEmail = `search-scope-caller+${stamp}@example.com`;
+    const strangerEmail = `search-scope-stranger+${stamp}@example.com`;
+    try {
+      const caller = await registerAndLoginWebUser({
+        firstName: 'Scoped',
+        lastName: 'Caller',
+        email: callerEmail,
+        password: 'testtest',
+      });
+      await registerAndLoginWebUser({
+        firstName: 'Private',
+        lastName: 'Stranger',
+        email: strangerEmail,
+        password: 'testtest',
+      });
+
+      const byEmail = await request(app)
+        .get(`/api/groups/search-users?q=${encodeURIComponent(strangerEmail)}`)
+        .set('Authorization', `Bearer ${caller.token}`)
+        .expect(200);
+      expect(byEmail.body).toEqual([]);
+
+      const byName = await request(app)
+        .get('/api/groups/search-users?q=Private%20Stranger')
+        .set('Authorization', `Bearer ${caller.token}`)
+        .expect(200);
+      expect(byName.body).toEqual([]);
+    } finally {
+      await cleanupTestUsersByEmail([callerEmail, strangerEmail]);
+    }
+  });
 });
 
 describe('Pending group invites', () => {
@@ -671,7 +705,8 @@ describe('Pending group invites', () => {
       .get(`/api/activities?tripId=${rejectTripId}`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .expect(200);
-    expect(activities.body.length).toBe(0);
+    // The rest of the group may still be going, so the activity stays, unpaid.
+    expect(activities.body.map((activity: any) => [activity.name, activity.paidBy])).toEqual([['Reject Tour', []]]);
 
     const expenses = await request(app)
       .get(`/api/expenses?tripId=${rejectTripId}`)

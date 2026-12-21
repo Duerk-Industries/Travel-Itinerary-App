@@ -1,3 +1,4 @@
+import { followerPlanningResponse } from '../services/followerPlanningService';
 import { Router } from 'express';
 import bodyParser from 'body-parser';
 import { authenticate } from '../auth';
@@ -18,6 +19,7 @@ import { assertCanUseFeature } from '../services/entitlementService';
 import { EntitlementError } from '../errors';
 import { TokenPayload } from '../auth';
 import { readDto } from '../utils/dtoParse';
+import { checkTripPeople, TripPeopleError, type TripPeople } from '../utils/tripPeople';
 import { createCarRentalDto, updateCarRentalDto } from './carRentalDtos';
 import { itemRatingDto } from './itemRatingDto';
 
@@ -41,7 +43,7 @@ router.get('/', async (req, res) => {
   const rentals = await listCarRentals(userId, tripId);
   if (tripId) {
     const withVotes = await applyVoteSummary(userId, tripId, 'car_rental', rentals as any[]);
-    res.json(withVotes);
+    res.json(await followerPlanningResponse(userId, 'car_rental', withVotes));
     return;
   }
   const grouped = new Map<string, any[]>();
@@ -57,7 +59,7 @@ router.get('/', async (req, res) => {
     const withVotes = await applyVoteSummary(userId, tId, 'car_rental', items);
     merged.push(...withVotes);
   }
-  res.json(merged.length ? merged : rentals);
+  res.json(await followerPlanningResponse(userId, 'car_rental', merged.length ? merged : rentals));
 });
 
 router.post('/', async (req, res) => {
@@ -89,7 +91,19 @@ router.post('/', async (req, res) => {
   }
 
   // Preserve legacy fallback: when caller omits travelerIds, inherit paidBy.
-  const travelerIds = dto.travelerIds.length ? dto.travelerIds : dto.paidBy;
+  let paidBy: string[];
+  let travelerIds: string[];
+  try {
+    const people = await checkTripPeople(membership.groupId, userId, {
+      paidBy: dto.paidBy.map(String),
+      travelerIds: (dto.travelerIds.length ? dto.travelerIds : dto.paidBy).map(String),
+    });
+    paidBy = people.paidBy ?? [];
+    travelerIds = people.travelerIds ?? [];
+  } catch (err) {
+    if (err instanceof TripPeopleError) { res.status(400).json({ error: err.message }); return; }
+    throw err;
+  }
 
   const rental = await insertCarRental({
     userId,
@@ -105,7 +119,7 @@ router.post('/', async (req, res) => {
     cost: dto.cost,
     model: dto.model,
     notes: dto.notes,
-    paidBy: dto.paidBy,
+    paidBy,
     travelerIds,
   } as any);
 
@@ -144,6 +158,18 @@ router.patch('/:id', async (req, res) => {
   const coerceStringArray = (arr: Array<string | number> | null | undefined): string[] | undefined =>
     Array.isArray(arr) ? arr.map((id) => String(id).trim()).filter(Boolean) : undefined;
 
+  const current = await getCarRentalById(req.params.id);
+  const currentAccess = current ? await ensureUserInTrip(String((current as any).tripId ?? ''), userId) : null;
+  let people: TripPeople = { paidBy: coerceStringArray(dto.paidBy ?? undefined), travelerIds: coerceStringArray(dto.travelerIds ?? undefined) };
+  if (currentAccess) {
+    try {
+      people = await checkTripPeople(currentAccess.groupId, userId, people, current as any);
+    } catch (err) {
+      if (err instanceof TripPeopleError) { res.status(400).json({ error: err.message }); return; }
+      throw err;
+    }
+  }
+
   const updated = await updateCarRental(req.params.id, userId, {
     status: dto.status == null ? undefined : normalizeItineraryStatus(String(dto.status)),
     pickupLocation: dto.pickupLocation == null ? undefined : String(dto.pickupLocation),
@@ -156,8 +182,8 @@ router.patch('/:id', async (req, res) => {
     cost: dto.cost == null ? undefined : Number(dto.cost) || 0,
     model: dto.model == null ? undefined : String(dto.model),
     notes: dto.notes == null ? undefined : String(dto.notes),
-    paidBy: coerceStringArray(dto.paidBy ?? undefined),
-    travelerIds: coerceStringArray(dto.travelerIds ?? undefined),
+    paidBy: people.paidBy,
+    travelerIds: people.travelerIds,
   } as any);
 
   if (!updated) {

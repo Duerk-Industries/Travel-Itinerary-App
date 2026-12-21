@@ -282,7 +282,7 @@ export const InlineDraftProposals: React.FC<Props> = ({
                   testID={`inline-proposal-accept-${item.op.id}`}
                 >
                   <Text style={s.acceptText}>
-                    {isBusy ? 'Saving...' : item.op.tripField ? 'Change trip' : item.op.kind === 'update' ? 'Apply update' : item.op.changes.some(change => change.field === 'status' && change.to === 'Booked') ? 'Accept booking' : 'Add to trip'}
+                    {isBusy ? 'Saving…' : item.op.tripField ? 'Change trip' : item.op.kind === 'update' ? 'Apply update' : item.op.changes.some(change => change.field === 'status' && change.to === 'Booked') ? 'Accept booking' : 'Add to trip'}
                   </Text>
                 </TouchableOpacity>
 

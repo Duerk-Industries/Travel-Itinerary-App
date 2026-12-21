@@ -137,7 +137,7 @@ describe('Account profile links', () => {
     expect(view.getByTestId('account-traits')).toBeTruthy();
   });
 
-  test('puts Admin and Log out on the Profile page when the header does not carry them (phones)', () => {
+  test('puts Admin and Sign out on the Profile page when the header does not carry them (phones)', () => {
     const onOpenAdmin = jest.fn();
     const onLogout = jest.fn();
     const view = render(<AccountTab {...defaultProps} onNavigate={jest.fn()} onOpenAdmin={onOpenAdmin} onLogout={onLogout} />);

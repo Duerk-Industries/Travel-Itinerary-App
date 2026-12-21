@@ -29,9 +29,9 @@ export const clamavHttpAdapter: VirusScannerAdapter = {
 
   async scanBatch(): Promise<VirusScanResult> {
     return {
-      status: 'PASSED',
-      scannedAt: new Date().toISOString(),
-      provider: 'clamav_http',
+      status: 'SKIPPED',
+      scannedAt: null,
+      provider: 'clamav_http_pending',
     };
   },
 

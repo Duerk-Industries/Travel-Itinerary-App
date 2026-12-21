@@ -2,12 +2,13 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme, useAppTheme } from '../theme/ThemeContext';
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput, TouchableOpacity, View } from 'react-native';
 import { ThemedText as Text } from './ThemedText';
 
 import { randomUUID } from 'expo-crypto';
 import type { NearbyPlace, Activity } from '../../server/src/types';
 import { GetYourGuideCta } from './GetYourGuideCta';
+import { isSafeHttpUrl, openSafeExternalUrl } from '../utils/safeExternalUrl';
 
 export default function NearbyPlacesPanel({ tripId, date, center, backendUrl, headers, onAdded, destination }: {
   tripId: string; date: string; center?: { lat: number; lng: number }; backendUrl: string;
@@ -92,7 +93,7 @@ export default function NearbyPlacesPanel({ tripId, date, center, backendUrl, he
     {places.map(place => <View key={place.catalogId} style={themeStyle('components_NearbyPlacesPanel_5', { colors: colors }, _styleTheme)}>
       <Text style={themeStyle('components_NearbyPlacesPanel_6', {  }, _styleTheme)}>{place.name}</Text><Text tone="muted">{place.distanceMeters} m away · about {place.durationMinutes} min · {place.activityType}</Text>
       <Text>{place.description}</Text>
-      {place.sourceUrl && <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(place.sourceUrl!)}><Text tone="link">{place.sourceLabel || 'Source'}</Text></TouchableOpacity>}
+      {isSafeHttpUrl(place.sourceUrl) && <TouchableOpacity accessibilityRole="link" onPress={() => void openSafeExternalUrl(place.sourceUrl)}><Text tone="link">{place.sourceLabel || 'Source'}</Text></TouchableOpacity>}
       {added[place.catalogId] ? <TouchableOpacity accessibilityRole="button" onPress={() => void undo(place.catalogId)} style={themeStyle('components_NearbyPlacesPanel_7', {  }, _styleTheme)}><Text tone="link">Added to {date} · Undo</Text></TouchableOpacity>
         : <TouchableOpacity accessibilityRole="button" disabled={pending[place.catalogId]} onPress={() => void add(place)} style={themeStyle('components_NearbyPlacesPanel_8', {  }, _styleTheme)}><Text tone="link">{pending[place.catalogId] ? 'Adding…' : `Add to ${date}`}</Text></TouchableOpacity>}
       {partner && <><Text>Partner</Text><GetYourGuideCta backendUrl={backendUrl} headers={headers} activity={{ id: place.catalogId, name: place.name, activityType: place.activityType }} destination={destination} featureEnabled /></>}

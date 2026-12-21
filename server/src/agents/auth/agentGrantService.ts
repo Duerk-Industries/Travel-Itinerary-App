@@ -52,7 +52,7 @@ export const revokeAllAgentGrantsForUser = async (userId: string, reason: Revoke
 export const revokeReplacedGrants = async (grant: AgentGrant): Promise<void> => {
   const grants = await db.agentAuthStore().listAgentGrantsForUser(grant.userId);
   for (const old of grants) {
-    if (old.id === grant.id || old.revokedAt || old.clientId !== grant.clientId || old.resource !== grant.resource) continue;
+    if (old.id === grant.id || old.clientId !== grant.clientId || old.resource !== grant.resource) continue;
     await revokeAgentGrant(old.id, 'replaced', { actorUserId: grant.userId });
   }
 };
@@ -62,6 +62,8 @@ export interface AgentGrantSummary {
   id: string;
   clientId: string;
   clientName: string | null;
+  clientVerified: boolean;
+  redirectHost: string | null;
   scopes: string[];
   tripIds: string[];
   allTrips: boolean;
@@ -75,6 +77,8 @@ export const summarizeGrant = (grant: AgentGrant): AgentGrantSummary => ({
   id: grant.id,
   clientId: grant.clientId,
   clientName: grant.clientName,
+  clientVerified: Boolean(grant.clientVerified),
+  redirectHost: grant.redirectHost ?? null,
   scopes: [...grant.scopes],
   tripIds: grant.allTrips ? [] : [...grant.tripIds],
   allTrips: grant.allTrips,

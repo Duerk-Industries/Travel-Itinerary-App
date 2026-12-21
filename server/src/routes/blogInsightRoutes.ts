@@ -58,9 +58,8 @@ router.get('/:tripId/blog/days/:dayDate/facts', async (req, res) => {
       res.status(429).json({ error: 'Trip blog facts are at capacity right now — please try again shortly' });
       return;
     }
-    const message = String((err as any)?.message ?? 'Unable to load day facts');
     logError('[blog-insight] request failed', err);
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: 'Unable to load day facts' });
   }
 });
 
@@ -117,8 +116,17 @@ router.get('/:tripId/blog/recap', async (req, res) => {
       res.status(429).json({ error: 'Trip recap generation is at capacity right now' });
       return;
     }
-    const message = String((err as any)?.message ?? 'Unable to load trip recap');
-    res.status(/not authorized/i.test(message) ? 403 : /not found/i.test(message) ? 404 : 500).json({ error: message });
+    const message = String((err as any)?.message ?? '');
+    if (/not authorized/i.test(message)) {
+      res.status(403).json({ error: 'Not authorized' });
+      return;
+    }
+    if (/not found/i.test(message)) {
+      res.status(404).json({ error: 'Trip not found' });
+      return;
+    }
+    logError('[blog-recap] request failed', err);
+    res.status(500).json({ error: 'Unable to load trip recap' });
   }
 });
 
@@ -133,13 +141,20 @@ router.get('/:tripId/blog/places', async (req, res) => {
     const firebaseReadUnits = Math.min(5000, Math.max(100, Number(getApiCacheSetting('tripBlog', 'placesReadUnitsFirebase') ?? 2000)));
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units: getCurrentDbProvider() === 'firebase' ? firebaseReadUnits : 5, requireConfiguredLimit: true });
     const places = await listBlogPlaces(req.params.tripId, userIdOf(req), limit);
-    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.json({ places, truncated: places.length >= limit });
   } catch (err) {
-    const message = String((err as Error).message || 'Unable to load trip places');
-    const status = err instanceof ApiLimitExceededError ? 429 : /not authorized/i.test(message) ? 403 : 500;
-    if (status === 500) logError('[blog-places] request failed', err);
-    res.status(status).json({ error: message });
+    if (err instanceof ApiLimitExceededError) {
+      res.status(429).json({ error: 'Trip places are at capacity right now' });
+      return;
+    }
+    const message = String((err as Error)?.message ?? '');
+    if (/not authorized/i.test(message)) {
+      res.status(403).json({ error: 'Not authorized' });
+      return;
+    }
+    logError('[blog-places] request failed', err);
+    res.status(500).json({ error: 'Unable to load trip places' });
   }
 });
 
@@ -160,10 +175,21 @@ router.post('/:tripId/blog/places/rating', async (req, res) => {
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
     res.json(await ratePlace(req.params.tripId, userIdOf(req), place, rating.data));
   } catch (err) {
-    const message = String((err as Error).message || 'Unable to rate this place');
-    const status = err instanceof ApiLimitExceededError ? 429 : /not authorized/i.test(message) ? 403 : /required/i.test(message) ? 400 : 500;
-    if (status === 500) logError('[blog-places] rating failed', err);
-    res.status(status).json({ error: message });
+    if (err instanceof ApiLimitExceededError) {
+      res.status(429).json({ error: 'Rating requests are at capacity right now' });
+      return;
+    }
+    const message = String((err as Error)?.message ?? '');
+    if (/not authorized/i.test(message)) {
+      res.status(403).json({ error: 'Not authorized' });
+      return;
+    }
+    if (/required/i.test(message)) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    logError('[blog-places] rating failed', err);
+    res.status(500).json({ error: 'Unable to rate this place' });
   }
 });
 
@@ -194,8 +220,17 @@ router.get('/:tripId/blog/days/:dayDate/cover-proposal', async (req, res) => {
     const reactionTotal = Number(summaries[`asset:${winner.id}`]?.reactionTotal ?? 0);
     res.json({ proposal: reactionTotal > 0 ? { assetId: winner.id, reactionTotal } : null });
   } catch (err) {
-    const message = String((err as any)?.message ?? 'Unable to propose a day cover');
-    res.status(err instanceof ApiLimitExceededError ? 429 : /not authorized/i.test(message) ? 403 : 500).json({ error: message });
+    if (err instanceof ApiLimitExceededError) {
+      res.status(429).json({ error: 'Cover proposals are at capacity right now' });
+      return;
+    }
+    const message = String((err as any)?.message ?? '');
+    if (/not authorized/i.test(message)) {
+      res.status(403).json({ error: 'Not authorized' });
+      return;
+    }
+    logError('[blog-cover-proposal] request failed', err);
+    res.status(500).json({ error: 'Unable to propose a day cover' });
   }
 });
 

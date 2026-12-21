@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../auth';
 import { getLocationsByIds, searchLocations } from '../db';
-import { logError } from '../logger';
+import { logError, logInfo } from '../logger';
 import { autocompletePlaces } from '../services/placeService';
 import { getLocationOptionsByIds, searchCityOptions, searchCountryStateOptions } from '../services/locationServices';
 import {
@@ -175,14 +175,23 @@ router.get('/location-options', async (req, res) => {
   }
 });
 
+const MAX_PLACE_BATCH_IDS = 200;
+
 router.post('/batch', async (req, res) => {
   const userId = (req as any).user.userId as string;
-  const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id ?? '').trim()).filter(Boolean) : [];
+  const rawIds: string[] = Array.isArray(req.body?.ids)
+    ? req.body.ids.map((id: unknown) => String(id ?? '').trim()).filter(Boolean)
+    : [];
+  const ids = Array.from(new Set(rawIds));
   if (!ids.length) {
     res.json([]);
     return;
   }
-  
+  if (ids.length > MAX_PLACE_BATCH_IDS) {
+    res.status(400).json({ error: `Too many place ids (max ${MAX_PLACE_BATCH_IDS})` });
+    return;
+  }
+
   const results = (await getLocationsByIds(userId, ids)) as unknown as LocationResult[];
   const foundIds = new Set(results.map((r) => r.place_id || r.id));
   const missingIds = ids.filter((id) => !foundIds.has(id));
@@ -225,9 +234,9 @@ router.post('/batch', async (req, res) => {
         }
       } catch (err) {
         if (isTransientNetworkError(err)) {
-          console.warn('Failed to resolve local location ids (transient network issue)');
+          logInfo('Failed to resolve local location ids (transient network issue)');
         } else {
-          console.error('Failed to resolve local location ids', err);
+          logError('Failed to resolve local location ids', err);
         }
         // Fallback to id-based labels so batch response remains usable.
         for (const id of localIds) {

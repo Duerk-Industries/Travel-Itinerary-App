@@ -2,7 +2,8 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as getStyleTheme, type AppTheme } from '../theme/theme';
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useAccountScopeKey } from '../hooks/useAccountScopeKey';
 import { Alert, Linking, Pressable, Share, StyleSheet, Switch, Text, View, Platform } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
@@ -56,7 +57,8 @@ const saveSafely = async (privacy: PrivacyController, choice: PrivacyChoice) => 
   catch (error) { Alert.alert('Privacy settings', (error as Error).message); }
 };
 
-export const PrivacyChoiceDialog = ({ privacy, backendUrl, theme: _providedTheme }: { privacy: PrivacyController; backendUrl: string; theme: AppTheme }) => {
+type PrivacyPromptProps = { privacy: PrivacyController; backendUrl: string; theme: AppTheme; token?: string | null };
+const PrivacyPrompt = ({ privacy, backendUrl, theme: _providedTheme }: PrivacyPromptProps) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const [customize, setCustomize] = useState(false);
@@ -89,7 +91,7 @@ export const PrivacyChoiceDialog = ({ privacy, backendUrl, theme: _providedTheme
             <Pressable accessibilityRole="button" disabled={privacy.saving} style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => { void saveSafely(privacy, { ...(productAvailable && !status.productConsentCurrent ? { productAnalytics: product } : {}), ...(diagnosticsAvailable && !status.diagnosticsConsentCurrent ? { optionalDiagnostics: diagnostics } : {}) }); }}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Save choices</Text></Pressable>
             : <Pressable accessibilityRole="button" style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => setCustomize(true)}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Customize</Text></Pressable>}
         </View>
-        {privacy.error ? <Text style={palette.error}>{privacy.error}</Text> : null}
+        {privacy.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={palette.error}>{privacy.error}</Text> : null}
         <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(`${backendUrl}/privacy.html`); }}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Read the privacy notice</Text></Pressable>
         </ScrollView>
       </View></View>
@@ -97,9 +99,15 @@ export const PrivacyChoiceDialog = ({ privacy, backendUrl, theme: _providedTheme
   );
 };
 
-export const AccountPrivacySettings = ({ privacy, backendUrl, token, theme: _providedTheme }: {
+export const PrivacyChoiceDialog = (props: PrivacyPromptProps) => {
+  const key = useAccountScopeKey(props.backendUrl, props.token);
+  return <PrivacyPrompt key={key} {...props} />;
+};
+
+type AccountPrivacyProps = {
   privacy: PrivacyController; backendUrl: string; token: string | null; theme: AppTheme;
-}) => {
+};
+const AccountPrivacyCard = ({ privacy, backendUrl, token, theme: _providedTheme }: AccountPrivacyProps) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const status = privacy.status;
@@ -107,29 +115,42 @@ export const AccountPrivacySettings = ({ privacy, backendUrl, token, theme: _pro
   const [confirmingErase, setConfirmingErase] = useState(false);
   const [erasing, setErasing] = useState(false);
   const [eraseMessage, setEraseMessage] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const live = useRef(false);
+  const exportPending = useRef(false);
+  const erasePending = useRef(false);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const open = (path: string) => { void Linking.openURL(`${backendUrl}${path}`); };
   const eraseAnalytics = async () => {
-    if (!token) return;
+    if (!token || erasePending.current) return;
+    erasePending.current = true;
     setErasing(true);
     setEraseMessage(null);
     try {
       const result = await deleteAnalyticsData(backendUrl, token);
+      if (!live.current) return;
       setEraseMessage(result.status === 'completed'
         ? 'Your analytics and diagnostics data has been deleted.'
         : 'Deletion has started and will finish automatically. Check back later.');
     } catch {
+      if (!live.current) return;
       setEraseMessage('Could not delete analytics data. Try again or contact support@wander-bunnies.com.');
     } finally {
-      setErasing(false);
-      setConfirmingErase(false);
+      erasePending.current = false;
+      if (live.current) { setErasing(false); setConfirmingErase(false); }
     }
   };
   const exportData = async () => {
-    if (!token) return;
+    if (!token || exportPending.current) return;
+    exportPending.current = true;
+    setExporting(true);
+    setExportMessage(null);
     try {
       const response = await fetch(`${backendUrl}/api/account/export`, { headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) throw new Error('Could not export account data');
       const content = JSON.stringify(await response.json(), null, 2);
+      if (!live.current) return;
       if (Platform.OS === 'web' && typeof document !== 'undefined') {
         const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
         const link = document.createElement('a');
@@ -137,16 +158,27 @@ export const AccountPrivacySettings = ({ privacy, backendUrl, token, theme: _pro
         link.download = 'wanderbunnies-account-export.json';
         link.click();
         URL.revokeObjectURL(url);
+        setExportMessage('Your account data export has been downloaded.');
       } else {
         await Share.share({ message: content, title: 'WanderBunnies account export' });
+        if (!live.current) return;
+        setExportMessage('Your account data export is ready.');
       }
-    } catch (error) { Alert.alert('Export', (error as Error).message); }
+    } catch (error) {
+      if (!live.current) return;
+      const message = (error as Error).message || 'Could not export account data';
+      setExportMessage(message);
+      Alert.alert('Export', message);
+    } finally {
+      exportPending.current = false;
+      if (live.current) setExporting(false);
+    }
   };
   return <View testID="privacy-settings-card" style={[styles((theme ?? _styleTheme)).card, palette.card]}>
     <Text style={[styles((theme ?? _styleTheme)).title, palette.title]}>Privacy</Text>
     <Text style={[styles((theme ?? _styleTheme)).text, palette.text]}>Necessary account, security, quota and billing records support the service. Optional choices do not affect trip features or price.</Text>
     {privacy.loading && !status ? <Text style={[styles((theme ?? _styleTheme)).text, palette.text]}>Loading privacy settings…</Text> : null}
-    {privacy.error ? <Text style={palette.error}>{privacy.error}</Text> : null}
+    {privacy.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={palette.error}>{privacy.error}</Text> : null}
     <ChoiceSwitch label="Product analytics" detail={status?.privacySignalActive ? 'Blocked on this browser by your privacy signal.' : status?.productCollectionEnabled ? 'Feature and trip-use measurement.' : 'Collection is currently disabled. Your preference will apply when collection is available.'}
       value={status?.productAnalytics === true}
       disabled={!status || privacy.saving || (status.privacySignalActive && status.productAnalytics !== true)}
@@ -159,7 +191,7 @@ export const AccountPrivacySettings = ({ privacy, backendUrl, token, theme: _pro
       <Pressable testID="privacy-notice-button" accessibilityRole="link" style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => open('/privacy.html')}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Privacy notice</Text></Pressable>
       <Pressable accessibilityRole="link" style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => open('/cookies.html')}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Cookie notice</Text></Pressable>
       <Pressable accessibilityRole="link" style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => open('/privacy-choices.html')}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Your choices</Text></Pressable>
-      <Pressable accessibilityRole="button" style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => { void exportData(); }}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Export account data</Text></Pressable>
+      <Pressable accessibilityRole="button" testID="privacy-export-data" disabled={!token || exporting} style={[styles((theme ?? _styleTheme)).button, palette.button, (!token || exporting) && styles((theme ?? _styleTheme)).disabled]} onPress={() => { void exportData(); }}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>{exporting ? 'Exporting…' : 'Export account data'}</Text></Pressable>
       <Pressable accessibilityRole="button" testID="privacy-delete-analytics" disabled={!token || erasing} style={[styles((theme ?? _styleTheme)).button, palette.button, (!token || erasing) && styles((theme ?? _styleTheme)).disabled]} onPress={() => { setEraseMessage(null); setConfirmingErase(true); }}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Delete analytics data</Text></Pressable>
       <Pressable accessibilityRole="link" style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => open('/delete-account.html')}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Delete account</Text></Pressable>
     </View>
@@ -170,6 +202,12 @@ export const AccountPrivacySettings = ({ privacy, backendUrl, token, theme: _pro
         <Pressable accessibilityRole="button" disabled={erasing} style={[styles((theme ?? _styleTheme)).button, palette.button]} onPress={() => setConfirmingErase(false)}><Text style={[styles((theme ?? _styleTheme)).buttonText, palette.buttonText]}>Cancel</Text></Pressable>
       </View>
     </View> : null}
-    {eraseMessage ? <Text style={[styles((theme ?? _styleTheme)).text, palette.text]} testID="privacy-delete-analytics-result">{eraseMessage}</Text> : null}
+    {exportMessage ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles((theme ?? _styleTheme)).text, palette.text]} testID="privacy-export-result">{exportMessage}</Text> : null}
+    {eraseMessage ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles((theme ?? _styleTheme)).text, palette.text]} testID="privacy-delete-analytics-result">{eraseMessage}</Text> : null}
   </View>;
+};
+
+export const AccountPrivacySettings = (props: AccountPrivacyProps) => {
+  const key = useAccountScopeKey(props.backendUrl, props.token);
+  return <AccountPrivacyCard key={key} {...props} />;
 };

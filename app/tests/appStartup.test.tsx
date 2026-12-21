@@ -6,6 +6,7 @@
 
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import * as SecureStore from 'expo-secure-store';
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -180,7 +181,7 @@ describe('App startup', () => {
     await waitFor(() => {
       expect(ExpoLinking.createURL).toHaveBeenCalledWith('login', { scheme: 'travelitineraryplanner' });
       expect(WebBrowser.openAuthSessionAsync).toHaveBeenCalledWith(
-        'https://duerk.org/api/auth/google?redirect_uri=travelitineraryplanner%3A%2F%2Flogin',
+        expect.stringMatching(/^https:\/\/duerk\.org\/api\/auth\/google\?redirect_uri=travelitineraryplanner%3A%2F%2Flogin&challenge=[0-9a-f]{64}$/),
         'travelitineraryplanner://login',
       );
     });
@@ -214,13 +215,14 @@ describe('App startup', () => {
         expect(fetchSpy).toHaveBeenCalledWith('https://duerk.org/api/auth/exchange', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: 'native-code' }),
+          body: expect.stringMatching(/^\{"code":"native-code","verifier":"[0-9a-f-]{72}"\}$/),
         });
       });
       await waitFor(() => {
-        expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+        expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
           'stp.session',
-          expect.stringContaining('"name":"Tara Traveler"')
+          expect.stringContaining('"name":"Tara Traveler"'),
+          expect.anything(),
         );
       });
     } finally {
@@ -279,7 +281,7 @@ describe('App startup', () => {
     fireEvent.press(getByTestId('auth-form-mode-register'));
     fireEvent.changeText(getByPlaceholderText('First name'), 'New');
     fireEvent.changeText(getByPlaceholderText('Last name'), 'Traveler');
-    fireEvent.changeText(getByPlaceholderText('Email or Username'), 'newtraveler@example.com');
+    fireEvent.changeText(getByPlaceholderText('Email'), 'newtraveler@example.com');
     fireEvent.changeText(getByPlaceholderText('Password'), 'Password1!');
     fireEvent.changeText(getByPlaceholderText('Confirm password'), 'Password1!');
     fireEvent.press(getByTestId('auth-form-submit'));
@@ -353,7 +355,7 @@ describe('App startup', () => {
     fireEvent.press(getByTestId('auth-form-mode-register'));
     fireEvent.changeText(getByPlaceholderText('First name'), 'Plan');
     fireEvent.changeText(getByPlaceholderText('Last name'), 'Compare');
-    fireEvent.changeText(getByPlaceholderText('Email or Username'), 'plancompare@example.com');
+    fireEvent.changeText(getByPlaceholderText('Email'), 'plancompare@example.com');
     fireEvent.changeText(getByPlaceholderText('Password'), 'Password1!');
     fireEvent.changeText(getByPlaceholderText('Confirm password'), 'Password1!');
     fireEvent.press(getByTestId('auth-form-submit'));
@@ -368,9 +370,10 @@ describe('App startup', () => {
 
     await waitFor(() => {
       expect(queryByTestId('premium-plan-comparison-dialog')).toBeNull();
-      expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+      expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
         'stp.session',
         expect.stringContaining('"page":"account"'),
+        expect.anything(),
       );
     });
   });
@@ -402,7 +405,7 @@ describe('App startup', () => {
     fireEvent.press(getByTestId('auth-form-mode-register'));
     fireEvent.changeText(getByPlaceholderText('First name'), 'Flag');
     fireEvent.changeText(getByPlaceholderText('Last name'), 'Off');
-    fireEvent.changeText(getByPlaceholderText('Email or Username'), 'flagoff@example.com');
+    fireEvent.changeText(getByPlaceholderText('Email'), 'flagoff@example.com');
     fireEvent.changeText(getByPlaceholderText('Password'), 'Password1!');
     fireEvent.changeText(getByPlaceholderText('Confirm password'), 'Password1!');
     fireEvent.press(getByTestId('auth-form-submit'));

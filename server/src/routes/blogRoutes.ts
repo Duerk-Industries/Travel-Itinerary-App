@@ -37,6 +37,24 @@ const voiceCaptionUpload = multer({
 });
 const ALLOWED_VOICE_CAPTION_MIME_TYPES = new Set(['audio/mpeg', 'audio/mp4', 'audio/m4a', 'audio/x-m4a', 'audio/wav', 'audio/webm']);
 
+const looksLikeAudio = (buffer: Buffer, mimeType: string): boolean => {
+  if (!buffer || buffer.length < 4) return false;
+  const mime = mimeType.toLowerCase();
+  if (mime === 'audio/wav') {
+    return buffer.length >= 12 && buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WAVE';
+  }
+  if (mime === 'audio/mpeg') {
+    return (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
+  }
+  if (mime === 'audio/mp4' || mime === 'audio/m4a' || mime === 'audio/x-m4a') {
+    return buffer.length >= 8 && buffer.slice(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (mime === 'audio/webm') {
+    return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
+  }
+  return false;
+};
+
 const tripBlogLimits = (): Record<string, any> => {
   try {
     return (getApiLimitsConfig() as any)?.caching?.tripBlog ?? {};
@@ -77,7 +95,8 @@ const errorResponse = (res: any, err: any): void => {
   if (err instanceof ApiLimitExceededError) { res.status(429).json({ error: 'Trip blog is at capacity right now — please try again shortly' }); return; }
   if (/not authorized/i.test(message)) res.status(403).json({ error: message });
   else if (/outside|too large|must be|required|unsupported|exceeds|decorative|alt text|bytes do not match|tags?/i.test(message)) res.status(400).json({ error: message });
-  else { logError('[blog] request failed', err); res.status(500).json({ error: message }); }
+  else if (/not found/i.test(message)) res.status(404).json({ error: message });
+  else { logError('[blog] request failed', err); res.status(500).json({ error: 'Unable to process blog request' }); }
 };
 
 router.get('/:tripId/blog/capabilities', async (req, res) => {
@@ -555,7 +574,7 @@ router.post('/:tripId/blog/media/:assetId/transcribe-caption', voiceCaptionUploa
     await assertCanUseFeature(userIdOf(req), 'trip_blog_audio_transcription', (req as any).user.role);
     const file = (req as any).file as Express.Multer.File | undefined;
     if (!file) { res.status(400).json({ error: 'An audio recording is required' }); return; }
-    if (!ALLOWED_VOICE_CAPTION_MIME_TYPES.has(String(file.mimetype).toLowerCase())) {
+    if (!ALLOWED_VOICE_CAPTION_MIME_TYPES.has(String(file.mimetype).toLowerCase()) || !looksLikeAudio(file.buffer, String(file.mimetype))) {
       res.status(400).json({ error: 'Unsupported audio format' });
       return;
     }

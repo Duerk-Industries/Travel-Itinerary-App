@@ -171,7 +171,7 @@ export const AiOpsProviders: React.FC<{
             disabled={saving === feature.featureKey || selectableProviders.length === 0}
             onPress={() => onSave(feature.featureKey)}
           >
-            <Text style={[aiOpsStyles((theme ?? _styleTheme)).buttonText, themeStyle('ctaLabel', {}, (theme ?? _styleTheme))]}>{saving === feature.featureKey ? 'Saving...' : 'Save config'}</Text>
+            <Text style={[aiOpsStyles((theme ?? _styleTheme)).buttonText, themeStyle('ctaLabel', {}, (theme ?? _styleTheme))]}>{saving === feature.featureKey ? 'Saving…' : 'Save config'}</Text>
           </TouchableOpacity>
         </View>
       );

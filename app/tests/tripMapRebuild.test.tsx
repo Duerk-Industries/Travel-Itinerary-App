@@ -43,7 +43,7 @@ const settle = async () => { await act(async () => { await new Promise((resolve)
 
 // react-dom does not wire react-native's onPress, so reach it through the element's React props.
 const press = async (host: HTMLElement, label: string) => {
-  const textNode = [...host.querySelectorAll('*')].find((element) => element.children.length === 0 && element.textContent === label);
+  const textNode = Array.from(host.querySelectorAll('*')).find((element) => element.children.length === 0 && element.textContent === label);
   const target = textNode?.parentElement as HTMLElement;
   const propsKey = Object.keys(target).find((key) => key.startsWith('__reactProps$'))!;
   await act(async () => { (target as any)[propsKey].onPress(); });
@@ -94,16 +94,16 @@ describe('day map when its pins change while it is open', () => {
     const basic = () => host.querySelector('[aria-label="Basic map of day stops"]') as HTMLElement;
     expect(host.querySelector('iframe')).toBeNull();
     expect(basic().querySelectorAll('img[src^="https://tile.openstreetmap.org/"]').length).toBeGreaterThan(0);
-    const pins = () => [...basic().querySelectorAll('button')] as HTMLButtonElement[];
+    const pins = () => Array.from(basic().querySelectorAll('button')) as HTMLButtonElement[];
     expect(pins()).toHaveLength(2);
     expect(pins().map((pin) => pin.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
-    const stop = [...host.querySelectorAll('ol button')][1] as HTMLButtonElement;
+    const stop = Array.from(host.querySelectorAll('ol button'))[1] as HTMLButtonElement;
     await act(async () => { stop.click(); });
     expect(pins().map((pin) => pin.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
     // Selecting a pin on the basic map selects the stop in the list too.
     await act(async () => { pins()[0].click(); });
     expect(pins().map((pin) => pin.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
-    expect([...host.querySelectorAll('ol button')].map((button) => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    expect(Array.from(host.querySelectorAll('ol button')).map((button) => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
     mockControl.failGpu = false;
     await press(host, 'Retry map');
     await settle();

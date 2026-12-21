@@ -95,14 +95,14 @@ router.put('/daily-review', safe(async (req, res) => {
 }));
 
 router.get('/', safe(async (req, res) => {
-  const query = parse(z.object({ cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query, res);
+  const query = parse(z.object({ includeClosed: z.enum(['true', 'false']).optional(), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }), req.query, res);
   if (!query) return;
   let cursor = null;
   if (query.cursor) {
     try { cursor = cursorSchema.parse(JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8'))); }
     catch { res.status(400).json({ error: 'Invalid cursor', code: 'INVALID_REQUEST' }); return; }
   }
-  const page = await listDrafts(actorOf(req), tripIdOf(req), cursor, query.limit);
+  const page = await listDrafts(actorOf(req), tripIdOf(req), cursor, query.limit, query.includeClosed === 'true');
   res.json({
     drafts: page.drafts.map(draftDto),
     nextCursor: page.nextCursor ? Buffer.from(JSON.stringify(page.nextCursor)).toString('base64url') : null,
@@ -167,7 +167,9 @@ router.post('/:draftId/restore', safe(async (req, res) => {
 }));
 
 router.post('/:draftId/share', safe(async (req, res) => {
-  const draft = await shareDraft(actorOf(req), tripIdOf(req), draftIdOf(req));
+  const body = parse(z.object({ revision: z.number().int().min(1).optional() }).strict(), req.body ?? {}, res);
+  if (!body) return;
+  const draft = await shareDraft(actorOf(req), tripIdOf(req), draftIdOf(req), body.revision);
   kickDraftOutbox();
   res.json({ draft: draftDto(draft) });
 }));

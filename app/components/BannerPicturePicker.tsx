@@ -65,10 +65,10 @@ export default function BannerPicturePicker({ visible, backendUrl, headers, trip
         <Text style={styles.sectionTitle}>Change picture</Text>
         <Text style={styles.helperText}>This picture will also appear in the trip blog.</Text>
         {error ? <Text accessibilityRole="alert" style={styles.helperText}>{error}</Text> : null}
-        {busy ? <ActivityIndicator /> : null}
+        {busy ? <ActivityIndicator color={_styleTheme.colors.textMuted} /> : null}
         <TouchableOpacity accessibilityRole="button" testID="banner-upload-picture" disabled={busy} style={styles.button} onPress={() => pick(false)}><Text style={styles.buttonText}>Upload picture</Text></TouchableOpacity>
         {Platform.OS !== 'web' ? <TouchableOpacity accessibilityRole="button" testID="banner-take-picture" disabled={busy} style={styles.button} onPress={() => pick(true)}><Text style={styles.buttonText}>Take picture</Text></TouchableOpacity> : null}
-        <TouchableOpacity disabled={busy} style={[styles.button, styles.dangerButton]} onPress={onClose}><Text style={styles.dangerButtonText}>Cancel</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" disabled={busy} style={[styles.button, styles.dangerButton]} onPress={onClose}><Text style={styles.dangerButtonText}>Cancel</Text></TouchableOpacity>
       </View>
     </View>
   </Modal>;

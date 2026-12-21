@@ -51,6 +51,7 @@ describe('A2A server', () => {
     await setFlag('agent_mcp_server', true);
     await setFlag('agent_a2a_server', true);
     await setFlag('itinerary_drafts', true);
+    await setFlag('agent_share_requests', true);
   });
   beforeEach(async () => { tripId = await newTrip(`A2A trip ${Date.now()}`); });
   afterAll(async () => { await h.close(); });

@@ -10,6 +10,7 @@ import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DialogShell from '../components/DialogShell';
+import IconText from '../components/IconText';
 import DraftTextInput from '../components/DraftTextInput';
 import OfflineDownloadSettings from '../components/OfflineDownloadSettings';
 import PlaidLinkButton from '../components/PlaidLinkButton';
@@ -169,7 +170,10 @@ const AccountProfileManagement = ({
     newPassword: '',
     newPasswordConfirm: '',
   });
+  const [disconnectAssistants, setDisconnectAssistants] = useState(true);
   const [showPasswordEditor, setShowPasswordEditor] = useState(false);
+  const [signingOutDevices, setSigningOutDevices] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showAddressEditor, setShowAddressEditor] = useState(false);
   const [addressForm, setAddressForm] = useState<AddressForm>(() => parseHomeAddress(accountProfile.homeAddress));
@@ -379,28 +383,73 @@ const AccountProfileManagement = ({
     const res = await fetch(`${backendUrl}/api/account/password`, {
       method: 'PATCH',
       headers: jsonHeaders,
-      body: JSON.stringify(passwordForm),
+      body: JSON.stringify({ ...passwordForm, disconnectAssistants }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       Alert.alert(data.error || 'Unable to update password');
       return;
     }
-    setAccountMessage('Password updated');
+    // Changing the password ended every session, this one included: carry on with the new one.
+    if (data.token) {
+      setUserToken(data.token);
+      void saveSession(data.token, `${accountProfile.firstName ?? ''} ${accountProfile.lastName ?? ''}`.trim() || 'Traveler', activePage, accountProfile.email);
+    }
+    setAccountMessage(data.token && data.assistantsDisconnected === null
+      ? 'Password updated, but your AI assistants could not be disconnected. Disconnect them in Account → Preferences.'
+      : data.assistantsDisconnected > 0
+        ? `Password updated. Other devices were signed out and ${data.assistantsDisconnected} AI assistant connection${data.assistantsDisconnected === 1 ? ' was' : 's were'} removed.`
+        : 'Password updated. Other devices were signed out.');
+    setDisconnectAssistants(true);
     setPasswordForm({ currentPassword: '', newPassword: '', newPasswordConfirm: '' });
     setShowPasswordEditor(false);
   };
 
-  const handleDeleteAccount = async () => {
-    if (!userToken) return;
-    const res = await fetch(`${backendUrl}/api/account`, { method: 'DELETE', headers });
-    if (!res.ok) {
+  const handleSignOutOtherDevices = async () => {
+    if (!userToken || signingOutDevices) return;
+    setSigningOutDevices(true);
+    setAccountMessage(null);
+    try {
+      const res = await fetch(`${backendUrl}/api/account/sessions/revoke`, { method: 'POST', headers: jsonHeaders, body: '{}' });
       const data = await res.json().catch(() => ({}));
-      Alert.alert(data.error || 'Unable to delete account');
-      return;
+      if (!res.ok || !data.token) {
+        Alert.alert(data.error || 'Other devices could not be signed out. Please try again.');
+        return;
+      }
+      // Every session ended, this one included: carry on with the new one.
+      setUserToken(data.token);
+      void saveSession(data.token, `${accountProfile.firstName ?? ''} ${accountProfile.lastName ?? ''}`.trim() || 'Traveler', activePage, accountProfile.email);
+      setAccountMessage('All other devices were signed out.');
+    } catch {
+      Alert.alert('Other devices could not be signed out. Please try again.');
+    } finally {
+      setSigningOutDevices(false);
     }
-    setShowDeleteConfirm(false);
-    logout();
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!userToken || deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const res = await fetch(`${backendUrl}/api/account`, { method: 'DELETE', headers });
+      const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+      if (!res.ok) {
+        Alert.alert(data.error || 'Unable to delete account');
+        return;
+      }
+      setShowDeleteConfirm(false);
+      if (res.status === 202 || data.status === 'cleanup_pending') {
+        Alert.alert(
+          'Account deletion started',
+          'Your account has been removed and remaining background data cleanup will finish automatically.'
+        );
+      }
+      logout();
+    } catch {
+      Alert.alert('Unable to delete account. Please try again.');
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const refreshAccountEmails = async () => {
@@ -517,12 +566,14 @@ const AccountProfileManagement = ({
 
   if (activePage === 'account-preferences') return (
     <View style={[styles.card, styles.accountSection]} testID="account-preferences-settings">
-      {accountMessage ? <Text style={styles.bodyText}>{accountMessage}</Text> : null}
+      {accountMessage ? <Text accessibilityLiveRegion="polite" style={styles.bodyText}>{accountMessage}</Text> : null}
       <Text style={styles.modalLabel}>Preferred maps app</Text>
       <View style={[styles.row, themeStyle('tabs_AccountProfileManagement_2', {  }, (theme ?? _styleTheme))]}>
         {mapAppOptions.map((opt) => (
           <TouchableOpacity
             key={opt.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: mapApp === opt.key }}
             style={[
               styles.mapOptionButton,
               mapApp === opt.key && styles.mapOptionActive,
@@ -557,6 +608,8 @@ const AccountProfileManagement = ({
         {appearanceOptions.map((opt) => (
           <TouchableOpacity
             key={opt.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: appearancePreference === opt.key }}
             style={[
               styles.mapOptionButton,
               appearancePreference === opt.key && styles.mapOptionActive,
@@ -581,6 +634,8 @@ const AccountProfileManagement = ({
           return (
             <TouchableOpacity
               key={opt.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
               style={[
                 styles.mapOptionButton,
                 selected && styles.mapOptionActive,
@@ -637,7 +692,7 @@ const AccountProfileManagement = ({
       <Text style={styles.sectionTitle}>Account</Text>
       <Text style={styles.helperText}>Update your profile, change your password, or remove your account.</Text>
       {accountMessage ? (
-        <View style={styles.successCard}>
+        <View style={styles.successCard} accessibilityLiveRegion="polite">
           <Text style={styles.bodyText}>{accountMessage}</Text>
         </View>
       ) : null}
@@ -696,7 +751,7 @@ const AccountProfileManagement = ({
           </View>
         ) : null}
       </View>
-      <TouchableOpacity style={styles.button} onPress={handleProfileUpdate}>
+      <TouchableOpacity style={styles.button} accessibilityRole="button" onPress={handleProfileUpdate}>
         <Text style={styles.buttonText}>Save Profile</Text>
       </TouchableOpacity>
       {emailManagerLoaded && multiEmailEnabled ? (
@@ -761,6 +816,17 @@ const AccountProfileManagement = ({
           <DraftTextInput style={styles.input} placeholder="Current password" secureTextEntry value={passwordForm.currentPassword} onChangeText={(text: string) => setPasswordForm(p => ({ ...p, currentPassword: text }))} commitOnBlur={false} />
           <DraftTextInput style={styles.input} placeholder="New password" secureTextEntry value={passwordForm.newPassword} onChangeText={(text: string) => setPasswordForm(p => ({ ...p, newPassword: text }))} commitOnBlur={false} />
           <DraftTextInput style={styles.input} placeholder="Confirm new password" secureTextEntry value={passwordForm.newPasswordConfirm} onChangeText={(text: string) => setPasswordForm(p => ({ ...p, newPasswordConfirm: text }))} commitOnBlur={false} />
+          <Text style={styles.helperText}>Other devices will be signed out.</Text>
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => setDisconnectAssistants((value) => !value)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: disconnectAssistants }}
+            testID="password-disconnect-assistants"
+          >
+            <IconText>{disconnectAssistants ? '☑' : '☐'}</IconText>
+            <Text style={styles.cellText}>Also disconnect my AI assistants</Text>
+          </TouchableOpacity>
           <View style={styles.row}>
             <TouchableOpacity
               style={[styles.button, styles.dangerButton, themeStyle('tabs_AccountProfileManagement_18', {  }, (theme ?? _styleTheme))]}
@@ -777,6 +843,21 @@ const AccountProfileManagement = ({
           </View>
         </>
       )}
+
+      <View style={styles.divider} />
+      <Text style={styles.modalLabel}>Other devices</Text>
+      <Text style={styles.helperText}>
+        Lost a phone or used a shared computer? This signs you out everywhere except here. AI assistants stay connected; you can disconnect them in Preferences.
+      </Text>
+      <TouchableOpacity
+        style={[styles.button, signingOutDevices && styles.buttonDisabled]}
+        onPress={handleSignOutOtherDevices}
+        disabled={signingOutDevices}
+        accessibilityRole="button"
+        testID="account-sign-out-other-devices"
+      >
+        <Text style={styles.buttonText}>{signingOutDevices ? 'Signing out…' : 'Sign out other devices'}</Text>
+      </TouchableOpacity>
 
       {plaidEnabled ? (
         <>
@@ -799,7 +880,11 @@ const AccountProfileManagement = ({
       ) : null}
 
       <View style={styles.divider} />
-      <TouchableOpacity style={[styles.button, styles.dangerButton]} onPress={() => setShowDeleteConfirm(true)}>
+      <TouchableOpacity
+        style={[styles.button, styles.dangerButton]}
+        accessibilityRole="button"
+        onPress={() => setShowDeleteConfirm(true)}
+      >
         <Text style={styles.dangerButtonText}>Delete Account</Text>
       </TouchableOpacity>
       <ConfirmDialog
@@ -808,6 +893,8 @@ const AccountProfileManagement = ({
         message="This cannot be undone. All solo trips and data will be removed."
         confirmLabel="Delete"
         cancelLabel="Cancel"
+        busy={deletingAccount}
+        busyLabel="Deleting…"
         onConfirm={handleDeleteAccount}
         onCancel={() => setShowDeleteConfirm(false)}
         styles={styles}

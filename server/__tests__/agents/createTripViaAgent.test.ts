@@ -177,4 +177,33 @@ describe('create_trip through an assistant', () => {
     await setFreeTripLimit(250);
     await client.close();
   });
+
+  it('enforces a dedicated per-user hourly rate limit on create_trip while still allowing idempotent replays', async () => {
+    const fresh = await registerAndLoginWebUser({ firstName: 'Rory', lastName: 'Rate', email: `create-rate-${Date.now()}@example.com`, password: 'secret123' });
+    const freshGroup = (await api(fresh.token, '/api/groups', { name: 'Rate group' })).body.id;
+    const freshAnchor = (await api(fresh.token, '/api/trips', { groupId: freshGroup, name: 'Rate anchor', startDate: '2027-04-12', endDate: '2027-04-14' })).body.id;
+    const client = await connect(fresh, SCOPES, [freshAnchor]);
+    const prev = process.env.AGENT_CREATE_TRIP_PER_HOUR_LIMIT;
+    process.env.AGENT_CREATE_TRIP_PER_HOUR_LIMIT = '2';
+    try {
+      const firstKey = key();
+      const first = await callTool(client, 'create_trip', { groupId: freshGroup, name: 'First', operationKey: firstKey });
+      expect(first.isError).toBe(false);
+      const second = await callTool(client, 'create_trip', { groupId: freshGroup, name: 'Second', operationKey: key() });
+      expect(second.isError).toBe(false);
+
+      const third = await callTool(client, 'create_trip', { groupId: freshGroup, name: 'Third', operationKey: key() });
+      expect(third.isError).toBe(true);
+      expect(third.body.error.code).toBe('RATE_LIMITED');
+
+      // Replaying an already-created operationKey still succeeds even while at the hourly cap.
+      const replay = await callTool(client, 'create_trip', { groupId: freshGroup, name: 'First', operationKey: firstKey });
+      expect(replay.isError).toBe(false);
+      expect(replay.body).toMatchObject({ tripId: first.body.tripId, replayed: true });
+    } finally {
+      if (prev === undefined) delete process.env.AGENT_CREATE_TRIP_PER_HOUR_LIMIT;
+      else process.env.AGENT_CREATE_TRIP_PER_HOUR_LIMIT = prev;
+      await client.close();
+    }
+  });
 });

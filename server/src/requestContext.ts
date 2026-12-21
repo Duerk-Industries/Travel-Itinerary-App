@@ -13,8 +13,10 @@ const storage = new AsyncLocalStorage<RequestContext>();
 export const generateRequestId = (): string =>
   randomBytes(8).toString('hex');
 
+export const safeRequestPath = (value: string): string => value.split(/[?#]/, 1)[0];
+
 export const runWithRequestContext = <T>(context: RequestContext, fn: () => T): T =>
-  storage.run(context, fn);
+  storage.run({ ...context, ...(context.path ? { path: safeRequestPath(context.path) } : {}) }, fn);
 
 export const getRequestContext = (): RequestContext | undefined => storage.getStore();
 

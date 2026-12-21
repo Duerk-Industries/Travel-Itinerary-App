@@ -77,7 +77,7 @@ const IngestionTab = lazy(() => import('./tabs/ingestion'));
 import OverviewTab from './tabs/overview';
 import CreateTripWizard from './tabs/createTripWizard';
 import { buildAllExpenses, calculateAllTotals, type UnifiedExpense, computePayerTotals } from './utils/costs';
-import { convertExpensesToCsv as convertExpensesToCsvRows } from './utils/csv';
+import { convertExpensesToCsv as convertExpensesToCsvRows, escapeCsvCell } from './utils/csv';
 import { buildItineraryExpenseDescriptions } from './utils/expenseDescription';
 import { rollUpTotals, validateCoveringRules } from './utils/coveredBy';
 import ShareTripModal from './components/ShareTripModal';
@@ -132,6 +132,7 @@ import {
   saveLastActiveTripIdAsync,
   saveSessionAsync,
 } from './utils/session';
+import { clearStoredConversation } from './utils/assistantChatHistoryStorage';
 import OfflineUnlockScreen from './components/OfflineUnlockScreen';
 import NotificationInbox from './components/NotificationInbox';
 import OfflineBanner from './components/OfflineBanner';
@@ -162,12 +163,18 @@ import { subscribeAgeVerificationRequired } from './utils/ageVerificationRequire
 import { markLoginStarted, markTripReady, useScreenReadyMark } from './utils/readinessMarks';
 import { configureAnalytics, startItemSaveTask, taskFailure, track, useTrackView } from './utils/analytics/track';
 import { analyticsViewForPage } from './utils/analytics/features';
+import KeyboardAwareModal from './components/KeyboardAwareModal';
+import ItineraryDraftsPanel from './components/ItineraryDraftsPanel';
 import ActionDropdown, { type DropdownAction } from './components/ActionDropdown';
 import PremiumPlanComparisonDialog from './components/PremiumPlanComparisonDialog';
 import { arePremiumTrialsEnabled } from './config/premiumTrials';
 import DropdownOptionButton from './components/DropdownOptionButton';
 import CarRentalsPanel from './components/CarRentalsPanel';
 import AuthForm from './components/AuthForm';
+import ResetPasswordForm from './components/ResetPasswordForm';
+import { newPasswordProblem } from './utils/passwordPolicy';
+import { completeGmailConnection, isGmailApprovalFailure, parseGmailApproval, parseResetToken, type GmailApproval } from './utils/returnLinks';
+import { clearSignInBinding, currentSignInVerifier, startSignInBinding } from './utils/signInBinding';
 import PasswordField from './components/PasswordField';
 import LandingPage from './components/LandingPage';
 import { toWebStyle } from './utils/webStyle';
@@ -337,6 +344,18 @@ const mapAuthErrorToMessage = (authError: string | null): string | null => {
   }
 };
 
+// One-time values in the fragment are read at load and taken out of the address bar at once.
+const _initialReturnLink: { resetToken: string | null; gmailApproval: GmailApproval | null; gmailFailed: boolean } = (() => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return { resetToken: null, gmailApproval: null, gmailFailed: false };
+  const href = window.location.href;
+  const found = { resetToken: parseResetToken(href), gmailApproval: parseGmailApproval(href), gmailFailed: isGmailApprovalFailure(href) };
+  try {
+    if (found.resetToken) window.history.replaceState({}, '', '/');
+    else if (found.gmailApproval || found.gmailFailed) window.history.replaceState({}, '', window.location.pathname);
+  } catch { /* the address bar keeps the link; both values work only once */ }
+  return found;
+})();
+
 // Capture auth params from the initial URL immediately, before React Navigation
 // can process and strip them via history.replaceState during mount.
 // Mutable so it can be consumed once and cleared.
@@ -402,14 +421,6 @@ const extractTokenFromUrl = (rawUrl: string) => {
     }
     if (authError) {
       return { token: null, authCode: null, authError, url, source: 'query' as const, isConfirm, isSecondaryConfirm, requirePasswordSetup };
-    }
-    const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
-    if (hash) {
-      const hashParams = new URLSearchParams(hash);
-      const hashToken = hashParams.get('token');
-      if (hashToken) {
-        return { token: hashToken, authCode: null, authError: null, url, source: 'hash' as const, isConfirm, isSecondaryConfirm, requirePasswordSetup };
-      }
     }
   } catch (e) {
     // ignore invalid URLs
@@ -612,6 +623,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     setAuthErrorMessage,
     completeInitialPasswordSetup: submitInitialPasswordSetup,
     resendConfirmationEmail: submitResendConfirmation,
+    requestPasswordReset,
+    passwordResetLoading,
   } = useAuthFlowState({ backendUrl, userToken });
   const [selectedFollowedTripId, setSelectedFollowedTripId] = useState<string | null>(null);
   const [importTripCreation, setImportTripCreation] = useState<{ auth: string; itemId: string; draft: ImportTripDraft } | null>(null);
@@ -644,6 +657,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       ? initialConsentLink(window.location.pathname, window.location.search)
       : null
   );
+  // A password reset link from an email, shown before anything else.
+  const [resetToken, setResetToken] = useState<string | null>(_initialReturnLink.resetToken);
+  // Gmail access the person just approved at Google; it is finished as whoever is signed in here.
+  const [pendingGmailApproval, setPendingGmailApproval] = useState<GmailApproval | null>(_initialReturnLink.gmailApproval);
   // Assistant pages: an assistant's share request for the owner to review, and the owner's direct-apply settings.
   const [pendingAgentPage, setPendingAgentPage] = useState<AgentPageLink | null>(() =>
     Platform.OS === 'web' && typeof window !== 'undefined'
@@ -670,6 +687,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(null);
   const [chatNotificationRequest, setChatNotificationRequest] = useState<{ tripId: string; key: number } | null>(null);
   const [shareTripModalOpen, setShareTripModalOpen] = useState(false);
+  const [draftHistoryOpen, setDraftHistoryOpen] = useState(false);
+  const [draftHistoryRefreshSignal, setDraftHistoryRefreshSignal] = useState(0);
   const [overviewEditSignal, setOverviewEditSignal] = useState(0);
   const [goToDay1Signal, setGoToDay1Signal] = useState(0);
   const [lodgings, setLodgings] = useState<Lodging[]>([]);
@@ -1313,7 +1332,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     if (!url) return;
     track('map_link_opened', { provider: mapApp, feature: analyticsView.feature ?? 'overview' }, { tripId: analyticsView.tripId });
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       // Linking.openURL rejects on native if no installed app handles the scheme;
       // surface the error to the user instead of crashing with an unhandled rejection.
@@ -1567,13 +1586,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     finalCost: number,
     getMemberName: (member: GroupMemberOption) => string
   ): string => {
-    const escapeCsvCell = (cell: string) => {
-      if (/[",\n]/.test(cell)) {
-        return `"${cell.replace(/"/g, '""')}"`;
-      }
-      return cell;
-    };
-
     const header = ['Category', ...members.map(getMemberName), 'Total'].map(escapeCsvCell);
     const rows = reportRows.map(row => {
         const shares = members.map(m => row.shares[m.id]?.toFixed(2) ?? '0.00');
@@ -1619,7 +1631,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     setCarRentals([]);
     setGroupMembers([]);
     setCoveredBy({});
-    if (userId) void clearOfflineBlogAccount(userId);
+    if (userId) {
+      void clearOfflineBlogAccount(userId);
+      clearStoredConversation(userId);
+    }
+    if (userEmail) void saveAsyncItineraryByTripAsync({}, userEmail);
+    setAsyncItineraryByTrip({});
     void clearOfflineTripCache(offlineOwner).catch(() => setOfflineSaveError("Couldn't remove the saved copy from this device."));
     offlineSnapshotPrefetchRef.current = {};
     offlineDownloadsRef.current = {};
@@ -1720,7 +1737,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const loginWithGoogle = async () => {
     setAuthErrorMessage(null);
     const redirectUrl = buildLoginRedirectUrl();
-    const authUrl = `${backendUrl}/api/auth/google?redirect_uri=${encodeURIComponent(redirectUrl)}`;
+    const challenge = await startSignInBinding().catch(() => null);
+    if (!challenge) {
+      setAuthErrorMessage('Sign-in could not be started in this browser. Please try again.');
+      return;
+    }
+    const authUrl = `${backendUrl}/api/auth/google?redirect_uri=${encodeURIComponent(redirectUrl)}&challenge=${challenge}`;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.location.assign(authUrl);
       return;
@@ -1728,11 +1750,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     try {
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
       if (result.type === 'success' && result.url) {
-        const { token, authCode, authError, requirePasswordSetup } = extractTokenFromUrl(result.url);
-        if (token) {
-          handleAuthSuccess(token, undefined, { requirePasswordSetup });
-          return;
-        }
+        const { authCode, authError } = extractTokenFromUrl(result.url);
         if (authCode) {
           await exchangeAuthCode(authCode);
           return;
@@ -1754,7 +1772,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const loginWithApple = async () => {
     setAuthErrorMessage(null);
     const redirectUrl = buildLoginRedirectUrl();
-    const authUrl = `${backendUrl}/api/auth/apple?redirect_uri=${encodeURIComponent(redirectUrl)}`;
+    const challenge = await startSignInBinding().catch(() => null);
+    if (!challenge) {
+      setAuthErrorMessage('Sign-in could not be started in this browser. Please try again.');
+      return;
+    }
+    const authUrl = `${backendUrl}/api/auth/apple?redirect_uri=${encodeURIComponent(redirectUrl)}&challenge=${challenge}`;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.location.assign(authUrl);
       return;
@@ -1762,11 +1785,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     try {
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
       if (result.type === 'success' && result.url) {
-        const { token, authCode, authError, requirePasswordSetup } = extractTokenFromUrl(result.url);
-        if (token) {
-          handleAuthSuccess(token, undefined, { requirePasswordSetup });
-          return;
-        }
+        const { authCode, authError } = extractTokenFromUrl(result.url);
         if (authCode) {
           await exchangeAuthCode(authCode);
           return;
@@ -1867,15 +1886,18 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
   const exchangeAuthCode = useCallback(
     async (authCode: string) => {
+      const verifier = currentSignInVerifier();
+      if (!verifier) throw new Error('This sign-in was not started here. Please sign in again.');
       const exchangeRes = await fetch(`${backendUrl}/api/auth/exchange`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: authCode }),
+        body: JSON.stringify({ code: authCode, verifier }),
       });
       const exchangeData = await exchangeRes.json().catch(() => ({}));
       if (!exchangeRes.ok || !exchangeData?.token) {
         throw new Error(exchangeData?.error || 'Sign-in could not be completed.');
       }
+      clearSignInBinding();
       handleAuthSuccess(String(exchangeData.token), undefined, {
         requirePasswordSetup: Boolean(exchangeData.requirePasswordSetup),
       });
@@ -1885,17 +1907,18 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
   useEffect(() => {
     const handleDeepLink = (event: { url: string }) => {
-      const { token, authCode, authError, isConfirm, isSecondaryConfirm, requirePasswordSetup } = extractTokenFromUrl(event.url);
+      const emailedResetToken = parseResetToken(event.url);
+      if (emailedResetToken) {
+        setResetToken(emailedResetToken);
+        return;
+      }
+      const { token, authCode, authError, isConfirm, isSecondaryConfirm } = extractTokenFromUrl(event.url);
       if (token && isConfirm) {
         confirmEmailToken(token, event.url);
         return;
       }
       if (token && isSecondaryConfirm) {
         confirmSecondaryEmailToken(token, event.url);
-        return;
-      }
-      if (token) {
-        handleAuthSuccess(token, undefined, { requirePasswordSetup });
         return;
       }
       if (authCode) {
@@ -1916,7 +1939,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       try {
         const res = await fetch(`${backendUrl}/api/web-auth/confirm?token=${encodeURIComponent(token)}`);
         const data = await res.json().catch(() => ({}));
-        const message = res.ok ? (data.message ?? 'Email confirmed. You can now log in.') : (data.error ?? 'Email confirmation failed.');
+        const message = res.ok ? (data.message ?? 'Email confirmed. You can now sign in.') : (data.error ?? 'Email confirmation failed.');
         setEmailConfirmationMessage(message);
         Alert.alert(message);
       } catch {
@@ -1962,7 +1985,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       const token = 'token' in source ? source.token : null;
       const authCode = 'authCode' in source ? source.authCode : null;
       const authError = 'authError' in source ? source.authError : null;
-      const requirePasswordSetup = source.requirePasswordSetup;
       const isConfirm = source.isConfirm;
       const isSecondaryConfirm = source.isSecondaryConfirm;
       const rawUrl = captured?.rawUrl ?? window.location.href;
@@ -1970,20 +1992,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         confirmEmailToken(token, rawUrl);
       } else if (token && isSecondaryConfirm) {
         confirmSecondaryEmailToken(token, rawUrl);
-      } else if (token) {
-        handleAuthSuccess(token, undefined, { requirePasswordSetup });
-        try {
-          const cleanUrl = new URL(rawUrl);
-          cleanUrl.searchParams.delete('token');
-          cleanUrl.searchParams.delete('require_password_setup');
-          if (cleanUrl.hash) {
-            const hashParams = new URLSearchParams(cleanUrl.hash.slice(1));
-            hashParams.delete('token');
-            const newHash = hashParams.toString();
-            cleanUrl.hash = newHash ? `#${newHash}` : '';
-          }
-          window.history.replaceState({}, '', cleanUrl.toString());
-        } catch { /* ignore */ }
       } else if (authCode) {
         void (async () => {
           try {
@@ -2039,17 +2047,17 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         if (res.status === 403 && /confirm/i.test(message)) {
           setShowResendConfirmation(true);
         }
-        setAuthErrorMessage(data.error || 'Login failed');
+        setAuthErrorMessage(data.error || 'Sign-in failed');
         return;
       }
       setShowResendConfirmation(false);
       if (!data?.user || typeof data.token !== 'string') {
-        setAuthErrorMessage(data.error || 'Login failed');
+        setAuthErrorMessage(data.error || 'Sign-in failed');
         return;
       }
       handleAuthSuccess(data.token, Boolean(data.firstLogin));
     } catch (err) {
-      const message = (err as Error).message || 'Login failed';
+      const message = (err as Error).message || 'Sign-in failed';
       setAuthErrorMessage(`${message} (backend: ${backendUrl})`);
     }
   };
@@ -2063,6 +2071,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     Alert.alert(result.message);
   };
 
+  const forgotPassword = async () => {
+    setAuthErrorMessage(null);
+    const result = await requestPasswordReset(authForm.email);
+    Alert.alert(result.ok ? result.message : result.error);
+  };
+
   const register = async () => {
     setAuthErrorMessage(null);
     if (!authForm.firstName.trim() || !authForm.lastName.trim()) {
@@ -2071,6 +2085,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
     if (!authForm.email.trim()) {
       Alert.alert('Email is required');
+      return;
+    }
+    const passwordProblem = newPasswordProblem(authForm.password);
+    if (passwordProblem) {
+      Alert.alert(passwordProblem);
       return;
     }
     if (authForm.password !== authForm.passwordConfirm) {
@@ -2753,6 +2772,21 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   useEffect(() => {
     if (pendingAgentPage && !userToken) setShowAuthForm(true);
   }, [pendingAgentPage, userToken]);
+  useEffect(() => {
+    if (_initialReturnLink.gmailFailed) Alert.alert('Gmail was not connected.');
+  }, []);
+  useEffect(() => {
+    if (!pendingGmailApproval) return;
+    if (!userToken) {
+      setShowAuthForm(true);
+      return;
+    }
+    setPendingGmailApproval(null);
+    void completeGmailConnection(backendUrl, userToken, pendingGmailApproval).then(({ message }) => {
+      Alert.alert(message);
+      setActivePage('ingest');
+    });
+  }, [pendingGmailApproval, userToken]);
 
   useEffect(() => {
     if (!userToken || !pendingDraftLink) return;
@@ -3343,6 +3377,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   // Stable props for the memoized OverviewTab, so unrelated App state changes skip its render.
   const updateTripCurrencyStable = useStableCallback(updateTripCurrency);
   const handleOverviewAutoOpenAddHandled = useCallback(() => setPendingItineraryAdd(null), []);
+  const handleOpenDraftHistory = useCallback(() => setDraftHistoryOpen(true), []);
   const handleOverviewOpenDraftLinkHandled = useCallback(() => setOpenDraftLink(null), []);
   const refreshGroupMembersForOverview = useCallback(async () => {
     await fetchGroupMembersForActiveTrip();
@@ -3454,10 +3489,11 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   );
   // Profile, Admin (admins only) and Log out hang off the name in the top bar instead of being separate buttons.
   const userMenuActions = useMemo<DropdownAction[]>(() => [
+    ...(featureItineraryDrafts && activeTripId && !isFollowingMode ? [{ id: 'topbar-itinerary-drafts', label: 'Itinerary drafts', onSelect: () => setDraftHistoryOpen(true) }] : []),
     { id: 'topbar-profile', label: 'Profile', onSelect: () => requestPageChange('account') },
     ...(userRole === 'admin' ? [{ id: 'topbar-admin', label: 'Admin', onSelect: () => openAdminSection('overview') }] : []),
-    { id: 'topbar-logout', label: 'Log out', onSelect: requestLogout },
-  ], [userRole, requestPageChange, openAdminSection, requestLogout]);
+    { id: 'topbar-logout', label: 'Sign out', onSelect: requestLogout },
+  ], [featureItineraryDrafts, activeTripId, isFollowingMode, userRole, requestPageChange, openAdminSection, requestLogout]);
   const handleHomeNavigate = useCallback((page: string) => requestPageChange(page as Page), [requestPageChange]);
   const handleOpenShareTrip = useCallback(() => {
     const tripToShare = isFollowingMode ? null : activeTrip;
@@ -3710,7 +3746,24 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         canAddExpenses={Boolean(userId) && !offlineMode && !isFollowingMode}
       />
       {offlineSaveError && <Text accessibilityRole="alert">{offlineSaveError}</Text>}
-      {userToken && pendingConsent ? (
+      {resetToken ? (
+        <ScrollView
+          style={styles.signedOutScroll}
+          contentContainerStyle={[styles.signedOutScrollContent, iosSafariContentInsetStyle]}
+        >
+          <ResetPasswordForm
+            key={resetToken}
+            backendUrl={backendUrl}
+            token={resetToken}
+            styles={styles}
+            onDone={() => {
+              setResetToken(null);
+              setAuthMode('login');
+              setShowAuthForm(true);
+            }}
+          />
+        </ScrollView>
+      ) : userToken && pendingConsent ? (
         <View style={styles.contentViewport}>
           <OAuthConsentTab
             backendUrl={backendUrl}
@@ -4515,6 +4568,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   featureItineraryItemKinds={featureItineraryItemKinds}
                   featureItineraryDocumentImport={featureItineraryDocumentImport}
                   featureItineraryDrafts={featureItineraryDrafts && !offlineReadOnly}
+                  onOpenDraftHistory={!isFollowingMode ? handleOpenDraftHistory : undefined}
+                  draftHistoryRefreshSignal={draftHistoryRefreshSignal}
                   currentUserId={userId ?? null}
                   openDraftLink={openDraftLink && openDraftLink.tripId === (activeTripForHome ?? activeTrip)?.id ? openDraftLink : null}
                   onOpenDraftLinkHandled={handleOverviewOpenDraftLinkHandled}
@@ -4606,6 +4661,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
             setShowResendConfirmation={setShowResendConfirmation}
             resendConfirmationLoading={resendConfirmationLoading}
             resendConfirmationEmail={resendConfirmationEmail}
+            requestPasswordReset={forgotPassword}
+            passwordResetLoading={passwordResetLoading}
             authErrorMessage={authErrorMessage}
             loginWithPassword={loginWithPassword}
             register={register}
@@ -4671,7 +4728,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                 onPress={completeInitialPasswordSetup}
                 disabled={passwordSetupLoading}
               >
-                <Text style={styles.buttonText}>{passwordSetupLoading ? 'Saving...' : 'Set Password'}</Text>
+                <Text style={styles.buttonText}>{passwordSetupLoading ? 'Saving…' : 'Set Password'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -4693,7 +4750,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         />
       ) : null}
       {userToken && !requirePasswordSetup && ageVerificationRequired === false ? (
-        <PrivacyChoiceDialog privacy={privacy} backendUrl={backendUrl} theme={theme} />
+        <PrivacyChoiceDialog privacy={privacy} backendUrl={backendUrl} token={userToken} theme={theme} />
       ) : null}
       <PremiumTrialWelcomeDialog
         visible={Boolean(userToken && premiumTrialWelcomeVisible && trialUpsellAllowed && arePremiumTrialsEnabled())}
@@ -4781,6 +4838,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         </View>
       ) : null}
       <PermissionDeniedModal styles={styles} />
+      <KeyboardAwareModal visible={draftHistoryOpen && Boolean(activeTripId) && featureItineraryDrafts && !isFollowingMode} animationType="slide" onRequestClose={() => setDraftHistoryOpen(false)}>
+        <ScrollView style={styles.card}>
+          <Text style={styles.sectionTitle}>Itinerary drafts</Text>
+          <TouchableOpacity accessibilityRole="button" testID="draft-history-close" style={[styles.button, styles.smallButton]} onPress={() => setDraftHistoryOpen(false)}><Text style={styles.buttonText}>Close</Text></TouchableOpacity>
+          {draftHistoryOpen && activeTripId ? <ItineraryDraftsPanel key={activeTripId} backendUrl={backendUrl} headers={headers} tripId={activeTripId} currentUserId={userId ?? null} historyOnly onTripChanged={() => { setDraftHistoryRefreshSignal(value => value + 1); fetchTrips(); fetchFlights(); fetchLodgings(); fetchTours(); fetchCarRentals(); fetchExpenses(); }} /> : null}
+        </ScrollView>
+      </KeyboardAwareModal>
       {lodgingToDelete ? (
         <ConfirmDialog
           visible={true}

@@ -112,7 +112,7 @@ import ChecklistInputDialog, { type ChecklistSubmit } from '../components/Checkl
 import ItineraryDocumentImport, { canShowItineraryDocumentImport } from '../components/ItineraryDocumentImport';
 import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
 import InlineDraftProposals from '../components/InlineDraftProposals';
-import { AskAssistantPanel } from './agentAccess';
+import { AskAssistantPanel, TripAssistantsNotice } from './agentAccess';
 // AsyncStorage is loaded lazily (see getAsyncStorage below) so the day-card
 // cache import doesn't add @react-native-async-storage/async-storage to the
 // module-evaluation graph of every tab that ends up importing this file.
@@ -302,6 +302,8 @@ type OverviewTabProps = {
   featureItineraryDocumentImport?: boolean;
   // Itinerary drafts (fail-closed flag): review banner, draft review screen and JSON import.
   featureItineraryDrafts?: boolean;
+  onOpenDraftHistory?: () => void;
+  draftHistoryRefreshSignal?: number;
   currentUserId?: string | null;
   openDraftLink?: { tripId: string; draftId: string; revision: number | null } | null;
   onOpenDraftLinkHandled?: () => void;
@@ -544,6 +546,8 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   featureItineraryItemKinds = true,
   featureItineraryDocumentImport = false,
   featureItineraryDrafts = false,
+  onOpenDraftHistory,
+  draftHistoryRefreshSignal,
   currentUserId = null,
   openDraftLink = null,
   onOpenDraftLinkHandled,
@@ -583,6 +587,9 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   const [itineraryId, setItineraryId] = useState<string | null>(null);
   // Bumped after a day-plan CSV import so the itinerary is read again, bypassing the cache.
   const [itineraryReload, setItineraryReload] = useState(0);
+  useEffect(() => {
+    if (draftHistoryRefreshSignal) setItineraryReload(count => count + 1);
+  }, [draftHistoryRefreshSignal]);
   const [itineraryPlanMarkdown, setItineraryPlanMarkdown] = useState<string | null>(null);
   const [showItineraryPlanNotes, setShowItineraryPlanNotes] = useState(false);
   const [editingDetailId, setEditingDetailId] = useState<string | null>(null);
@@ -2311,11 +2318,12 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   };
 
   const openDetailLink = (url?: string | null) => {
-    if (!url) return;
+    const trimmed = String(url ?? '').trim();
+    if (!/^https?:\/\//i.test(trimmed)) return;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
+      window.open(trimmed, '_blank', 'noopener,noreferrer');
     } else {
-      Linking.openURL(url).catch((err) => Alert.alert('Could not open link', err?.message ?? String(err)));
+      Linking.openURL(trimmed).catch((err) => Alert.alert('Could not open link', err?.message ?? String(err)));
     }
   };
 
@@ -2608,14 +2616,14 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   };
 
   const buildDaySummary = (info?: { flights: Flight[]; lodgings: Lodging[]; tours: Tour[]; rentals: CarRental[]; details: ItineraryDetail[] }) => {
-    if (!info) return itineraryLoading ? 'Loading itinerary...' : 'Free day';
+    if (!info) return itineraryLoading ? 'Loading itinerary…' : 'Free day';
     const activityDetails = info.details.filter((d) => !d.kind || d.kind === 'activity');
     if (activityDetails.length) return activityDetails[0].activity;
     if (info.tours.length) return info.tours[0].name || 'Activity day';
     if (info.flights.length) return 'Travel day';
     if (info.lodgings.length) return `Stay at ${info.lodgings[0].name || 'lodging'}`;
     if (info.rentals.length) return 'Drive day';
-    if (itineraryLoading) return 'Loading itinerary...';
+    if (itineraryLoading) return 'Loading itinerary…';
     return 'Free day';
   };
 
@@ -2623,7 +2631,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     info: { details: ItineraryDetail[]; flights: Flight[]; tours: Tour[]; lodgings: Lodging[]; rentals: CarRental[] } | undefined,
     date?: string,
   ) => {
-    if (!info) return [itineraryLoading ? 'Loading itinerary...' : 'No itinerary details yet.'];
+    if (!info) return [itineraryLoading ? 'Loading itinerary…' : 'No itinerary details yet.'];
     const activityDetails = info.details.filter((d) => !d.kind || d.kind === 'activity');
     if (activityDetails.length) {
       return activityDetails.map((d) => (d.time ? `${formatClockTime(d.time)} · ${d.activity}` : d.activity));
@@ -2638,7 +2646,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
       return info.rentals.map((r) => `Pick up rental car from ${r.pickupLocation || r.vendor}.`);
     }
     if (info.tours.length || info.flights.length) return [];
-    return [itineraryLoading ? 'Loading itinerary...' : 'No itinerary details yet.'];
+    return [itineraryLoading ? 'Loading itinerary…' : 'No itinerary details yet.'];
   };
 
   // Shared by the Edit layout's Travelers section and the Add traveler button on the normal view.
@@ -2816,7 +2824,14 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     ]);
   }, [onRefreshTrips, onFlightDataChanged, onLodgingDataChanged, onTourDataChanged, onCarRentalDataChanged]);
 
-  const renderDraftsPanel = (compact = false) => (featureItineraryDrafts && trip?.id ? (
+  const renderDraftsPanel = (compact = false) => (trip?.id ? (
+    <>
+    {!compact && !readOnly ? <TripAssistantsNotice backendUrl={backendUrl} headers={headers} styles={styles} tripId={trip.id} /> : null}
+    {featureItineraryDrafts ? renderDrafts(trip, compact) : null}
+    </>
+  ) : null);
+
+  const renderDrafts = (trip: Trip, compact: boolean) => (
     <>
     {!compact ? (
       <AskAssistantPanel
@@ -2860,7 +2875,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
       }}
     />
     </>
-  ) : null);
+  );
 
   const renderDocumentImporter = () => trip?.id ? (
     <ItineraryDocumentImport
@@ -3401,7 +3416,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
 
               {lodgingsForDay.length ? (
                 <View style={styles.dayInfoCard}>
-                  <Text style={styles.sectionTitle}>Accommodation</Text>
+                  <Text style={styles.sectionTitle}>Lodging</Text>
                   {lodgingsForDay.map((lodging) => {
                     const participants =
                       Array.isArray(lodging.paidBy) && lodging.paidBy.length
@@ -3540,6 +3555,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
                   ...(canImportCsv ? [{ id: 'day-plan-import', label: 'Import Table', onSelect: importCsv }] : []),
                   ...(canExportCsv ? [{ id: 'day-plan-export', label: 'Export Table', onSelect: exportCsv }] : []),
                   ...(onGenerateAiItinerary && aiItineraryGenerationAllowed && !readOnly && !aiItineraryPending ? [{ id: 'overview-generate-itinerary', label: 'Generate itinerary', onSelect: () => setConfirmGenerate(true) }] : []),
+                  ...(featureItineraryDrafts && onOpenDraftHistory ? [{ id: 'overview-itinerary-drafts', label: 'Itinerary drafts', onSelect: onOpenDraftHistory }] : []),
                   { id: 'overview-print-itinerary', label: 'Print itinerary', onSelect: handlePrintItinerary },
                 ]} />}
               />
@@ -3636,7 +3652,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
             <View style={[styles.row, themeStyle('tabs_overview_58', {  }, (theme ?? _styleTheme)), isPhoneLayout ? themeStyle('tabs_overview_59', {  }, (theme ?? _styleTheme)) : null]}>
               <TouchableOpacity testID="overview-save-edits" style={[styles.button, styles.smallButton, savingOverviewEdits && styles.buttonDisabled]} disabled={savingOverviewEdits}
                 onPress={() => { setSavingOverviewEdits(true); saveOverviewEdits().finally(() => setSavingOverviewEdits(false)); }}>
-                <Text style={styles.buttonText}>{savingOverviewEdits ? 'Saving...' : 'Save'}</Text>
+                <Text style={styles.buttonText}>{savingOverviewEdits ? 'Saving…' : 'Save'}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.button, styles.smallButton, styles.dangerButton]}
@@ -4077,7 +4093,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
         <View style={styles.divider} />
 
         <View style={styles.row}>
-          <Text style={styles.headerText}>Rental Cars</Text>
+          <Text style={styles.headerText}>Car Rentals</Text>
           {isEditing && (
             <TouchableOpacity style={[styles.button, styles.smallButton, themeStyle('tabs_overview_88', {  }, (theme ?? _styleTheme))]} onPress={openAddRental}>
               <IconText style={styles.buttonText}>+ Add Rental</IconText>

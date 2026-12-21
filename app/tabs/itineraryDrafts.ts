@@ -163,12 +163,12 @@ const call = async <T>(api: DraftApi, url: string, init?: { method?: string; bod
 };
 
 /** Drafts of a trip this person may see. Resolves to [] when the feature is off (404). */
-export const fetchDrafts = async (api: DraftApi, tripId: string): Promise<DraftSummary[]> => {
+export const fetchDrafts = async (api: DraftApi, tripId: string, includeClosed = false): Promise<DraftSummary[]> => {
   try {
     const drafts: DraftSummary[] = [];
     let cursor: string | null = null;
     do {
-      const page: { drafts: DraftSummary[]; nextCursor?: string | null } = await call(api, `${base(api, tripId)}${cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const page: { drafts: DraftSummary[]; nextCursor?: string | null } = await call(api, `${base(api, tripId)}${includeClosed || cursor ? `?limit=100${includeClosed ? '&includeClosed=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}` : ''}`);
       drafts.push(...page.drafts);
       if (page.nextCursor === cursor) break;
       cursor = page.nextCursor ?? null;
@@ -204,8 +204,9 @@ export const fetchDraftRevisions = (api: DraftApi, tripId: string, draftId: stri
 export const restoreDraftRevision = (api: DraftApi, tripId: string, draftId: string, revision: number) =>
   call<{ draft: DraftSummary; revision: DraftRevision }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/restore`, { method: 'POST', body: { revision } });
 
-export const shareDraft = (api: DraftApi, tripId: string, draftId: string) =>
-  call<{ draft: DraftSummary }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/share`, { method: 'POST', body: {} });
+/** `revision` is the latest revision the person was shown: the server refuses to share a newer one they have not seen. */
+export const shareDraft = (api: DraftApi, tripId: string, draftId: string, revision: number) =>
+  call<{ draft: DraftSummary }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/share`, { method: 'POST', body: { revision } });
 
 export const discardDraft = (api: DraftApi, tripId: string, draftId: string) =>
   call<{ draft: DraftSummary }>(api, `${base(api, tripId)}/${encodeURIComponent(draftId)}/discard`, { method: 'POST', body: {} });

@@ -190,7 +190,7 @@ const processExistingImportJob = async (
       normalizationQuality: normalized.normalizationQuality,
       metadata: normalized.metadata,
       virusScanStatus: payload.virusScanStatus,
-      virusScannedAt: new Date().toISOString(),
+      virusScannedAt: payload.virusScanStatus === 'PASSED' && typeof payload.metadata.virusScannedAt === 'string' ? payload.metadata.virusScannedAt : null,
       virusScanProvider: String(payload.metadata.virusScanProvider ?? (payload.virusScanStatus === 'SKIPPED' ? 'stub' : 'metadata_only')),
       deletedRawAt: null,
     }));

@@ -15,7 +15,7 @@ import { resolveAndValidateRedirectUri } from '../redirects';
 import { isFeatureEnabled } from '../services/entitlementService';
 import { INGESTION_DEFAULT_FORWARDING_PROVIDER, INGESTION_FEATURE_FLAGS, INGESTION_FORWARDING_SETTINGS_COPY, INGESTION_TIER_RULES, INGESTION_USAGE_KEYS } from '../ingestion/config';
 import { assignReviewItemToTrip, bulkAssignReviewItemsToTrip, bulkDeleteReviewItems, deleteReviewItem, getReviewItem, updateReviewItemEdits } from '../ingestion/assignment';
-import { manualUploadMiddleware, buildManualUploadPayloads, buildGmailConsentUrl, buildGmailDryRunEntries, buildGmailIngestionPayloads, fetchGmailProfile, GMAIL_READONLY_SCOPE_URL, refreshGmailAccessToken } from '../ingestion/intake';
+import { manualUploadMiddleware, buildManualUploadPayloads, buildGmailConsentUrl, buildGmailDryRunEntries, buildGmailIngestionPayloads, exchangeGmailCodeForTokens, fetchGmailProfile, GMAIL_READONLY_SCOPE_URL, refreshGmailAccessToken } from '../ingestion/intake';
 import { enqueueIngestionPipelineJob } from '../ingestion/orchestrator';
 import {
   listReviewQueueItems,
@@ -41,6 +41,7 @@ import {
 import { assertAndConsumeMonthlyQuota, getTierIngestionRules, rulesForAccess } from '../ingestion/shared/quota';
 import { canUseAnyImportSource, canUseParsingOption, getParsingAccess, isPremiumEnabled, type PremiumParsingOption } from '../services/premiumOptionsService';
 import { IngestionError } from '../ingestion/shared/userFailures';
+import { decodeGmailOAuthState } from '../ingestion/gmail/oauth';
 import { getBackendUrl, getEnvValue } from '../env';
 import { getMailAlias, listMailReceipts, updateMailReceipt, releaseHeldMail } from '../ingestion/shared/mailAdmission';
 import { SenderVerificationError, listSenders, startSenderVerification, confirmSenderVerification, removeSender } from '../ingestion/shared/verifiedSenders';
@@ -643,6 +644,47 @@ router.post('/gmail/connect', async (req, res) => {
       'Only travel-relevant content needed for extraction should be retained.',
     ],
   });
+});
+
+// Finishes a Gmail approval for the signed-in person, and only when they are the one who started it.
+router.post('/gmail/complete', async (req, res) => {
+  const userId = (req as any).user.userId as string;
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  const state = typeof req.body?.state === 'string' ? decodeGmailOAuthState(req.body.state) : null;
+  if (!code || state?.purpose !== 'ingestion_gmail') {
+    res.status(400).json({ error: 'This Gmail approval has expired. Please connect Gmail again.', code: 'GMAIL_STATE_INVALID' });
+    return;
+  }
+  if (state.userId !== userId) {
+    res.status(403).json({
+      error: 'This Gmail approval was started from a different WanderBunnies account, so nothing was connected. Connect Gmail again from your own account.',
+      code: 'GMAIL_STATE_OTHER_ACCOUNT',
+    });
+    return;
+  }
+  if (!(await ensureGmailFeatureAndTier(userId, res))) return;
+  try {
+    const exchanged = await exchangeGmailCodeForTokens({ code, request: req });
+    const profile = await fetchGmailProfile(exchanged.accessToken);
+    await upsertProviderConnection({
+      userId,
+      provider: 'gmail',
+      accessToken: exchanged.accessToken,
+      refreshToken: exchanged.refreshToken ?? null,
+      tokenExpiry: exchanged.tokenExpiry,
+      scopes: exchanged.scope,
+      metadata: {
+        emailAddress: profile.emailAddress,
+        messagesTotal: profile.messagesTotal ?? null,
+        threadsTotal: profile.threadsTotal ?? null,
+        scopeReviewAcceptedAt: new Date().toISOString(),
+      },
+    });
+    res.json({ connected: true, emailAddress: profile.emailAddress });
+  } catch (error) {
+    logError('[ingestion] finishing a Gmail connection failed', error);
+    res.status(502).json({ error: 'Gmail could not be connected. Please try again.' });
+  }
 });
 
 router.post('/gmail/dry-run', async (req, res) => {

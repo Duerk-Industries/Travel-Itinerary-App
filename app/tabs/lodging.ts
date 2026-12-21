@@ -15,6 +15,7 @@ import {
 } from '../utils/itineraryStatus';
 
 export type Lodging = PlanningCoordinates & {
+  privateFieldsHidden?: boolean;
   currency?: string | null;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
@@ -100,6 +101,7 @@ export const calculateNights = (checkIn: string, checkOut: string): number => {
 // Firebase returns snake_case (plus camelCase); the Postgres/in-memory adapters return camelCase
 // only, so accept both or lodging costs/dates silently read as empty.
 export const normalizeLodgingFromApi = (l: any): Lodging => ({
+  privateFieldsHidden: l.privateFieldsHidden === true,
   currency: l.currency,
     conversionCurrency: l.conversionCurrency,
     conversionStatus: l.conversionStatus,

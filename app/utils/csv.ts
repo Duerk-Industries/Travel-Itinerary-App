@@ -25,9 +25,15 @@ type CsvConversionOptions = {
   expenseType: 'paid' | 'incurred';
 };
 
-const escapeCsvCell = (cell: any): string => {
-  const cellStr = String(cell ?? '');
-  if (/[",\n]/.test(cellStr)) {
+/**
+ * One cost-report cell. Names and descriptions are typed by other travelers, so text that a
+ * spreadsheet would run as a formula (starting with = + - @ or a tab) gets a leading apostrophe.
+ * Plain numbers, negative ones included, stay numbers.
+ */
+export const escapeCsvCell = (cell: unknown): string => {
+  let cellStr = String(cell ?? '');
+  if (/^\s*[=+\-@\t\r]/.test(cellStr) && !/^-?\d+(\.\d+)?$/.test(cellStr)) cellStr = `'${cellStr}`;
+  if (/[",\r\n]/.test(cellStr)) {
     return `"${cellStr.replace(/"/g, '""')}"`;
   }
   return cellStr;
