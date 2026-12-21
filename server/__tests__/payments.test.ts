@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 /// <reference types="node" />
 import request from 'supertest';
+import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import { initDb, closePool } from '../src/db';
 import { registerAndLoginWebUser, seedTiersForTest, setUserTierInDb } from './helpers';
@@ -214,7 +215,7 @@ describe('Payments API', () => {
       .expect(400);
   });
 
-  it('rejects unauthorized deletion from a user outside the trip', async () => {
+  it('hides payment existence from users outside the trip and preserves the payment', async () => {
     const created = await request(app)
       .post('/api/payments')
       .set('Authorization', `Bearer ${token}`)
@@ -235,10 +236,22 @@ describe('Payments API', () => {
     };
     const outsiderLogin = await registerAndLoginWebUser(outsider);
     await setUserTierInDb(outsiderLogin.userId, 'premium');
-    await request(app)
+    const denied = await request(app)
       .delete(`/api/payments/${created.body.id}`)
       .set('Authorization', `Bearer ${outsiderLogin.token}`)
-      .expect(400);
+      .expect(404);
+    const missing = await request(app)
+      .delete(`/api/payments/${randomUUID()}`)
+      .set('Authorization', `Bearer ${outsiderLogin.token}`)
+      .expect(404);
+    expect(denied.body).toEqual({ error: 'Payment not found' });
+    expect(missing.body).toEqual(denied.body);
+
+    const payments = await request(app)
+      .get(`/api/payments?tripId=${tripId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(payments.body.some((payment: { id: string }) => payment.id === created.body.id)).toBe(true);
 
     // Cleanup
     await request(app).delete(`/api/payments/${created.body.id}`).set('Authorization', `Bearer ${token}`).expect(204);
