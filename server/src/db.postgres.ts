@@ -5467,52 +5467,50 @@ export const updateCarRental = async (id: string, userId: string, updates: Parti
   const p = getPool();
   const { rows } = await p.query(
     `
-      UPDATE car_rentals c
+      UPDATE car_rentals
       SET
-        status = COALESCE($3, c.status),
-        lat = CASE WHEN $4 IS NOT NULL AND ($4 <> c.pickup_location OR c.pickup_location IS NULL) THEN NULL ELSE c.lat END,
-        lng = CASE WHEN $4 IS NOT NULL AND ($4 <> c.pickup_location OR c.pickup_location IS NULL) THEN NULL ELSE c.lng END,
-        dropoff_lat = CASE WHEN $6 IS NOT NULL AND ($6 <> c.dropoff_location OR c.dropoff_location IS NULL) THEN NULL ELSE c.dropoff_lat END,
-        dropoff_lng = CASE WHEN $6 IS NOT NULL AND ($6 <> c.dropoff_location OR c.dropoff_location IS NULL) THEN NULL ELSE c.dropoff_lng END,
-        pickup_location = COALESCE($4, c.pickup_location),
-        pickup_date = COALESCE(NULLIF($5, '')::date, c.pickup_date),
-        dropoff_location = COALESCE($6, c.dropoff_location),
-        dropoff_date = COALESCE(NULLIF($7, '')::date, c.dropoff_date),
-        reference = COALESCE($8, c.reference),
-        vendor = COALESCE($9, c.vendor),
-        prepaid = COALESCE($10, c.prepaid),
-        cost = COALESCE($11, c.cost),
-        model = COALESCE($12, c.model),
-        notes = COALESCE($13, c.notes),
-        paid_by = COALESCE($14::jsonb, c.paid_by),
-        traveler_ids = COALESCE($15::jsonb, c.traveler_ids)
-      FROM trips t
-      WHERE c.id = $1
-        AND t.id = c.trip_id
-        AND EXISTS (
-          SELECT 1 FROM group_members gm
-          WHERE gm.group_id = t.group_id
-            AND gm.user_id = $2
+        status = COALESCE($3, car_rentals.status),
+        lat = CASE WHEN $4 IS NOT NULL AND ($4 <> car_rentals.pickup_location OR car_rentals.pickup_location IS NULL) THEN NULL ELSE car_rentals.lat END,
+        lng = CASE WHEN $4 IS NOT NULL AND ($4 <> car_rentals.pickup_location OR car_rentals.pickup_location IS NULL) THEN NULL ELSE car_rentals.lng END,
+        dropoff_lat = CASE WHEN $6 IS NOT NULL AND ($6 <> car_rentals.dropoff_location OR car_rentals.dropoff_location IS NULL) THEN NULL ELSE car_rentals.dropoff_lat END,
+        dropoff_lng = CASE WHEN $6 IS NOT NULL AND ($6 <> car_rentals.dropoff_location OR car_rentals.dropoff_location IS NULL) THEN NULL ELSE car_rentals.dropoff_lng END,
+        pickup_location = COALESCE($4, car_rentals.pickup_location),
+        pickup_date = COALESCE(NULLIF($5, '')::date, car_rentals.pickup_date),
+        dropoff_location = COALESCE($6, car_rentals.dropoff_location),
+        dropoff_date = COALESCE(NULLIF($7, '')::date, car_rentals.dropoff_date),
+        reference = COALESCE($8, car_rentals.reference),
+        vendor = COALESCE($9, car_rentals.vendor),
+        prepaid = COALESCE($10, car_rentals.prepaid),
+        cost = COALESCE($11, car_rentals.cost),
+        model = COALESCE($12, car_rentals.model),
+        notes = COALESCE($13, car_rentals.notes),
+        paid_by = COALESCE($14::jsonb, car_rentals.paid_by),
+        traveler_ids = COALESCE($15::jsonb, car_rentals.traveler_ids)
+      WHERE car_rentals.id = $1
+        AND car_rentals.trip_id IN (
+          SELECT t.id FROM trips t
+          JOIN group_members gm ON gm.group_id = t.group_id
+          WHERE gm.user_id = $2
             AND gm.removed_at IS NULL
         )
-      RETURNING c.id,
-                c.user_id as "userId",
-                c.trip_id as "tripId",
-                c.status,
-                c.lat, c.lng, c.dropoff_lat as "dropoffLat", c.dropoff_lng as "dropoffLng", c.geo_city as "geoCity", c.coordinate_source as "coordinateSource",
-             c.pickup_location as "pickupLocation",
-                to_char(c.pickup_date, 'YYYY-MM-DD') as "pickupDate", c.pickup_time as "pickupTime", c.dropoff_time as "dropoffTime",
-                c.dropoff_location as "dropoffLocation",
-                to_char(c.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
-                c.reference,
-                c.vendor,
-                c.prepaid,
-                c.cost::numeric as cost,
-                c.model,
-                c.notes,
-                COALESCE(c.paid_by, '[]'::jsonb) as "paidBy",
-                COALESCE(c.traveler_ids, '[]'::jsonb) as "travelerIds",
-                c.created_at as "createdAt"
+      RETURNING car_rentals.id,
+                car_rentals.user_id as "userId",
+                car_rentals.trip_id as "tripId",
+                car_rentals.status,
+                car_rentals.lat, car_rentals.lng, car_rentals.dropoff_lat as "dropoffLat", car_rentals.dropoff_lng as "dropoffLng", car_rentals.geo_city as "geoCity", car_rentals.coordinate_source as "coordinateSource",
+             car_rentals.pickup_location as "pickupLocation",
+                to_char(car_rentals.pickup_date, 'YYYY-MM-DD') as "pickupDate", car_rentals.pickup_time as "pickupTime", car_rentals.dropoff_time as "dropoffTime",
+                car_rentals.dropoff_location as "dropoffLocation",
+                to_char(car_rentals.dropoff_date, 'YYYY-MM-DD') as "dropoffDate",
+                car_rentals.reference,
+                car_rentals.vendor,
+                car_rentals.prepaid,
+                car_rentals.cost::numeric as cost,
+                car_rentals.model,
+                car_rentals.notes,
+                COALESCE(car_rentals.paid_by, '[]'::jsonb) as "paidBy",
+                COALESCE(car_rentals.traveler_ids, '[]'::jsonb) as "travelerIds",
+                car_rentals.created_at as "createdAt"
     `,
     [
       id,
@@ -6840,7 +6838,7 @@ export const removeGroupMember = async (
           )::jsonb
         `;
 
-        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours', tripId: string) => {
+        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours' | 'car_rentals', tripId: string) => {
           await client.query(
             `
             UPDATE ${table}
@@ -6909,7 +6907,15 @@ export const removeGroupMember = async (
           await updatePaidByForTable('flights', tripId);
           await updatePaidByForTable('lodgings', tripId);
           await updatePaidByForTable('tours', tripId);
+          await updatePaidByForTable('car_rentals', tripId);
           await updateTravelerIdsForLodgings(tripId);
+          // Activities and car rentals stay when no traveler is left: an empty list means the whole trip.
+          for (const table of ['tours', 'car_rentals'] as const) {
+            await client.query(
+              `UPDATE ${table} SET traveler_ids = ${jsonbRemoveMemberExpr('traveler_ids')} WHERE trip_id = $1`,
+              [tripId, memberId]
+            );
+          }
         }
       } else {
         await client.query(
@@ -6937,7 +6943,7 @@ export const removeGroupMember = async (
           [tripIds]
         );
 
-        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours') => {
+        const updatePaidByForTable = async (table: 'flights' | 'lodgings' | 'tours' | 'car_rentals') => {
           await client.query(
             `
             UPDATE ${table}
@@ -6970,6 +6976,28 @@ export const removeGroupMember = async (
         await updatePaidByForTable('flights');
         await updatePaidByForTable('lodgings');
         await updatePaidByForTable('tours');
+        await updatePaidByForTable('car_rentals');
+        // Activities and car rentals stay when no traveler is left: an empty list means the whole trip.
+        for (const table of ['tours', 'car_rentals'] as const) {
+          await client.query(
+            `
+            UPDATE ${table}
+            SET traveler_ids = COALESCE(
+              (
+                SELECT jsonb_agg(elem.value)
+                FROM (
+                  SELECT value
+                  FROM jsonb_array_elements_text(COALESCE(traveler_ids, '[]'::jsonb)) value
+                  WHERE value <> $2::text
+                ) elem
+              ),
+              '[]'::jsonb
+            )
+            WHERE trip_id = ANY($1::uuid[])
+            `,
+            [tripIds, memberId]
+          );
+        }
         await client.query(
           `
           UPDATE lodgings

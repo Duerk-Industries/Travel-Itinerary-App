@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { logError } from '../logger';
 import { authenticate } from '../auth';
 import { isFeatureEnabled } from '../services/entitlementService';
 import { HttpRateLimitExceededError, reserveBlogCommentRateLimit, reserveBlogReactionRateLimit } from '../services/httpRateLimitService';
@@ -47,7 +48,7 @@ const isValidTargetKind = (value: unknown): value is BlogEngagementTargetKind =>
 const isValidEmoji = (value: unknown): value is BlogReactionEmoji =>
   BLOG_REACTION_EMOJIS.includes(value as BlogReactionEmoji);
 
-const engagementErrorResponse = (res: any, err: any): void => {
+export const engagementErrorResponse = (res: any, err: any): void => {
   if (err instanceof HttpRateLimitExceededError) {
     res.setHeader('Retry-After', String(err.retryAfterSeconds));
     res.status(429).json({ error: err.message });
@@ -69,9 +70,18 @@ const engagementErrorResponse = (res: any, err: any): void => {
     res.status(404).json({ error: err.message });
     return;
   }
-  const message = String(err?.message ?? 'Unable to process this request');
-  if (process.env.NODE_ENV !== 'production') console.error('[blog-engagement] request failed', message);
-  res.status(500).json({ error: message });
+  // The repositories report a person's own mistakes as plain errors: answer them as such, with their wording.
+  const message = String(err?.message ?? '');
+  if (/^Comment must be between|edit window for this comment has closed/.test(message)) {
+    res.status(400).json({ error: message });
+    return;
+  }
+  if (message === 'Parent comment not found') {
+    res.status(404).json({ error: message });
+    return;
+  }
+  logError('[blog-engagement] request failed', err);
+  res.status(500).json({ error: 'Unable to process this request' });
 };
 
 const requireReactionsEnabled = async (res: any): Promise<boolean> => {

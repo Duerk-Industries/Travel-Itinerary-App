@@ -77,7 +77,8 @@ const errorResponse = (res: any, err: any): void => {
   if (err instanceof ApiLimitExceededError) { res.status(429).json({ error: 'Trip blog is at capacity right now — please try again shortly' }); return; }
   if (/not authorized/i.test(message)) res.status(403).json({ error: message });
   else if (/outside|too large|must be|required|unsupported|exceeds|decorative|alt text|bytes do not match|tags?/i.test(message)) res.status(400).json({ error: message });
-  else { logError('[blog] request failed', err); res.status(500).json({ error: message }); }
+  else if (/not found/i.test(message)) res.status(404).json({ error: message });
+  else { logError('[blog] request failed', err); res.status(500).json({ error: 'Unable to process blog request' }); }
 };
 
 router.get('/:tripId/blog/capabilities', async (req, res) => {

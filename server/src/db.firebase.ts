@@ -2636,14 +2636,18 @@ export const removeGroupMember = async (requesterId: string, groupId: string, me
       await doc.ref.update({ paid_by: paidBy, traveler_ids: travelerIds });
     }
 
-    const toursSnap = await db.collection('tours').where('tripId', '==', tripId).get();
-    for (const doc of toursSnap.docs) {
-      const data = doc.data() as any;
-      let paidBy = Array.isArray(data.paidBy) ? data.paidBy.filter((id: string) => id !== memberId) : [];
-      if (!paidBy.length && fallbackPayerId) {
-        paidBy = [fallbackPayerId];
+    // Activities and car rentals stay when no traveler is left: an empty list means the whole trip.
+    for (const collection of ['tours', 'car_rentals']) {
+      const snap = await db.collection(collection).where('tripId', '==', tripId).get();
+      for (const doc of snap.docs) {
+        const data = doc.data() as any;
+        let paidBy = Array.isArray(data.paidBy) ? data.paidBy.filter((id: string) => id !== memberId) : [];
+        if (!paidBy.length && fallbackPayerId) {
+          paidBy = [fallbackPayerId];
+        }
+        const travelerIds = Array.isArray(data.travelerIds) ? data.travelerIds.filter((id: string) => id !== memberId) : [];
+        await doc.ref.update({ paidBy, travelerIds });
       }
-      await doc.ref.update({ paidBy });
     }
   }
   await rebuildGroupAccessForGroup(groupId);

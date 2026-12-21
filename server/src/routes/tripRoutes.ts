@@ -178,7 +178,8 @@ router.get('/share/invites/pending', async (req, res) => {
     const invites = await listPendingTripShareInvitesForUser(userId, email);
     res.json({ invites });
   } catch (err) {
-    res.status(500).json({ error: (err as Error).message || 'Unable to load pending invites' });
+    logError('[trips] pending invites failed', err);
+    res.status(500).json({ error: 'Unable to load pending invites' });
   }
 });
 
@@ -199,7 +200,8 @@ router.post('/share/invites/:inviteId/accept', async (req, res) => {
       res.status(400).json({ error: message });
       return;
     }
-    res.status(500).json({ error: message || 'Unable to accept invite' });
+    logError('[trips] invite accept failed', err);
+    res.status(500).json({ error: 'Unable to accept invite' });
   }
 });
 
@@ -219,7 +221,8 @@ router.post('/share/invites/:inviteId/reject', async (req, res) => {
       res.status(400).json({ error: message });
       return;
     }
-    res.status(500).json({ error: message || 'Unable to reject invite' });
+    logError('[trips] invite reject failed', err);
+    res.status(500).json({ error: 'Unable to reject invite' });
   }
 });
 
@@ -245,7 +248,8 @@ router.post('/share/invites/:token/accept', async (req, res) => {
       res.status(400).json({ error: message });
       return;
     }
-    res.status(500).json({ error: message || 'Unable to accept invite' });
+    logError('[trips] invite accept failed', err);
+    res.status(500).json({ error: 'Unable to accept invite' });
   }
 });
 

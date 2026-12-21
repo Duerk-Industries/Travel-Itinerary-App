@@ -116,6 +116,8 @@ export const resolveTrustProxyHops = (): number => {
 };
 
 app.set('trust proxy', resolveTrustProxyHops());
+// Don't announce the server framework to anyone probing for known weaknesses.
+app.disable('x-powered-by');
 
 app.use('/api/ingestion/webhooks', ingestionWebhookRoutes);
 app.use('/api/billing/webhooks', express.raw({ type: 'application/json' }), stripeWebhookRoutes);
@@ -125,6 +127,9 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Browsers that have seen the site over HTTPS refuse a downgraded plain-HTTP copy. Not on a local machine,
+  // where the server is plain HTTP and the header would pin localhost.
+  if (!isLocalEnv()) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
 

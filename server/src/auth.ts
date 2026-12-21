@@ -64,8 +64,9 @@ const loadCurrentSession = async (token: string) => {
   if (!user) throw new Error('Account no longer exists');
   if ((payload.role ?? 'user') !== (user.role ?? 'user')) throw new SessionEndedError('Account privileges changed');
   if (!isSessionCurrent(payload, security.sessionsValidAfter)) throw new SessionEndedError('Session ended');
-  // Privileges come from the current account, never a stale token claim.
-  return { payload: { ...payload, role: user.role ?? 'user' } as TokenPayload, security };
+  // Privileges and the email come from the current account, never stale token claims: invites are
+  // matched by email, so an address the account has since given up must stop matching at once.
+  return { payload: { ...payload, role: user.role ?? 'user', email: user.email ?? payload.email } as TokenPayload, security };
 };
 
 /** Checks current account existence, role and revocation state for HTTP and socket callers. */

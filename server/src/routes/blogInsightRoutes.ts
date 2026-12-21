@@ -58,9 +58,8 @@ router.get('/:tripId/blog/days/:dayDate/facts', async (req, res) => {
       res.status(429).json({ error: 'Trip blog facts are at capacity right now — please try again shortly' });
       return;
     }
-    const message = String((err as any)?.message ?? 'Unable to load day facts');
     logError('[blog-insight] request failed', err);
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: 'Unable to load day facts' });
   }
 });
 
