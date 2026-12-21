@@ -119,7 +119,7 @@ router.use(bodyParser.json());
 router.use(authenticate);
 
 router.get('/:id/bundle', async (req, res) => {
-  res.set({ 'Cache-Control': 'private, no-cache', Vary: 'Authorization' });
+  res.set({ 'Cache-Control': 'private, no-store', Vary: 'Authorization' });
   if (!z.string().uuid().safeParse(req.params.id).success) { res.status(400).json({ error: 'Invalid trip' }); return; }
   try {
     if (!getEnvFlag('TRIP_BUNDLE_VERSIONING') || !(await isFeatureEnabled('trip_bundle', (req as any).user.userId))) { res.status(404).json({ error: 'Bundle unavailable' }); return; }

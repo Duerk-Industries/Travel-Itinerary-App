@@ -1,3 +1,4 @@
+import { visiblePlanningDetails } from '../utils/planningPrivacy';
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { formatMoney } from '../../packages/domain/src/money';
 import ActivitySummaryCard from '../components/ActivitySummaryCard';
@@ -60,6 +61,7 @@ import { formatClockTime } from '../utils/timeFormat';
 export { ACTIVITY_TYPES, type ActivityType } from '../utils/activityTypes';
 
 export type Tour = PlanningCoordinates & Pick<Activity, 'nearLodgingId'> & {
+  privateFieldsHidden?: boolean;
   currency?: string | null;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
@@ -494,6 +496,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const { isPhoneLayout } = useLayoutBreakpoints();
+  const privateFieldsHidden = tours.some(tour => tour.privateFieldsHidden);
   const [editingTour, setEditingTour] = useState<TourDraft | null>(null);
   const [editingTourId, setEditingTourId] = useState<string | null>(null);
   const [selectedTourId, setSelectedTourId] = useState<string | null>(null);
@@ -1058,7 +1061,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
     cancelGridEdit();
   };
 
-  const renderDetailRow = (label: string, value: React.ReactNode) => (
+  const renderDetailRow = (label: string, value: React.ReactNode) => visiblePlanningDetails(selectedTour?.privateFieldsHidden, [{ label }]).length ? (
     <View style={[styles.modalRow, themeStyle('tabs_activities_1', {  }, (theme ?? _styleTheme))]} key={label}>
       <Text style={[styles.cellText, themeStyle('tabs_activities_2', {  }, (theme ?? _styleTheme))]}>{label}</Text>
       {typeof value === 'string' || typeof value === 'number' ? (
@@ -1067,7 +1070,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
         value
       )}
     </View>
-  );
+  ) : null;
 
   return (
     <View style={showList ? styles.card : undefined}>
@@ -1181,7 +1184,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
               { key: 'status', label: 'Status', width: 130 },
               { key: 'travelerIds', label: 'Attendees', width: 200 },
               { key: 'averageRating', label: 'Rating', width: 120 },
-            ].map((col, idx, arr) => col.key === 'travelerIds' ? (
+            ].filter(col => !privateFieldsHidden || col.key !== 'travelerIds').map((col, idx, arr) => col.key === 'travelerIds' ? (
               // Not sortable: the stored values are member ids, so sorting would not follow the names shown.
               <View key={col.key} style={[styles.cell, fixedColumnStyle(col.width)]}>
                 <IconText style={styles.headerText}>{col.label}</IconText>
@@ -1236,9 +1239,9 @@ export const ActivityTab: React.FC<TourTabProps> = ({
               <View style={[styles.cell, fixedColumnStyle(130)]}>
                 <Text style={styles.cellText}>{normalizeItineraryStatus(t.status, LEGACY_ITINERARY_STATUS)}</Text>
               </View>
-              <View style={[styles.cell, fixedColumnStyle(200)]}>
+              {!privateFieldsHidden ? <View style={[styles.cell, fixedColumnStyle(200)]}>
                 <Text numberOfLines={2} style={styles.cellText} testID={`activity-attendees-${t.id}`}>{formatPeopleList(t.travelerIds)}</Text>
-              </View>
+              </View> : null}
               <View style={[styles.cell, styles.lastCell, fixedColumnStyle(120)]}>
                 <ItemRating status={t.status} averageRating={t.averageRating} ratingCount={t.ratingCount} userStars={t.userStars} readOnly={readOnly} onRate={(stars) => rateTour(t.id, stars)} name={t.name || 'this activity'} testID={`activity-table-rating-${t.id}`} theme={theme} />
               </View>
@@ -1288,8 +1291,8 @@ export const ActivityTab: React.FC<TourTabProps> = ({
         </View>
       ) : null}
       <View style={themeStyle('tabs_activities_15', {  }, (theme ?? _styleTheme))}>
-            <Text style={styles.flightTitle}>Total activity cost: {formatMoney(toursTotal, tripCurrency)}</Text>
-        {payerTotalsList.length ? (
+            {privateFieldsHidden ? <Text style={styles.helperText}>Booking details are private to travelers.</Text> : <Text style={styles.flightTitle}>Total activity cost: {formatMoney(toursTotal, tripCurrency)}</Text>}
+        {!privateFieldsHidden && payerTotalsList.length ? (
           <View style={themeStyle('tabs_activities_16', {  }, (theme ?? _styleTheme))}>
             {payerTotalsList.map(([id, total]) => (
               <Text key={id} style={styles.helperText}>
@@ -1386,7 +1389,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
           status={normalizeItineraryStatus(selectedTour.status, LEGACY_ITINERARY_STATUS)}
           styles={styles}
           readOnly={readOnly}
-          rows={[
+          rows={visiblePlanningDetails(selectedTour.privateFieldsHidden, [
             { label: 'Date', value: selectedTour.date ? formatDateLong(selectedTour.date) : 'Optional' },
             { label: 'Type', value: selectedTour.activityType || 'Tour' },
             { label: 'Start Location', value: selectedTour.startLocation || '-', onPress: selectedTour.startLocation?.trim() && onOpenMap ? () => onOpenMap(selectedTour.startLocation.trim()) : undefined },
@@ -1400,7 +1403,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
             { label: 'Paid by', value: formatPeopleList(selectedTour.paidBy) },
             { label: 'Attendees', value: formatPeopleList(selectedTour.travelerIds) },
             { label: 'Rating', value: null, content: <ItemRating status={selectedTour.status} averageRating={selectedTour.averageRating} ratingCount={selectedTour.ratingCount} userStars={selectedTour.userStars} readOnly={readOnly} onRate={(stars) => rateTour(selectedTour.id, stars)} name={selectedTour.name || 'this activity'} testID={`activity-rating-${selectedTour.id}`} theme={theme} /> },
-          ]}
+          ])}
           theme={theme}
           onClose={() => setSelectedTourId(null)}
           onEdit={() => { openTourEditor(selectedTour); setSelectedTourId(null); }}

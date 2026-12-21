@@ -8,6 +8,7 @@ import { makeAdminUser, registerAndLoginWebUser } from './helpers';
 import { followTripAs, isFirebase, firestore } from './providerRows';
 import { processPendingErasureJobs, subjectHash } from '../src/services/privacyRightsService';
 import { followerPlanningResponse } from '../src/services/followerPlanningService';
+import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 
 const api = (token: string) => ({ Authorization: `Bearer ${token}` });
 const person = (label: string) => ({ email: `privacy-fix-${label}-${randomUUID()}@example.com`, firstName: 'Privacy', lastName: label, password: 'SecretPass123!' });
@@ -52,9 +53,31 @@ describe('privacy remediation boundaries (database adapter parity)', () => {
 
   it('excludes unknown and nested booking fields by default and rechecks access', async () => {
     const row = { id: 'fixture', tripId, status: 'Booked', name: 'Museum', futurePrivateField: 'SECRET', image: { url: 'https://example.com/image', bookingReference: 'SECRET' } };
-    expect(await followerPlanningResponse(follower.userId, 'activity', [row])).toEqual([{ id: 'fixture', tripId, status: 'Booked', name: 'Museum', image: { url: 'https://example.com/image' } }]);
+    expect(await followerPlanningResponse(follower.userId, 'activity', [row])).toEqual([{ privateFieldsHidden: true, id: 'fixture', tripId, status: 'Booked', name: 'Museum', image: { url: 'https://example.com/image' } }]);
     expect(await followerPlanningResponse(outsider.userId, 'activity', [row])).toEqual([]);
     expect(await followerPlanningResponse(owner.userId, 'activity', [row])).toEqual([row]);
+  });
+
+  it('prevents HTTP caching of private content, auth errors and planning bundles', async () => {
+    const previous = process.env.TRIP_BUNDLE_VERSIONING;
+    process.env.TRIP_BUNDLE_VERSIONING = '1';
+    await db.setFeatureFlag('trip_bundle', true, null);
+    clearFeatureFlagCacheForTesting();
+    try {
+    for (const path of ['/api/account', '/api/trips', `/api/trips/${tripId}/bundle`, `/api/transfers?tripId=${tripId}`]) {
+      const result = await request(app).get(path).set(api(owner.token));
+      expect(result.status).toBe(200);
+      expect(result.header['cache-control']).toContain('no-store');
+      expect(result.header.vary).toContain('Authorization');
+    }
+    const denied = await request(app).get('/api/account').expect(401);
+    expect(denied.header['cache-control']).toContain('no-store');
+    const invalid = await request(app).post('/api/web-auth/login').send({}).expect(400);
+    expect(invalid.header['cache-control']).toContain('no-store');
+    } finally {
+      if (previous === undefined) delete process.env.TRIP_BUNDLE_VERSIONING;
+      else process.env.TRIP_BUNDLE_VERSIONING = previous;
+    }
   });
 
   it('projects each trip independently in a mixed member/follower list', async () => {

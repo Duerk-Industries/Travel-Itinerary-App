@@ -24,7 +24,7 @@ export const followerPlanningResponse = async (userId: string, kind: PlanningKin
     const permission = access.get(tripId);
     if (!permission) continue;
     if (permission.access === 'member') { result.push(item); continue; }
-    const projection: Record<string, unknown> = {};
+    const projection: Record<string, unknown> = { privateFieldsHidden: true };
     for (const key of [...common, ...fields[kind]]) {
       const value = row[key];
       if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) projection[key] = value;

@@ -4,6 +4,7 @@
 /// <reference types="jest" />
 /// <reference types="node" />
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import {
   clearSession,
   clearSessionAsync,
@@ -103,7 +104,7 @@ describe('session persistence', () => {
     expect(loadAsyncItineraryByTrip('traveler@example.com')).toEqual({});
   });
 
-  describe('native AsyncStorage persistence', () => {
+  describe('native secure session persistence', () => {
     let originalWindow: unknown;
 
     beforeEach(async () => {
@@ -113,10 +114,12 @@ describe('session persistence', () => {
         configurable: true,
       });
       await AsyncStorage.clear();
+      await SecureStore.deleteItemAsync('stp.session');
     });
 
     afterEach(async () => {
       await AsyncStorage.clear();
+      await SecureStore.deleteItemAsync('stp.session');
       Object.defineProperty(global, 'window', {
         value: originalWindow,
         configurable: true,
@@ -138,6 +141,49 @@ describe('session persistence', () => {
         tripId: 'native-trip-1',
       });
       expect(await loadLastActiveTripIdAsync('native@example.com')).toBe('native-trip-1');
+      expect(await AsyncStorage.getItem('stp.session')).toBeNull();
+      expect(await AsyncStorage.getItem('stp.session.token')).toBeNull();
+      expect(SecureStore.setItemAsync).toHaveBeenCalledWith('stp.session', expect.stringContaining('native-token-1'), expect.objectContaining({ keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }));
+    });
+
+    test('migrates a legacy session before removing plaintext credentials', async () => {
+      const stored = JSON.stringify({ token: 'legacy-token', name: 'Legacy', expiresAt: Date.now() + 60_000 });
+      await AsyncStorage.setItem('stp.session', stored);
+      await AsyncStorage.setItem('stp.session.token', 'legacy-token');
+      expect((await loadSessionAsync())?.token).toBe('legacy-token');
+      expect(await SecureStore.getItemAsync('stp.session')).toBe(stored);
+      expect(await AsyncStorage.getItem('stp.session')).toBeNull();
+      expect(await AsyncStorage.getItem('stp.session.token')).toBeNull();
+    });
+
+    test('never falls back to plaintext persistence when the keychain write fails', async () => {
+      jest.spyOn(SecureStore, 'setItemAsync').mockRejectedValueOnce(new Error('Keychain unavailable'));
+      await saveSessionAsync('private-token', 'Traveler');
+      expect(await AsyncStorage.getItem('stp.session')).toBeNull();
+      expect(await AsyncStorage.getItem('stp.session.token')).toBeNull();
+      expect(await loadSessionAsync()).toBeNull();
+    });
+
+    test('a queued save finishes before logout deletes the session', async () => {
+      const saving = saveSessionAsync('private-token', 'Traveler');
+      const clearing = clearSessionAsync();
+      await Promise.all([saving, clearing]);
+      expect(await loadSessionAsync()).toBeNull();
+      expect(await SecureStore.getItemAsync('stp.session')).toBeNull();
+    });
+
+    test('does not restore a keychain session left behind by an uninstall', async () => {
+      await saveSessionAsync('previous-install-token', 'Traveler');
+      await AsyncStorage.clear();
+      expect(await loadSessionAsync()).toBeNull();
+      expect(await SecureStore.getItemAsync('stp.session')).toBeNull();
+    });
+
+    test('logout disables restoration even when keychain deletion fails', async () => {
+      await saveSessionAsync('private-token', 'Traveler');
+      jest.spyOn(SecureStore, 'deleteItemAsync').mockRejectedValueOnce(new Error('Keychain locked'));
+      await clearSessionAsync();
+      expect(await loadSessionAsync()).toBeNull();
     });
 
     test('clearSessionAsync removes the native session but keeps last active trip', async () => {

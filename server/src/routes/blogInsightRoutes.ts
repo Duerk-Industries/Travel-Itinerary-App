@@ -132,7 +132,7 @@ router.get('/:tripId/blog/places', async (req, res) => {
     const firebaseReadUnits = Math.min(5000, Math.max(100, Number(getApiCacheSetting('tripBlog', 'placesReadUnitsFirebase') ?? 2000)));
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units: getCurrentDbProvider() === 'firebase' ? firebaseReadUnits : 5, requireConfiguredLimit: true });
     const places = await listBlogPlaces(req.params.tripId, userIdOf(req), limit);
-    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.json({ places, truncated: places.length >= limit });
   } catch (err) {
     const message = String((err as Error).message || 'Unable to load trip places');

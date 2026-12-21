@@ -2,6 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const sessionKey = 'stp.session';
 const sessionTokenKey = 'stp.session.token';
+// Unlike iOS keychain entries, app storage is removed on uninstall. This
+// credential-free marker prevents reinstall from restoring an old sign-in.
+const nativeSessionMarkerKey = 'stp.session.secure';
 const lastTripByEmailKey = 'stp.session.lastTripByEmail';
 const asyncItineraryByEmailKey = 'stp.session.asyncItinerary';
 
@@ -12,6 +15,18 @@ const sessionDurationMs = 30 * 24 * 60 * 60 * 1000;
 
 const canAccessWebStorage = (): boolean =>
   typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+
+// Serialize native reads/writes/logout so a slow save cannot recreate a session
+// after logout. SecureStore holds the entire session in a single device-only entry.
+let nativeSessionWork: Promise<unknown> = Promise.resolve();
+const withNativeSession = <T>(work: () => Promise<T>): Promise<T> => {
+  const next = nativeSessionWork.catch(() => undefined).then(work);
+  nativeSessionWork = next;
+  return next;
+};
+const removeLegacyNativeSession = async (): Promise<void> => {
+  await Promise.all([AsyncStorage.removeItem(sessionKey), AsyncStorage.removeItem(sessionTokenKey)]);
+};
 
 const normalizeTripOwnerKey = (email?: string | null): string | null => {
   const normalized = String(email ?? '').trim().toLowerCase();
@@ -201,17 +216,28 @@ export const loadSession = (): LoadedSession => {
 
 export const loadSessionAsync = async (): Promise<LoadedSession> => {
   if (canAccessWebStorage()) return loadSession();
-  try {
-    const raw = await AsyncStorage.getItem(sessionKey);
-    const parsed = parseStoredSession(raw);
-    if (!parsed && raw) {
-      await AsyncStorage.removeItem(sessionKey);
-      await AsyncStorage.removeItem(sessionTokenKey);
+  return withNativeSession(async () => {
+    try {
+      const secure = await import('expo-secure-store');
+      const options = { keychainAccessible: secure.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+      const saved = await secure.getItemAsync(sessionKey, options);
+      const marker = await AsyncStorage.getItem(nativeSessionMarkerKey);
+      const raw = marker === '1' ? saved : await AsyncStorage.getItem(sessionKey);
+      const parsed = parseStoredSession(raw);
+      if (parsed && marker !== '1' && raw !== null) {
+        await secure.setItemAsync(sessionKey, raw, options);
+        await AsyncStorage.setItem(nativeSessionMarkerKey, '1');
+      }
+      if (!parsed && saved) await secure.deleteItemAsync(sessionKey, options);
+      if (!parsed) await AsyncStorage.removeItem(nativeSessionMarkerKey);
+      await removeLegacyNativeSession();
+      return parsed;
+    } catch {
+      // Never fall back to reading an unprotected bearer token when the keychain
+      // is unavailable. A locked device can restore its secure entry on unlock.
+      return null;
     }
-    return parsed;
-  } catch {
-    return null;
-  }
+  });
 };
 
 const buildSessionPayload = (
@@ -263,13 +289,19 @@ export const saveSessionAsync = async (
     return;
   }
   const payload = buildSessionPayload(token, name, page, email, tripId, pageHistory, role);
-  try {
-    await AsyncStorage.setItem(sessionKey, JSON.stringify(payload));
-    await AsyncStorage.setItem(sessionTokenKey, token);
-    await saveLastActiveTripIdAsync(tripId ?? null, email ?? undefined);
-  } catch {
-    // Ignore storage failures; the in-memory session remains active.
-  }
+  await withNativeSession(async () => {
+    try {
+      const secure = await import('expo-secure-store');
+      await secure.setItemAsync(sessionKey, JSON.stringify(payload), { keychainAccessible: secure.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+      await AsyncStorage.setItem(nativeSessionMarkerKey, '1');
+      await removeLegacyNativeSession();
+      await saveLastActiveTripIdAsync(tripId ?? null, email ?? undefined);
+    } catch {
+      // Keep the in-memory sign-in, without persisting credentials in plaintext.
+      await AsyncStorage.removeItem(nativeSessionMarkerKey).catch(() => undefined);
+      await removeLegacyNativeSession().catch(() => undefined);
+    }
+  });
 };
 
 export const clearSession = (): void => {
@@ -283,12 +315,15 @@ export const clearSessionAsync = async (): Promise<void> => {
     clearSession();
     return;
   }
-  try {
-    await AsyncStorage.removeItem(sessionKey);
-    await AsyncStorage.removeItem(sessionTokenKey);
-  } catch {
-    // Ignore storage failures.
-  }
+  await withNativeSession(async () => {
+    // Disable restoration before attempting keychain deletion, even if the
+    // keychain is temporarily locked or unavailable during logout.
+    await AsyncStorage.removeItem(nativeSessionMarkerKey).catch(() => undefined);
+    try {
+      const secure = await import('expo-secure-store');
+      await secure.deleteItemAsync(sessionKey, { keychainAccessible: secure.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+    } finally { await removeLegacyNativeSession(); }
+  }).catch(() => undefined);
 };
 
 export const loadLastActiveTripId = (email?: string | null): string | null => {

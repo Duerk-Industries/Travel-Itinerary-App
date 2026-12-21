@@ -1,3 +1,4 @@
+import { visiblePlanningDetails } from '../utils/planningPrivacy';
 import { formatMoney } from '../../packages/domain/src/money';
 import IconText from './IconText';
 import { resolveComponentTheme as resolveStyleTheme, themeStyle, getAppTheme as getStyleTheme, type AppTheme } from '../theme/theme';
@@ -203,7 +204,7 @@ const LodgingDetailsDialogComponent: React.FC<LodgingDetailsDialogProps> = ({
             </View>
           </View>
           <View style={detailStyles.detailList}>
-            {(
+            {visiblePlanningDetails(lodging.privateFieldsHidden,
               [
                 { label: 'Check-in', value: lodging.checkInDate ? formatDateLong(lodging.checkInDate) : 'TBD' },
                 { label: 'Check-out', value: lodging.checkOutDate ? formatDateLong(lodging.checkOutDate) : 'TBD' },

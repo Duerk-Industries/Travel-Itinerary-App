@@ -528,6 +528,10 @@ app.post('/api/auth/apple/callback', async (req, res) => {
   }
 });
 
+app.use(['/api/auth', '/api/web-auth'], (_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+});
 app.use('/api/auth', authRoutes);
 app.use('/api/auth', webAuthRoutes);
 app.use('/api/web-auth', webAuthRoutes);

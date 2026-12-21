@@ -65,6 +65,21 @@ const groupMembers = [
   { id: 'member-1', firstName: 'Bryan', lastName: 'Traveler', email: 'bryan@example.com', status: 'active' as const },
 ];
 
+test.each([false, true])('redacted activities do not invent costs or booking details (standard dialog: %s)', featureStandardizedItemDialogs => {
+  const view = render(<ActivityTab backendUrl="http://localhost" userToken="token" activeTripId="trip-1" groupMembers={[]}
+    setTours={jest.fn()} defaultPayerId={null} formatMemberName={member => member.id} jsonHeaders={{}}
+    tours={[{ ...tour, privateFieldsHidden: true, cost: '', reference: '', notes: '', paidBy: [], travelerIds: [] }]}
+    payerName={() => 'Member'} payerTotals={{}} toursTotal={0} styles={styles} fetchTours={jest.fn().mockResolvedValue(undefined)}
+    featureStandardizedItemDialogs={featureStandardizedItemDialogs} readOnly />);
+  expect(view.getByText('Booking details are private to travelers.')).toBeTruthy();
+  expect(view.queryByText(/Total activity cost:/)).toBeNull();
+  fireEvent.press(view.getByTestId('activity-details-tour-1'));
+  expect(view.queryByText('Cost')).toBeNull();
+  expect(view.queryByText('Reference')).toBeNull();
+  expect(view.queryByText('Description')).toBeNull();
+  expect(view.queryByText('Attendees')).toBeNull();
+});
+
 describe('ActivityTab read-only mode', () => {
   test('removes add, edit, and delete controls for followed trips', () => {
     const { getByTestId, getByText, queryByTestId } = render(

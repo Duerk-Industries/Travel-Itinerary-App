@@ -1,9 +1,11 @@
+import { visiblePlanningDetails } from './planningPrivacy';
 import { formatMoney } from '../../packages/domain/src/money';
 import { isFlightTransfer } from './transferCategory';
 import { MapApp, buildMapUrl } from './mapLinks';
 import { formatClockTime, formatTimeOfDay } from './timeFormat';
 
 type FlightLike = {
+  privateFieldsHidden?: boolean;
   currency?: string | null;
   transfer_type?: string;
   transferType?: string;
@@ -32,6 +34,7 @@ type FlightLike = {
 };
 
 type LodgingLike = {
+  privateFieldsHidden?: boolean;
   currency?: string | null;
   id: string;
   name: string;
@@ -45,6 +48,7 @@ type LodgingLike = {
 };
 
 type TourLike = {
+  privateFieldsHidden?: boolean;
   currency?: string | null;
   id: string;
   name: string;
@@ -185,7 +189,7 @@ export const formatFlightDetails = (flight: FlightLike): DetailItem[] => {
     details.push({ label: 'Booking Reference', value: flight.booking_reference || flight.bookingReference || '' });
   }
   if (flight.cost != null) details.push({ label: 'Cost', value: formatMoney(Number(flight.cost), flight.currency ?? 'USD') });
-  return details;
+  return visiblePlanningDetails(flight.privateFieldsHidden, details);
 };
 
 export const formatLodgingSummary = (lodging: LodgingLike): string => {
@@ -197,7 +201,7 @@ export const formatLodgingSummary = (lodging: LodgingLike): string => {
 export const formatLodgingDetails = (lodging: LodgingLike, mapApp: MapApp = 'google'): DetailItem[] => {
   const address = lodging.address?.trim() ?? '';
   const addressLink = address ? buildMapUrl(address, mapApp) : null;
-  return [
+  return visiblePlanningDetails(lodging.privateFieldsHidden, [
     { label: 'Name', value: lodging.name },
     { label: 'Check-in', value: formatFriendlyDate(lodging.checkInDate) || lodging.checkInDate || 'N/A' },
     { label: 'Check-out', value: formatFriendlyDate(lodging.checkOutDate) || lodging.checkOutDate || 'N/A' },
@@ -206,7 +210,7 @@ export const formatLodgingDetails = (lodging: LodgingLike, mapApp: MapApp = 'goo
     { label: 'Address', value: address || 'N/A', linkUrl: addressLink ?? undefined },
     { label: 'Total Cost', value: lodging.totalCost ? formatMoney(Number(lodging.totalCost), lodging.currency ?? 'USD') : 'N/A' },
     { label: 'Cost Per Night', value: lodging.costPerNight ? formatMoney(Number(lodging.costPerNight), lodging.currency ?? 'USD') : 'N/A' },
-  ];
+  ]);
 };
 
 export const formatTourSummary = (tour: TourLike): string => {
@@ -217,7 +221,7 @@ export const formatTourSummary = (tour: TourLike): string => {
 
 export const formatTourDetails = (tour: TourLike, onOpenLocation?: (address: string) => void): DetailItem[] => {
   const location = tour.startLocation?.trim() ?? '';
-  return [
+  return visiblePlanningDetails(tour.privateFieldsHidden, [
     { label: 'Name', value: tour.name },
     { label: 'Date', value: formatFriendlyDate(tour.date, tour.startTime) || tour.date || 'N/A' },
     { label: 'Start Time', value: formatClockTime(tour.startTime) || 'N/A' },
@@ -227,7 +231,7 @@ export const formatTourDetails = (tour: TourLike, onOpenLocation?: (address: str
     { label: 'Booked On', value: formatFriendlyDate(tour.bookedOn) || tour.bookedOn || 'N/A' },
     { label: 'Free Cancel By', value: formatFriendlyDate(tour.freeCancelBy) || tour.freeCancelBy || 'N/A' },
     { label: 'Cost', value: tour.cost ? formatMoney(Number(tour.cost), tour.currency ?? 'USD') : 'N/A' },
-  ];
+  ]);
 };
 
 export const formatRentalSummary = (rental: CarRentalLike, kind: 'pickup' | 'dropoff'): string => {

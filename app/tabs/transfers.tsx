@@ -50,6 +50,7 @@ import {
 } from '../utils/itineraryStatus';
 
 export interface Flight {
+  privateFieldsHidden?: boolean;
   conversionCurrency?: string | null;
   conversionStatus?: 'converted' | 'unresolved';
   amountInTripCurrency?: number | null;
@@ -663,11 +664,12 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
   const sectionTitle = transferScope === 'ground' ? 'Ground Transfers' : transferScope === 'flights' ? 'Flights' : 'Transfers';
   const ground = transferScope === 'ground';
   const showTransferCards = compactTransferCards && transferScope !== 'all';
+  const privateFieldsHidden = flights.some(flight => flight.privateFieldsHidden);
   const tableColumns = useMemo(() => {
-    const visible = columns.filter(column => (Platform.OS !== 'web' || column.key !== 'actions') && (!ground || !['layover_duration', 'flight_number'].includes(column.key)))
+    const visible = columns.filter(column => (!privateFieldsHidden || !['passenger_name', 'passenger_ids', 'paidBy', 'paid_by', 'booking_reference', 'cost', 'costPerPerson'].includes(column.key)) && (Platform.OS !== 'web' || column.key !== 'actions') && (!ground || !['layover_duration', 'flight_number'].includes(column.key)))
       .map(column => ground && column.key === 'carrier' ? { ...column, label: 'Provider' } : column);
     return ground ? withGroundLeadingColumns(visible) : transferScope === 'flights' ? withFlightColumns(visible) : visible;
-  }, [ground, transferScope]);
+  }, [ground, transferScope, privateFieldsHidden]);
   const isWizard = mode === 'wizard';
   const containerRef = useRef<React.ElementRef<typeof View> | null>(null);
   const memberNames = useMemo(() => {
@@ -2013,7 +2015,7 @@ export const FlightsTab: React.FC<FlightsTabProps> = ({
       </HorizontalTableScroll>
       </> : null}
       <View style={styles.totalRow}>
-        <Text style={styles.flightTitle}>Total {transferScope === 'ground' ? 'ground transfer' : transferScope === 'all' ? 'transfer' : 'flight'} cost: {formatMoney(flightsTotal, findActiveTrip()?.currency ?? 'USD')}</Text>
+        {privateFieldsHidden ? <Text style={styles.helperText}>Booking details are private to travelers.</Text> : <Text style={styles.flightTitle}>Total {transferScope === 'ground' ? 'ground transfer' : transferScope === 'all' ? 'transfer' : 'flight'} cost: {formatMoney(flightsTotal, findActiveTrip()?.currency ?? 'USD')}</Text>}
       </View>
         </>
       ) : null}

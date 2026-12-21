@@ -97,6 +97,17 @@ const flight: Flight = {
 };
 
 describe('FlightsTab read-only mode', () => {
+  test('explains follower privacy without showing a zero total or private table columns', () => {
+    const view = render(<FlightsTab backendUrl="http://localhost" userToken="token" activeTripId="trip-1"
+      flights={[{ ...flight, privateFieldsHidden: true, cost: 0, booking_reference: '', passenger_name: '' }]} setFlights={jest.fn()} groupMembers={[]} defaultPayerId={null}
+      formatMemberName={m => m.id} payerName={() => 'Member'} headers={{}} jsonHeaders={{}}
+      findActiveTrip={() => trip} fetchGroupMembersForActiveTrip={async () => {}}
+      styles={styles} airportOptions={[]} onSearchAirports={() => {}} readOnly />);
+    expect(view.getByText('Booking details are private to travelers.')).toBeTruthy();
+    expect(view.queryByText('Cost')).toBeNull();
+    expect(view.queryByText('Cost/Person')).toBeNull();
+    expect(view.queryByText(/Total .*cost:/)).toBeNull();
+  });
   test.each([false, true])('ground table displays hotel/activity names and keeps custom addresses (custom: %s)', custom => {
     const transfer: Flight = { ...flight, transferType: 'Public Transit', transfer_type: 'Public Transit',
       departure_location: custom ? 'Custom pickup street' : 'Hotel Road', arrival_location: custom ? 'Custom dropoff street' : 'Museum Road',

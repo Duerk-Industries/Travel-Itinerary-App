@@ -163,6 +163,10 @@ const isAgeVerificationAllowlistedRequest = (req: Request): boolean => {
 };
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  // Apply to failures as well as successful responses. Authenticated content
+  // must not survive sign-out in browser/proxy HTTP caches.
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.vary('Authorization');
   const authHeader = req.headers.authorization;
   if (!authHeader) {
     res.status(401).json({ error: 'Missing authorization header' });
