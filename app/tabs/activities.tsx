@@ -1125,7 +1125,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
               </>
             ) : null}
             {!tableEditing && (!isPhoneLayout || mode === 'wizard') ? (
-              <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={() => openTourEditor()} testID="activity-add">
+              <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={() => openTourEditor()} testID="activity-add" accessibilityRole="button" accessibilityLabel="Add activity">
                 <IconText style={styles.buttonText}>+</IconText>
               </TouchableOpacity>
             ) : null}

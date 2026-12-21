@@ -21,6 +21,7 @@ import { authLoginRateLimit, authRegistrationRateLimit, authConfirmationRateLimi
 import { validateRegistrationAge } from '../services/registrationAgeGate';
 import { newPasswordProblem } from '../utils/passwordPolicy';
 import { confirmAccountEmail, resendAccountConfirmation } from '../services/accountEmailService';
+import { getEnvValue, isLocalEnv } from '../env';
 
 // Auth routes for device-based auth tokens (non-web).
 const router = Router();
@@ -71,17 +72,18 @@ router.post('/register', authRegistrationRateLimit, async (req, res) => {
     }
     const verification = await createEmailVerification(user.id);
     await sendVerificationEmailBestEffort(user.email, verification.token);
+    const isTestOrLocal = getEnvValue('NODE_ENV') === 'test' || isLocalEnv();
     res.status(201).json({
       message: 'Verification required. Check your email to confirm your account.',
       verificationRequired: true,
-      verificationToken: process.env.NODE_ENV !== 'production' ? verification.token : undefined,
+      verificationToken: isTestOrLocal ? verification.token : undefined,
     });
   } catch (err: any) {
     if (err?.code === 'USER_EXISTS') {
       res.status(409).json({ error: 'User already exists' });
       return;
     }
-    if (process.env.NODE_ENV === 'test') {
+    if (getEnvValue('NODE_ENV') === 'test') {
       res.status(500).json({ error: 'Failed to create user', details: (err as Error)?.message });
       return;
     }

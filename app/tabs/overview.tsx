@@ -3416,7 +3416,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
 
               {lodgingsForDay.length ? (
                 <View style={styles.dayInfoCard}>
-                  <Text style={styles.sectionTitle}>Accommodation</Text>
+                  <Text style={styles.sectionTitle}>Lodging</Text>
                   {lodgingsForDay.map((lodging) => {
                     const participants =
                       Array.isArray(lodging.paidBy) && lodging.paidBy.length
@@ -4093,7 +4093,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
         <View style={styles.divider} />
 
         <View style={styles.row}>
-          <Text style={styles.headerText}>Rental Cars</Text>
+          <Text style={styles.headerText}>Car Rentals</Text>
           {isEditing && (
             <TouchableOpacity style={[styles.button, styles.smallButton, themeStyle('tabs_overview_88', {  }, (theme ?? _styleTheme))]} onPress={openAddRental}>
               <IconText style={styles.buttonText}>+ Add Rental</IconText>

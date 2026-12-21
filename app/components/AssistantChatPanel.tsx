@@ -360,7 +360,13 @@ const AssistantChatPanel: React.FC<Props> = ({
           </TouchableOpacity>
         )}
         {isWeb && (
-          <TouchableOpacity onPress={onClose} style={themedStyles.headerBtn} testID="assistant-close">
+          <TouchableOpacity
+            onPress={onClose}
+            style={themedStyles.headerBtn}
+            testID="assistant-close"
+            accessibilityRole="button"
+            accessibilityLabel="Close assistant"
+          >
             <IconText style={themedStyles.headerBtnText}>✕</IconText>
           </TouchableOpacity>
         )}

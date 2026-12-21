@@ -6395,32 +6395,14 @@ export const insertTripPayment = async (payment: {
 
 export const deleteTripPayment = async (paymentId: string, userId: string): Promise<void> => {
   const p = getPool();
-  const useInMemory = process.env.USE_IN_MEMORY_DB === '1';
-  if (useInMemory) {
-    const { rows } = await p.query(
-      `SELECT tp.id FROM trip_payments tp
-       JOIN trips t ON tp.trip_id = t.id
-       WHERE tp.id = $1
-         AND t.group_id IN (SELECT group_id FROM group_members WHERE user_id = $2)`,
-      [paymentId, userId]
-    );
-    if (!rows.length) throw new Error('Payment not found');
-    await p.query(`DELETE FROM trip_payments WHERE id = $1`, [paymentId]);
-    return;
-  }
-  const { rowCount } = await p.query(
-    `
-      DELETE FROM trip_payments tp
-      USING trips t
-      WHERE tp.id = $1
-        AND t.id = tp.trip_id
-        AND EXISTS (
-          SELECT 1 FROM group_members gm WHERE gm.group_id = t.group_id AND gm.user_id = $2
-        )
-    `,
-    [paymentId, userId]
+  const { rows } = await p.query<{ id: string; tripId: string }>(
+    `SELECT id, trip_id AS "tripId" FROM trip_payments WHERE id = $1 LIMIT 1`,
+    [paymentId]
   );
-  if (!rowCount) throw new Error('Payment not found');
+  if (!rows.length) throw new Error('Payment not found');
+  const authorized = await ensureUserInTrip(rows[0].tripId, userId);
+  if (!authorized) throw new Error('Payment not found');
+  await p.query(`DELETE FROM trip_payments WHERE id = $1`, [paymentId]);
 };
 
 
@@ -8330,24 +8312,116 @@ export const refreshAirportsDaily = async (): Promise<void> => {
   }
 };
 
-export const searchUsersByEmail = async (query: string): Promise<User[]> => {
+export const searchUsersByEmail = async (
+  query: string,
+  requesterUserId: string
+): Promise<Array<Pick<User, 'id' | 'email' | 'provider'>>> => {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized || !requesterUserId) return [];
   const p = getPool();
-  const like = `%${query.toLowerCase()}%`;
-  const { rows } = await p.query<User>(
-    `SELECT DISTINCT ON (u.id) u.id, u.email, u.provider
-     FROM users u
-     LEFT JOIN web_users wu ON wu.id = u.id
-     LEFT JOIN user_emails ue ON ue.user_id = u.id
-     WHERE LOWER(u.email) LIKE $1
-        OR LOWER(COALESCE(wu.first_name, u.first_name, '')) LIKE $1
-        OR LOWER(COALESCE(wu.last_name, u.last_name, '')) LIKE $1
-        OR LOWER(COALESCE(wu.first_name, u.first_name, '') || ' ' || COALESCE(wu.last_name, u.last_name, '')) LIKE $1
-        OR LOWER(COALESCE(ue.email, '')) LIKE $1
-     ORDER BY u.id, u.email
-     LIMIT 10`,
-    [like]
-  );
-  return rows;
+
+  const [coMembersRes, familyRes, fellowRes] = await Promise.all([
+    p.query<{ userId: string }>(
+      `SELECT DISTINCT gm2.user_id AS "userId"
+       FROM group_members gm1
+       JOIN group_members gm2 ON gm2.group_id = gm1.group_id
+       WHERE gm1.user_id = $1
+         AND gm1.removed_at IS NULL
+         AND gm2.user_id IS NOT NULL
+         AND gm2.removed_at IS NULL`,
+      [requesterUserId]
+    ),
+    p.query<{ requesterId: string; relativeId: string }>(
+      `SELECT requester_id AS "requesterId", relative_id AS "relativeId"
+       FROM family_relationships
+       WHERE status = 'accepted'
+         AND (requester_id = $1 OR relative_id = $1)`,
+      [requesterUserId]
+    ),
+    p.query<{ email: string }>(
+      `SELECT LOWER(email) AS email
+       FROM fellow_travelers
+       WHERE owner_id = $1
+         AND email IS NOT NULL
+         AND TRIM(email) <> ''`,
+      [requesterUserId]
+    ),
+  ]);
+
+  const allowedUserIds = new Set<string>([requesterUserId]);
+  for (const row of coMembersRes.rows) {
+    if (row.userId) allowedUserIds.add(row.userId);
+  }
+  for (const row of familyRes.rows) {
+    if (row.requesterId) allowedUserIds.add(row.requesterId);
+    if (row.relativeId) allowedUserIds.add(row.relativeId);
+  }
+  const fellowEmails = Array.from(new Set(fellowRes.rows.map((r) => r.email.trim()).filter(Boolean)));
+  if (fellowEmails.length) {
+    const emailPlaceholders = fellowEmails.map((_, idx) => `$${idx + 1}`).join(', ');
+    const [byPrimary, byVerifiedAlt] = await Promise.all([
+      p.query<{ id: string }>(`SELECT id FROM users WHERE LOWER(email) IN (${emailPlaceholders})`, fellowEmails),
+      p.query<{ userId: string }>(
+        `SELECT user_id AS "userId" FROM user_emails WHERE email_normalized IN (${emailPlaceholders}) AND is_verified = TRUE`,
+        fellowEmails
+      ),
+    ]);
+    for (const row of byPrimary.rows) allowedUserIds.add(row.id);
+    for (const row of byVerifiedAlt.rows) allowedUserIds.add(row.userId);
+  }
+
+  const allowedList = Array.from(allowedUserIds);
+  const idPlaceholders = allowedList.map((_, idx) => `$${idx + 1}`).join(', ');
+  const [usersRes, webUsersRes, emailsRes] = await Promise.all([
+    p.query<{ id: string; email: string; provider: User['provider']; firstName: string | null; lastName: string | null }>(
+      `SELECT id, email, provider, first_name AS "firstName", last_name AS "lastName"
+       FROM users
+       WHERE id IN (${idPlaceholders})`,
+      allowedList
+    ),
+    p.query<{ id: string; firstName: string | null; lastName: string | null }>(
+      `SELECT id, first_name AS "firstName", last_name AS "lastName"
+       FROM web_users
+       WHERE id IN (${idPlaceholders})`,
+      allowedList
+    ),
+    p.query<{ userId: string; email: string; isVerified: boolean }>(
+      `SELECT user_id AS "userId", email, is_verified AS "isVerified"
+       FROM user_emails
+       WHERE user_id IN (${idPlaceholders})`,
+      allowedList
+    ),
+  ]);
+
+  const webById = new Map(webUsersRes.rows.map((row) => [row.id, row] as const));
+  const emailsByUser = new Map<string, string[]>();
+  for (const row of emailsRes.rows) {
+    if (!row.isVerified && row.userId !== requesterUserId) continue;
+    const list = emailsByUser.get(row.userId) ?? [];
+    list.push(row.email);
+    emailsByUser.set(row.userId, list);
+  }
+
+  return usersRes.rows
+    .filter((u) => {
+      const wu = webById.get(u.id);
+      const first = (wu?.firstName ?? u.firstName ?? '').trim();
+      const last = (wu?.lastName ?? u.lastName ?? '').trim();
+      const fullName = `${first} ${last}`.trim();
+      const haystack = [
+        u.email ?? '',
+        first,
+        last,
+        fullName,
+        ...(emailsByUser.get(u.id) ?? []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(normalized);
+    })
+    .sort((a, b) => a.id.localeCompare(b.id) || (a.email ?? '').localeCompare(b.email ?? ''))
+    .slice(0, 10)
+    .map((u) => ({ id: u.id, email: u.email, provider: u.provider }));
 };
 
 export const listTraitsForGroupTrip = async (

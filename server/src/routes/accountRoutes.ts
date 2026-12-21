@@ -1058,12 +1058,13 @@ groupsRouter.post('/invites/:id/reject', async (req, res) => {
 });
 
 groupsRouter.get('/search-users', async (req, res) => {
+  const userId = (req as any).user.userId as string;
   const q = String(req.query.q ?? '').trim();
   if (!q) {
     res.json([]);
     return;
   }
-  const users = await searchUsersByEmail(q);
+  const users = await searchUsersByEmail(q, userId);
   res.json(users);
 });
 

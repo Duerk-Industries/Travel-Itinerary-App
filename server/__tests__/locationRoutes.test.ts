@@ -233,4 +233,11 @@ describe('/api/places location endpoints', () => {
       },
     ]);
   });
+
+  it('rejects batch requests exceeding the maximum id limit', async () => {
+    const ids = Array.from({ length: 201 }, (_, idx) => `city:${idx}`);
+    const res = await request(app).post('/api/places/batch').send({ ids }).expect(400);
+    expect(res.body.error).toMatch(/max 200/i);
+    expect(db.getLocationsByIds).not.toHaveBeenCalled();
+  });
 });

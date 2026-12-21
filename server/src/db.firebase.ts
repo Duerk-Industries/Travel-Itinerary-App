@@ -6115,70 +6115,119 @@ export const refreshAirportsDaily = async (): Promise<void> => {
   logInfo(`[airports] Refreshed ${filtered.length} airports in Firestore`);
 };
 
-// Search matches any part of a name or email, which Firestore cannot query, so the search reads every user. It
-// keeps that read for a minute instead of repeating it on each keystroke.
-const USER_SEARCH_INDEX_MS = 60_000;
-// When nothing matches, an index older than this is read again once, so someone who just signed up is found.
-const USER_SEARCH_RECHECK_MS = 5_000;
-let userSearchIndex: { startedAt: number; entries: Promise<Array<{ haystack: string; user: User }>> } | null = null;
-
-const userSearchEntries = (): Promise<Array<{ haystack: string; user: User }>> => {
-  if (!userSearchIndex || Date.now() - userSearchIndex.startedAt >= USER_SEARCH_INDEX_MS) {
-    const entry = { startedAt: Date.now(), entries: readUserSearchIndex() };
-    entry.entries.catch(() => {
-      if (userSearchIndex === entry) userSearchIndex = null;
-    });
-    userSearchIndex = entry;
-  }
-  return userSearchIndex.entries;
-};
-
-export const searchUsersByEmail = async (query: string): Promise<User[]> => {
+export const searchUsersByEmail = async (
+  query: string,
+  requesterUserId: string
+): Promise<Array<Pick<User, 'id' | 'email' | 'provider'>>> => {
   const normalized = query.trim().toLowerCase();
-  if (!normalized) return [];
-  const search = async () => (await userSearchEntries()).filter((entry) => entry.haystack.includes(normalized)).slice(0, 10).map((entry) => entry.user);
-  const found = await search();
-  if (found.length || !userSearchIndex || Date.now() - userSearchIndex.startedAt < USER_SEARCH_RECHECK_MS) return found;
-  userSearchIndex = null;
-  return search();
-};
-
-const readUserSearchIndex = async (): Promise<Array<{ haystack: string; user: User }>> => {
+  if (!normalized || !requesterUserId) return [];
   const db = getDb();
-  const [userSnap, webUserSnap, userEmailSnap] = await Promise.all([
-    db.collection('users').get(),
-    db.collection('web_users').get(),
-    db.collection('user_emails').get(),
+
+  const [myMembershipsSnap, reqFamilySnap, relFamilySnap, fellowSnap] = await Promise.all([
+    db.collection('group_members').where('userId', '==', requesterUserId).where('removedAt', '==', null).get(),
+    db.collection('family_relationships').where('requesterId', '==', requesterUserId).get(),
+    db.collection('family_relationships').where('relativeId', '==', requesterUserId).get(),
+    db.collection('fellow_travelers').where('ownerId', '==', requesterUserId).get(),
   ]);
-  const webUsersById = new Map(webUserSnap.docs.map((doc) => [doc.id, doc.data()] as const));
-  const userEmailsByUserId = new Map<string, string[]>();
 
-  userEmailSnap.docs.forEach((doc) => {
+  const allowedUserIds = new Set<string>([requesterUserId]);
+  const groupIds = Array.from(
+    new Set(
+      myMembershipsSnap.docs
+        .map((doc) => String((doc.data() as any)?.groupId ?? '').trim())
+        .filter(Boolean)
+    )
+  );
+  if (groupIds.length) {
+    const groupMemberSnaps = await Promise.all(
+      groupIds.map((groupId) =>
+        db.collection('group_members').where('groupId', '==', groupId).where('removedAt', '==', null).get()
+      )
+    );
+    for (const snap of groupMemberSnaps) {
+      for (const doc of snap.docs) {
+        const uid = String((doc.data() as any)?.userId ?? '').trim();
+        if (uid) allowedUserIds.add(uid);
+      }
+    }
+  }
+
+  for (const doc of [...reqFamilySnap.docs, ...relFamilySnap.docs]) {
     const data = doc.data() as any;
-    const userId = String(data.userId ?? '');
-    const email = String(data.email ?? '').toLowerCase();
-    if (!userId || !email) return;
-    const existing = userEmailsByUserId.get(userId) ?? [];
-    existing.push(email);
-    userEmailsByUserId.set(userId, existing);
-  });
+    if (data?.status !== 'accepted') continue;
+    const reqId = String(data.requesterId ?? '').trim();
+    const relId = String(data.relativeId ?? '').trim();
+    if (reqId) allowedUserIds.add(reqId);
+    if (relId) allowedUserIds.add(relId);
+  }
 
-  return userSnap.docs
-    .map((d) => {
-      const user = d.data() as any;
-      const webUser = webUsersById.get(d.id) as any;
+  const fellowEmails = Array.from(
+    new Set(
+      fellowSnap.docs
+        .map((doc) => normalizeEmail((doc.data() as any)?.email ?? ''))
+        .filter(Boolean)
+    )
+  );
+  if (fellowEmails.length) {
+    await Promise.all(
+      fellowEmails.map(async (email) => {
+        const [emailDoc, primarySnap] = await Promise.all([
+          getUserEmailDocRef(email).get(),
+          db.collection('users').where('email', '==', email).limit(1).get(),
+        ]);
+        if (emailDoc.exists) {
+          const emailData = emailDoc.data() as any;
+          if (emailData?.isVerified && typeof emailData.userId === 'string' && emailData.userId) {
+            allowedUserIds.add(emailData.userId);
+          }
+        }
+        if (!primarySnap.empty) {
+          allowedUserIds.add(primarySnap.docs[0].id);
+        }
+      })
+    );
+  }
+
+  const matches: User[] = [];
+  const candidateIds = Array.from(allowedUserIds);
+  const candidates = await Promise.all(
+    candidateIds.map(async (uid) => {
+      const [userDoc, webUserDoc, emailsSnap] = await Promise.all([
+        db.collection('users').doc(uid).get(),
+        db.collection('web_users').doc(uid).get(),
+        db.collection('user_emails').where('userId', '==', uid).get(),
+      ]);
+      if (!userDoc.exists) return null;
+      const user = userDoc.data() as any;
+      const webUser = webUserDoc.exists ? (webUserDoc.data() as any) : null;
+      const extraEmails = emailsSnap.docs
+        .map((d) => d.data() as any)
+        .filter((d) => Boolean(d?.isVerified) || uid === requesterUserId)
+        .map((d) => String(d?.email ?? ''));
       const haystack = [
-        String(user.email ?? ''),
-        String(user.firstName ?? ''),
-        String(user.lastName ?? ''),
+        String(user?.email ?? ''),
+        String(user?.firstName ?? ''),
+        String(user?.lastName ?? ''),
         String(webUser?.firstName ?? ''),
         String(webUser?.lastName ?? ''),
-        ...(userEmailsByUserId.get(d.id) ?? []),
+        ...extraEmails,
       ]
         .join(' ')
         .toLowerCase();
-      return { haystack, user: { id: d.id, ...user } as User };
-    });
+      if (!haystack.includes(normalized)) return null;
+      return {
+        id: userDoc.id,
+        email: String(user?.email ?? ''),
+        provider: (user?.provider ?? 'email') as User['provider'],
+      } as User;
+    })
+  );
+
+  for (const item of candidates) {
+    if (item) matches.push(item);
+  }
+  matches.sort((a, b) => a.id.localeCompare(b.id) || a.email.localeCompare(b.email));
+  return matches.slice(0, 10);
 };
 
 export const listTraitsForGroupTrip = async (

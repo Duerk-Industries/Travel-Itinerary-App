@@ -46,6 +46,8 @@ export default function FollowTripButton({ styles, onFollowTrip }: Props) {
                 <Text style={styles.homeModalTitle}>Follow Trip</Text>
                 <Pressable
                   onPress={() => setShowFollowDialog(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close follow trip dialog"
                   style={({ pressed }: { pressed: boolean }) => [styles.homeModalClose, pressed && styles.homeModalClosePressed]}
                 >
                   <IconText style={styles.homeModalCloseText}>✕</IconText>

@@ -24,6 +24,7 @@ describe('printable itinerary', () => {
 
     expect(html).toContain('Romania &lt;Road Trip&gt;');
     expect(html).toContain('Grand Hotel');
+    expect(html).toContain('<span class="item-kind">Lodging</span>');
     expect(html).toContain('Example Air');
     expect(html).toContain('Old Town Walk');
     expect(html).toContain('Example Cars');

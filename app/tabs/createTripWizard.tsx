@@ -2097,7 +2097,13 @@ const CreateTripWizard: React.FC<CreateTripWizardProps> = ({
             <Text style={styles.helperText}>Optional. Add lodging details using the full lodging interface.</Text>
             <View style={styles.row}>
               <Text style={styles.sectionTitle}>Lodgings</Text>
-              <TouchableOpacity style={[styles.button, styles.roundButton]} onPress={() => openWizardLodgingEditor(null)}>
+              <TouchableOpacity
+                style={[styles.button, styles.roundButton]}
+                onPress={() => openWizardLodgingEditor(null)}
+                testID="wizard-lodging-add"
+                accessibilityRole="button"
+                accessibilityLabel="Add lodging"
+              >
                 <IconText style={styles.buttonText}>+</IconText>
               </TouchableOpacity>
             </View>

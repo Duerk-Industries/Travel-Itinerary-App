@@ -10,6 +10,7 @@ const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 describe('trip blog voice captions', () => {
   const traveler = { firstName: 'Voice', lastName: 'Traveler', email: 'blog-voice-traveler@example.com', password: 'Password123!' };
+  const validM4aBytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0x00, 0x00, 0x00, 0x00]);
   const originalOpenAiApiKey = process.env.OPENAI_API_KEY;
   let token = '';
   let userId = '';
@@ -53,7 +54,7 @@ describe('trip blog voice captions', () => {
     const res = await request(app)
       .post(`/api/trips/${tripId}/blog/media/${assetId}/transcribe-caption`)
       .set('Authorization', `Bearer ${token}`)
-      .attach('audio', Buffer.from('fake audio bytes'), { filename: 'caption.m4a', contentType: 'audio/m4a' })
+      .attach('audio', validM4aBytes, { filename: 'caption.m4a', contentType: 'audio/m4a' })
       .expect(402);
     expect(res.body).toEqual(expect.objectContaining({ code: 'VOICE_CAPTION_QUOTA_OR_TIER' }));
     expect(mockedAxios.post).not.toHaveBeenCalled();
@@ -71,6 +72,16 @@ describe('trip blog voice captions', () => {
       .attach('audio', Buffer.from('not audio'), { filename: 'caption.txt', contentType: 'text/plain' })
       .expect(400);
     expect(res.body).toEqual({ error: 'Unsupported audio format' });
+  });
+
+  it('rejects spoofed audio MIME types whose file bytes are not audio', async () => {
+    const res = await request(app)
+      .post(`/api/trips/${tripId}/blog/media/${assetId}/transcribe-caption`)
+      .set('Authorization', `Bearer ${token}`)
+      .attach('audio', Buffer.from('<html>not real audio</html>'), { filename: 'caption.m4a', contentType: 'audio/m4a' })
+      .expect(400);
+    expect(res.body).toEqual({ error: 'Unsupported audio format' });
+    expect(mockedAxios.post).not.toHaveBeenCalled();
   });
 
   it('rejects a request with no recording attached', async () => {
@@ -105,7 +116,7 @@ describe('trip blog voice captions', () => {
     const res = await request(app)
       .post(`/api/trips/${tripId}/blog/media/${assetId}/transcribe-caption`)
       .set('Authorization', `Bearer ${token}`)
-      .attach('audio', Buffer.from('fake audio bytes'), { filename: 'caption.m4a', contentType: 'audio/m4a' })
+      .attach('audio', validM4aBytes, { filename: 'caption.m4a', contentType: 'audio/m4a' })
       .expect(200);
 
     expect(res.body).toEqual({ caption: 'The lake we saw today.' });
@@ -123,7 +134,7 @@ describe('trip blog voice captions', () => {
       const res = await request(app)
         .post(`/api/trips/${tripId}/blog/media/${assetId}/transcribe-caption`)
         .set('Authorization', `Bearer ${token}`)
-        .attach('audio', Buffer.from('fake audio bytes'), { filename: 'caption.m4a', contentType: 'audio/m4a' })
+        .attach('audio', validM4aBytes, { filename: 'caption.m4a', contentType: 'audio/m4a' })
         .expect(404);
       expect(res.body).toEqual({ error: 'Voice captions are not enabled' });
     } finally {

@@ -192,7 +192,7 @@ router.post('/:id/trip', async (req, res) => {
       return;
     }
     logError('[trip-templates] create failed', err);
-    res.status(400).json({ error: (err as Error).message });
+    res.status(500).json({ error: 'Unable to create trip from template' });
   }
 });
 

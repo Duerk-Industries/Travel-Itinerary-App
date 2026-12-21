@@ -30,16 +30,26 @@ import {
 } from '../services/itineraryReactionService';
 import { castReactionDto } from './itineraryDataDtos';
 import { triggerBlogSyncForTrip } from '../blog/triggerSync';
+import { logError } from '../logger';
 
 // Itinerary data helpers: AI-generated plans, search, and summaries.
 const router = Router();
 router.use(bodyParser.json());
 router.use(authenticate);
 
-// db.ts authorization failures surface as plain Errors with this message —
-// map them to 403 so the frontend's permission-denied handling can find them,
-// rather than the generic 400 used for validation failures.
-const statusForDbError = (message: string): number => (/not authorized/i.test(message) ? 403 : 400);
+const sendItineraryDbError = (res: import('express').Response, err: unknown, fallback: string) => {
+  const message = String((err as Error)?.message ?? '');
+  if (/not authorized/i.test(message)) {
+    res.status(403).json({ error: message });
+    return;
+  }
+  if (/not found|invalid|required|only checklist|must be|cannot be|already exists/i.test(message)) {
+    res.status(400).json({ error: message });
+    return;
+  }
+  logError('[itineraries] request failed', err);
+  res.status(500).json({ error: fallback });
+};
 
 router.get('/', async (req, res) => {
   const userId = (req as any).user.userId as string;
@@ -61,7 +71,7 @@ router.post('/', async (req, res) => {
     if (err.code === 'ITINERARY_EXISTS') {
       res.status(409).json({ error: err.message });
     } else {
-      res.status(statusForDbError(err.message)).json({ error: (err as Error).message });
+      sendItineraryDbError(res, err, 'Failed to create itinerary');
     }
   }
 });
@@ -72,8 +82,7 @@ router.delete('/:id', async (req, res) => {
     await deleteItineraryRecord(userId, req.params.id);
     res.status(204).send();
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to delete itinerary');
   }
 });
 
@@ -97,7 +106,7 @@ router.put('/:id', async (req, res) => {
     if (err.code === 'ITINERARY_EXISTS') {
       res.status(409).json({ error: err.message });
     } else {
-      res.status(statusForDbError(err.message)).json({ error: (err as Error).message });
+      sendItineraryDbError(res, err, 'Failed to update itinerary');
     }
   }
 });
@@ -109,8 +118,7 @@ router.get('/:id/details', async (req, res) => {
     const withReactions = await attachReactionsToDetails(userId, details);
     res.json(withReactions);
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to load itinerary details');
   }
 });
 
@@ -195,8 +203,7 @@ router.post('/:id/details', async (req, res) => {
       triggerBlogSyncForTrip(context?.tripId, userId);
     })();
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to add itinerary detail');
   }
 });
 
@@ -210,8 +217,7 @@ router.delete('/details/:detailId', async (req, res) => {
     res.status(204).send();
     triggerBlogSyncForTrip(context?.tripId, userId);
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to delete itinerary detail');
   }
 });
 
@@ -239,8 +245,7 @@ router.put('/details/:detailId', async (req, res) => {
       triggerBlogSyncForTrip(context?.tripId, userId);
     })();
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to update itinerary detail');
   }
 });
 
@@ -269,8 +274,7 @@ router.post('/details/:detailId/checklist-items', async (req, res) => {
     const created = await addItineraryChecklistItem(userId, req.params.detailId, { label, position });
     res.status(201).json(created);
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to add checklist item');
   }
 });
 
@@ -303,8 +307,7 @@ router.patch('/checklist-items/:itemId', async (req, res) => {
     const updated = await updateItineraryChecklistItem(userId, req.params.itemId, patch);
     res.json(updated);
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to update checklist item');
   }
 });
 
@@ -318,8 +321,7 @@ router.delete('/checklist-items/:itemId', async (req, res) => {
     await deleteItineraryChecklistItem(userId, req.params.itemId);
     res.status(204).send();
   } catch (err) {
-    const message = (err as Error).message;
-    res.status(statusForDbError(message)).json({ error: message });
+    sendItineraryDbError(res, err, 'Failed to delete checklist item');
   }
 });
 

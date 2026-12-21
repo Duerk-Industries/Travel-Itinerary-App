@@ -27,6 +27,7 @@ import { authLoginRateLimit, authRegistrationRateLimit, authConfirmationRateLimi
 import { validateRegistrationAge } from '../services/registrationAgeGate';
 import { newPasswordProblem } from '../utils/passwordPolicy';
 import { confirmAccountEmail, resendAccountConfirmation, findPasswordResetAccount, requestPasswordReset, resetPassword } from '../services/accountEmailService';
+import { getEnvValue, isLocalEnv } from '../env';
 
 // Web auth routes for email/password login/registration.
 const router = Router();
@@ -82,10 +83,11 @@ router.post('/register', authRegistrationRateLimit, async (req, res) => {
     }
     const verification = await createEmailVerification(user.id);
     await sendVerificationEmailBestEffort(user.email, verification.token);
+    const isTestOrLocal = getEnvValue('NODE_ENV') === 'test' || isLocalEnv();
     res.status(201).json({
       message: 'Verification required. Check your email to confirm your account.',
       verificationRequired: true,
-      verificationToken: process.env.NODE_ENV !== 'production' ? verification.token : undefined,
+      verificationToken: isTestOrLocal ? verification.token : undefined,
     });
   } catch (err: any) {
     if (err?.code === 'USER_EXISTS') {
@@ -104,7 +106,7 @@ router.post('/register', authRegistrationRateLimit, async (req, res) => {
       return;
     }
     logError('Failed to create user', err);
-    if (process.env.NODE_ENV === 'test') {
+    if (getEnvValue('NODE_ENV') === 'test') {
       res.status(500).json({ error: 'Failed to create user', details: (err as Error)?.message });
       return;
     }
@@ -138,11 +140,7 @@ router.post('/login', authLoginRateLimit, async (req, res) => {
   const loginIdentifier = String(identifier ?? email ?? '').trim().toLowerCase();
   const usernameEnabled = getAuthFlag('usernameLoginEnabled');
 
-  // TEMPORARY: auth logging (remove later)
-  logInfo('[web-auth] login attempt');
   if (isInvalid(loginIdentifier, 2) || isInvalid(password, 6)) {
-    // TEMPORARY: auth logging (remove later)
-    logInfo('[web-auth] login rejected: invalid payload');
     res.status(400).json({ error: 'identifier and password (min 6 chars) are required' });
     return;
   }
@@ -154,8 +152,6 @@ router.post('/login', authLoginRateLimit, async (req, res) => {
   try {
     const user = await verifyWebUserCredentials(loginIdentifier, password.trim());
     if (!user) {
-      // TEMPORARY: auth logging (remove later)
-      logInfo('[web-auth] login failed: invalid credentials');
       res.status(401).json({ error: 'Invalid email/username or password' });
       return;
     }
@@ -176,8 +172,6 @@ router.post('/login', authLoginRateLimit, async (req, res) => {
     await ensureAdminBootstrap(user.id, user.email);
     const role = await getUserRole(user.id);
     const token = createToken({ userId: user.id, email: user.email, provider: 'email', role });
-    // TEMPORARY: auth logging (remove later)
-    logInfo('[web-auth] login success');
     res.json({ message: 'Login successful', token, user, firstLogin });
   } catch (err) {
     const message = (err as Error)?.message ?? '';
@@ -191,7 +185,6 @@ router.post('/login', authLoginRateLimit, async (req, res) => {
       res.status(503).json({ error: 'Login temporarily unavailable. Please try again.' });
       return;
     }
-    // TEMPORARY: auth logging (remove later)
     logError('Login failed with unexpected error', err);
     logError('Failed to login', err);
     res.status(500).json({ error: 'Failed to login' });

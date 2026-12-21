@@ -460,6 +460,40 @@ describe('Group user search', () => {
 
     expect(emailRes.body.some((user: any) => user.id === userId)).toBe(true);
   });
+
+  it('does not return strangers outside the caller groups, family, or fellow travelers', async () => {
+    const stamp = Date.now();
+    const callerEmail = `search-scope-caller+${stamp}@example.com`;
+    const strangerEmail = `search-scope-stranger+${stamp}@example.com`;
+    try {
+      const caller = await registerAndLoginWebUser({
+        firstName: 'Scoped',
+        lastName: 'Caller',
+        email: callerEmail,
+        password: 'testtest',
+      });
+      await registerAndLoginWebUser({
+        firstName: 'Private',
+        lastName: 'Stranger',
+        email: strangerEmail,
+        password: 'testtest',
+      });
+
+      const byEmail = await request(app)
+        .get(`/api/groups/search-users?q=${encodeURIComponent(strangerEmail)}`)
+        .set('Authorization', `Bearer ${caller.token}`)
+        .expect(200);
+      expect(byEmail.body).toEqual([]);
+
+      const byName = await request(app)
+        .get('/api/groups/search-users?q=Private%20Stranger')
+        .set('Authorization', `Bearer ${caller.token}`)
+        .expect(200);
+      expect(byName.body).toEqual([]);
+    } finally {
+      await cleanupTestUsersByEmail([callerEmail, strangerEmail]);
+    }
+  });
 });
 
 describe('Pending group invites', () => {

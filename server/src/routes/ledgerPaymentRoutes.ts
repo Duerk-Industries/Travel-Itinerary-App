@@ -11,6 +11,7 @@ import {
 import { assertCanUseFeature } from '../services/entitlementService';
 import { EntitlementError } from '../errors';
 import { TokenPayload } from '../auth';
+import { logError } from '../logger';
 
 const router = Router();
 router.use(bodyParser.json());
@@ -135,7 +136,17 @@ router.delete('/:id', async (req, res) => {
       res.status(402).json({ error: err.message, code: err.code });
       return;
     }
-    res.status(400).json({ error: (err as Error).message });
+    const message = String((err as Error)?.message ?? '');
+    if (/not found/i.test(message)) {
+      res.status(404).json({ error: 'Payment not found' });
+      return;
+    }
+    if (/not authorized/i.test(message)) {
+      res.status(403).json({ error: 'Not authorized' });
+      return;
+    }
+    logError('[ledger-payments] delete failed', err);
+    res.status(500).json({ error: 'Failed to delete payment' });
   }
 });
 

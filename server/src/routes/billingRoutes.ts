@@ -14,6 +14,7 @@ import { createCheckoutSessionDto, createPortalSessionDto } from '../billing/bil
 import { logError } from '../logger';
 import { incrementMetric } from '../metrics';
 import { isPremiumEnabled } from '../services/premiumOptionsService';
+import { getEnvValue } from '../env';
 
 const router = Router();
 router.use(authenticate);
@@ -95,7 +96,7 @@ router.post('/checkout-session', async (req, res) => {
     });
     res.status(status).json({
       error: 'Failed to create checkout session.',
-      ...(process.env.NODE_ENV === 'test' ? { details: message } : {}),
+      ...(getEnvValue('NODE_ENV') === 'test' ? { details: message } : {}),
     });
   }
 });
