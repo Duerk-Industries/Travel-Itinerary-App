@@ -40,6 +40,7 @@ const deliverFeedDigest = async (job: NotificationWork, now: number) => {
   if (now <= start + 3 * DAY && (preference.inApp || preference.push || preference.email) && await isHomeFeedEnabled()) {
     const count = await countNewFollowedDays(userId, new Date(start).toISOString(), new Date(start + DAY).toISOString());
     if (count) await notify({ userIds: [userId], category: 'feed_digest', title: 'New from trips you follow',
+      payload: { count, since: new Date(start).toISOString(), until: new Date(start + DAY).toISOString() },
       body: `${count >= 20 ? '20 or more' : count} new ${count === 1 ? 'day' : 'days'} from trips you follow.`, dedupeKey: job.id, requireDurable: true });
   }
   await finishNotificationWork(job);

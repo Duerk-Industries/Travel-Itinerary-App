@@ -89,7 +89,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
   }
   const media = mediaSnap.docs.filter((doc) => {
     const data = doc.data() as any;
-    return data.state === 'ready' && visibleItemIds.has(String(data.blogItemId));
+    return data.state === 'ready' && data.moderationState !== 'blocked' && visibleItemIds.has(String(data.blogItemId));
   });
   const countsByUser = new Map<string, number>();
   for (const item of items) {

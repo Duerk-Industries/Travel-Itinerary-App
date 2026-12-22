@@ -123,7 +123,7 @@ const tripDate = (trip: { startDate?: string | null }): string => String(trip.st
 const profileTripFor = async (tripId: string, userId: string): Promise<ProfileTrip | null> => {
   const context = await loadBlogVisibilityContext(tripId);
   if (!context?.members.some((member) => member.userId === userId)) return null;
-  const visibility = await evaluateBlogVisibility(tripId);
+  const visibility = await evaluateBlogVisibility(tripId, new Date(), context);
   if (!visibility.isPublic) return null;
   const path = await blogRepository().getPublicPath(tripId);
   if (!path) return null;
@@ -250,9 +250,9 @@ export type PublicTraveler = PersonSummary & { following: boolean; isSelf: boole
  * The travellers shown on a public trip blog, each with a Follow button (decisions 1 and 2). Only
  * called once the trip's blog has been checked as public, so every traveller on it is 16 or older.
  */
-export const listPublicTravelers = async (tripId: string, viewerUserId: string | null): Promise<PublicTraveler[]> => {
+export const listPublicTravelers = async (tripId: string, viewerUserId: string | null, loaded?: Awaited<ReturnType<typeof loadBlogVisibilityContext>>): Promise<PublicTraveler[]> => {
   if (!(await isBlogFollowingEnabled())) return [];
-  const context = await loadBlogVisibilityContext(tripId);
+  const context = loaded ?? await loadBlogVisibilityContext(tripId);
   if (!context) return [];
   const blocked = viewerUserId ? await getBlockedUserIds(viewerUserId) : new Set<string>();
   const travelers = await Promise.all(context.members.filter((member) => !blocked.has(member.userId)).map(async (member) => {

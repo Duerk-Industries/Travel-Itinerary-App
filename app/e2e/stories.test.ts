@@ -12,6 +12,7 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 
 test('a traveler posts a public Story, and a blog follower sees it, reacts, and gets only the public page', async ({ browser, request }) => {
   const features = await (await request.get(`${API_BASE}/api/auth/features`)).json();
+  if (process.env.REQUIRE_SOCIAL_E2E) expect(features.featureHomeFeed).toBe(true);
   test.skip(features.featureHomeFeed !== true, 'Start the e2e server with STARTUP_FORCE_ENABLE_FEATURE_FLAGS=home_feed,blog_following,trip_stories');
 
   const owner = await registerUser(request, { firstName: 'Story', lastName: `Owner_${Date.now()}` });
@@ -45,6 +46,7 @@ test('a traveler posts a public Story, and a blog follower sees it, reacts, and 
     await expect(ownerPage.getByTestId('stories-mine')).toBeVisible({ timeout: 20_000 });
 
     const readerPage = await readerContext.newPage();
+    await readerPage.clock.install();
     await showStandInPhotos(readerPage, '**/api/stories', ['url', 'thumbnailUrl']);
     await loginAsUser(readerPage, reader);
     await openTab(readerPage, 'feed');
@@ -65,6 +67,12 @@ test('a traveler posts a public Story, and a blog follower sees it, reacts, and 
     const opened = readerContext.waitForEvent('page');
     await readerPage.getByTestId('story-open-day').click();
     await expect(await opened).toHaveURL(new RegExp(`${publicPath}\\?day=${day}`));
+
+    await readerPage.getByLabel("Story O.'s Story, seen").click();
+    await readerPage.getByTestId('story-pause').click();
+    await readerPage.clock.fastForward(25 * 3600000);
+    await expect(readerPage.getByTestId('story-viewer')).toHaveCount(0);
+    await expect(readerPage.getByLabel(/Story O\.'s Story/)).toHaveCount(0);
 
     await openTab(ownerPage, 'feed');
     await ownerPage.getByTestId('home-feed-refresh').click();

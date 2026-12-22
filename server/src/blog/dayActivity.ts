@@ -16,13 +16,11 @@ const newest = (entries: DayEntry[]): string | null => entries.reduce<string | n
 /** Notes the app copied from the itinerary are not posts, so opening a blog doesn't fill the feed with them. */
 export const activityOf = (entries: DayEntry[]): DayActivity => {
   const posted = entries.filter((entry) => !entry.fromItinerary);
-  return { feedActivityAt: newest(posted), publicActivityAt: newest(posted.filter((entry) => entry.audience === 'public')) };
+  return { followersActivityAt: newest(posted.filter(entry => entry.audience !== 'travelers')), feedActivityAt: newest(posted), publicActivityAt: newest(posted.filter((entry) => entry.audience === 'public')) };
 };
 
 export const recomputeDayActivity = async (tripId: string, localDate: string): Promise<DayActivity> => {
-  const activity = activityOf(await homeFeedRepository().loadDayEntries({ tripId, localDate }));
-  await homeFeedRepository().setActivity(tripId, localDate, activity);
-  return activity;
+  return homeFeedRepository().refreshActivity(tripId, localDate, activityOf);
 };
 
 /** The post itself is already saved, so a problem here is logged and never fails the request. */
@@ -31,11 +29,11 @@ const quietly = async (work: () => Promise<unknown>): Promise<void> => {
 };
 
 export const noteTextAdded = (item: { tripId: string; localDate: string; audience: string; createdAt: string }): Promise<void> =>
-  quietly(() => homeFeedRepository().recordActivity(item.tripId, item.localDate, new Date(item.createdAt).toISOString(), item.audience === 'public'));
+  quietly(() => recomputeDayActivity(item.tripId, item.localDate));
 
-export const noteMediaAdded = (itemId: string, at?: string): Promise<void> => quietly(async () => {
+export const noteMediaAdded = (itemId: string, _at?: string): Promise<void> => quietly(async () => {
   const day = await homeFeedRepository().getItemDay(itemId);
-  if (day) await homeFeedRepository().recordActivity(day.tripId, day.localDate, new Date(at ?? Date.now()).toISOString(), day.audience === 'public');
+  if (day) await recomputeDayActivity(day.tripId, day.localDate);
 });
 
 /** Items are soft-deleted, so the day can still be looked up after a delete. */

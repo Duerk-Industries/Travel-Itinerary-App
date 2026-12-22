@@ -10,7 +10,7 @@ import os from 'os';
 import path from 'path';
 import { ensureUserFollowsTrip, ensureUserInTrip, getCurrentDbProvider, listBlogFollowing, listFollowedTrips, listTrips, loadBlogVisibilityContext, writeAuditLog } from '../db';
 import { reserveApiUsageOrThrow } from '../apis/usageLimiter';
-import { noteMediaAdded } from '../blog/dayActivity';
+import { homeFeedRepository, noteMediaAdded } from '../blog/dayActivity';
 import { BLOG_REACTION_EMOJIS, type BlogReactionEmoji } from '../blog/engagementTypes';
 import { blogMediaRepository, blogRepository } from '../blog/repository';
 import * as firebase from '../blog/storyFirebase';
@@ -21,7 +21,7 @@ import { getApiCacheSetting } from '../config/apiLimits';
 import { logError, logInfo } from '../logger';
 import { isLocalEnv } from '../env';
 import { isChoosableAudience, resolveRequestedAudience } from './audienceListService';
-import { isBlogFollowingEnabled, publicNameFor } from './blogFollowService';
+import { isBlogFollowingEnabled } from './blogFollowService';
 import { renderPhoto } from './blogMediaProcessingService';
 import { blogRenditionKey, createBlogReadUrl, createBlogUploadUrl, downloadBlogObject, objectExists, removeBlogObject } from './blogStorageClient';
 import { evaluateBlogVisibility } from './blogVisibilityService';
@@ -76,7 +76,7 @@ const loadReader = async (userId: string): Promise<Reader> => {
 /** Whether a trip's blog is public now, and who is on the trip. */
 const publicMembers = async (tripId: string): Promise<ReadonlySet<string>> => {
   const context = await loadBlogVisibilityContext(tripId);
-  if (!context || !(await evaluateBlogVisibility(tripId)).isPublic) return new Set();
+  if (!context || !(await evaluateBlogVisibility(tripId,new Date(),context)).isPublic) return new Set();
   return new Set(context.members.map((member) => member.userId));
 };
 
@@ -125,17 +125,14 @@ export type StoryPerson = { key: string; name: string; stories: StoryCard[] };
 export type StoriesRow = { mine: StoryCard[]; people: StoryPerson[] };
 
 const photoCards = (story: Story) => Promise.all(story.photos.map(async (photo) => {
-  const url = (rendition: 'primary.jpg' | 'thumb.jpg') => (photo.stored ? createBlogReadUrl(blogRenditionKey(story.authorUserId, photo.id, rendition), { verifyExists: false, expiresAt: Date.parse(story.expiresAt) }) : null);
+  const url = (rendition: 'primary.jpg' | 'thumb.jpg') => (photo.stored ? createBlogReadUrl(blogRenditionKey(story.authorUserId, photo.id, rendition), { verifyExists: false, expiresAt: Math.min(Date.parse(story.expiresAt), Date.now() + (Number(getApiCacheSetting('tripBlog', 'signedUrlTtlMs')) || 3600000)) }) : null);
   const [primary, thumbnail] = await Promise.all([url('primary.jpg'), url('thumb.jpg')]);
   return { id: photo.id, url: primary, thumbnailUrl: thumbnail, altText: photo.altText };
 }));
 
-const presentStory = async (story: Story, reader: Reader, source: Source | null, trip: StoryTrip, myReaction: BlogReactionEmoji | null, listsEnabled: boolean): Promise<StoryCard> => {
+const presentStory = async (story: Story, reader: Reader, source: Source | null, trip: StoryTrip, myReaction: BlogReactionEmoji | null, listsEnabled: boolean, reactions: {emoji: BlogReactionEmoji; name: string}[]): Promise<StoryCard> => {
   const mine = story.authorUserId === reader.userId;
   const hasTrip = source === 'traveler' || source === 'follower';
-  const reactions = mine
-    ? await Promise.all((await repository().listReactions(story.id, 200)).filter((row) => !reader.viewers.traveler.blockedIds.has(row.userId)).map(async (row) => ({ emoji: row.emoji, name: await publicNameFor(row.userId, 'Someone') })))
-    : [];
   return {
     id: story.id, localDate: story.localDate, caption: story.caption, createdAt: story.createdAt, expiresAt: story.expiresAt, myReaction,
     tripTitle: (hasTrip || mine ? null : trip.blogTitle) ?? trip.name,
@@ -150,7 +147,7 @@ export const getStories = async (userId: string): Promise<StoriesRow> => {
   await assertEnabled();
   await reserveStoryReadRateLimit(userId);
   await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_DOCUMENT_READ', requireConfiguredLimit: true });
-  await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units: 20, requireConfiguredLimit: true });
+  await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units: 60, requireConfiguredLimit: true });
   const now = new Date().toISOString();
   const [reader, trips, following, listsEnabled] = await Promise.all([loadReader(userId), listTrips(userId), listFollowedTrips(userId), isAudienceListsEnabled()]);
   const sources = new Map<string, Source>();
@@ -159,8 +156,11 @@ export const getStories = async (userId: string): Promise<StoriesRow> => {
   for (const trip of following) if (!sources.has(trip.tripId)) sources.set(trip.tripId, 'follower');
 
   const max = setting('maxStoriesShown', 100);
+  const tripIds = [...sources.keys()].slice(0, setting('maxTripsChecked', 200));
+  await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_STORAGE',caller:'DATABASE_READ_UNIT',
+    units: 8*tripIds.length + 2*reader.followed.size + 1, requireConfiguredLimit:true});
   const [onTrips, byPeople] = await Promise.all([
-    repository().listLiveByTrips([...sources.keys()].slice(0, setting('maxTripsChecked', 200)), now, max),
+    repository().listLiveByTrips(tripIds, now, max),
     repository().listLiveByAuthors([userId, ...reader.followed], now, max),
   ]);
   const known = new Map<string, Promise<ReadonlySet<string>>>();
@@ -169,6 +169,8 @@ export const getStories = async (userId: string): Promise<StoriesRow> => {
     return known.get(tripId)!;
   };
   const found = [...new Map([...onTrips, ...byPeople].map((story) => [story.id, story])).values()];
+  if (found.length) await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_STORAGE',caller:'DATABASE_READ_UNIT',
+    units: found.length * 12, requireConfiguredLimit:true});
   const allowed = await Promise.all(found.map((story) => canSee(story, reader, sources.get(story.tripId) ?? 'blog', members, now)));
   const visible = found.filter((_, i) => allowed[i]).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-max);
 
@@ -178,20 +180,31 @@ export const getStories = async (userId: string): Promise<StoriesRow> => {
   ]);
   const tripById = new Map(tripRows.map((trip) => [trip.tripId, trip]));
   const reactionTo = new Map(myReactions.map((row) => [row.storyId, row.emoji]));
+  const received = new Map(await Promise.all(visible.filter(s => s.authorUserId === userId).map(async story =>
+    [story.id, await repository().listReactions(story.id,200)] as const)));
+  const rows = [...received.values()].flat();
+  const ids = new Set(visible.map(s => s.authorUserId));
+  ids.delete(userId);
+  for (const row of rows) if (!reader.viewers.traveler.blockedIds.has(row.userId)) ids.add(row.userId);
+  if (rows.length) await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_STORAGE',caller:'DATABASE_READ_UNIT',
+    units: 3 * rows.length, requireConfiguredLimit:true});
+  const names = await homeFeedRepository().authorNames([...ids]);
   const cards = await Promise.all(visible.filter((story) => tripById.has(story.tripId)).map(async (story) => ({
     author: story.authorUserId,
-    card: await presentStory(story, reader, sources.get(story.tripId) ?? 'blog', tripById.get(story.tripId)!, reactionTo.get(story.id) ?? null, listsEnabled),
+    card: await presentStory(story, reader, sources.get(story.tripId) ?? 'blog', tripById.get(story.tripId)!, reactionTo.get(story.id) ?? null, listsEnabled,
+      (received.get(story.id) ?? []).filter(row => !reader.viewers.traveler.blockedIds.has(row.userId))
+        .map(row => ({emoji: row.emoji, name: names.get(row.userId) ?? 'Someone'}))),
   })));
 
   const byAuthor = new Map<string, StoryCard[]>();
   for (const { author, card } of cards) byAuthor.set(author, [...(byAuthor.get(author) ?? []), card]);
   const mine = byAuthor.get(userId) ?? [];
   byAuthor.delete(userId);
-  const people = await Promise.all([...byAuthor].map(async ([author, stories]) => ({
+  const people = [...byAuthor].map( ([author, stories]) => ({
     // Tells circles apart without giving out anyone's account id.
     key: createHash('sha256').update(`${userId}:${author}`).digest('hex').slice(0, 16),
-    name: await publicNameFor(author, 'A traveler'), stories,
-  })));
+    name: names.get(author) ?? 'A traveler', stories,
+  }));
   const latest = (person: StoryPerson) => person.stories[person.stories.length - 1].createdAt;
   return { mine, people: people.sort((a, b) => latest(b).localeCompare(latest(a))) };
 };
@@ -383,6 +396,8 @@ export const runStoryExpiryJob = async (now = new Date()): Promise<number> => {
 
 // ---- Reports ---------------------------------------------------------------------------------
 
+export const keptStoryPhotos = (id: string) => UUID.test(id) ? repository().keptPhotos(id) : Promise.resolve([]);
+
 /** For the admin report queue. A Story can expire before it is reviewed; the report itself stays. */
 export const getStoryForModeration = async (storyId: string): Promise<{ story: Story; imageUrls: string[] } | null> => {
   const story = UUID.test(storyId) ? await repository().getStory(storyId) : null;
@@ -393,15 +408,15 @@ export const getStoryForModeration = async (storyId: string): Promise<{ story: S
 /** Hides a Story from everyone but its author, with any copies its author added to the blog, or shows it again. */
 export const setStoryHidden = async (admin: { userId: string; ipAddress?: string | null; userAgent?: string | null }, storyId: string, hidden: boolean, reason: string): Promise<boolean> => {
   const found = await getStoryForModeration(storyId);
-  if (!found) return false;
-  await repository().setHidden(storyId, hidden);
-  // Read again: the author may have added it to the blog in the meantime.
-  if ((await repository().getStory(storyId))?.keptAt) {
-    for (const photo of found.story.photos) await blogMediaRepository().setAssetModerationState(photo.id, hidden ? 'blocked' : 'pending');
-  }
+  if (found) await repository().setHidden(storyId, hidden);
+  // Re-read after hiding to catch a concurrent keep. Only the permanent assets survive expiry.
+  const copies = await keptStoryPhotos(storyId);
+  const target = found?.story ?? copies[0];
+  if (!target) return false;
+  for (const photo of copies) await blogMediaRepository().setAssetModerationState(photo.id, hidden ? 'blocked' : 'pending');
   await writeAuditLog({
-    actorUserId: admin.userId, targetUserId: found.story.authorUserId, action: hidden ? 'STORY_HIDDEN' : 'STORY_UNHIDDEN',
-    beforeState: { hidden: found.story.hidden }, afterState: { hidden, storyId, tripId: found.story.tripId }, reason, ipAddress: admin.ipAddress ?? null, userAgent: admin.userAgent ?? null,
+    actorUserId: admin.userId, targetUserId: target.authorUserId, action: hidden ? 'STORY_HIDDEN' : 'STORY_UNHIDDEN',
+    beforeState: { hidden: target.hidden }, afterState: { hidden, storyId, tripId: target.tripId }, reason, ipAddress: admin.ipAddress ?? null, userAgent: admin.userAgent ?? null,
   });
   return true;
 };

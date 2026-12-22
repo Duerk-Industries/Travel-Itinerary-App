@@ -3,6 +3,7 @@ import { validTimezone } from '../services/notificationTiming';
 import { Router, type Request, type Response, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../auth';
+import { canReadNotification } from '../services/socialNotificationAccess';
 import { ensureUserCanReadTrip, getActivityById } from '../db';
 import { notificationRepository } from '../services/notificationRepository';
 import { DEFAULT_PREFERENCES, getNotificationPreference } from '../services/notificationService';
@@ -33,7 +34,7 @@ router.get('/', safe(async (req, res) => {
   const rows = await repository.listNotifications(owner(req), { ...query.data, unreadOnly: query.data.unreadOnly === 'true' });
   const notifications = await Promise.all(rows.map(async row => {
     const notification = normalize(row);
-    if (notification.tripId && !(await ensureUserCanReadTrip(notification.tripId, owner(req)))) return { ...notification, title: 'Update unavailable', body: 'You no longer have access to this trip.', tripId: null };
+    if (!(await canReadNotification(row, owner(req), 'list'))) return { ...notification, title: 'Update unavailable', body: 'This update is no longer available.', tripId: null };
     return notification;
   }));
   res.json({ notifications, unreadCount: await repository.getUnreadCount(owner(req)),
@@ -70,6 +71,7 @@ router.get('/:id/open', safe(async (req, res) => {
   if (!row || (row.userId ?? row.user_id) !== owner(req)) { res.status(404).json({ error: 'Update unavailable.' }); return; }
   const tripId = row.tripId ?? row.trip_id;
   if (tripId && !(await ensureUserCanReadTrip(String(tripId), owner(req)))) { res.status(403).json({ error: 'You no longer have access to this trip.' }); return; }
+  if (!(await canReadNotification(row, owner(req), 'open'))) { res.status(404).json({ error: 'Update unavailable.' }); return; }
   if (row.category === 'blog_photos_added') {
     const ids = Array.isArray(row.payload?.photoAssetIds) ? row.payload.photoAssetIds.filter((value: unknown): value is string => typeof value === 'string') : [];
     const target = tripId ? await resolveBlogPhotoNotification(owner(req), String(tripId), ids) : null;
@@ -84,6 +86,7 @@ router.get('/:id/open', safe(async (req, res) => {
   // Never return an arbitrary stored URL for the client to follow.
   // Shared/revised draft notifications open the review; an applied one opens the live trip only.
   const draftId = (row.category === 'itinerary_draft_shared' || row.category === 'itinerary_draft_revised') && typeof row.payload?.draftId === 'string' ? row.payload.draftId : null;
-  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : row.category === 'feed_digest' ? 'feed' : (row.category === 'activity_recap' || row.category === 'blog_visibility') ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
+  const blogPages = new Set(['activity_recap', 'blog_visibility', 'blog_comment', 'blog_comment_reply', 'blog_mention']);
+  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : row.category === 'feed_digest' ? 'feed' : blogPages.has(row.category) ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
 }));
 export default router;

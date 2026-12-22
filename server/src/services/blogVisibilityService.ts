@@ -31,8 +31,8 @@ export const evaluateBlogVisibilityContext = (context: BlogVisibilityContext, no
     startDate: context.startDate, localDate: today, timezone, tripStarted, earlyRelease: context.earlyRelease, missingBirthDate, underAge, optedOutTravelers };
 };
 
-export const evaluateBlogVisibility = async (tripId: string, now = new Date()): Promise<BlogVisibilityResult> => {
-  const context = await loadBlogVisibilityContext(tripId);
+export const evaluateBlogVisibility = async (tripId: string, now = new Date(), loaded?: BlogVisibilityContext): Promise<BlogVisibilityResult> => {
+  const context = loaded ?? await loadBlogVisibilityContext(tripId);
   if (!context) throw new Error('Trip not found');
   if (!context.timezone || !validTimezone(context.timezone)) {
     context.timezone = (context.destination && timezoneForCoordinates(context.destination.lat, context.destination.lng))

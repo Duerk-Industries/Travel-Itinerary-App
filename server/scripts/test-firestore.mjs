@@ -20,6 +20,6 @@ const env = {
   GCLOUD_PROJECT_ID: projectId,
 };
 const jest = path.resolve(here, '../../node_modules/jest/bin/jest.js');
-const args = ['--experimental-vm-modules', jest, '--config', 'jest.projects.js', '--runInBand', ...(process.argv.length > 2 ? ['--runTestsByPath', ...process.argv.slice(2)] : [])];
+const args = ['--experimental-vm-modules', jest, '--config', 'jest.projects.js', ...(process.argv.length > 2 ? ['--runTestsByPath', ...process.argv.slice(2)] : [])];
 const result = spawnSync(process.execPath, args, { cwd: path.resolve(here, '..'), env, stdio: 'inherit' });
 process.exit(result.status ?? 1);

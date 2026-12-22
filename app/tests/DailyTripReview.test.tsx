@@ -23,5 +23,5 @@ it('loads and saves the traveler schedule and opens the latest review', async ()
 it('hides settings when the feature is unavailable', async () => {
   const api: DraftApi = { backendUrl: 'https://api.test', headers: {}, fetcher: jest.fn(async () => response(404, {})) };
   const screen = render(<DailyTripReview api={api} tripId="trip" onOpenDraft={jest.fn()} />);
-  await waitFor(() => expect(screen.queryByTestId('daily-trip-review')).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId('daily-trip-review')).not.toBeOnTheScreen());
 });

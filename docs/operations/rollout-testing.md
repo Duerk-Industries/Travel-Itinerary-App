@@ -76,6 +76,23 @@ A release that only changes a flag still needs testing. Turning on a feature tha
 
    Every check starts pending, so the first `check` fails by design. See the [evidence runbook](gap-closing-evidence.md) for what each check needs.
 
+### Social feed and Stories
+
+Do these on one build, with `user_blocking`, `content_reports`, `blog_following`, `blog_audience_lists`, `home_feed` and `trip_stories` on. A check skipped because a flag is off doesn't count. Results so far are from a developer's computer on December 22, 2026, on uncommitted code, so repeat the automated ones in CI on the release commit.
+
+| Check | Result |
+|---|---|
+| Type-checks, full server suite (pg-mem) and app suite | Pass |
+| Server blog, feed, Story, notification and itinerary suites on the Firestore emulator; security rules | Pass |
+| Browser: `home-feed`, `stories`, `blog-photo-engagement`. Includes reporting and blocking from a joint card, an empty page that still offers **Show earlier days**, access removed while scrolling, a Story expiring while paused, and returning to the same day after signing in | Pass, with stand-in photos |
+| Real photo storage on a test deployment: post a Story; the photo has no location data; its link stops within an hour and at expiry; a raw HEIC sent to the API is refused | **Not done** |
+| iPhone and Android: HEIC, JPEG and PNG photos; lose the connection during an upload and try again; hold to pause; go forward and back; return after a Story expires; block someone | **Not done** |
+| Clean-up on the test deployment: run the hourly job twice, and once with `trip_stories` off. Storage is given back, and an admin can still hide a kept photo after 24 hours | **Not done** (covered by server tests only) |
+| Switching off: within 60 seconds of turning off `home_feed` and `trip_stories`, requests are refused, and after a reload the buttons are gone | **Not done** (covered by server tests only) |
+| Limited rollout: reads per request against [the measured numbers](feature-activation.md#home-feed-and-stories-firestore-reads) | **Not done** |
+
+During the limited rollout, watch these log lines: `[home-feed] held day overflow` (a day may be out of order), `[home-feed] empty page with continuation`, `[home-feed] repaired activity drift` (a missed update; should be rare), `[home-feed] could not read day`, and `[notification-outbox] delivery suppressed`.
+
 ### Outside assistants (MCP) in test
 
 With `agent_mcp_server` on in the test environment, run the [client matrix](../agents.md#compatibility-results) **through the public Hosting URL**, not the Cloud Run URL: (1) MCP Inspector, (2) Claude (Desktop and claude.ai), (3) ChatGPT, (4) Gemini. For each: connect, approve one trip, call `list_trips` and `get_trip_context`, confirm an unselected trip is refused, disconnect from Account → Preferences and confirm the next call fails. Then confirm `curl -i https://<site>/mcp` answers `401` with a `WWW-Authenticate` header and `https://<site>/.well-known/oauth-protected-resource/mcp` returns JSON, and that none of `/mcp`, `/a2a`, `/.well-known/*` returns HTML. Record the results in the compatibility table.

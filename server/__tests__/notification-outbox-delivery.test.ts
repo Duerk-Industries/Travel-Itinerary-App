@@ -12,7 +12,7 @@ jest.mock('../src/services/entitlementService', () => ({
   isFeatureEnabled: (key: string) => mockIsFeatureEnabled(key),
 }));
 
-const mockGetPreferences = jest.fn(async () => [{ category: 'blog_mention', in_app: true, push: true, email: true }]);
+const mockGetPreferences = jest.fn(async () => [{ category: 'blog_nudge', in_app: true, push: true, email: true }]);
 const mockGetNotificationById = jest.fn();
 const mockListActivePushDevicesForUser = jest.fn();
 const mockDeleteDevice = jest.fn();
@@ -72,7 +72,7 @@ describe('notification outbox real delivery', () => {
   });
 
   const notification = {
-    id: 'notif-1', category: 'blog_mention',
+    id: 'notif-1', category: 'blog_nudge',
     user_id: 'user-1',
     title: 'Add a photo from today?',
     body: 'The day is almost over.',
@@ -147,7 +147,7 @@ describe('notification outbox real delivery', () => {
     expect(mockSendExpoPushNotifications).not.toHaveBeenCalled();
   });
   test('does not fall back to email without independent email consent', async () => {
-    mockGetPreferences.mockResolvedValueOnce([{ category: 'blog_mention', in_app: true, push: true, email: false }]);
+    mockGetPreferences.mockResolvedValueOnce([{ category: 'blog_nudge', in_app: true, push: true, email: false }]);
     mockGetNotificationById.mockResolvedValue(notification);
     mockListActivePushDevicesForUser.mockResolvedValue([]);
     await expect(deliverPush({ notification_id: 'notif-1' })).rejects.toThrow('No consenting mobile device');

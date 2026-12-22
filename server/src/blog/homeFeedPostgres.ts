@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto';
-import { queryBlog } from '../db.postgres';
+import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { listIdsOf } from './viewerAccess';
 import { blogDateOnly } from './visibilityTypes';
 import type { ActivityScope, DayActivity, DayEntry, FeedDay, FeedPosition, FeedTrip } from './homeFeedTypes';
 
-const activityColumn = (scope: ActivityScope) => (scope === 'public' ? 'public_activity_at' : 'feed_activity_at');
+const activityColumn = (scope: ActivityScope) => (scope === 'public' ? 'public_activity_at' : scope === 'followers' ? 'followers_activity_at' : 'feed_activity_at');
 const iso = (value: unknown): string | null => (value ? new Date(value as string).toISOString() : null);
 const marks = (count: number, from = 1) => Array.from({ length: count }, (_, i) => `$${from + i}`).join(',');
 
@@ -18,34 +18,30 @@ export const getAssetItemId = async (assetId: string): Promise<string | null> =>
   return row ? String(row.item_id) : null;
 };
 
-const latestFor = async (tripId: string, scope: ActivityScope): Promise<string | null> =>
-  iso((await queryBlog<any>(`SELECT MAX(${activityColumn(scope)}) AS latest FROM blog_days WHERE trip_id = $1`, [tripId])).rows[0]?.latest);
-
 /** Someone can post before anyone has opened the blog, so its row may not exist yet. */
 const ensureBlogRow = async (tripId: string): Promise<void> => {
   const missing = (await queryBlog<any>('SELECT t.name FROM trips t LEFT JOIN trip_blogs b ON b.trip_id = t.id WHERE t.id = $1 AND b.trip_id IS NULL', [tripId])).rows[0];
   if (missing) await queryBlog('INSERT INTO trip_blogs (id, trip_id, title) VALUES ($1, $2, $3) ON CONFLICT (trip_id) DO NOTHING', [randomUUID(), tripId, missing.name || 'Trip Blog']);
 };
 
-/** Something new was posted: moves the dates forward, never back. */
-export const recordActivity = async (tripId: string, localDate: string, at: string, isPublic: boolean): Promise<void> => {
-  const move = async (table: 'blog_days' | 'trip_blogs', column: string) => {
-    const day = table === 'blog_days';
-    await queryBlog(`UPDATE ${table} SET ${column} = $2 WHERE trip_id = $1 AND (${column} IS NULL OR ${column} < $2)${day ? ' AND local_date = $3::date' : ''}`, day ? [tripId, at, localDate] : [tripId, at]);
-  };
+export const refreshActivity = async (tripId: string, localDate: string, calculate: (entries: DayEntry[]) => DayActivity, onDrift?: () => void) => {
   await ensureBlogRow(tripId);
-  await move('blog_days', 'feed_activity_at');
-  await move('trip_blogs', 'last_activity_at');
-  if (!isPublic) return;
-  await move('blog_days', 'public_activity_at');
-  await move('trip_blogs', 'last_public_post_at');
-};
-
-/** Something was removed or shown to different people: writes the dates worked out from what is left. */
-export const setActivity = async (tripId: string, localDate: string, activity: DayActivity): Promise<void> => {
-  await queryBlog('UPDATE blog_days SET feed_activity_at = $3, public_activity_at = $4 WHERE trip_id = $1 AND local_date = $2::date', [tripId, localDate, activity.feedActivityAt, activity.publicActivityAt]);
-  await ensureBlogRow(tripId);
-  await queryBlog('UPDATE trip_blogs SET last_activity_at = $2, last_public_post_at = $3 WHERE trip_id = $1', [tripId, await latestFor(tripId, 'feed'), await latestFor(tripId, 'public')]);
+  return withBlogTransaction(async client => {
+    const blog = (await client.query('SELECT * FROM trip_blogs WHERE trip_id=$1 FOR UPDATE',[tripId])).rows[0];
+    const day = (await client.query('SELECT * FROM blog_days WHERE trip_id=$1 AND local_date=$2::date FOR UPDATE',[tripId,localDate])).rows[0];
+    if (!day || !blog) return calculate([]);
+    const activity = calculate(await readEntries({tripId,localDate}, client.query.bind(client)));
+    const {feedActivityAt,followersActivityAt,publicActivityAt} = activity;
+    if (iso(day.feed_activity_at)!==feedActivityAt || iso(day.followers_activity_at)!==followersActivityAt || iso(day.public_activity_at)!==publicActivityAt) {
+      onDrift?.();
+      await client.query('UPDATE blog_days SET feed_activity_at=$2,followers_activity_at=$3,public_activity_at=$4 WHERE id=$1',[day.id,feedActivityAt,followersActivityAt,publicActivityAt]);
+    }
+    const latest = (await client.query('SELECT MAX(feed_activity_at) AS a, MAX(followers_activity_at) AS b, MAX(public_activity_at) AS c FROM blog_days WHERE trip_id=$1',[tripId])).rows[0];
+    if (iso(blog.last_activity_at)!==iso(latest.a) || iso(blog.last_followers_activity_at)!==iso(latest.b) || iso(blog.last_public_post_at)!==iso(latest.c)) {
+      await client.query('UPDATE trip_blogs SET last_activity_at=$2,last_followers_activity_at=$3,last_public_post_at=$4 WHERE trip_id=$1',[tripId,latest.a,latest.b,latest.c]);
+    }
+    return activity;
+  });
 };
 
 export const listDayDates = async (tripId: string): Promise<string[]> =>
@@ -64,8 +60,9 @@ export const listFeedDays = async (tripIds: string[], scope: ActivityScope, befo
 };
 
 /** Everything posted to one day, before anyone's access is checked. Media only once it is ready. */
-export const loadDayEntries = async (day: { tripId: string; localDate: string }): Promise<DayEntry[]> => {
-  const { rows } = await queryBlog<any>(
+export const loadDayEntries = (day: { tripId: string; localDate: string }) => readEntries(day, queryBlog);
+const readEntries = async (day: { tripId: string; localDate: string }, query: (sql: string, params: string[]) => Promise<{rows: import('pg').QueryResultRow[]}>): Promise<DayEntry[]> => {
+  const { rows } = await query(
     `SELECT i.id, i.kind_key, i.audience, i.audience_list_ids, i.author_user_id, i.sort_key, i.created_at, t.body,
             l.item_id AS linked_item_id, l.detached, ia.position,
             a.id AS asset_id, a.state, a.moderation_state, a.media_kind_key, a.alt_text, a.uploader_user_id, a.created_at AS asset_created_at
@@ -104,9 +101,9 @@ export const listPublicTripsOf = async (userIds: string[], limit: number): Promi
 export const listFeedTrips = async (tripIds: string[]): Promise<FeedTrip[]> => {
   if (!tripIds.length) return [];
   const { rows } = await queryBlog<any>(
-    `SELECT t.id, t.name, t.start_date, t.end_date, b.title, b.last_activity_at, b.last_public_post_at
+    `SELECT t.id, t.name, t.start_date, t.end_date, b.title, b.last_followers_activity_at, b.last_activity_at, b.last_public_post_at
      FROM trips t JOIN trip_blogs b ON b.trip_id = t.id WHERE t.id IN (${marks(tripIds.length)})`, tripIds);
-  return rows.map((row) => ({ tripId: String(row.id), name: String(row.name ?? 'Trip'), blogTitle: row.title || null, startDate: blogDateOnly(row.start_date), endDate: blogDateOnly(row.end_date), lastActivityAt: iso(row.last_activity_at), lastPublicPostAt: iso(row.last_public_post_at) }));
+  return rows.map((row) => ({ tripId: String(row.id), name: String(row.name ?? 'Trip'), blogTitle: row.title || null, startDate: blogDateOnly(row.start_date), endDate: blogDateOnly(row.end_date), lastFollowersActivityAt: iso(row.last_followers_activity_at), lastActivityAt: iso(row.last_activity_at), lastPublicPostAt: iso(row.last_public_post_at) }));
 };
 
 /** People who switched on a notification that is off by default. */
@@ -117,3 +114,18 @@ export const listNotificationSubscribers = async (category: string, cursor: stri
     nextCursor: rows.length === limit ? String(rows[rows.length - 1].user_id) : '',
   };
 };
+
+export const daysById = async (ids: string[]): Promise<FeedDay[]> => {
+  if (!ids.length) return [];
+  const { rows } = await queryBlog('SELECT id,trip_id,local_date,headline,cover_asset_id,feed_activity_at FROM blog_days WHERE id IN (' + marks(ids.length) + ')', ids);
+  return rows.map(row => ({ id: String(row.id), tripId: String(row.trip_id), localDate: blogDateOnly(row.local_date)!,
+    headline: row.headline ?? null, coverAssetId: row.cover_asset_id ?? null, activityAt: iso(row.feed_activity_at) ?? '' }));
+};
+
+export const authorNames = async (ids: string[]): Promise<Map<string,string>> => {
+  const { publicNameFor } = await import('../services/blogFollowService');
+  return new Map(await Promise.all(ids.map(async id => [id, await publicNameFor(id, 'A traveler')] as const)));
+};
+
+export const reconciliationDates = async (tripId: string, pivot: string, limit: number): Promise<string[]> =>
+  limit <= 0 ? [] : (await queryBlog<{local_date:string}>('SELECT local_date FROM blog_days WHERE trip_id=$1 ORDER BY CASE WHEN local_date >= $2::date THEN 0 ELSE 1 END, local_date LIMIT $3', [tripId,pivot,limit])).rows.map(row => blogDateOnly(row.local_date)!);

@@ -510,7 +510,8 @@ export const fetchFlightsForTrip = async ({
     if (!Array.isArray(data)) throw new Error('Invalid trip details response');
     return (data as any[]).map((f) => normalizeFlightFromApi(f));
   } catch (err) {
-    console.error('Failed to fetch flights', err);
+    // Changing page or trip cancels this on purpose; only real failures are worth logging.
+    if ((err as Error)?.name !== 'AbortError') console.error('Failed to fetch flights', err);
     throw err;
   }
 };

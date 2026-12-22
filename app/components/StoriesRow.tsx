@@ -18,6 +18,7 @@ type Props = {
   /** Changes when the feed is refreshed. */
   refreshKey?: number;
   readOnly?: boolean;
+  onPosted?: () => void;
   onAuthorBlocked?: () => void;
   onOpenDay: (story: StoryCard) => void;
 };
@@ -36,7 +37,7 @@ const PersonCircle: React.FC<{ testID: string; name: string; label: string; phot
   );
 };
 
-const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, readOnly = false, onOpenDay, onAuthorBlocked }) => {
+const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, readOnly = false, onOpenDay, onAuthorBlocked, onPosted }) => {
   const theme = useStyleTheme();
   const [data, setData] = useState<StoriesRowData | null>(null);
   const [seen, setSeen] = useState<Record<string, string>>({});
@@ -150,7 +151,7 @@ const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, read
           onOpenDay={(story) => { setViewing(null); onOpenDay(story); }}
           onBlocked={() => { setViewing(null); setData(null); onAuthorBlocked?.(); setReload((count) => count + 1); }} />
       ) : null}
-      {composing ? <StoryComposer backendUrl={backendUrl} headers={headers} lists={lists} onClose={() => setComposing(false)} onPosted={() => { setComposing(false); setReload((count) => count + 1); }} /> : null}
+      {composing ? <StoryComposer backendUrl={backendUrl} headers={headers} lists={lists} onClose={() => setComposing(false)} onPosted={() => { setComposing(false); onPosted?.(); setReload((count) => count + 1); }} /> : null}
     </View>
   );
 };

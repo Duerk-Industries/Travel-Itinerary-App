@@ -679,6 +679,20 @@
           "order": "ASCENDING"
         },
         {
+          "fieldPath": "followersActivityAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "blog_days",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "tripId",
+          "order": "ASCENDING"
+        },
+        {
           "fieldPath": "feedActivityAt",
           "order": "DESCENDING"
         }

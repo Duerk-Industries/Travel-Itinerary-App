@@ -8,7 +8,7 @@ import type { ActivityScope, DayActivity, DayEntry, FeedDay, FeedPosition, FeedT
 const IN_LIMIT = 30;
 const chunk = <T>(items: T[], size = IN_LIMIT): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
-const activityField = (scope: ActivityScope) => (scope === 'public' ? 'publicActivityAt' : 'feedActivityAt');
+const activityField = (scope: ActivityScope) => (scope === 'public' ? 'publicActivityAt' : scope === 'followers' ? 'followersActivityAt' : 'feedActivityAt');
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const getItemDay = async (itemId: string): Promise<{ tripId: string; localDate: string; audience: string } | null> => {
@@ -23,41 +23,38 @@ export const getAssetItemId = async (assetId: string): Promise<string | null> =>
   return data?.blogItemId ? String(data.blogItemId) : null;
 };
 
-const dayRef = async (tripId: string, localDate: string) => {
-  const snap = await getDb().collection('blog_days').where('tripId', '==', tripId).where('localDate', '==', localDate).limit(1).get();
-  return snap.docs[0] ?? null;
-};
-
-const latestFor = async (tripId: string, scope: ActivityScope): Promise<string | null> => {
-  const field = activityField(scope);
-  const snap = await getDb().collection('blog_days').where('tripId', '==', tripId).orderBy(field, 'desc').limit(1).get();
-  return snap.docs[0]?.data()[field] ?? null;
-};
-
-/** Something new was posted: moves the dates forward, never back. */
-export const recordActivity = async (tripId: string, localDate: string, at: string, isPublic: boolean): Promise<void> => {
-  const day = await dayRef(tripId, localDate);
-  if (!day) return;
-  const newer = (current: unknown) => !current || String(current) < at;
-  const dayUpdate: Record<string, string> = {};
-  if (newer(day.data().feedActivityAt)) dayUpdate.feedActivityAt = at;
-  if (isPublic && newer(day.data().publicActivityAt)) dayUpdate.publicActivityAt = at;
-  if (Object.keys(dayUpdate).length) await day.ref.update(dayUpdate);
-  const blogRef = getDb().collection('trip_blogs').doc(tripId);
-  const blog = (await blogRef.get()).data();
-  const blogUpdate: Record<string, string> = {};
-  if (newer(blog?.lastActivityAt)) blogUpdate.lastActivityAt = at;
-  if (isPublic && newer(blog?.lastPublicPostAt)) blogUpdate.lastPublicPostAt = at;
-  if (Object.keys(blogUpdate).length) await blogRef.set(blogUpdate, { merge: true });
-};
-
-/** Something was removed or shown to different people: writes the dates worked out from what is left. */
-export const setActivity = async (tripId: string, localDate: string, activity: DayActivity): Promise<void> => {
-  const day = await dayRef(tripId, localDate);
-  if (!day) return;
-  await day.ref.update({ ...activity });
-  const [lastActivityAt, lastPublicPostAt] = await Promise.all([latestFor(tripId, 'feed'), latestFor(tripId, 'public')]);
-  await getDb().collection('trip_blogs').doc(tripId).set({ lastActivityAt, lastPublicPostAt }, { merge: true });
+// Read the contents and their index rows in one transaction. The runner retries if a
+// concurrent post changes either. Two rows suffice to find the newest *other* day.
+export const refreshActivity = async (tripId: string, localDate: string, calculate: (entries: DayEntry[]) => DayActivity, onDrift?: () => void) => {
+  const db = getDb();
+  return db.runTransaction(async tx => {
+    const days = db.collection('blog_days').where('tripId', '==', tripId);
+    const day = (await tx.get(days.where('localDate', '==', localDate).limit(1))).docs[0];
+    if (!day) return calculate([]);
+    const activity = calculate(await readEntries({ tripId, localDate }, tx));
+    const blog = db.collection('trip_blogs').doc(tripId);
+    const previous = (await tx.get(blog)).data();
+    const update: Record<string, string | null> = {};
+    const fields = [['feedActivityAt','lastActivityAt'],['followersActivityAt','lastFollowersActivityAt'],['publicActivityAt','lastPublicPostAt']] as const;
+    for (const [field, aggregate] of fields) {
+      const next = activity[field];
+      const old = previous?.[aggregate] ?? null;
+      let latest = old;
+      if (!onDrift && next && (!old || next > old)) latest = next;
+      else if (onDrift || (old && day.data()[field] === old && next !== old)) {
+        const top = await tx.get(days.orderBy(field,'desc').limit(2));
+        const other = top.docs.find(d => d.id !== day.id)?.data()[field];
+        latest = other && (!next || other > next) ? other : next;
+      }
+      if (latest !== old) update[aggregate] = latest;
+    }
+    if (fields.some(([field]) => day.data()[field] !== activity[field])) {
+      onDrift?.();
+      tx.update(day.ref, { ...activity });
+    }
+    if (Object.keys(update).length) tx.set(blog, update, {merge:true});
+    return activity;
+  });
 };
 
 export const listDayDates = async (tripId: string): Promise<string[]> =>
@@ -77,11 +74,13 @@ export const listFeedDays = async (tripIds: string[], scope: ActivityScope, befo
 };
 
 /** Everything posted to one day, before anyone's access is checked. Media only once it is ready. */
-export const loadDayEntries = async (day: { tripId: string; localDate: string }): Promise<DayEntry[]> => {
+export const loadDayEntries = (day: { tripId: string; localDate: string }) => readEntries(day);
+const readEntries = async (day: { tripId: string; localDate: string }, tx?: FirebaseFirestore.Transaction): Promise<DayEntry[]> => {
   const db = getDb();
+  const read = (q: FirebaseFirestore.Query) => tx ? tx.get(q) : q.get();
   const [itemSnap, assetSnap] = await Promise.all([
-    db.collection('blog_items').where('tripId', '==', day.tripId).where('localDate', '==', day.localDate).get(),
-    db.collection('blog_media_assets').where('tripId', '==', day.tripId).where('dayDate', '==', day.localDate).get(),
+    read(db.collection('blog_items').where('tripId', '==', day.tripId).where('localDate', '==', day.localDate)),
+    read(db.collection('blog_media_assets').where('tripId', '==', day.tripId).where('dayDate', '==', day.localDate)),
   ]);
   const entries: DayEntry[] = [];
   const items = new Map(itemSnap.docs.filter((doc) => doc.data().deletedAt == null).map((doc) => [doc.id, doc.data()]));
@@ -122,7 +121,7 @@ export const listFeedTrips = async (tripIds: string[]): Promise<FeedTrip[]> => {
     const data = trip.data(), blog = blogs[i].data();
     if (!data || !blog) return [];
     return [{ tripId: trip.id, name: String(data.name ?? 'Trip'), blogTitle: blog.title ? String(blog.title) : null, startDate: blogDateOnly(data.startDate), endDate: blogDateOnly(data.endDate),
-      lastActivityAt: blog.lastActivityAt ?? null, lastPublicPostAt: blog.lastPublicPostAt ?? null }];
+      lastFollowersActivityAt: blog.lastFollowersActivityAt ?? null, lastActivityAt: blog.lastActivityAt ?? null, lastPublicPostAt: blog.lastPublicPostAt ?? null }];
   });
 };
 
@@ -135,4 +134,40 @@ export const listNotificationSubscribers = async (category: string, cursor: stri
     userIds: page.docs.map((doc) => doc.data()).filter((row) => row.inApp || row.push || row.email).map((row) => String(row.userId)),
     nextCursor: page.size === limit ? page.docs[page.size - 1].id : '',
   };
+};
+
+export const daysById = async (ids: string[]): Promise<FeedDay[]> => {
+  if (!ids.length) return [];
+  const docs = await getDb().getAll(...ids.map(id => getDb().collection('blog_days').doc(id)));
+  return docs.flatMap(doc => {
+    const data = doc.data();
+    return data ? [{ id: doc.id, tripId: String(data.tripId), localDate: String(data.localDate),
+      headline: data.headline ?? null, coverAssetId: data.coverAssetId ?? null, activityAt: data.feedActivityAt ?? '' }] : [];
+  });
+};
+
+export const authorNames = async (ids: string[]): Promise<Map<string, string>> => {
+  const names = new Map<string, string>();
+  for (const collection of ['web_users', 'users']) {
+    const missing = ids.filter(id => !names.has(id));
+    if (!missing.length) break;
+    const rows = await getDb().getAll(...missing.map(id => getDb().collection(collection).doc(id)));
+    for (const row of rows) {
+      const data = row.data(), first = String(data?.firstName ?? '').trim(), last = String(data?.lastName ?? '').trim();
+      if (first) names.set(row.id, last ? first + ' ' + last[0].toUpperCase() + '.' : first);
+    }
+  }
+  return names;
+};
+
+export const reconciliationDates = async (tripId: string, pivot: string, limit: number): Promise<string[]> => {
+  if (limit <= 0) return [];
+  const query = getDb().collection('blog_days').where('tripId','==',tripId).orderBy('localDate');
+  const page = await query.startAt(pivot).limit(limit).get();
+  const dates = page.docs.map(doc => String(doc.data().localDate));
+  if (dates.length < limit) {
+    const earlier = await query.endBefore(pivot).limit(limit - dates.length).get();
+    dates.push(...earlier.docs.map(doc => String(doc.data().localDate)));
+  }
+  return dates;
 };

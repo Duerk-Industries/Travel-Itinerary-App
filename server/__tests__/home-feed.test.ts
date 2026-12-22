@@ -75,6 +75,28 @@ describe('home feed', () => {
 
   beforeEach(() => clearHomeFeedCacheForTesting());
 
+  if (process.env.MEASURE_FEED === '1') {
+    it('measures feed reads', async () => {
+      await flag('trip_stories', true);
+      const { measureFeedReads } = await import('../scripts/measure-feed-reads');
+      await measureFeedReads(firestore(), owner.userId, String((await db.getUserById(owner.userId))?.username), tripId);
+    }, 120000);
+    return;
+  }
+
+  it('repairs stale activity once per UTC day across workers', async () => {
+    const { reconcileFeedActivity } = await import('../src/services/feedReconciliation');
+    if (isFirebase()) {
+      const row = await firestore().collection('blog_days').where('tripId','==',tripId).where('localDate','==',DAY1).get();
+      await row.docs[0].ref.update({followersActivityAt:null});
+    } else await sql('UPDATE blog_days SET followers_activity_at=NULL WHERE trip_id=$1 AND local_date=$2::date',[tripId,DAY1]);
+    const now = new Date();
+    expect(await reconcileFeedActivity([tripId],now,'first')).toBeGreaterThanOrEqual(3);
+    expect(await reconcileFeedActivity([tripId],now,'second')).toBe(0);
+    const days = await homeFeedRepository().listFeedDays([tripId],'followers',{activityAt:new Date(Date.now()+60000).toISOString()},20);
+    expect(days.map(d=>d.localDate)).toEqual([DAY2,DAY1]);
+  });
+
   it('shows each kind of viewer only the days they may see, newest first', async () => {
     expect(await dates(owner)).toEqual([DAY3, DAY2, DAY1]);
     expect(await dates(mate)).toEqual([DAY3, DAY2, DAY1]);
@@ -153,7 +175,7 @@ describe('home feed', () => {
   it('does not fill the feed with notes the app copied from the itinerary', async () => {
     const entries = await homeFeedRepository().loadDayEntries({ tripId, localDate: DAY2 });
     const { activityOf } = await import('../src/blog/dayActivity');
-    expect(activityOf(entries.map((entry) => ({ ...entry, fromItinerary: true })))).toEqual({ feedActivityAt: null, publicActivityAt: null });
+    expect(activityOf(entries.map((entry) => ({ ...entry, fromItinerary: true })))).toEqual({ feedActivityAt: null, followersActivityAt: null, publicActivityAt: null });
   });
 
   it('gives a recomputed day the same dates as posting did (the backfill)', async () => {
@@ -289,6 +311,90 @@ describe('home feed', () => {
     await post(author, DAY1, 'Posted straight away', 'public', trip.body.trip?.id ?? trip.body.id);
     expect((await feed(author)).days.map((card) => card.excerpt)).toEqual(['Posted straight away']);
   });
+
+  it.each([1,2,20])('orders hidden updates by visible time across pages of %i', async size => {
+    const privateId = await post(owner,DAY1,'Later hidden update','travelers');
+    const limits = require('../src/config/apiLimits') as typeof import('../src/config/apiLimits');
+    const real = limits.getApiCacheSetting;
+    const spy = jest.spyOn(limits,'getApiCacheSetting').mockImplementation((group,key) => {
+      if (group === 'homeFeed' && key === 'daysPerPage') return size;
+      if (group === 'homeFeed' && key === 'maxDaysCheckedPerRequest') return 2;
+      return real(group,key);
+    });
+    try {
+      let cursor = '';
+      const seen: string[] = [];
+      for (let i=0;i<6;i++) {
+        const page = await feed(follower,cursor ? {cursor} : {refresh:'1'});
+        expect(page.days.length).toBeLessThanOrEqual(size);
+        seen.push(...page.days.map(day=>day.localDate));
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+        expect(cursor.length).toBeLessThan(4096);
+        if (i===0) await request(app).get('/api/feed').query({cursor}).set(auth(mate)).expect(400);
+      }
+      expect(seen).toEqual([DAY2,DAY1]);
+    } finally { spy.mockRestore(); await remove(owner,privateId); }
+  });
+
+  it('rechecks contribution references and blocks just the selected author', async () => {
+    await flag('content_reports',true);
+    const current = await post(mate,DAY1,'Other author');
+    const contributions = (user:Account,ref:string) => request(app).get('/api/feed/contributions').set(auth(user)).query({ref});
+    const card = (await feed(blogFollower)).days[0];
+    await contributions(owner,card.contributionRef).expect(404);
+    await contributions(blogFollower,card.contributionRef+'x').expect(404);
+    const response = await contributions(blogFollower,card.contributionRef).expect(200);
+    for (const id of [tripId,owner.userId,mate.userId,current]) expect(response.text).not.toContain(id);
+    expect(response.body.people).toHaveLength(2);
+    const target = response.body.people.flatMap((person:{posts:unknown[]})=>person.posts).find((post:{label:string})=>post.label==='Other author');
+    const act = (action:string,ref:string) => request(app).post('/api/feed/'+action).set(auth(blogFollower)).send({ref,reason:'spam'});
+    await act('report',target.ref).expect(200);
+    await act('report',target.ref).expect(200);
+    await remove(mate,current);
+    await act('block',target.ref).expect(404);
+    const other = response.body.people.find((person:{name:string})=>person.name.startsWith('Olive'));
+    await act('block',other.posts[0].ref).expect(200);
+    expect(await dates(blogFollower)).toEqual([]);
+    await db.deleteUserBlock(blogFollower.userId,owner.userId);
+    clearUserBlockCacheForTesting();
+  });
+
+  it('tells apart two contributors with one name, and blocking one keeps the other\'s card', async () => {
+    const [twin, tripReader, publicReader] = [await person('Olive'), await person('Tess'), await person('Pim')];
+    const joint = await createTrip(owner, 'Joint Week');
+    await addTripMember(joint, twin.userId);
+    await followTripAs(joint, tripReader.userId);
+    for (const author of [owner, twin]) await db.createBlogFollow(publicReader.userId, author.userId);
+    await synchronizeBlogVisibility(joint);
+    await post(owner, DAY1, 'Written by the first Olive', 'public', joint);
+    await post(twin, DAY1, 'Written by the second Olive', 'public', joint);
+    const cardFor = async (user: Account) => (await feed(user)).days.find((card) => /second Olive|first Olive/.test(card.excerpt ?? ''));
+    const contributions = (user: Account, ref: string) => request(app).get('/api/feed/contributions').set(auth(user)).query({ ref });
+    // A card holding only your own posts has nothing to report or block.
+    const alone = await createTrip(twin, 'Solo Week');
+    await post(twin, DAY1, 'Only mine', 'public', alone);
+    expect((await feed(twin)).days.find((card) => card.excerpt === 'Only mine').contributionRef).toBeUndefined();
+
+    // A trip card, and a public card where both people are followed.
+    for (const reader of [tripReader, publicReader]) {
+      const card = await cardFor(reader);
+      const { people } = (await contributions(reader, card.contributionRef).expect(200)).body;
+      expect(people.map((entry: any) => entry.name)).toEqual(['Olive F.', 'Olive F.']);
+      expect(people.map((entry: any) => entry.posts.map((item: any) => item.label)).sort()).toEqual([['Written by the first Olive'], ['Written by the second Olive']]);
+      const second = people.find((entry: any) => entry.posts[0].label.includes('second')).posts[0].ref;
+      await request(app).post('/api/feed/block').set(auth(reader)).send({ ref: card.contributionRef }).expect(404); // names no one
+      await request(app).post('/api/feed/report').set(auth(reader)).send({ ref: second, reason: 'nonsense' }).expect(400);
+      await request(app).post('/api/feed/block').set(auth(reader)).send({ ref: second }).expect(200);
+      const after = await cardFor(reader);
+      expect(after.excerpt).toBe('Written by the first Olive');
+      expect((await contributions(reader, after.contributionRef).expect(200)).body.people).toHaveLength(1);
+      await request(app).post('/api/feed/report').set(auth(reader)).send({ ref: second, reason: 'spam' }).expect(404);
+    }
+    await flag('content_reports', false); await flag('user_blocking', false);
+    expect((await cardFor(tripReader)).contributionRef).toBeUndefined();
+    await flag('content_reports', true); await flag('user_blocking', true);
+  }, 60_000);
 
   it('is off without its flag', async () => {
     await flag('home_feed', false);

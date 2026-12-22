@@ -7,20 +7,25 @@ import { Router } from 'express';
 import { ApiLimitExceededError } from '../apis/usageLimiter';
 import { authenticate } from '../auth';
 import { logError } from '../logger';
-import { getHomeFeed, HomeFeedError } from '../services/homeFeedService';
+import { UserSafetyError } from '../services/userBlockService';
+import { actOnContribution, getContributions, getHomeFeed, HomeFeedError } from '../services/homeFeedService';
 import { HttpRateLimitExceededError } from '../services/httpRateLimitService';
 
 const router = Router();
 router.use(authenticate);
 
-router.get('/', async (req: any, res) => {
+const handle = (action: 'page'|'contributions'|'report'|'block') => async (req: any, res: import('express').Response) => {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
+    const userId = String(req.user.userId);
+    if (action === 'contributions') { res.json(await getContributions(userId,req.query.ref)); return; }
+    if (action !== 'page') { res.json(await actOnContribution(userId,req.body?.ref,action,req.body?.reason,req.body?.detail)); return; }
     res.json(await getHomeFeed(String(req.user?.userId ?? ''), {
       cursor: typeof req.query.cursor === 'string' ? req.query.cursor : null,
       refresh: req.query.refresh === '1',
     }));
   } catch (err) {
+    if (err instanceof UserSafetyError) { res.status(err.status).json({error:err.message}); return; }
     if (err instanceof HomeFeedError) {
       res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     } else if (err instanceof HttpRateLimitExceededError) {
@@ -33,6 +38,10 @@ router.get('/', async (req: any, res) => {
       res.status(500).json({ error: 'Unable to load your feed. Please try again.' });
     }
   }
-});
+};
+router.get('/',handle('page'));
+router.get('/contributions',handle('contributions'));
+router.post('/report',handle('report'));
+router.post('/block',handle('block'));
 
 export default router;
