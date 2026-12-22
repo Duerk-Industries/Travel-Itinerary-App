@@ -1,4 +1,4 @@
-import { resolveBlogPhotoNotification } from './blogPhotoNotificationService';
+import { canReadNotification } from './socialNotificationAccess';
 import { quietUntil } from './notificationTiming';
 import { putNotificationWork } from './notificationWorkRepository';
 import { createHash, randomUUID } from 'crypto';
@@ -7,7 +7,7 @@ import { logError, logInfo } from '../logger';
 import { getApiCacheSetting } from '../config/apiLimits';
 import { isFeatureEnabled } from './entitlementService';
 import { getNotificationPreference } from './notificationService';
-import { ensureUserCanReadTrip, getUserById } from '../db';
+import { getUserById } from '../db';
 import { sendNotificationEmail } from '../mailer';
 import { sendExpoPushNotifications } from '../apis/expoPushApi';
 import { decryptPushToken } from '../utils/pushTokenCrypto';
@@ -35,12 +35,9 @@ export const drainNotificationOutbox = async (): Promise<void> => {
 
       for (const entry of batch) {
         try {
-          if (entry.channel === 'push') {
-            await deliverPush(entry);
-          } else if (entry.channel === 'email') {
-            await deliverEmail(entry);
-          }
-          await notificationRepository().updateOutboxState(entry.id, 'sent', { leaseOwner });
+          const sent = entry.channel === 'push' ? await deliverPush(entry) : entry.channel === 'email' && await deliverEmail(entry);
+          if (!sent) logInfo('[notification-outbox] delivery suppressed');
+          await notificationRepository().updateOutboxState(entry.id, sent ? 'sent' : 'suppressed', { leaseOwner });
         } catch (err) {
           if (err instanceof NotificationDeliveryPaused) {
             await notificationRepository().updateOutboxState(entry.id, 'pending', { nextAttemptAt: new Date(err.until ?? Date.now() + 60 * 60_000), leaseOwner, lastErrorCode: 'CHANNEL_PAUSED' });
@@ -76,12 +73,7 @@ export const deliverPush = async (entry: any) => {
   if (!notification) return; // notification since pruned/deleted — nothing left to deliver
 
   const userId = String(notification.user_id ?? notification.userId ?? '');
-  const tripId = notification.trip_id ?? notification.tripId;
-  if (tripId && !(await ensureUserCanReadTrip(String(tripId), userId))) return;
-  if (notification.category === 'blog_photos_added') {
-    const ids = Array.isArray(notification.payload?.photoAssetIds) ? notification.payload.photoAssetIds : [];
-    if (!tripId || !(await resolveBlogPhotoNotification(userId, String(tripId), ids))) return;
-  }
+  if (!(await canReadNotification(notification, userId, 'deliver'))) return false;
   const preference = await getNotificationPreference(userId, notification.category);
   if (!preference.push) return;
   const until = quietUntil(preference.quietTiming);
@@ -124,6 +116,7 @@ export const deliverPush = async (entry: any) => {
     }
   }));
   if (tickets.some(ticket => !ticket || (ticket.status === 'error' && ticket.details?.error !== 'DeviceNotRegistered'))) throw new Error('PUSH_RETRY_REQUIRED');
+  return true;
 };
 
 export const deliverEmail = async (entry: any) => {
@@ -131,12 +124,7 @@ export const deliverEmail = async (entry: any) => {
   if (!notification) return;
 
   const userId = String(notification.user_id ?? notification.userId ?? '');
-  const tripId = notification.trip_id ?? notification.tripId;
-  if (tripId && !(await ensureUserCanReadTrip(String(tripId), userId))) return;
-  if (notification.category === 'blog_photos_added') {
-    const ids = Array.isArray(notification.payload?.photoAssetIds) ? notification.payload.photoAssetIds : [];
-    if (!tripId || !(await resolveBlogPhotoNotification(userId, String(tripId), ids))) return;
-  }
+  if (!(await canReadNotification(notification, userId, 'deliver'))) return false;
   const preference = await getNotificationPreference(userId, notification.category);
   if (!preference.email) return;
   if (!(await isFeatureEnabled('notifications_email', userId))) throw new NotificationDeliveryPaused('Email delivery is paused');
@@ -151,4 +139,5 @@ export const deliverEmail = async (entry: any) => {
     String(notification.body ?? ''),
     notification.category === 'blog_photos_added' ? `/?notificationId=${encodeURIComponent(String(notification.id))}` : notification.deep_link ?? notification.deepLink ?? null
   );
+  return true;
 };

@@ -22,7 +22,7 @@ import { hideCommentAsModerator, unhideCommentAsModerator } from './blogModerati
 import { isFeatureEnabled } from './entitlementService';
 import { reserveContentReportRateLimit } from './httpRateLimitService';
 import { resolveActorMembership, resolveComment, resolveEngagementTarget } from './blogEngagementService';
-import { getStoryForModeration, getVisibleStory, setStoryHidden, StoryError } from './storyService';
+import { keptStoryPhotos, getStoryForModeration, getVisibleStory, setStoryHidden, StoryError } from './storyService';
 import { displayNameForUserId, findUserForSafety, UserSafetyError } from './userBlockService';
 
 export const CONTENT_REPORT_TARGET_KINDS: ContentReportTargetKind[] = ['comment', 'item', 'asset', 'story', 'user'];
@@ -191,7 +191,12 @@ const buildPreview = async (kind: ContentReportTargetKind, targetId: string, tar
     }
     if (kind === 'story') {
       const found = await getStoryForModeration(targetId);
-      if (!found) return { text: null, imageUrl: null, status: 'missing' };
+      if (!found) {
+        const copies = await keptStoryPhotos(targetId);
+        if (!copies.length) return { text: null, imageUrl: null, status: 'missing' };
+        const urls = await Promise.all(copies.map(photo => createBlogReadUrl(blogRenditionKey(photo.authorUserId, photo.id, 'thumb.jpg'), { verifyExists: false })));
+        return { text: 'Photos kept in the trip blog', imageUrl: urls[0], moreImageUrls: urls.slice(1).filter((url): url is string => !!url), status: copies.every(photo => photo.hidden) ? 'hidden' : 'visible' };
+      }
       const count = found.story.photos.length;
       return { text: [found.story.caption, count > 1 ? `${count} photos` : null].filter(Boolean).join(' · ') || null, imageUrl: found.imageUrls[0] ?? null, moreImageUrls: found.imageUrls.slice(1), status: found.story.hidden ? 'hidden' : 'visible' };
     }

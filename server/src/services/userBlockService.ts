@@ -65,11 +65,11 @@ export const displayNameForUserId = async (userId: string | null | undefined): P
 };
 
 /** Everyone this person blocked or was blocked by. Empty when blocking is switched off. */
-export const getBlockedUserIds = async (userId: string | null | undefined): Promise<Set<string>> => {
+export const getBlockedUserIds = async (userId: string | null | undefined, fresh = false): Promise<Set<string>> => {
   if (!userId) return new Set();
   if (!(await isFeatureEnabled('user_blocking'))) return new Set();
   const cached = relationCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) return cached.ids;
+  if (!fresh && cached && cached.expiresAt > Date.now()) return cached.ids;
   const { blocked, blockedBy } = await listBlockRelations(userId);
   const ids = new Set([...blocked, ...blockedBy]);
   relationCache.set(userId, { ids, expiresAt: Date.now() + RELATION_TTL_MS });

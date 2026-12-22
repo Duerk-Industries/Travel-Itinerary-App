@@ -8,11 +8,12 @@ import sharp from 'sharp';
 // Storage is a map in memory, so the tests can see exactly which files are left.
 const files = new Map<string, Buffer>();
 const failing = new Set<string>();
+const mockLinkEnds: number[] = [];
 let signUploads = true;
 jest.mock('../src/services/blogStorageClient', () => ({
   ...jest.requireActual('../src/services/blogStorageClient'),
   createBlogUploadUrl: async (key: string) => (signUploads ? `https://storage.test/put/${key}` : null),
-  createBlogReadUrl: async (key: string) => `https://storage.test/get/${key}`,
+  createBlogReadUrl: async (key: string, options?: { expiresAt?: number }) => { if (options?.expiresAt) mockLinkEnds.push(options.expiresAt); return `https://storage.test/get/${key}`; },
   objectExists: async (key: string) => files.has(key),
   downloadBlogObject: async (key: string, to: string) => { fs.writeFileSync(to, files.get(key)!); },
   uploadBlogObject: async (key: string, from: string) => { files.set(key, fs.readFileSync(from)); },
@@ -187,6 +188,21 @@ describe('stories', () => {
     fs.rmSync(dir, { recursive: true });
   });
 
+  it('gives out photo links for an hour at most, and never past the end of the Story', async () => {
+    const { id } = await post(owner);
+    mockLinkEnds.length = 0;
+    await row(mate);
+    expect(mockLinkEnds.length).toBeGreaterThan(0);
+    for (const end of mockLinkEnds) { expect(end).toBeLessThanOrEqual(Date.now() + HOUR); expect(end).toBeGreaterThan(Date.now() + HOUR - 60_000); }
+    const soon = new Date(Date.now() + 10 * 60_000).toISOString();
+    if (isFirebase()) await firestore().collection('stories').doc(id).update({ expiresAt: soon });
+    else await sql('UPDATE stories SET expires_at = $2 WHERE id = $1', [id, soon]);
+    mockLinkEnds.length = 0;
+    await row(mate);
+    expect(new Set(mockLinkEnds)).toEqual(new Set([Date.parse(soon)]));
+    await remove(owner, id);
+  });
+
   it('checks what is posted, and by whom', async () => {
     for (const [body, status] of [
       [{ audience: ['travelers'] }, 400], [{ audience: undefined }, 400], [{ localDate: day(5) }, 400], [{ localDate: 'soon' }, 400], [{ caption: 'x'.repeat(201) }, 400], [{ photos: [] }, 400],
@@ -325,8 +341,13 @@ describe('stories', () => {
     await resolveReportedTarget({ userId: mate.userId }, { targetKind: 'story', targetId: id, action: 'restore', reason: 'test' });
     expect(await seen(mate)).toEqual([id]);
     expect(await followerMedia()).toContain(photoIds[0]);
-    await remove(owner, id);
-    await expect(resolveReportedTarget({ userId: mate.userId }, { targetKind: 'story', targetId: id, action: 'hide', reason: 'test' })).rejects.toThrow('expired');
+    await expire(id);
+    await runStoryExpiryJob();
+    expect(await stored(id)).toBeFalsy();
+    await resolveReportedTarget({ userId: mate.userId }, { targetKind: 'story', targetId: id, action: 'hide', reason: 'expired' });
+    expect(await followerMedia()).not.toContain(photoIds[0]);
+    await resolveReportedTarget({ userId: mate.userId }, { targetKind: 'story', targetId: id, action: 'restore', reason: 'expired' });
+    expect(await followerMedia()).toContain(photoIds[0]);
   });
 
   it('cleans up after a deleted account', async () => {

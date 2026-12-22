@@ -111,11 +111,11 @@ export const updatePreferences = async (userId: string, prefs: any[]): Promise<v
 };
 
 export const claimOutboxBatch = async (leaseOwner: string, batchSize: number, leaseSeconds: number): Promise<any[]> => {
-  const candidates = await queryBlog(`SELECT id FROM notification_outbox WHERE state IN ('pending','leased') AND next_attempt_at <= NOW() AND (lease_expires_at IS NULL OR lease_expires_at < NOW()) ORDER BY next_attempt_at,created_at LIMIT $1`, [Math.min(50,batchSize)]);
+  const candidates = await queryBlog(`SELECT id FROM notification_outbox WHERE state IN ('pending','leased') AND next_attempt_at <= $2 AND (lease_expires_at IS NULL OR lease_expires_at < $2) ORDER BY next_attempt_at,created_at LIMIT $1`, [Math.min(50,batchSize),new Date()]);
   const claimed: any[] = [];
   for (const candidate of candidates.rows) {
     const result = await queryBlog(`UPDATE notification_outbox SET state='leased',lease_owner=$2,lease_expires_at=$3,updated_at=NOW()
-      WHERE id=$1 AND state IN ('pending','leased') AND (lease_expires_at IS NULL OR lease_expires_at < NOW()) RETURNING *`, [candidate.id,leaseOwner,new Date(Date.now()+leaseSeconds*1000)]);
+      WHERE id=$1 AND state IN ('pending','leased') AND (lease_expires_at IS NULL OR lease_expires_at < $4) RETURNING *`, [candidate.id,leaseOwner,new Date(Date.now()+leaseSeconds*1000),new Date()]);
     claimed.push(...result.rows);
   }
   return claimed;

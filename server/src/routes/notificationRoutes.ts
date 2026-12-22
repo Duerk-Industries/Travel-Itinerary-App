@@ -3,6 +3,7 @@ import { validTimezone } from '../services/notificationTiming';
 import { Router, type Request, type Response, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../auth';
+import { canReadNotification } from '../services/socialNotificationAccess';
 import { ensureUserCanReadTrip, getActivityById } from '../db';
 import { notificationRepository } from '../services/notificationRepository';
 import { DEFAULT_PREFERENCES, getNotificationPreference } from '../services/notificationService';
@@ -33,7 +34,7 @@ router.get('/', safe(async (req, res) => {
   const rows = await repository.listNotifications(owner(req), { ...query.data, unreadOnly: query.data.unreadOnly === 'true' });
   const notifications = await Promise.all(rows.map(async row => {
     const notification = normalize(row);
-    if (notification.tripId && !(await ensureUserCanReadTrip(notification.tripId, owner(req)))) return { ...notification, title: 'Update unavailable', body: 'You no longer have access to this trip.', tripId: null };
+    if (!(await canReadNotification(row, owner(req), 'list'))) return { ...notification, title: 'Update unavailable', body: 'This update is no longer available.', tripId: null };
     return notification;
   }));
   res.json({ notifications, unreadCount: await repository.getUnreadCount(owner(req)),
@@ -70,6 +71,7 @@ router.get('/:id/open', safe(async (req, res) => {
   if (!row || (row.userId ?? row.user_id) !== owner(req)) { res.status(404).json({ error: 'Update unavailable.' }); return; }
   const tripId = row.tripId ?? row.trip_id;
   if (tripId && !(await ensureUserCanReadTrip(String(tripId), owner(req)))) { res.status(403).json({ error: 'You no longer have access to this trip.' }); return; }
+  if (!(await canReadNotification(row, owner(req), 'open'))) { res.status(404).json({ error: 'Update unavailable.' }); return; }
   if (row.category === 'blog_photos_added') {
     const ids = Array.isArray(row.payload?.photoAssetIds) ? row.payload.photoAssetIds.filter((value: unknown): value is string => typeof value === 'string') : [];
     const target = tripId ? await resolveBlogPhotoNotification(owner(req), String(tripId), ids) : null;

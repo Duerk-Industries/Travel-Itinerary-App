@@ -226,3 +226,41 @@ jobs:
           npm ci --no-workspaces --no-audit --no-fund
         env:
           HUSKY: 0
+
+  social-firestore:
+    name: Social visibility and Firestore rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --no-audit --no-fund
+      - run: npm install -g firebase-tools@15.24.0
+      - name: Test isolated emulator projects
+        run: >-
+          firebase emulators:exec --project demo-server-tests --only auth,firestore
+          "npm --prefix server run test:firestore -- __tests__/visibility-matrix.test.ts __tests__/home-feed.test.ts __tests__/stories.test.ts __tests__/userSafety.test.ts __tests__/blog-audience-lists.test.ts __tests__/blog-follows.test.ts __tests__/saved-places.test.ts __tests__/notification-outbox-delivery.test.ts __tests__/blog-photo-engagement.test.ts __tests__/firestoreIndexes.test.ts __tests__/blog-storage-read-url.test.ts
+          && npm --prefix server run test:firestore-rules
+          && cd server && npx tsx scripts/measure-feed-reads.ts"
+
+  social-browser:
+    name: Social browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node node_modules/@playwright/test/cli.js test app/e2e/home-feed.test.ts app/e2e/stories.test.ts app/e2e/blog-photo-engagement.test.ts --workers=1 --reporter=list
+        env:
+          STARTUP_FORCE_ENABLE_FEATURE_FLAGS: user_blocking,content_reports,blog_following,blog_audience_lists,home_feed,trip_stories,trip_blog,trip_blog_photo_uploads,trip_blog_public_sharing,trip_blog_social_layer,trip_blog_comments,trip_blog_reactions,trip_blog_mentions
+          REQUIRE_SOCIAL_E2E: '1'

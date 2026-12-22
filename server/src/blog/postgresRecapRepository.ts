@@ -125,7 +125,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
          JOIN blog_items i ON i.id = ia.item_id
          LEFT JOIN blog_engagement_counters c ON c.target_kind = 'asset' AND c.target_id = a.id
             AND c.audience IN (${visible})
-        WHERE a.trip_id = $1 AND a.state = 'ready' AND i.deleted_at IS NULL AND i.audience IN (${visible})
+        WHERE a.trip_id = $1 AND a.state = 'ready' AND a.moderation_state <> 'blocked' AND i.deleted_at IS NULL AND i.audience IN (${visible})
         GROUP BY a.id, a.media_kind_key, a.caption, a.alt_text, a.uploader_user_id`,
       [tripId]
     ),
@@ -152,7 +152,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
          JOIN blog_items i ON i.id = ia.item_id
          LEFT JOIN users u ON u.id = a.uploader_user_id
          LEFT JOIN web_users wu ON wu.id = a.uploader_user_id
-        WHERE a.trip_id = $1 AND a.state = 'ready' AND a.media_kind_key = 'photo'
+        WHERE a.trip_id = $1 AND a.state = 'ready' AND a.moderation_state <> 'blocked' AND a.media_kind_key = 'photo'
           AND i.deleted_at IS NULL AND i.audience IN (${visible})
         GROUP BY a.uploader_user_id, u.first_name, u.last_name, u.email, wu.first_name, wu.last_name, wu.email
         ORDER BY photo_count DESC, display_name ASC LIMIT 1`,

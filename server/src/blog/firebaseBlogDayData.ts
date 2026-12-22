@@ -170,7 +170,7 @@ export const getBlogAssetTarget = async (assetId: string): Promise<FirebaseEngag
   const assetDoc = await db.collection('blog_media_assets').doc(assetId).get();
   if (!assetDoc.exists) return null;
   const assetData = assetDoc.data() as any;
-  if (assetData.state !== 'ready') return null;
+  if (assetData.state !== 'ready' || assetData.moderationState === 'blocked') return null;
   const itemDoc = await db.collection('blog_items').doc(String(assetData.blogItemId)).get();
   if (!itemDoc.exists) return null;
   const itemData = itemDoc.data() as any;

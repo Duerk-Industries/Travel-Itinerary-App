@@ -13,11 +13,13 @@ import { blogRepository } from '../blog/repository';
 import { canViewItem, engagementAudiences, PUBLIC_VIEWER, viewerKey, viewerWithMembership, type BlogViewer } from '../blog/viewerAccess';
 import { reserveApiUsageOrThrow } from '../apis/usageLimiter';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { logError } from '../logger';
-import { isBlogFollowingEnabled, listPublicTravelers, publicNameFor } from './blogFollowService';
+import { logError, logInfo } from '../logger';
+import { isBlogFollowingEnabled, listPublicTravelers } from './blogFollowService';
 import { blogRenditionKey, createBlogReadUrl } from './blogStorageClient';
 import { evaluateBlogVisibility } from './blogVisibilityService';
 import { isFeatureEnabled } from './entitlementService';
+import { blockUser, getBlockedUserIds } from './userBlockService';
+import { reportContent, isContentReportReason } from './contentReportService';
 import { reserveHomeFeedRateLimit } from './httpRateLimitService';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'crypto';
 import { getAuthSecret } from '../authConfig';
@@ -51,6 +53,7 @@ export type FeedCard = {
   /** For blog cards: the public page. */
   publicPath: string | null;
   engagement: BlogEngagementSummary | null;
+  contributionRef?: string;
 };
 export type FeedPage = { days: FeedCard[]; nextCursor: string | null };
 
@@ -58,6 +61,8 @@ const setting = (key: string, fallback: number): number => {
   const value = Number(getApiCacheSetting('homeFeed', key));
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
+const scopeOf = (source: FeedSource): ActivityScope => source === 'blog' ? 'public' :
+  source === 'follower' && getApiCacheSetting('homeFeed','useFollowersActivity') === 1 ? 'followers' : 'feed';
 const DAY_MS = 86_400_000;
 const EXCERPT_LENGTH = 220;
 
@@ -99,7 +104,7 @@ const activeTrips = async (userId: string, followed: ReadonlySet<string>, now: D
   const since = new Date(now.getTime() - setting('activeWindowDays', 30) * DAY_MS).toISOString();
   return (await homeFeedRepository().listFeedTrips([...withAccess, ...blogOnly]))
     .map((trip) => ({ ...trip, source: sources.get(trip.tripId)! }))
-    .map((trip) => ({ trip, latest: trip.source === 'blog' ? trip.lastPublicPostAt : trip.lastActivityAt }))
+    .map((trip) => ({ trip, latest: trip.source === 'blog' ? trip.lastPublicPostAt : scopeOf(trip.source) === 'followers' ? trip.lastFollowersActivityAt : trip.lastActivityAt }))
     .filter(({ trip, latest }) => latest && (latest >= since || Boolean(trip.startDate && trip.endDate && trip.startDate <= today && today <= trip.endDate)))
     .sort((a, b) => b.latest!.localeCompare(a.latest!))
     .slice(0, maxTrips)
@@ -114,9 +119,9 @@ type PublicTrip = { path: string; people: string[] };
 const publicTripFor = async (tripId: string, userId: string, followed: ReadonlySet<string>): Promise<PublicTrip | null> => {
   const context = await loadBlogVisibilityContext(tripId);
   if (!context?.members.some((member) => followed.has(member.userId))) return null;
-  if (!(await evaluateBlogVisibility(tripId)).isPublic) return null;
+  if (!(await evaluateBlogVisibility(tripId,new Date(),context)).isPublic) return null;
   const path = await blogRepository().getPublicPath(tripId);
-  return path ? { path, people: (await listPublicTravelers(tripId, userId)).map((person) => person.displayName) } : null;
+  return path ? { path, people: (await listPublicTravelers(tripId, userId, context)).map((person) => person.displayName) } : null;
 };
 
 const plainText = (body: string): string =>
@@ -126,7 +131,7 @@ const excerptOf = (entries: DayEntry[]): string | null => {
   return !text ? null : text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH).trimEnd()}…` : text;
 };
 
-type Draft = Omit<FeedCard, 'coverUrl' | 'people' | 'engagement'> & { day: FeedDay; cover: DayEntry | null; authorIds: string[]; publicTrip: PublicTrip | null };
+type Draft = Omit<FeedCard, 'coverUrl' | 'people' | 'engagement'> & { day: FeedDay; cover: DayEntry | null; actionable: boolean; authorIds: string[]; publicTrip: PublicTrip | null };
 
 const draftCard = async (day: FeedDay, trip: SourceTrip, viewer: BlogViewer, publicTrip: PublicTrip | null): Promise<Draft | null> => {
   const isBlog = trip.source === 'blog';
@@ -148,7 +153,8 @@ const draftCard = async (day: FeedDay, trip: SourceTrip, viewer: BlogViewer, pub
     excerpt: excerptOf(posted) ?? excerptOf(visible),
     coverAlt: cover?.altText ?? null,
     photoCount: photos.length,
-    authorIds: [...new Set(posted.map((entry) => entry.authorUserId).filter((id): id is string => Boolean(id)))],
+    actionable: posted.some(entry => (entry.kind === 'text' || entry.mediaKind === 'photo') && Boolean(entry.uploaderUserId ?? entry.authorUserId) && (entry.uploaderUserId ?? entry.authorUserId) !== viewer.userId),
+    authorIds: [...new Set(posted.map((entry) => entry.uploaderUserId ?? entry.authorUserId).filter((id): id is string => Boolean(id)))],
     // Of what this viewer can see, not of the day: a later hidden post must not show in the time.
     postedAt: posted.reduce((latest, entry) => (entry.postedAt > latest ? entry.postedAt : latest), ''),
     tripId: isBlog ? null : trip.tripId,
@@ -174,124 +180,225 @@ const engagementFor = async (userId: string, drafts: Draft[]): Promise<Map<strin
 };
 
 const finishCards = async (userId: string, drafts: Draft[]): Promise<FeedCard[]> => {
-  const names = new Map<string, Promise<string>>();
-  const nameOf = (id: string) => {
-    if (!names.has(id)) names.set(id, publicNameFor(id, 'A traveler'));
-    return names.get(id)!;
-  };
-  const [engagement, coverUrls, people] = await Promise.all([
+  const ids = [...new Set(drafts.filter(d => !d.publicTrip).flatMap(d => d.authorIds))];
+  const [reports, blocking] = await Promise.all([isFeatureEnabled('content_reports'), isFeatureEnabled('user_blocking')]);
+  const [engagement, coverUrls, names] = await Promise.all([
     engagementFor(userId, drafts),
     Promise.all(drafts.map(({ cover }) => (cover?.assetId && cover.uploaderUserId ? createBlogReadUrl(blogRenditionKey(cover.uploaderUserId, cover.assetId, 'thumb.jpg')) : null))),
-    Promise.all(drafts.map((draft) => draft.publicTrip?.people ?? Promise.all(draft.authorIds.map(nameOf)))),
+    homeFeedRepository().authorNames(ids),
   ]);
-  return drafts.map(({ day: _day, cover: _cover, authorIds: _authorIds, publicTrip: _publicTrip, ...card }, i) => ({
-    ...card, coverUrl: coverUrls[i], people: people[i], engagement: engagement.get(card.id) ?? null,
+  return drafts.map(({ day: _day, actionable, cover: _cover, authorIds: _authorIds, publicTrip: _publicTrip, ...card }, i) => ({
+    ...card, coverUrl: coverUrls[i], people: _publicTrip?.people ?? _authorIds.map(id => names.get(id) ?? 'A traveler'),
+    contributionRef: (reports || blocking) && actionable
+      ? seal(userId,{v:3,exp:Date.now()+3600000,day:_day.id}) : undefined, engagement: engagement.get(card.id) ?? null,
   }));
 };
-
-/** Reads one page of days and keeps the ones this viewer may see. */
-const readDrafts = async (userId: string, trips: SourceTrip[], viewers: Viewers, followed: ReadonlySet<string>, before: FeedPosition, limit: number,
-  publicTrips: Map<string, Promise<PublicTrip | null>>, cacheKey?: string): Promise<{ drafts: Draft[]; nextBefore: FeedPosition | null }> => {
-  const byId = new Map(trips.map((trip) => [trip.tripId, trip]));
-  const days = (scope: ActivityScope) => {
-    const ids = trips.filter((trip) => (trip.source === 'blog') === (scope === 'public')).map((trip) => trip.tripId);
-    return ids.length ? homeFeedRepository().listFeedDays(ids, scope, before, limit) : Promise.resolve([]);
-  };
-  // Cache only day candidates. Never reuse a previous authorization decision or excerpt.
-  const cached = cacheKey ? firstPages.get(cacheKey) : undefined;
-  let page: FeedDay[];
-  if (cached && cached.expiresAt > Date.now()) {
-    page = cached.days;
-  } else {
-    page = (await Promise.all([days('feed'), days('public')])).flat().sort(compareFeedDays).slice(0, limit);
-    if (cacheKey) {
-      if (firstPages.size >= MAX_CACHED) firstPages.clear();
-      firstPages.set(cacheKey, { expiresAt: Date.now() + setting('firstPageCacheSeconds', 60) * 1000, days: page });
-    }
-  }
-  const drafts = await Promise.all(page.map(async (day) => {
-    const trip = byId.get(day.tripId)!;
-    try {
-      let publicTrip: PublicTrip | null = null;
-      if (trip.source === 'blog') {
-        if (!publicTrips.has(day.tripId)) publicTrips.set(day.tripId, publicTripFor(day.tripId, userId, followed));
-        publicTrip = await publicTrips.get(day.tripId)!;
-        if (!publicTrip) return null;
-      }
-      return await draftCard(day, trip, viewers[trip.source], publicTrip);
-    } catch (err) {
-      logError(`[home-feed] could not read day ${day.id}`, err);
-      return null;
-    }
-  }));
-  return { drafts: drafts.filter((draft): draft is Draft => Boolean(draft)), nextBefore: page.length >= limit ? page[page.length - 1] : null };
-};
-
-// ---- Pages ----------------------------------------------------------------------------------
 
 const MAX_CACHED = 1000;
 const firstPages = new Map<string, { expiresAt: number; days: FeedDay[] }>();
 export const clearHomeFeedCacheForTesting = (): void => firstPages.clear();
 
-// The boundary may belong to a private day. Keep both its timestamp and id opaque.
+const reserveReads = (units: number) => reserveApiUsageOrThrow({
+  provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units, requireConfiguredLimit: true,
+});
+
+type Continuation = { v: 2; exp: number; b: FeedPosition | null; h: [string, number][] };
+type Reference = { v: 3; exp: number; day: string; author?: string; kind?: 'item' | 'asset'; target?: string };
 const cursorKey = (userId: string) => createHmac('sha256', getAuthSecret()).update('home-feed:' + userId).digest();
-const encodeCursor = (userId: string, { activityAt, id }: FeedPosition): string => {
+const seal = (userId: string, value: Continuation | Reference): string => {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', cursorKey(userId), iv);
-  const body = cipher.update(JSON.stringify({ activityAt, id }));
+  const body = cipher.update(JSON.stringify(value));
   return Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()]).toString('base64url');
 };
 
-const parseCursor = (userId: string, cursor?: string | null): FeedPosition | null => {
-  if (!cursor) return null;
-  // Accept timestamp-only cursors from older clients.
-  if (/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(cursor) && Number.isFinite(Date.parse(cursor))) {
-    return { activityAt: new Date(cursor).toISOString() };
-  }
-  try {
-    const bytes = Buffer.from(cursor, 'base64url');
-    const decipher = createDecipheriv('aes-256-gcm', cursorKey(userId), bytes.subarray(0, 12));
-    decipher.setAuthTag(bytes.subarray(-16));
-    return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString());
-  } catch {
-    throw new HomeFeedError('Invalid cursor', 400);
-  }
+const unseal = (userId: string, token: string): Continuation | Reference | (FeedPosition & { v?: undefined }) => {
+  if (token.length > 4096) throw Error('Too long');
+  const bytes = Buffer.from(token, 'base64url');
+  if (bytes.toString('base64url') !== token) throw Error('Invalid encoding');
+  const decipher = createDecipheriv('aes-256-gcm', cursorKey(userId), bytes.subarray(0, 12));
+  decipher.setAuthTag(bytes.subarray(-16));
+  const value = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString());
+  if (value.v && !(value.exp > Date.now())) throw Error('Expired');
+  return value;
 };
+
+const parseCursor = (userId: string, token: string | undefined | null, now: Date): Continuation => {
+  const start: Continuation = { v: 2, exp: now.getTime()+DAY_MS, b: {activityAt: new Date(now.getTime()+60000).toISOString()}, h: [] };
+  if (!token) return start;
+  try {
+    if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(token)) return {...start,b:{activityAt:new Date(token).toISOString()}};
+    const value = unseal(userId, token);
+    if (value.v === 2) return value;
+    if (!value.v && value.activityAt) return {...start,b:value};
+  } catch { /* A malformed or stale cursor requires a fresh page. */ }
+  throw new HomeFeedError('Invalid cursor',400,'INVALID_CURSOR');
+};
+
+const listCandidates = async (trips: SourceTrip[], before: FeedPosition, limit: number, key?: string): Promise<FeedDay[]> => {
+  const cached = key && firstPages.get(key);
+  if (key && cached && cached.expiresAt > Date.now()) {
+    firstPages.delete(key);
+    firstPages.set(key,cached);
+    return cached.days;
+  }
+  const days = async (scope: ActivityScope) => {
+    const ids = trips.filter(t => scopeOf(t.source) === scope).map(t => t.tripId);
+    return ids.length ? homeFeedRepository().listFeedDays(ids, scope, before, limit) : [];
+  };
+  const page = (await Promise.all([days('feed'), days('followers'), days('public')])).flat().sort(compareFeedDays).slice(0,limit);
+  if (key) {
+    if (firstPages.size >= MAX_CACHED) {
+      for (const [id, row] of firstPages) if (row.expiresAt <= Date.now()) firstPages.delete(id);
+      if (firstPages.size >= MAX_CACHED) firstPages.delete(firstPages.keys().next().value!);
+    }
+    firstPages.set(key,{expiresAt:Date.now()+setting('firstPageCacheSeconds',60)*1000,days:page});
+  }
+  return page;
+};
+
+const rank = (draft: Draft): FeedDay => ({ ...draft.day, activityAt: draft.postedAt });
+const ordered = (a: Draft,b: Draft) => compareFeedDays(rank(a),rank(b));
+
+async function scan(userId: string, now: Date, cursor: Continuation, options: { first?: boolean; refresh?: boolean; since?: string } = {}) {
+  const digest = Boolean(options.since);
+  await reserveReads(60);
+  const viewers = await loadViewers(userId);
+  const followed = await followedPeople(userId,viewers.traveler.blockedIds);
+  const trips = (await activeTrips(userId,followed,now)).filter(t => !digest || t.source !== 'traveler');
+  const byId = new Map(trips.map(t => [t.tripId,t]));
+  const limit = digest ? 20 : setting('daysPerPage',20);
+  const cap = setting('maxDaysCheckedPerRequest',60);
+  const key = options.first ? JSON.stringify([userId,limit,cap,viewerKey(viewers.follower),trips.map(t=>[t.tripId,scopeOf(t.source)]).sort()]) : undefined;
+  if (key && options.refresh) firstPages.delete(key);
+  const pending = new Map<string,Draft>();
+  const known = new Map<string,Promise<PublicTrip|null>>();
+  const read = async (days: FeedDay[]) => {
+    await Promise.all(days.map(day => (async () => {
+      const trip = byId.get(day.tripId);
+      if (!trip) return;
+      let publicTrip: PublicTrip|null = null;
+      if (trip.source === 'blog') {
+        if (!known.has(day.tripId)) known.set(day.tripId,publicTripFor(day.tripId,userId,followed));
+        publicTrip = await known.get(day.tripId)!;
+        if (!publicTrip) return;
+      }
+      const draft = await draftCard(day,trip,viewers[trip.source],publicTrip);
+      pending.delete(day.id);
+      if (draft && (!options.since || draft.postedAt >= options.since)) pending.set(day.id,draft);
+    })().catch(err => {
+      // One unreadable day must not take the whole feed down. It is left out, never shown unchecked.
+      pending.delete(day.id);
+      logError(`[home-feed] could not read day ${day.id}`,err);
+    })));
+  };
+  let before = cursor.b;
+  let scanned = cursor.h.length;
+  await reserveReads(2*followed.size + 8*trips.length + 8*scanned + 1);
+  if (scanned) await read(await homeFeedRepository().daysById(cursor.h.map(([id])=>id)));
+  let sorted = [...pending.values()].sort(ordered);
+  let batch = 0;
+  while (before && scanned < cap) {
+    // No unread day can have a visible time later than its stored upper bound.
+    if (sorted.length >= limit && (digest || compareFeedDays(rank(sorted[limit-1]),{...sorted[limit-1].day,...before}) <= 0)) break;
+    const size = Math.min(Math.max(limit, 5),cap-scanned,40+limit-sorted.length);
+    if (size <= 0) break;
+    await reserveReads(size*9);
+    const days = await listCandidates(trips,before,size,batch++ === 0 ? key : undefined);
+    scanned += days.length;
+    await read(days);
+    const last = days[days.length-1];
+    before = days.length < size || (options.since && last.activityAt < options.since) ? null : {activityAt:last.activityAt,id:last.id};
+    sorted = [...pending.values()].sort(ordered);
+  }
+  if (digest) return {drafts:sorted.slice(0,limit), nextCursor:null};
+  const safe = before ? sorted.filter(d=>compareFeedDays(rank(d),{...d.day,...before})<=0).length : sorted.length;
+  const maxHeld = Math.min(40, Math.max(0,cap-1));
+  const emit = Math.min(limit, Math.max(safe, sorted.length-maxHeld));
+  if (emit > safe) logInfo('[home-feed] held day overflow');
+  const held = sorted.slice(emit);
+  const nextCursor = before || held.length ? seal(userId,{...cursor,b:before,h:held.map(d=>[d.day.id,Date.parse(d.postedAt)])}) : null;
+  if (!emit && nextCursor) logInfo('[home-feed] empty page with continuation');
+  return {drafts:sorted.slice(0,emit),nextCursor};
+}
 
 export const getHomeFeed = async (userId: string, options: { cursor?: string | null; refresh?: boolean } = {}): Promise<FeedPage> => {
-  if (!(await isHomeFeedEnabled())) throw new HomeFeedError('Not found', 404, 'FEATURE_DISABLED');
-  const cursor = parseCursor(userId, options.cursor);
-  await reserveHomeFeedRateLimit(userId);
+  if (!(await isHomeFeedEnabled())) throw new HomeFeedError('Not found',404,'FEATURE_DISABLED');
   const now = new Date();
-  const viewers = await loadViewers(userId);
-
-  await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_DOCUMENT_READ', requireConfiguredLimit: true });
-  await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units: 20, requireConfiguredLimit: true });
-  const followed = await followedPeople(userId, viewers.traveler.blockedIds);
-  const trips = await activeTrips(userId, followed, now);
-  const limit = setting('daysPerPage', 20);
-  const cacheKey = JSON.stringify([userId, limit, viewerKey(viewers.follower), trips.map(t => [t.tripId, t.source]).sort()]);
-  if (options.refresh) firstPages.delete(cacheKey);
-  const drafts: Draft[] = [];
-  const publicTrips = new Map<string, Promise<PublicTrip | null>>();
-  // Just ahead of now: a post saved in this same millisecond still belongs on the first page.
-  let before: FeedPosition | null = cursor ?? { activityAt: new Date(now.getTime() + 60_000).toISOString() };
-  // Days the viewer can't see leave gaps, so read a little further, but never without a limit.
-  for (let read = 0; read < 3 && before && drafts.length < limit / 2; read += 1) {
-    const result = await readDrafts(userId, trips, viewers, followed, before, limit - drafts.length, publicTrips, !cursor && !read ? cacheKey : undefined);
-    drafts.push(...result.drafts);
-    before = result.nextBefore;
-  }
-  drafts.sort((a, b) => b.postedAt.localeCompare(a.postedAt));
-  return { days: await finishCards(userId, drafts), nextCursor: before ? encodeCursor(userId, before) : null };
+  const cursor = parseCursor(userId,options.cursor,now);
+  await reserveHomeFeedRateLimit(userId);
+  await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_API',caller:'BLOG_DOCUMENT_READ',requireConfiguredLimit:true});
+  const result = await scan(userId,now,cursor,{first:!options.cursor,refresh:options.refresh});
+  return {days:await finishCards(userId,result.drafts),nextCursor:result.nextCursor};
 };
 
-/** For the daily summary: days with something new for this person, on trips and blogs they follow (not their own trips). Stops at 20. */
 export const countNewFollowedDays = async (userId: string, since: string, until: string): Promise<number> => {
-  const viewers = await loadViewers(userId);
-  const followed = await followedPeople(userId, viewers.traveler.blockedIds);
-  const trips = (await activeTrips(userId, followed, new Date(until))).filter((trip) => trip.source !== 'traveler');
-  // A day posted to again after `until` is left for the next summary.
-  const { drafts } = await readDrafts(userId, trips, viewers, followed, { activityAt: until }, 20, new Map());
-  return drafts.filter((draft) => draft.postedAt >= since).length;
+  const now = new Date(until);
+  const result = await scan(userId,now,{v:2,exp:now.getTime(),b:{activityAt:until},h:[]},{since});
+  return result.drafts.length;
 };
+
+const unavailable = () => new HomeFeedError('This contribution is no longer available.',404);
+const contributionAuthor = (entry: DayEntry) => entry.uploaderUserId ?? entry.authorUserId;
+
+// Resolve again on every tap and mutation. A reference identifies content, never grants access.
+async function contributions(userId: string, token: unknown, action: boolean) {
+  if (typeof token !== 'string' || !(await isHomeFeedEnabled())) throw unavailable();
+  let ref: Reference;
+  try {
+    const value = unseal(userId, token);
+    if (value.v !== 3 || Boolean(value.target) !== action) throw unavailable();
+    ref = value;
+  } catch { throw unavailable(); }
+  await reserveHomeFeedRateLimit(userId);
+  await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_API',caller:'BLOG_DOCUMENT_READ',requireConfiguredLimit:true});
+  await reserveReads(60);
+  const [day] = await homeFeedRepository().daysById([ref.day]);
+  if (!day) throw unavailable();
+  const blocked = await getBlockedUserIds(userId,true);
+  const followed = await followedPeople(userId,blocked);
+  const trips = await activeTrips(userId,followed,new Date());
+  await reserveReads(2*followed.size + 8*trips.length + 10);
+  const trip = trips.find(t => t.tripId === day.tripId);
+  if (!trip || (trip.source === 'blog' && !(await publicTripFor(day.tripId,userId,followed)))) throw unavailable();
+  const viewer = (await loadViewers(userId))[trip.source];
+  const entries = (await homeFeedRepository().loadDayEntries(day)).filter(entry => {
+    const author = contributionAuthor(entry);
+    return author && author !== userId && !entry.fromItinerary &&
+      (entry.mediaKind === 'photo' || (entry.kind === 'text' && plainText(entry.body ?? ''))) &&
+      (trip.source !== 'blog' || entry.audience === 'public') && canViewItem(viewer,entry,entry.uploaderUserId);
+  });
+  if (!entries.length) throw unavailable();
+  return {entries,ref,trip};
+}
+
+export async function getContributions(userId: string, token: unknown) {
+  const [blocking,reporting] = await Promise.all([isFeatureEnabled('user_blocking'),isFeatureEnabled('content_reports')]);
+  if (!blocking && !reporting) throw unavailable();
+  const {entries,ref} = await contributions(userId,token,false);
+  const authors = [...new Set(entries.map(entry => contributionAuthor(entry)!))];
+  const names = await homeFeedRepository().authorNames(authors);
+  const people = await Promise.all(authors.map(async author => ({
+    name: names.get(author) ?? 'A traveler',
+    posts: await Promise.all(entries.filter(entry => contributionAuthor(entry)===author).map(async entry => ({
+      ref: seal(userId,{...ref,author,kind:entry.assetId ? 'asset':'item',target:entry.assetId ?? entry.itemId}),
+      photo: Boolean(entry.assetId),
+      label: entry.assetId ? entry.altText || 'Photo' : excerptOf([entry]),
+      thumbnail: entry.assetId ? await createBlogReadUrl(blogRenditionKey(author,entry.assetId,'thumb.jpg')) : null,
+    }))),
+  })));
+  return {people,blocking,reporting};
+}
+
+export async function actOnContribution(userId: string, token: unknown, action: 'block'|'report', reason: unknown) {
+  const {entries,ref,trip} = await contributions(userId,token,true);
+  if (!ref.kind || !ref.author || !ref.target || !entries.some(entry =>
+    contributionAuthor(entry)===ref.author && (ref.kind === 'asset' ? entry.assetId : entry.itemId)===ref.target)) throw unavailable();
+  if (action === 'block') {
+    await blockUser(userId,ref.author);
+    return {blocked:true};
+  }
+  if (!isContentReportReason(reason)) throw new HomeFeedError('Choose a reason',400);
+  await reportContent(userId,{tripId:trip.tripId,targetId:ref.target,targetKind:ref.kind,reason});
+  return {reported:true};
+}

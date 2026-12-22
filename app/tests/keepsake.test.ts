@@ -38,6 +38,14 @@ describe('keepsake themes', () => {
 });
 
 describe('buildKeepsakeHtml', () => {
+  it('exports only the items in the follower response, even after a traveler export', () => {
+    const follower = { ...blog, days: [{ ...blog.days[0], items: [blog.days[0].items[0]] }] };
+    expect(buildKeepsakeHtml(blog, 'linen')).toContain('Rooftops');
+    const html = buildKeepsakeHtml(follower, 'linen');
+    expect(html).toContain('Alfama');
+    expect(html).not.toContain('Rooftops');
+    expect(html).not.toContain('https://img/1.jpg');
+  });
   const html = buildKeepsakeHtml(blog, 'coastal');
 
   it('includes the title, a readable date range and readable day dates', () => {

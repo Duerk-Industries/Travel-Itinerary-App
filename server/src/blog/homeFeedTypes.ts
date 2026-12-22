@@ -20,7 +20,7 @@ export interface DayEntry extends AudienceItem {
 }
 
 /** Which of a day's two activity dates to read: 'feed' for people with trip access, 'public' for blog followers. */
-export type ActivityScope = 'feed' | 'public';
+export type ActivityScope = 'feed' | 'followers' | 'public';
 
 export type FeedPosition = { activityAt: string; id?: string };
 
@@ -44,7 +44,8 @@ export interface FeedTrip {
   startDate: string | null;
   endDate: string | null;
   lastActivityAt: string | null;
+  lastFollowersActivityAt: string | null;
   lastPublicPostAt: string | null;
 }
 
-export interface DayActivity { feedActivityAt: string | null; publicActivityAt: string | null }
+export interface DayActivity { followersActivityAt: string | null; feedActivityAt: string | null; publicActivityAt: string | null }

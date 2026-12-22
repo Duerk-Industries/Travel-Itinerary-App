@@ -777,6 +777,10 @@ caching:
     maxTripsChecked: 200
     activeWindowDays: 30
     daysPerPage: 20
+    maxDaysCheckedPerRequest: 60
+    # Switch to 1 only after deploying the index and backfilling existing days.
+    useFollowersActivity: 0
+    reconciliationDaysPerRun: 100
     maxFollowedPeople: 300
     firstPageCacheSeconds: 60
     readsPerMinutePerUser: 30

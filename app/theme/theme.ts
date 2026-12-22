@@ -1575,6 +1575,8 @@ const styleFactories = {
   // tabs/homeFeed.tsx
   tabs_homeFeed_card: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surface, borderRadius: 12, borderWidth: 1, borderColor: _theme.colors.border, overflow: 'hidden' }),
   // tabs/homeFeed.tsx
+  tabs_homeFeed_thumbnail: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: 80, height: 80, backgroundColor: _theme.colors.surfaceMuted }),
+  // tabs/homeFeed.tsx
   tabs_homeFeed_cover: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 1.5, backgroundColor: _theme.colors.surfaceMuted }),
   // tabs/homeFeed.tsx
   tabs_homeFeed_body: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ padding: _theme.spacing.lg, gap: 6 }),

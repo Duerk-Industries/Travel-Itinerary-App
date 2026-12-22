@@ -90,6 +90,33 @@ describe('HomeFeedTab', () => {
     expect(view.getByTestId('home-feed-empty')).toBeTruthy();
   });
 
+  it('uses the initial cache and clears blocked content even on a failed reload', async () => {
+    const fetchMock = jest.fn((url:string) => {
+      if (url.includes('contributions?')) return json({blocking:true,reporting:true,people:[{name:'Olive',posts:[{ref:'post',label:'Lighthouse'}]}]});
+      if (url.endsWith('/block')) return json({blocked:true});
+      if (url.endsWith('refresh=1')) return json({error:'Reload failed'},503);
+      return json({days:[{...blogCard,contributionRef:'opaque'}]});
+    });
+    global.fetch = fetchMock as typeof fetch;
+    const view = show();
+    fireEvent.press(await view.findByText('More'));
+    expect(fetchMock.mock.calls[0][0]).toBe('http://api.test/api/feed');
+    fireEvent.press(await view.findByText('Block person'));
+    fireEvent.press(view.getByText('Confirm block'));
+    expect(await view.findByText('Reload failed')).toBeTruthy();
+    expect(view.queryByText('Lighthouse')).toBeNull();
+    expect(view.queryByText('Coast')).toBeNull();
+    expect(view.getByText('Try again')).toBeTruthy();
+  });
+
+  it('restarts on a stale cursor after an empty page',async()=>{
+    global.fetch = jest.fn((url:string) => url.includes('cursor=') ? json({code:'INVALID_CURSOR'},400)
+      : url.includes('refresh=1') ? json({days:[tripCard]}) : json({days:[],nextCursor:'old'})) as typeof fetch;
+    const view = show();
+    fireEvent.press(await view.findByText('Show earlier days'));
+    expect(await view.findByText('Ferry day')).toBeTruthy();
+  });
+
   it('shows counts but no reaction controls when read only', async () => {
     (global as any).fetch = jest.fn(() => json({ days: [tripCard], nextCursor: null }));
     const view = show({ readOnly: true });

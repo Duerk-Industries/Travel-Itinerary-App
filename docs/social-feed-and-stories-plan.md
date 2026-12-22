@@ -1,15 +1,15 @@
 # Social feed and Stories: implementation plan
 
-Reviewed December 22, 2026. Steps 1–7 have implementations. [Step 8](#step-8-close-the-review-gaps) proposes the remaining work before rollout. The “As built” sections describe current behavior where it differs from the original proposal. Deployment and feature activation are tracked in [Feature activation](operations/feature-activation.md).
+Reviewed December 22, 2026. Steps 1–8 are built. The [checks that need real phones, real photo storage and production](#still-to-do-before-rollout) remain before rollout. The “As built” sections describe current behavior where it differs from the original proposal. Deployment and feature activation are tracked in [Feature activation](operations/feature-activation.md).
 
 ## Review findings and release checks
 
 - **Revoked access.** Test with a warm cache after a traveler opts out, a post is removed, an audience changes, a follow ends or either person blocks the other. Recheck visibility before returning profile tiles or feed cards. The block service can take up to 30 seconds to reflect changes from another server instance.
 - **Pagination.** Use the activity time and day ID together, including when merging trips with public blogs. Return an opaque cursor bound to the viewer. Check equal timestamps, mixed sources, and sparse pages. A page can be empty with a continuation cursor. Keep “Show earlier days” available in that case.
 - **Stories.** Reject malformed audiences and invalid dates. Check the uploaded size against the reservation before rendering. Only local development allows simulated uploads. Test expiry during an open or paused viewer, expiry before moderation, and signed photo links shared with a kept blog copy. Storage is reclaimed by cleanup, so the quota can lag expiry.
-- **Safety controls.** Signed-in visitors can report or block a profile by handle. Profile reports use the existing user queue and deduplication rules. Feed cards can represent several authors. The current card opens the day and does not have an author picker for direct reports or blocks.
+- **Safety controls.** Signed-in visitors can report or block a profile by handle. Profile reports use the existing user queue and deduplication rules. Feed cards can represent several authors. Each card has a **More** menu that lists them by name, so a reader reports or blocks the right one (step 8.4).
 - **Read costs.** Measure actual Firestore reads with full pages and many hidden days. The original estimates below omit per-day item and media queries, fresh visibility checks and profile projection reads. Cache hits still incur these reads.
-- **Verification.** The visibility matrix below is a coverage target. Tests are distributed across the suites in [TEST_PLAN.md](../TEST_PLAN.md). A passing suite does not establish every combination, particularly cross-page ordering with hidden activity, exports, or notification delivery. Run the browser scenarios with the relevant flags enabled before rollout.
+- **Verification.** `visibility-matrix.test.ts` checks the [visibility matrix](#visibility-matrix-test) on both databases, and names what it leaves to other suites. `home-feed-order.test.ts` checks order across pages. Both are listed in [TEST_PLAN.md](../TEST_PLAN.md). Run the browser scenarios with the relevant flags enabled before rollout.
 
 This plan makes WanderBunnies feel like WeChat Moments for travel: the people you follow, a feed of their trip days, control over who sees what, and short-lived photo Stories. It keeps running costs low by reusing photos the app already stores and services it already has.
 
@@ -362,13 +362,13 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 - **Data:** `blog_days.feedActivityAt` and `publicActivityAt`, and `trip_blogs.lastActivityAt`, `lastPublicPostAt` and `publicTravelerIds` (Firestore only; Postgres joins memberships). `dayActivity.ts` updates them when something is posted, deleted, hidden by a moderator or shown to different people. Migration `20261226_home_feed.sql`; three Firestore indexes.
 - **Backfill:** `server/scripts/backfill-feed-activity.ts`, a dry run unless given `--apply`, and safe to run again.
 - **Blog-follow cards:** before each page, the server checks again that the blog is public and that a followed person is still on the trip. The card has no trip id or day id, only the public path.
-- **Times:** a card's time is the newest post this viewer can see. Pages sort by that time within each page. Hidden activity can still affect which page a day lands on.
+- **Times:** a card's time is the newest post this viewer can see. The whole feed is in that order since step 8.3.
 - **App:** a **Feed** button on Home. Tapping a trip card opens that day in the trip blog; a blog card opens the public page at that day in a new tab.
 - **Reactions:** on trips they belong to the account. On public blogs they belong to the browser, as on the public page, so a reaction made in one shows in the other.
 - **Digest:** notification category `feed_digest`, off by default. It counts only trips and blogs the person follows, not their own trips.
 - **Changed from the plan:**
   - Notes copied from the itinerary don't count as posts, so changing the itinerary doesn't put a day in the feed.
-  - A page reads at most three batches of days when many of them are hidden from the viewer, so it can hold fewer than 20 cards.
+  - A request checks at most 60 days (`maxDaysCheckedPerRequest`). When many are hidden from the viewer, a page can hold fewer than 20 cards, or none, and still offer **Show earlier days**.
 - **Flag:** `home_feed` is fail-closed and ships off. See [feature activation](operations/feature-activation.md).
 
 ---
@@ -505,7 +505,7 @@ How it would work:
 - **Expiry:** a Story stops showing 24 hours after it is published. The hourly blog worker then deletes its photos and record, even with the flag off. An unfinished draft expires after 60 minutes.
 - **Reactions:** only the author sees who reacted, by first name and last initial. Stories send no notifications.
 - **Add to the day** puts the photos in the trip blog for the same audience, with the caption on the first photo.
-- **Hiding after a report** also hides copies the author added to the blog. A Story can expire before an admin reviews it. The report stays, but there is then nothing left to hide.
+- **Hiding after a report** also hides copies the author added to the blog. A Story can expire before an admin reviews it. Copies in the blog can still be hidden after that (step 8.1). With no copies, the report stays but there is nothing left to hide.
 - **Changed from the plan:**
   - Stories have their own records and don't use the blog's photo records (`assetIds`). No blog, search, recap or export code can then show a Story by mistake.
   - There are two Firestore indexes, not three. The expiry job sorts on one field, which Firestore indexes by itself.
@@ -516,7 +516,7 @@ How it would work:
 
 ## Step 8: Close the review gaps
 
-**Status — planned.** Checked against the code on December 22, 2026.
+**Status — built, not rolled out.** Finished on December 22, 2026. See [As built](#as-built-december-2026-7) for what was made and [Still to do](#still-to-do-before-rollout) for what is left. The findings and parts below are the plan as written.
 
 | Part | What | Size | Needed before rollout? |
 |---|---|---|---|
@@ -675,6 +675,32 @@ Record the results with the release evidence in the [rollout testing guide](oper
 - The feed order is wrong: keep it on and fix it.
 - Stories don't expire or aren't cleaned up: turn off `trip_stories`, but keep the hourly job running.
 - Always leave blocking and reporting on.
+
+### As built (December 2026)
+
+- **8.1 Visibility matrix:** `server/__tests__/visibility-matrix.test.ts`, on pg-mem and Firestore. It checks ten kinds of viewer besides the author, each audience, a public and a private blog, and every way of reading. It then repeats the affected checks after each change of access, with pages just read. The top of the file lists what is checked elsewhere, and why.
+- **Found by the matrix and fixed:** on Firestore, a photo hidden by an admin stayed on the **public page** unless it was part of a gallery. On both databases it stayed in the trip **recap**.
+- **Notifications:** `socialNotificationAccess.ts` rechecks trip access, blocks, and that the post, comment or photo can still be seen. A push or email held back is stored as `suppressed`, not `sent`. The inbox checks blocks, trips and comments. It leaves out checks that would read a whole trip for each alert, because photo alerts and daily summaries name nobody. The daily summary is sent while at least one of its days can still be seen.
+- **Stories:** photo links last at most one hour and never past the end of the Story. A kept blog photo remembers its Story (`keptStoryId`), so an admin can hide it after the Story has expired.
+- **8.2 Reads:** `server/scripts/measure-feed-reads.ts` prints the counts and fails when a request reads more than it reserved. The before and after tables are in [Feature activation](operations/feature-activation.md#home-feed-and-stories-firestore-reads). Most reads in a typical page come from the 20 days themselves, their reactions and comments, so trimming saved about 7%.
+- **8.3 Order:** the feed reads days by their stored date and holds back a day until no unread day could come before it. Held days travel in the encrypted cursor, up to 40 and under 4 KB. `home-feed-order.test.ts` compares joined pages with a separately sorted list over many shuffled feeds.
+- **Followers' date:** `followersActivityAt` is written on every change, but **not read yet**. `useFollowersActivity` in `api-limits.yaml` is 0 until the index is built and the backfill has run. Order is correct either way. The new date only means fewer hidden days are read.
+- **Stored dates** are worked out from the posts in one transaction. A daily job (`feedReconciliation.ts`) checks up to 100 days and logs any that had drifted.
+- **8.4 More menu:** `GET /api/feed/contributions`, `POST /api/feed/report` and `POST /api/feed/block`. References are encrypted for one viewer, last an hour, and are checked again on every use.
+- **CI:** two new jobs, "Social visibility and Firestore rules" and "Social browser checks".
+- **Changed from the plan:** a day that can't be read is left out and logged, so one bad day doesn't stop the whole feed.
+
+### Still to do before rollout
+
+These need people, phones or production access:
+
+- Make the two CI jobs required on `main` (GitHub branch protection).
+- Follow the [switch-on order](operations/feature-activation.md#home-feed-and-stories-firestore-reads): deploy the index, deploy the code, run the backfill, then set `useFollowersActivity` to 1.
+- On a test deployment, post a Story with a real upload and check the photo, its link and the clean-up.
+- Check an iPhone and an Android phone.
+- Turn the flags off and on once, then roll out to a small group and compare reads with the measured numbers.
+
+Record the results in the [rollout testing guide](operations/rollout-testing.md#social-feed-and-stories).
 
 ---
 

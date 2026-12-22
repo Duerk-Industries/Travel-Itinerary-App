@@ -176,7 +176,10 @@ describe('Postgres schema drift guard', () => {
         // The same for the blog audience checks, under Postgres's and pg-mem's names for them.
         : file === '20261225_audience_lists.sql'
           ? sql.replace(/^ALTER TABLE (blog_items|blog_reactions|blog_comments|blog_engagement_counters) DROP CONSTRAINT IF EXISTS \1_(audience_check|constraint_\d);[\t ]*\r?$/gm, '')
-          : sql;
+          // And for the states of a queued alert, which gain 'suppressed'.
+          : file === '20261229_social_visibility.sql'
+            ? sql.replace(/^ALTER TABLE notification_outbox DROP CONSTRAINT IF EXISTS notification_outbox_(state_check|constraint_\d);[\t ]*\r?$/gm, '')
+            : sql;
       if (/\bDROP\s+(TABLE|INDEX|COLUMN|CONSTRAINT)\b/i.test(sqlToCheck) && !isPackingV2LegacyConstraintUpgrade && !isBlogPublicationRequestedByFkUpgrade) {
         offenders.push(file);
       }

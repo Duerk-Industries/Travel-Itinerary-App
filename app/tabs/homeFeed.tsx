@@ -4,6 +4,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, Pressable, Text, View } from 'react-native';
 import BlogReactionBar from '../components/BlogReactionBar';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
+import ReportContentButton from '../components/ReportContentButton';
 import StoriesRow from '../components/StoriesRow';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import { scrollClearanceStyle, usePageScrollClearance } from '../contexts/PageScrollClearanceContext';
@@ -15,6 +17,7 @@ import { publicVisitorId, readPublicSelections, savePublicSelections, sendPublic
 import type { BlogEngagementSummary, BlogReactionEmoji } from '../utils/useBlogEngagement';
 
 export type FeedCard = {
+  contributionRef?: string;
   id: string;
   source: 'traveler' | 'follower' | 'blog';
   localDate: string;
@@ -41,6 +44,7 @@ export const fetchHomeFeed = async (backendUrl: string, headers: Record<string, 
   const query = options.cursor ? `?cursor=${encodeURIComponent(options.cursor)}` : options.refresh ? '?refresh=1' : '';
   const response = await fetch(`${backendUrl}/api/feed${query}`, { headers, cache: 'no-store' });
   if (response.status === 404) return null;
+  if (options.cursor && response.status === 400) throw new InvalidCursor();
   if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error || 'Unable to load your feed');
   return response.json();
 };
@@ -77,14 +81,84 @@ const withOwnPublicReaction = (card: FeedCard): FeedCard => {
   return { ...card, engagement: { ...card.engagement, userReaction: (readPublicSelections(card.publicPath)[card.localDate] as BlogReactionEmoji) ?? null } };
 };
 
+class InvalidCursor extends Error {}
+
+type Contribution = { ref: string; label: string; photo: boolean; thumbnail: string | null };
+type Contributors = { blocking: boolean; reporting: boolean; people: { name: string; posts: Contribution[] }[] };
+
+const FeedOptions = ({ backendUrl, headers, card, reset }: Pick<Props, 'backendUrl'|'headers'> & {
+  card: FeedCard; reset: (stale?: boolean) => void;
+}) => {
+  const theme = useStyleTheme();
+  const [data, setData] = useState<Contributors | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const close = () => { setData(null); setConfirm(null); setError(''); };
+  useEscapeToClose(Boolean(data), close);
+  const call = async (path: string, body?: object) => {
+    const response = await fetch(backendUrl+'/api/feed/'+path, body ? {
+      method: 'POST', headers: {...headers,'Content-Type':'application/json'}, body: JSON.stringify(body),
+    } : {headers, cache:'no-store'});
+    if (response.status === 404) { close(); reset(true); throw new Error('Contribution unavailable'); }
+    if (!response.ok) throw new Error((await response.json().catch(()=>null))?.error || 'Please try again.');
+    return response.json();
+  };
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true); setError('');
+    try { await work(); } catch (err) { setError(err instanceof Error ? err.message : 'Please try again.'); }
+    finally { setBusy(false); }
+  };
+  const link = themeStyle('tabs_homeFeed_link', {}, theme);
+  const text = themeStyle('tabs_homeFeed_excerpt', {}, theme);
+  const action = (label:string, fn:()=>void) => (
+    <Pressable accessibilityRole="button" disabled={busy} onPress={fn} style={themeStyle('tabs_homeFeed_comments',{},theme)}>
+      <Text style={link}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={themeStyle('tabs_homeFeed_body',{},theme)}>
+      <Pressable accessibilityRole="button" testID={'feed-more-'+card.localDate} disabled={busy}
+        accessibilityLabel={'More options for '+card.tripTitle+', '+formatDateLong(card.localDate)}
+        accessibilityState={{ expanded: Boolean(data), busy }} style={themeStyle('tabs_homeFeed_comments', {}, theme)}
+        onPress={() => data ? close() : void run(async () => setData(await call('contributions?ref='+encodeURIComponent(card.contributionRef!))))}>
+        <Text style={link}>{data ? 'Close' : busy ? 'Loading…' : 'More'}</Text>
+      </Pressable>
+      {data?.people.map(({name,posts}) => (
+        <View key={posts[0].ref}>
+          <Text accessibilityRole="header" style={text}>{name}</Text>
+          {posts.map(post => (
+            <View key={post.ref}>
+              {post.thumbnail ? <Image source={{uri:post.thumbnail}} accessibilityLabel={post.label} style={themeStyle('tabs_homeFeed_thumbnail', {}, theme)} /> : null}
+              <Text style={text}>{post.label}</Text>
+              {data.reporting ? <ReportContentButton label={post.photo ? 'Report photo':'Report post'} onReport={async reason => {
+                await call('report',{ref:post.ref,reason});
+              }} /> : null}
+            </View>
+          ))}
+          {data.blocking && (confirm === posts[0].ref ? (
+            <View>
+              <Text style={text}>Block {name}? You will stop seeing each other’s posts. Shared trip plans stay visible and anyone can still read public pages while signed out.</Text>
+              {action('Confirm block',()=>void run(async()=>{ await call('block',{ref:confirm}); reset(); }))}
+              {action('Cancel',()=>setConfirm(null))}
+            </View>
+          ) : action('Block person',()=>setConfirm(posts[0].ref)))}
+        </View>
+      ))}
+      {error ? <Text accessibilityRole="alert" style={text}>{error}</Text> : null}
+    </View>
+  );
+};
+
 type CardProps = {
+  children?: React.ReactNode;
   card: FeedCard;
   onOpen: (card: FeedCard) => void;
   onReact: (card: FeedCard, emoji: BlogReactionEmoji) => Promise<void>;
   canReact: boolean;
 };
 
-const FeedDayCard: React.FC<CardProps> = ({ card, onOpen, onReact, canReact }) => {
+const FeedDayCard: React.FC<CardProps> = ({ card, onOpen, onReact, canReact, children }) => {
   const theme = useStyleTheme();
   const cover = useImageSource(card.coverUrl);
   const [error, setError] = useState('');
@@ -106,6 +180,7 @@ const FeedDayCard: React.FC<CardProps> = ({ card, onOpen, onReact, canReact }) =
           </Text>
         </View>
       </Pressable>
+      {children}
       {card.engagement ? (
         <View style={themeStyle('tabs_homeFeed_footer', {}, theme)}>
           <BlogReactionBar targetKind="day" targetId={card.id} summary={card.engagement} canEngage={canReact} size="compact" testID={`feed-reactions-${card.localDate}`}
@@ -138,13 +213,21 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
   const [refreshes, setRefreshes] = useState(0);
   // Only the newest request may write: a slow page must not land on top of a refresh.
   const request = useRef(0);
+  const [notice,setNotice] = useState('');
 
-  const load = useCallback(async (next: string | null) => {
+  const load = useCallback(async (next: string | null, refresh = false) => {
     const current = ++request.current;
     setLoading(true);
     setError('');
     try {
-      const page = await fetchHomeFeed(backendUrl, headers, next ? { cursor: next } : { refresh: true });
+      let page: FeedPage | null;
+      try { page = await fetchHomeFeed(backendUrl,headers,next ? {cursor:next} : {refresh}); }
+      catch (err) {
+        if (!(err instanceof InvalidCursor) || current !== request.current) throw err;
+        next = null;
+        setCards([]); setCursor(null);
+        page = await fetchHomeFeed(backendUrl,headers,{refresh:true});
+      }
       if (current !== request.current) return;
       const days = (page?.days ?? []).map(withOwnPublicReaction);
       // A day posted to while scrolling can come round again on a later page; keep the first.
@@ -158,10 +241,10 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendUrl, headers.Authorization]);
 
-  const resetFeed = useCallback(() => {
+  const resetFeed = useCallback((refresh = false) => {
     setCards([]);
     setCursor(null);
-    void load(null);
+    void load(null,refresh);
   }, [load]);
 
   useEffect(() => {
@@ -169,6 +252,11 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
     return () => { request.current += 1; };
   }, [resetFeed]);
 
+  const afterAction = (stale = false) => {
+    setNotice(stale ? 'This contribution is no longer available.' : '');
+    setRefreshes(count => count + 1);
+    resetFeed(true);
+  };
   const open = (card: Pick<FeedCard, 'tripId' | 'publicPath' | 'localDate'>) => {
     if (card.tripId) onOpenTripDay(card.tripId, card.localDate);
     else if (card.publicPath) openPublicDay(card.publicPath, card.localDate);
@@ -183,16 +271,19 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
       <View style={themeStyle('tabs_homeFeed_header', {}, theme)}>
         <Text accessibilityRole="header" style={themeStyle('tabs_homeFeed_heading', {}, theme)}>Feed</Text>
         <Pressable testID="home-feed-refresh" accessibilityRole="button" accessibilityLabel="Refresh the feed" accessibilityState={{ disabled: loading }} disabled={loading}
-          onPress={() => { if (!loading) { setRefreshes((count) => count + 1); void load(null); } }} style={themeStyle('tabs_homeFeed_comments', {}, theme)}>
+          onPress={() => { if (!loading) { setRefreshes((count) => count + 1); setNotice(''); void load(null,true); } }} style={themeStyle('tabs_homeFeed_comments', {}, theme)}>
           <Text style={themeStyle('tabs_homeFeed_link', {}, theme)}>Refresh</Text>
         </Pressable>
       </View>
-      <StoriesRow backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={resetFeed} />
+      {notice ? <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_homeFeed_meta', {}, theme)}>{notice}</Text> : null}
+      <StoriesRow key={refreshes} backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={afterAction} onPosted={() => void load(null,true)} />
       {cards.map((card) => (
         <FeedDayCard key={card.id} card={card} onOpen={open} onReact={react}
-          canReact={!readOnly && (card.publicPath ? Boolean(publicVisitorId(card.publicPath)) : true)} />
+          canReact={!readOnly && (card.publicPath ? Boolean(publicVisitorId(card.publicPath)) : true)}>
+          {!readOnly && card.contributionRef ? <FeedOptions key={card.contributionRef} backendUrl={backendUrl} headers={headers} card={card} reset={afterAction} /> : null}
+        </FeedDayCard>
       ))}
-      {!loading && !error && !cards.length ? (
+      {!loading && !error && !cards.length && !cursor ? (
         <Text testID="home-feed-empty" style={themeStyle('tabs_homeFeed_excerpt', {}, theme)}>
           Nothing new yet. New blog days from your trips, trips you follow and people whose blogs you follow appear here.
         </Text>

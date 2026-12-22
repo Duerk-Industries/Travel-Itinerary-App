@@ -41,13 +41,18 @@ const isEndOfDayWindow = (): boolean => {
 // independently; this worker persists transitions for notifications and compatibility projections.
 export const runBlogVisibilityJob = async (now = new Date()): Promise<number> => {
   let published = 0;
-  for (const tripId of await listTripsForBlogVisibility()) {
+  const tripIds = await listTripsForBlogVisibility();
+  for (const tripId of tripIds) {
     try {
       const becamePublic = await synchronizeBlogVisibility(tripId, now);
       if (becamePublic) published += 1;
       await sendBlogVisibilityNotices(tripId, now, becamePublic);
     } catch (error) { logError('[blog] visibility check failed', error); }
   }
+  try {
+    const { reconcileFeedActivity } = await import('./feedReconciliation');
+    await reconcileFeedActivity(tripIds, now, WORKER_ID);
+  } catch (err) { logError('[home-feed] daily reconciliation failed', err); }
   return published;
 };
 const runGoLiveJob = async () => {

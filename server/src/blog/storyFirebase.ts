@@ -98,7 +98,7 @@ export const keepStory = (id: string, now: string): Promise<{ story: Story; item
     tx.set(db.collection('blog_media_assets').doc(photo.id), {
       tripId: story.tripId, blogItemId: itemId, dayDate: story.localDate, uploaderUserId: story.authorUserId, storageAccountUserId: story.authorUserId, mediaKind: 'photo', state: 'ready',
       sourceMimeType: photo.mimeType, physicalBytes: photo.bytes, billableBytes: photo.bytes, capturedAt: null, capturedLat: null, capturedLng: null, caption: i === 0 ? story.caption : null, tags: [], altText: photo.altText,
-      objectKey: `trip-blog/${story.authorUserId}/${photo.id}/source`, sourceRef: `story:${photo.id}`, isHighlight: false, parentKindKey: 'media.photo', position: 0, createdAt: now, updatedAt: now });
+      objectKey: `trip-blog/${story.authorUserId}/${photo.id}/source`, keptStoryId: id, sourceRef: `story:${photo.id}`, isHighlight: false, parentKindKey: 'media.photo', position: 0, createdAt: now, updatedAt: now });
     return itemId;
   });
   tx.update(doc.ref, { keptAt: now });
@@ -164,4 +164,11 @@ export const listStoryTrips = async (tripIds: string[]): Promise<StoryTrip[]> =>
     const data = trip.data(), blog = blogs[i].data();
     return data ? [{ tripId: trip.id, name: String(data.name ?? 'Trip'), blogTitle: blog?.title ? String(blog.title) : null, startDate: blogDateOnly(data.startDate), endDate: blogDateOnly(data.endDate) }] : [];
   });
+};
+
+export const keptPhotos = async (id: string) => {
+  const snap = await getDb().collection('blog_media_assets').where('keptStoryId', '==', id).get();
+  return snap.docs.filter(doc => doc.data().state === 'ready').map(doc => ({
+    id: doc.id, tripId: String(doc.data().tripId), authorUserId: String(doc.data().uploaderUserId), hidden: doc.data().moderationState === 'blocked',
+  }));
 };

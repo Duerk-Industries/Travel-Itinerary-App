@@ -83,7 +83,7 @@ const resolveAssetTarget = async (tripId: string, assetId: string): Promise<Targ
      FROM blog_media_assets a
      JOIN blog_item_assets ia ON ia.asset_id = a.id
      JOIN blog_items i ON i.id = ia.item_id AND i.deleted_at IS NULL
-     WHERE a.id = $1 AND a.state = 'ready'`,
+     WHERE a.id = $1 AND a.state = 'ready' AND (a.moderation_state IS NULL OR a.moderation_state <> 'blocked')`,
     [assetId]
   );
   const row = result.rows[0];
@@ -136,16 +136,15 @@ export const resolveEngagementTarget = async (
 const commentFilter = async (tripId: string, userId: string, membership: EngagementMembership) => {
   const viewer = await viewerWithMembership(userId, membership);
   return (comment: BlogComment, target: TargetRow | null): boolean => {
-    if (membership === 'traveler') return true;
     if (!target || target.tripId !== tripId) return false;
-    if (target.audience != null && !canViewItem({ ...viewer, blockedIds: NO_BLOCKS }, asItem(target))) return false;
+    if (!canViewItem(viewer, asItem(target), target.authorUserId)) return false;
     return engagementAudiences(membership, target.audience).includes(comment.audience);
   };
 };
 
-/** Drops comments this person may not see. Travelers see all, so nothing extra is read for them. */
+/** Drops comments this person may not see. A blocked target hides the thread even when a third person wrote a reply. */
 const onlyVisibleComments = async (tripId: string, userId: string, membership: EngagementMembership, comments: BlogComment[]): Promise<BlogComment[]> => {
-  if (membership === 'traveler' || !comments.length) return comments;
+  if (!comments.length) return comments;
   const canSee = await commentFilter(tripId, userId, membership);
   const targets = new Map<string, Promise<TargetRow | null>>();
   for (const comment of comments) {
@@ -165,7 +164,7 @@ export const resolveComment = async (
   const comment = await blogEngagementRepository().getCommentById(commentId);
   if (!comment || comment.tripId !== tripId || comment.deletedAt) return null;
   // Authors can always reach their own comment, for example to delete it from a post they no longer see.
-  if (membership === 'follower' && comment.authorUserId !== actorUserId
+  if (comment.authorUserId !== actorUserId
     && !(await commentFilter(tripId, actorUserId, membership))(comment, await loadTarget(tripId, comment.targetKind, comment.targetId))) return null;
   return {
     comment,
@@ -348,6 +347,22 @@ export const postComment = async (
 // Mentions come from the client, so only people on the trip (travelers or followers) can be
 // notified, never the author, never someone with a block either way, and never a follower who can't
 // see the comment.
+export const canReadCommentAlert = async (tripId: string, userId: string, id: string, actor?: string): Promise<boolean> => {
+  const comment = await blogEngagementRepository().getCommentById(id);
+  if (!comment || comment.tripId !== tripId || comment.hiddenAt || comment.deletedAt || (actor && comment.authorUserId !== actor)) return false;
+  const membership = await ensureUserInTrip(tripId, userId) ? 'traveler' : await ensureUserFollowsTrip(tripId, userId) ? 'follower' : null;
+  if (!membership) return false;
+  const viewer = await viewerWithMembership(userId, membership);
+  if (comment.authorUserId && viewer.blockedIds.has(comment.authorUserId)) return false;
+  if (comment.parentCommentId) {
+    const parent = await blogEngagementRepository().getCommentById(comment.parentCommentId);
+    if (!parent || parent.hiddenAt || parent.deletedAt || (parent.authorUserId && viewer.blockedIds.has(parent.authorUserId))) return false;
+  }
+  const target = await loadTarget(tripId, comment.targetKind, comment.targetId);
+  return Boolean(target && canViewItem(viewer, asItem(target), target.authorUserId)
+    && engagementAudiences(membership, target.audience).includes(comment.audience));
+};
+
 const canStillSeeComment = async (comment: BlogComment, userId: string): Promise<boolean> => {
   const membership = await resolveActorMembership(comment.tripId, userId);
   return (await onlyVisibleComments(comment.tripId, userId, membership, [comment])).length > 0;

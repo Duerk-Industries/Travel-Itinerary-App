@@ -99,7 +99,7 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
     }
     const isMedia = String(item.kindKey ?? '').startsWith('media.');
     const media = isMedia ? mediaByItem.get(doc.id) : null;
-    if (isMedia && media?.state !== 'ready') return;
+    if (isMedia && (media?.state !== 'ready' || media.moderationState === 'blocked')) return;
     const output = media ? { ...base, assetId: media.assetId, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null } : { ...base, body: String(item.body ?? ''), languageTag: item.languageTag ?? null, placeName: placeNameOf(item) };
     // Text items use the blog day document id; Firebase media items use the day date. These are
     // two different keys into the same map — a day with both kinds of item needs entries under
