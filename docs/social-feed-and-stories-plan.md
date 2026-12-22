@@ -1,6 +1,6 @@
 # Social feed and Stories: implementation plan
 
-Reviewed December 22, 2026. All seven steps have implementations. The “As built” sections describe current behavior where it differs from the original proposal. Deployment and feature activation are tracked in [Feature activation](operations/feature-activation.md).
+Reviewed December 22, 2026. Steps 1–7 have implementations. [Step 8](#step-8-close-the-review-gaps) proposes the remaining work before rollout. The “As built” sections describe current behavior where it differs from the original proposal. Deployment and feature activation are tracked in [Feature activation](operations/feature-activation.md).
 
 ## Review findings and release checks
 
@@ -13,7 +13,7 @@ Reviewed December 22, 2026. All seven steps have implementations. The “As buil
 
 This plan makes WanderBunnies feel like WeChat Moments for travel: the people you follow, a feed of their trip days, control over who sees what, and short-lived photo Stories. It keeps running costs low by reusing photos the app already stores and services it already has.
 
-It covers seven steps, in build order:
+It covers eight steps in build order.
 
 | Step | What | Size | Depends on |
 |---|---|---|---|
@@ -24,6 +24,7 @@ It covers seven steps, in build order:
 | 5 | Home feed | L | 1, 3, 4 |
 | 6 | Save to my trip | S | — (can run alongside 3–5) |
 | 7 | Photo-only Stories | M | 1, 4, 5 |
+| 8 | Close the review gaps | L | 1–7 |
 
 Sizes are rough: S is a few days, M is one to two weeks, L is two to three weeks, for one developer, tests included.
 
@@ -510,6 +511,65 @@ How it would work:
   - There are two Firestore indexes, not three. The expiry job sorts on one field, which Firestore indexes by itself.
 - **Data:** `stories` and `story_reactions`; migration `20261228_trip_stories.sql`. Deleted with the account.
 - **Flag:** `trip_stories` is fail-closed and ships off. The row is on the Home feed, so `home_feed` must be on too. See [feature activation](operations/feature-activation.md).
+
+---
+
+## Step 8: Close the review gaps
+
+**Status — planned.** Start with the shared test cases and a baseline of Firestore reads. Use them to verify the safety and ordering changes, then run the browser and device checks against the same release candidate.
+
+### 8.1 Establish a shared visibility matrix
+
+Turn the [visibility matrix below](#visibility-matrix-test) into a shared set of fixtures and expected results. Reuse the scenarios in `stories.test.ts`, `blog-audience-lists.test.ts`, `home-feed.test.ts` and `userSafety.test.ts`. Write expectations independently of `viewerAccess.ts` so a bug in that helper cannot change both sides of a test.
+
+- Seed public and private trips with two authors. Give each post, photo, comment and Story a distinct marker. Include someone who follows both the trip and a traveller, a blocked co-traveller, and a blog follower on a named list.
+- For each viewer and read path, specify what is visible, what must be absent and what requires sign-in. Mark inapplicable combinations with a reason. Check response bodies, links, media, identifiers, counts and timestamps. Preserve the documented anonymous reaction totals and signed-out public-page behavior.
+- Test the actual app export using the filtered blog response. Check notification recipients, inbox text, push payloads and digest counts using a fake delivery service. Revoke access between queueing and delivery. Verify that private content stays out of every delivery channel.
+- Repeat with warm caches after a block in either direction, list removal, unfollow, trip removal, opt-out, moderation or Story expiry. Exercise a second server instance for the block cache. Verify immediate removal on the instance handling the block and convergence within the documented 30 seconds elsewhere.
+
+**Done when** every applicable cell has an assertion, the same server cases pass on pg-mem and the Firestore emulator, and app tests verify the exported content. Link the cases and any justified exclusions from [TEST_PLAN.md](../TEST_PLAN.md).
+
+### 8.2 Let readers act on a specific feed contributor
+
+Add a **More** menu to feed cards in `app/tabs/homeFeed.tsx`. A joint blog can show several travellers even when only one wrote the visible post. Resolve contributors from visible posts and photos. Never infer authorship from the trip's traveller list.
+
+1. Offer **Report post**, **Report photo** and **Block person** where applicable. Show a picker when several targets qualify. Use the visible excerpt or thumbnail to distinguish contributions and people with identical display names. Omit self-actions.
+2. Have the server issue opaque references scoped to the viewer and target. Keep account IDs and private trip, day and list IDs out of public cards. At submission, recheck current access, authorship, blocks, moderation and feature flags. Reject stale or mismatched references without disclosing the target.
+3. Reuse the safety services, report reasons, deduplication, limits and admin queue. Confirm a block separately and explain shared plans and signed-out public access. After blocking, clear stale cards and Stories, discard pending responses and reload. A report alone leaves the content visible.
+
+**Done when** a reader can report the correct photo and block one of two contributors from the card. The other contributor's visible work remains, a day with no visible work disappears, and opening a blog-follow card still leads only to the public page. Test both follow types, duplicate names, a revoked target, another viewer's reference and a failed refresh.
+
+### 8.3 Order the whole feed by visible activity
+
+Today the server selects a page by day activity and then sorts that page by the newest visible post. With one card per page, a hidden Tuesday post on a day last visible on Sunday can put Sunday ahead of Monday. The expected order is Monday, then Sunday.
+
+- In `homeFeedService.ts` and both feed adapters, merge trip and public candidates using the existing time and day ID tie-breaker. Treat the indexed activity time as an upper bound only after verifying that edits, moderation and backfill maintain that invariant.
+- Buffer visible candidates across query batches. Emit the next card only when no unread candidate can sort ahead of it, including ties. If the read budget runs out, return the safe prefix and a continuation, even when that prefix is empty. Keep **Show earlier days** available until the search is exhausted.
+- Preserve the scan boundary and pending candidates in bounded, viewer-specific continuation state usable across server instances. Keep private metadata opaque. Recheck visibility before emitting a buffered card. Define expiry and a refresh path for invalid or outdated continuations. Refresh starts a new ordering when posts or memberships change.
+- Compare concatenated pages against an independently sorted list of visible days for a fixed dataset. Cover page sizes 1, 2 and 20, equal timestamps, mixed sources, multiple query batches of hidden days, and a block or opt-out between pages.
+
+**Done when** visible days occur exactly once in descending visible-time order for unchanged data, hidden posts cannot promote a card, revoked content never returns on resume, and each request stays within the configured read budget.
+
+### 8.4 Measure Firestore cost and bound the work
+
+Record a baseline before changing the queries and repeat after 8.2 and 8.3. Measure cold and warm first pages, refresh, continuation, the Stories row and profile grids. Include a typical account, the configured limits of 60 active trips and 300 follows, and a feed dominated by hidden days.
+
+- Count queries, documents read, continuation reads and writes, response time and visible results. Include membership lookups, per-day items and assets, public visibility, profile projections and reactions. Compare measured reads with the units reserved by the usage limiter.
+- Use the baseline to set explicit per-request budgets in `server/config/api-limits.yaml`. Batch repeated reads where useful. Keep access checks current. Update `server/config/cost-model.yaml` with the measured assumptions and document the tradeoffs of lowering limits.
+- Add regression checks for bounded work and any required Firestore indexes. Distinguish emulator operation counts from production billing. Verify read volume and latency during limited rollout before expanding access.
+
+**Done when** the before-and-after results, chosen budgets and monitoring thresholds are recorded in [Feature activation](operations/feature-activation.md), and the sparse-page tests demonstrate progress without exceeding those budgets.
+
+### 8.5 Verify the release on web and mobile
+
+| Check | Evidence required |
+|---|---|
+| Server and app | Run the matrix, safety, feed, Stories, follows, saved places, photo engagement and index suites on the applicable providers. Run app Jest and both TypeScript checks. Record suite names and results. |
+| Browser | Run `app/e2e/home-feed.test.ts`, `stories.test.ts` and `blog-photo-engagement.test.ts` with their flags enabled. Add joint-card actions, sparse pagination, revocation during scrolling and expiry while paused. Verify sign-in return paths and public versus trip links in separate browser sessions. A flag-related skip leaves the check open. |
+| Physical iPhone and Android device | Test the photo picker, iPhone HEIC conversion, JPEG and PNG uploads, interrupted uploads, retry, hold to pause, forward/back, background and resume across expiry, and blocking. Check that expiring an earlier Story keeps the current photo on screen. Record device, OS and build. |
+| Cleanup and rollback | Verify an expired Story disappears before cleanup, its signed link expires, and a kept copy retains its audience. Run cleanup twice, including with Stories disabled. Check storage accounting and failed-delete retries. Turn off the affected feature and verify its entry points disappear while cleanup continues. |
+
+**Step 8 is complete** when the checks above pass and [TEST_PLAN.md](../TEST_PLAN.md) links to the results. Record the build, flags, provider, skipped cases and outstanding defects. If visibility or ordering regresses, pause feed rollout. If Story expiry or cleanup fails, pause Story rollout and keep the worker running. Keep blocking and reporting available.
 
 ---
 
