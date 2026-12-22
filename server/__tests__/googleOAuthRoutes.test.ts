@@ -9,7 +9,7 @@ const boundStateAndCookie = (params: { redirectUri?: string; challenge?: string 
   const nonce = createOAuthNonce();
   return {
     state: createOAuthState({ ...params, nonce }),
-    cookie: `google_oauth_nonce=${encodeURIComponent(nonce)}`,
+    cookie: `__session=${encodeURIComponent(nonce)}`,
   };
 };
 
@@ -80,7 +80,7 @@ describe('Google OAuth callback destinations', () => {
 
     const wrongCookie = await request(app)
       .get('/api/auth/google/callback')
-      .set('Cookie', `google_oauth_nonce=${encodeURIComponent(createOAuthNonce())}`)
+      .set('Cookie', `__session=${encodeURIComponent(createOAuthNonce())}`)
       .query({ state })
       .expect(302);
     expect(wrongCookie.headers.location).toContain('auth_error=google_callback_failed');
