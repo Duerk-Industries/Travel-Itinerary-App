@@ -5,6 +5,7 @@ import { getEnvValue } from '../env';
 import { processMediaUpload } from '../services/blogMediaProcessingService';
 import { logError, logInfo } from '../logger';
 import { runBlogVisibilityJob } from '../services/blogBackgroundWorker';
+import { runStoryExpiryJob } from '../services/storyService';
 import { secretsEqual } from '../utils/secretCompare';
 
 const router = Router();
@@ -26,10 +27,16 @@ const authenticateWorker = (req: any, res: any, next: any) => {
   next();
 };
 
-// An external hourly scheduler can invoke this when Cloud Run suspends idle timers.
+// An external hourly scheduler can invoke this when Cloud Run suspends idle timers. It also removes
+// expired Stories, so no second schedule is needed; /story-expiry does only that.
 router.post('/blog-visibility', authenticateWorker, async (_req, res) => {
-  try { res.setHeader('Cache-Control', 'no-store'); res.json({ published: await runBlogVisibilityJob() }); }
+  try { res.setHeader('Cache-Control', 'no-store'); const storiesRemoved = await runStoryExpiryJob().catch((err) => { logError('[stories] clean-up failed', err); return null; }); res.json({ published: await runBlogVisibilityJob(), storiesRemoved }); }
   catch { res.status(503).json({ error: 'Blog visibility worker unavailable' }); }
+});
+
+router.post('/story-expiry', authenticateWorker, async (_req, res) => {
+  try { res.setHeader('Cache-Control', 'no-store'); res.json({ removed: await runStoryExpiryJob() }); }
+  catch { res.status(503).json({ error: 'Story clean-up unavailable' }); }
 });
 
 router.get('/geocoding', authenticateWorker, async (_req, res) => {

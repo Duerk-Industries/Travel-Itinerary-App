@@ -1871,6 +1871,13 @@ export const deleteUserRecord = async (userId: string): Promise<void> => {
   await deleteDocRefsInBatches(ownLists.docs.map((doc) => doc.ref));
   // As 20261227_saved_places.sql.
   await deleteDocRefsInBatches((await db.collection('saved_places').where('userId', '==', userId).get()).docs.map((doc) => doc.ref));
+  // Their Stories stop showing now. The clean-up job deletes the photos, then the record (storyService.ts).
+  const [stories, storyReactions] = await Promise.all([
+    db.collection('stories').where('authorUserId', '==', userId).get(),
+    db.collection('story_reactions').where('userId', '==', userId).get(),
+  ]);
+  await Promise.all(stories.docs.map((doc) => doc.ref.update({ state: 'removing', expiresAt: nowIso() })));
+  await deleteDocRefsInBatches(storyReactions.docs.map((doc) => doc.ref));
   await db.collection('web_users').doc(userId).delete();
   await db.collection('users').doc(userId).delete();
 };

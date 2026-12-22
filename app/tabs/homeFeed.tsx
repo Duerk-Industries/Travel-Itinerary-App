@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, Pressable, Text, View } from 'react-native';
 import BlogReactionBar from '../components/BlogReactionBar';
+import StoriesRow from '../components/StoriesRow';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import { scrollClearanceStyle, usePageScrollClearance } from '../contexts/PageScrollClearanceContext';
 import { themeStyle } from '../theme/theme';
@@ -134,6 +135,7 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [refreshes, setRefreshes] = useState(0);
   // Only the newest request may write: a slow page must not land on top of a refresh.
   const request = useRef(0);
 
@@ -161,7 +163,7 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
     return () => { request.current += 1; };
   }, [load]);
 
-  const open = (card: FeedCard) => {
+  const open = (card: Pick<FeedCard, 'tripId' | 'publicPath' | 'localDate'>) => {
     if (card.tripId) onOpenTripDay(card.tripId, card.localDate);
     else if (card.publicPath) openPublicDay(card.publicPath, card.localDate);
   };
@@ -175,10 +177,11 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
       <View style={themeStyle('tabs_homeFeed_header', {}, theme)}>
         <Text accessibilityRole="header" style={themeStyle('tabs_homeFeed_heading', {}, theme)}>Feed</Text>
         <Pressable testID="home-feed-refresh" accessibilityRole="button" accessibilityLabel="Refresh the feed" accessibilityState={{ disabled: loading }} disabled={loading}
-          onPress={() => { if (!loading) void load(null); }} style={themeStyle('tabs_homeFeed_comments', {}, theme)}>
+          onPress={() => { if (!loading) { setRefreshes((count) => count + 1); void load(null); } }} style={themeStyle('tabs_homeFeed_comments', {}, theme)}>
           <Text style={themeStyle('tabs_homeFeed_link', {}, theme)}>Refresh</Text>
         </Pressable>
       </View>
+      <StoriesRow backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} />
       {cards.map((card) => (
         <FeedDayCard key={card.id} card={card} onOpen={open} onReact={react}
           canReact={!readOnly && (card.publicPath ? Boolean(publicVisitorId(card.publicPath)) : true)} />

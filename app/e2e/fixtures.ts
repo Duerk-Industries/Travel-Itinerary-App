@@ -252,3 +252,11 @@ export async function measureMs(fn: () => Promise<void>): Promise<number> {
 // Back-compat re-export for the original create-trip.test.ts
 // ---------------------------------------------------------------------------
 export { TEST_USER_PASSWORD as TEST_USER_PASSWORD_COMPAT };
+
+/** The e2e server has no photo storage, so its photos have no address. This gives them a picture to show. */
+export const showStandInPhotos = (page: Page, url: string | RegExp, fields: string[]) => page.route(url, async (route) => {
+  if (route.request().method() !== 'GET') return route.fallback();
+  const response = await route.fetch();
+  const picture = `"data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#2a7f9e"/><circle cx="680" cy="170" r="70" fill="#ffd166"/></svg>')}"`;
+  return route.fulfill({ response, body: fields.reduce((body, field) => body.replaceAll(`"${field}":null`, `"${field}":${picture}`), await response.text()) });
+});

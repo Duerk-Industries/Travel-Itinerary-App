@@ -20,6 +20,9 @@ const blogCard: FeedCard = {
 const show = (props: Partial<React.ComponentProps<typeof HomeFeedTab>> = {}) =>
   render(<HomeFeedTab backendUrl="http://api.test" headers={{ Authorization: 'Bearer t' }} onOpenTripDay={jest.fn()} {...props} />);
 
+// The Stories row loads its own data; stories.test.tsx covers it.
+jest.mock('../components/StoriesRow', () => ({ __esModule: true, default: () => null }));
+
 describe('HomeFeedTab', () => {
   beforeEach(() => window.localStorage.clear());
 

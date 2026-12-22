@@ -4,7 +4,7 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
 
 export type ReportReason = 'spam' | 'harassment' | 'inappropriate' | 'private_info' | 'other';
-export type ReportTargetKind = 'comment' | 'item' | 'asset' | 'user';
+export type ReportTargetKind = 'comment' | 'item' | 'asset' | 'story' | 'user';
 
 export const REPORT_REASONS: Array<{ value: ReportReason; label: string }> = [
   { value: 'spam', label: 'Spam' },

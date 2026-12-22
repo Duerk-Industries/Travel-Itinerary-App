@@ -139,10 +139,11 @@ Admin → **Privacy Requests** is the UI for everything below. Its **Requests** 
 
 Admin → **Reports** is the review queue for reports people send from the app (`content_reports`; see [the social plan, step 1](social-feed-and-stories-plan.md#step-1-blocking-and-reporting)). App Store guideline 1.2 asks for timely action on reports, so check it regularly.
 
-- **Order:** each reported comment, post, photo, video or person is one entry, most-reported first. The entry shows the content, its author, the reasons and any details people added.
+- **Order:** each reported comment, post, photo, video, Story or person is one entry, most-reported first. The entry shows the content, its author, the reasons and any details people added.
 - **Reports never hide anything by themselves.** Hiding is always an admin decision (threat S8 in the blog threat model).
-- **Actions**, each needing a written reason and each recorded in the audit log: comments and photos or videos can be **hidden** (and later **restored**); text posts can be **removed**; any entry can be **dismissed**. Hiding, removing or dismissing closes all open reports on that content; restoring does not.
-- **Suspend posting** stops the author adding posts, comments, replies and uploads until you restore it. They can still read and report. You cannot suspend yourself.
+- **Actions**, each needing a written reason and each recorded in the audit log: comments, photos, videos and Stories can be **hidden** (and later **restored**); text posts can be **removed**; any entry can be **dismissed**. Hiding, removing or dismissing closes all open reports on that content; restoring does not.
+- **Stories** are deleted 24 hours after they are posted, so review their reports the same day. Hiding a Story also hides copies its author added to the blog. Once it has expired, the report stays but there is nothing left to hide.
+- **Suspend posting** stops the author adding posts, Stories, comments, replies and uploads until you restore it. They can still read and report. You cannot suspend yourself.
 - **API:** `GET /api/admin/reports?state=open|resolved`, `POST /api/admin/reports/resolve` with `{ targetKind, targetId, action, reason }`, and `PUT /api/admin/users/:id/posting-suspension` with `{ suspended, reason }`.
 - **Flags:** `content_reports` turns reporting off; `user_blocking` turns blocking off. Both are on by default.
 

@@ -87,6 +87,12 @@ export const deleteBlogObject = async (objectKey: string): Promise<void> => {
   await getStorage().bucket(BUCKET_NAME).file(objectKey).delete().catch(() => undefined);
 };
 
+/** As deleteBlogObject, but a file that couldn't be deleted throws, so the caller can try again later. */
+export const removeBlogObject = async (objectKey: string): Promise<void> => {
+  await getStorage().bucket(BUCKET_NAME).file(objectKey).delete({ ignoreNotFound: true });
+  readUrlCache.delete(objectKey);
+};
+
 /**
  * Sets the CORS configuration for the blog bucket to allow direct uploads from the browser.
  * Equivalent to: gsutil cors set <file> gs://<bucket>

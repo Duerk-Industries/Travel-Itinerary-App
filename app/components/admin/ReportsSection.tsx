@@ -10,7 +10,7 @@ import { Image, Text, TextInput, TouchableOpacity, View } from 'react-native';
  * themselves; an admin decides here. Every decision needs a reason and goes to the audit log.
  */
 
-type TargetKind = 'comment' | 'item' | 'asset' | 'user';
+type TargetKind = 'comment' | 'item' | 'asset' | 'story' | 'user';
 type Action = 'hide' | 'restore' | 'remove' | 'dismiss';
 type QueueState = 'open' | 'actioned' | 'dismissed';
 
@@ -28,10 +28,10 @@ export type ReportQueueEntry = {
   lastReportedAt: string;
   resolution: string | null;
   actions: Action[];
-  preview: { text: string | null; imageUrl: string | null; status: 'visible' | 'hidden' | 'removed' | 'missing' };
+  preview: { text: string | null; imageUrl: string | null; moreImageUrls?: string[]; status: 'visible' | 'hidden' | 'removed' | 'missing' };
 };
 
-const KIND_LABEL: Record<TargetKind, string> = { comment: 'Comment', item: 'Post', asset: 'Photo or video', user: 'Person' };
+const KIND_LABEL: Record<TargetKind, string> = { comment: 'Comment', item: 'Post', asset: 'Photo or video', story: 'Story', user: 'Person' };
 const ACTION_LABEL: Record<Action, string> = { hide: 'Hide', restore: 'Restore', remove: 'Remove', dismiss: 'Dismiss' };
 const STATUS_LABEL: Record<ReportQueueEntry['preview']['status'], string> = {
   visible: 'Still showing', hidden: 'Hidden', removed: 'Removed', missing: 'No longer exists',
@@ -183,13 +183,14 @@ export const ReportsSection: React.FC<{ backendUrl: string; headers: Record<stri
             {entry.targetUserPostingSuspended ? (
               <Text style={themeStyle('components_admin_ReportsSection_18', { c: c }, (theme ?? _styleTheme))}>Posting suspended</Text>
             ) : null}
-            {entry.preview.imageUrl ? (
+            {[entry.preview.imageUrl, ...(entry.preview.moreImageUrls ?? [])].filter((url): url is string => Boolean(url)).map((url) => (
               <Image
-                source={{ uri: entry.preview.imageUrl }}
+                key={url}
+                source={{ uri: url }}
                 accessibilityLabel="Reported photo"
                 style={themeStyle('components_admin_ReportsSection_12', { c: c }, (theme ?? _styleTheme))}
               />
-            ) : null}
+            ))}
             {entry.preview.text ? <Text style={themeStyle('components_admin_ReportsSection_11', { c: c }, (theme ?? _styleTheme))}>{entry.preview.text}</Text> : null}
             {entry.details.map((detail, index) => (
               <Text key={index} style={themeStyle('components_admin_ReportsSection_10', { c: c }, (theme ?? _styleTheme))}>“{detail}”</Text>

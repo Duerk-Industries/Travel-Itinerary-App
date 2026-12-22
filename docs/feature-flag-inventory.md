@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (142 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (143 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -19,7 +19,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (142 in total), generate
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (38)
+- [Core and other](#core-and-other) (39)
 
 ## Planning, maps and discovery
 
@@ -200,5 +200,6 @@ Every flag seeded in `server/config/feature-flags.yaml` (142 in total), generate
 | `trip_creation` | on | on |  | Enable creation of new trips |
 | `trip_following` | on | on |  | Enable following other users' public trips |
 | `trip_sharing` | on | on |  | Enable sharing trips with other users |
+| `trip_stories` | off | **off** |  | Photo Stories at the top of the Home feed (needs home_feed), removed 24 hours after they are posted |
 | `trip_templates` | on | on |  | Offer seeded itinerary templates for the destination a traveler chose in the Create Trip wizard; free for every tier |
 | `user_blocking` | on | on |  | People can block others; blocked people stop seeing each other's posts, photos, comments and reactions, and can't follow each other's trips |

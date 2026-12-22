@@ -22,9 +22,10 @@ import { hideCommentAsModerator, unhideCommentAsModerator } from './blogModerati
 import { isFeatureEnabled } from './entitlementService';
 import { reserveContentReportRateLimit } from './httpRateLimitService';
 import { resolveActorMembership, resolveComment, resolveEngagementTarget } from './blogEngagementService';
+import { getStoryForModeration, getVisibleStory, setStoryHidden, StoryError } from './storyService';
 import { displayNameForUserId, findUserForSafety, UserSafetyError } from './userBlockService';
 
-export const CONTENT_REPORT_TARGET_KINDS: ContentReportTargetKind[] = ['comment', 'item', 'asset', 'user'];
+export const CONTENT_REPORT_TARGET_KINDS: ContentReportTargetKind[] = ['comment', 'item', 'asset', 'story', 'user'];
 export const CONTENT_REPORT_REASONS: ContentReportReason[] = ['spam', 'harassment', 'inappropriate', 'private_info', 'other'];
 
 export const isContentReportReason = (value: unknown): value is ContentReportReason =>
@@ -87,6 +88,12 @@ export const reportContent = async (reporterUserId: string, input: ReportInput):
     const person = await findUserForSafety(input.targetId);
     if (!person) throw new UserSafetyError('That person was not found', 404);
     resolved = { tripId: null, targetUserId: input.targetId };
+  } else if (input.targetKind === 'story') {
+    const story = await getVisibleStory(reporterUserId, input.targetId).catch((err) => {
+      if (err instanceof StoryError) throw new UserSafetyError('That Story was not found', 404);
+      throw err;
+    });
+    resolved = { tripId: story.tripId, targetUserId: story.authorUserId };
   } else {
     resolved = await resolveBlogTarget(reporterUserId, input);
   }
@@ -149,6 +156,8 @@ export type ReportQueueEntry = {
   preview: {
     text: string | null;
     imageUrl: string | null;
+    /** A Story's other photos. */
+    moreImageUrls?: string[];
     /** visible: still shown; hidden: hidden by a moderator; removed: deleted; missing: not found. */
     status: 'visible' | 'hidden' | 'removed' | 'missing';
   };
@@ -179,6 +188,12 @@ const buildPreview = async (kind: ContentReportTargetKind, targetId: string, tar
         ? await createBlogReadUrl(blogRenditionKey(asset.uploaderUserId, asset.id, 'thumb.jpg'), { verifyExists: false })
         : null;
       return { text: asset.mediaKind === 'photo' ? null : `A ${asset.mediaKind} file`, imageUrl, status };
+    }
+    if (kind === 'story') {
+      const found = await getStoryForModeration(targetId);
+      if (!found) return { text: null, imageUrl: null, status: 'missing' };
+      const count = found.story.photos.length;
+      return { text: [found.story.caption, count > 1 ? `${count} photos` : null].filter(Boolean).join(' · ') || null, imageUrl: found.imageUrls[0] ?? null, moreImageUrls: found.imageUrls.slice(1), status: found.story.hidden ? 'hidden' : 'visible' };
     }
     const name = await displayNameForUserId(targetUserId);
     return { text: name, imageUrl: null, status: name ? 'visible' : 'missing' };
@@ -226,6 +241,7 @@ const ACTIONS_BY_KIND: Record<ContentReportTargetKind, ReportAction[]> = {
   comment: ['hide', 'restore', 'dismiss'],
   asset: ['hide', 'restore', 'dismiss'],
   item: ['remove', 'dismiss'],
+  story: ['hide', 'restore', 'dismiss'],
   user: ['dismiss'],
 };
 
@@ -268,6 +284,10 @@ export const resolveReportedTarget = async (
       ipAddress: admin.ipAddress ?? null,
       userAgent: admin.userAgent ?? null,
     });
+  }
+
+  if (targetKind === 'story' && action !== 'dismiss' && !(await setStoryHidden(admin, targetId, action === 'hide', input.reason))) {
+    throw new UserSafetyError('That Story has expired, so there is nothing left to hide. Dismiss the report, or suspend the person\'s posting.', 404);
   }
 
   if (targetKind === 'item' && action === 'remove') {

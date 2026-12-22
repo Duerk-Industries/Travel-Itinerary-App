@@ -758,6 +758,18 @@ caching:
     maxPerUser: 500
     savesPerHourPerUser: 60
     perPage: 50
+  # Step 7 of docs/social-feed-and-stories-plan.md. Read by server/src/services/storyService.ts.
+  # photosPerDayPerUser counts per calendar day (UTC). Lower it first if photo processing or bandwidth climbs.
+  stories:
+    photosPerDayPerUser: 20
+    maxPhotosPerStory: 10
+    maxPhotoBytes: 20971520
+    lifetimeHours: 24
+    draftMinutes: 60
+    maxStoriesShown: 100
+    maxTripsChecked: 200
+    readsPerMinutePerUser: 30
+    maxRemovedPerRun: 500
   # Step 5 of docs/social-feed-and-stories-plan.md. Read by server/src/services/homeFeedService.ts.
   # Lower maxActiveTrips or activeWindowDays first if Firestore reads climb.
   homeFeed:

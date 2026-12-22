@@ -65,6 +65,7 @@ import { accountBlogFollowRouter, peopleRouter } from './routes/blogFollowRoutes
 import { accountAudienceListRouter } from './routes/audienceListRoutes';
 import { accountSavedPlaceRouter } from './routes/savedPlaceRoutes';
 import homeFeedRoutes from './routes/homeFeedRoutes';
+import storyRoutes from './routes/storyRoutes';
 import { privacyPolicyHtml } from './legal/privacyPolicyHtml';
 import dataTransferRoutes from './routes/dataTransferRoutes';
 
@@ -562,6 +563,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/safety', safetyRoutes);
 app.use('/api/people', peopleRouter);
 app.use('/api/feed', homeFeedRoutes);
+app.use('/api/stories', storyRoutes);
 app.use('/api/account', accountBlogFollowRouter);
 app.use('/api/account', accountAudienceListRouter);
 app.use('/api/account', accountSavedPlaceRouter);

@@ -196,7 +196,7 @@ describe('user safety: blocking, reporting and review', () => {
       await report(followerLogin, { targetKind: 'item', targetId: itemId, tripId, reason: 'spam' }).expect(200);
       await report(ownerLogin, { targetKind: 'item', targetId: itemId, tripId, reason: 'spam' }).expect(403);
       await report(followerLogin, { targetKind: 'item', targetId: itemId, tripId, reason: 'not-a-reason' }).expect(400);
-      await report(followerLogin, { targetKind: 'story', targetId: itemId, tripId, reason: 'spam' }).expect(400);
+      await report(followerLogin, { targetKind: 'recipe', targetId: itemId, tripId, reason: 'spam' }).expect(400);
       // The trip blog isn't public, so a stranger can't see the post, and is told it doesn't exist.
       await report(strangerLogin, { targetKind: 'item', targetId: itemId, tripId, reason: 'spam' }).expect(404);
       // A follower can't see posts for travelers only.

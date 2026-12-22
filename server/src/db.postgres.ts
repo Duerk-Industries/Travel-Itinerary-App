@@ -2488,6 +2488,8 @@ export const removeUserEmail = async (userId: string, email: string): Promise<Ac
 
 export const deleteUserRecord = async (userId: string): Promise<void> => {
   const p = getPool();
+  // Their Stories stop showing now. The clean-up job deletes the photos, then the record (storyService.ts).
+  await p.query(`UPDATE stories SET state = 'removing', expires_at = NOW() WHERE author_user_id = $1`, [userId]);
   await p.query(`DELETE FROM web_users WHERE id = $1`, [userId]);
   await p.query(`DELETE FROM users WHERE id = $1`, [userId]);
 };

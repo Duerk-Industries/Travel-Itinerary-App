@@ -49,6 +49,8 @@ export const reserveHttpRateLimitOrThrow = async (params: {
   limit: number;
   windowMs: number;
   nowMs?: number;
+  /** How much of the limit this uses; 1 when left out. Taken all together or not at all. */
+  units?: number;
 }): Promise<void> => {
   const windowMs = Math.max(1, Math.floor(params.windowMs));
   const limit = Math.max(1, Math.floor(params.limit));
@@ -60,6 +62,7 @@ export const reserveHttpRateLimitOrThrow = async (params: {
     scope: 'caller',
     windowKey,
     limit,
+    ...(params.units ? { units: params.units } : {}),
   });
   if (!result.allowed) {
     const currentWindowStartedAt = Math.floor(nowMs / windowMs) * windowMs;
@@ -324,6 +327,18 @@ export const reserveSavePlaceRateLimit = (userId: string): Promise<void> => {
     limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 60), windowMs: 60 * 60_000,
   });
 };
+
+const storySetting = (key: string, fallback: number): number => {
+  const value = Number(getApiCacheSetting('stories', key));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+/** Story photos posted per person per day (api-limits.yaml caching.stories). */
+export const reserveStoryPhotoLimit = (userId: string, photos: number): Promise<void> => reserveHttpRateLimitOrThrow({
+  name: 'story_photo', identity: `user:${userId}`, limit: storySetting('photosPerDayPerUser', 20), windowMs: 24 * 60 * 60_000, units: photos,
+});
+export const reserveStoryReadRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'story_read', identities: [`user:${userId}`], limit: testSafeDefault(storySetting('readsPerMinutePerUser', 30)), windowMs: 60_000,
+});
 
 export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
   name: 'user_block', identities: [`user:${userId}`],

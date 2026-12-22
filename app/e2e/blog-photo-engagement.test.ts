@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { API_BASE, loginAsUser, openTab, registerUser, type UserCredentials } from './fixtures';
+import { API_BASE, loginAsUser, openTab, registerUser, showStandInPhotos, type UserCredentials } from './fixtures';
 
 // Step 2 of docs/social-feed-and-stories-plan.md: a traveler reacts to and comments on another
 // traveler's photo, and after a block neither sees the other's photo or comment.
@@ -51,6 +51,7 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
   try {
     // The traveler reacts and comments.
     const travelerPage = await travelerContext.newPage();
+    await showStandInPhotos(travelerPage, /\/api\/trips\/[^/]+\/blog(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
     await loginAsUser(travelerPage, traveler);
     await openFirstPhoto(travelerPage);
     await travelerPage.getByTestId(`lightbox-reactions-${assetId}-add`).click();
@@ -62,6 +63,7 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
 
     // The owner sees both.
     const ownerPage = await ownerContext.newPage();
+    await showStandInPhotos(ownerPage, /\/api\/trips\/[^/]+\/blog(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
     await loginAsUser(ownerPage, owner);
     await openFirstPhoto(ownerPage);
     await expect(ownerPage.getByTestId(`lightbox-reactions-${assetId}-chip-heart`)).toBeVisible();
@@ -79,6 +81,7 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
     // The traveler no longer sees the owner's photo at all.
     await travelerPage.reload();
     await openTab(travelerPage, 'blog');
+    await expect(travelerPage.getByText('Blog tools')).toBeVisible();
     await expect(travelerPage.locator('[data-testid^="day-media-grid-tile-"]')).toHaveCount(0);
     const media = await (await request.get(`${API_BASE}/api/trips/${tripId}/blog/media`, { headers: travelerHeaders })).json();
     expect(media.media.map((row: any) => row.id)).not.toContain(assetId);

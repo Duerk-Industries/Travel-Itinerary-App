@@ -84,7 +84,8 @@ usagePerUser:
       # Includes bounded Phase 7 search/places reads; Firestore reserves the configured scan
       # ceiling before each request, while this is the expected (not hard-cap) monthly case.
       # The Home feed (home_feed, off by default) adds about 240 free and 700 paid reads: 4 and 12 uncached pages of ~60.
-      firestore_reads: 420
+      # Stories (trip_stories, off by default) add about 200 free and 600 paid reads: 10 and 30 opens of the row at ~20.
+      firestore_reads: 620
       firestore_writes: 5
       firestore_deletes: 0.5
       retained_kib_month: 4
@@ -192,7 +193,7 @@ usagePerUser:
       requests: 0
     tripBlogSocial:
       cloud_run_requests: 70
-      firestore_reads: 1900
+      firestore_reads: 2500
       firestore_writes: 22
       firestore_deletes: 2
       retained_kib_month: 16

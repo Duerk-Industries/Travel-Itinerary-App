@@ -13,6 +13,8 @@ type Props = {
   disabled?: boolean;
   theme?: AppTheme;
   testID?: string;
+  /** Replaces the explanation under a choice, where it means something slightly different. */
+  hints?: Partial<Record<BlogAudienceChoice['audience'], string>>;
 };
 
 const OPTIONS: Array<{ audience: BlogAudienceChoice['audience']; label: string; hint: string }> = [
@@ -21,7 +23,7 @@ const OPTIONS: Array<{ audience: BlogAudienceChoice['audience']; label: string; 
   { audience: 'travelers', label: 'Travelers only', hint: 'Only people on this trip.' },
 ];
 
-const BlogAudiencePicker: React.FC<Props> = ({ value: _value, onChange, lists: _lists, disabled = false, theme: _providedTheme, testID = 'blog-audience' }) => {
+const BlogAudiencePicker: React.FC<Props> = ({ value: _value, onChange, lists: _lists, disabled = false, theme: _providedTheme, testID = 'blog-audience', hints }) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme) ?? _styleTheme;
   const value = _value?.audience ? _value : DEFAULT_BLOG_AUDIENCE;
@@ -58,7 +60,7 @@ const BlogAudiencePicker: React.FC<Props> = ({ value: _value, onChange, lists: _
       <Text testID={`${testID}-hint`} style={themeStyle('components_BlogAudiencePicker_6', {}, theme)}>
         {value.audience === 'followers' && chosen.length
           ? 'Travelers, and only the Trip Followers on these lists. Nobody is told that a list is used.'
-          : OPTIONS.find((option) => option.audience === value.audience)?.hint}
+          : hints?.[value.audience] ?? OPTIONS.find((option) => option.audience === value.audience)?.hint}
         {value.audience === 'followers' && !lists.length ? ' To choose only some, make a list in Account → Privacy.' : ''}
       </Text>
     </View>

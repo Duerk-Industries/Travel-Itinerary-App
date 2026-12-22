@@ -485,6 +485,23 @@ How it would work:
 - Replies, which are private messages.
 - Stickers and music.
 
+### As built (December 2026)
+
+- **API:** `/api/stories`: the row, create, publish, delete, add to the day, react, block the author. Reports use `/api/safety/reports` with the `story` target.
+- **Posting:** the app saves a draft, uploads the photos, then publishes. Nobody sees a Story before the last step. The starting audience is **All Trip Followers**, so a Story is public only when its author chooses that.
+- **Who sees one:** `viewerAccess.ts` decides, as for a blog post. A blog follower also needs the trip's blog to be public now and the author to still be on the trip. Someone who follows neither the trip nor the author sees no Stories, not even public ones. No response includes another person's account id.
+- **Limits** are in `api-limits.yaml` `caching.stories`: 20 photos a day per person (counted by UTC day), 10 photos per Story and 20 MB per photo.
+- **Photos:** prepared the same way as blog photos, which removes location and camera data. The uploaded original is deleted when the Story is published.
+- **Expiry:** a Story stops showing 24 hours after it is published. The hourly blog worker then deletes its photos and record, even with the flag off. An unfinished draft expires after 60 minutes.
+- **Reactions:** only the author sees who reacted, by first name and last initial. Stories send no notifications.
+- **Add to the day** puts the photos in the trip blog for the same audience, with the caption on the first photo.
+- **Hiding after a report** also hides copies the author added to the blog. A Story can expire before an admin reviews it. The report stays, but there is then nothing left to hide.
+- **Changed from the plan:**
+  - Stories have their own records and don't use the blog's photo records (`assetIds`). No blog, search, recap or export code can then show a Story by mistake.
+  - There are two Firestore indexes, not three. The expiry job sorts on one field, which Firestore indexes by itself.
+- **Data:** `stories` and `story_reactions`; migration `20261228_trip_stories.sql`. Deleted with the account.
+- **Flag:** `trip_stories` is fail-closed and ships off. The row is on the Home feed, so `home_feed` must be on too. See [feature activation](operations/feature-activation.md).
+
 ---
 
 ## Visibility matrix test

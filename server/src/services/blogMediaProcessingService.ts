@@ -8,6 +8,28 @@ import os from 'os';
 import { downloadBlogObject, uploadBlogObject, deleteBlogObject, blogRenditionKey } from './blogStorageClient';
 import { BlogMediaAsset } from '../blog/mediaTypes';
 
+/**
+ * Turns an uploaded picture into the two files the app shows, and returns their total size. The only place
+ * a photo's hidden details (camera, GPS position) are removed: sharp writes none of them to its output.
+ */
+export const renderPhoto = async (userId: string, assetId: string, original: string, tempDir: string): Promise<number> => {
+  const primary = path.join(tempDir, 'processed.jpg');
+  const thumbnail = path.join(tempDir, 'thumb.jpg');
+  await sharp(original)
+    .rotate() // uses EXIF orientation
+    .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 85, progressive: true })
+    .toFile(primary);
+  await sharp(original)
+    .rotate()
+    .resize(400, 400, { fit: 'cover' })
+    .jpeg({ quality: 70 })
+    .toFile(thumbnail);
+  await uploadBlogObject(blogRenditionKey(userId, assetId, 'primary.jpg'), primary, 'image/jpeg');
+  await uploadBlogObject(blogRenditionKey(userId, assetId, 'thumb.jpg'), thumbnail, 'image/jpeg');
+  return fs.statSync(primary).size + fs.statSync(thumbnail).size;
+};
+
 export const processMediaUpload = async (userId: string, assetId: string): Promise<BlogMediaAsset> => {
   logInfo(`[blog-media] processing assetId=${assetId} for userId=${userId}`);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-media-'));
@@ -39,25 +61,7 @@ export const processMediaUpload = async (userId: string, assetId: string): Promi
     } else {
       // 2b. Process photo/panorama with sharp — normalize resolution and strip EXIF (sharp drops
       // metadata by default on re-encode except orientation, which .rotate() applies first).
-      const localProcessed = path.join(tempDir, 'processed.jpg');
-      const localThumbnail = path.join(tempDir, 'thumb.jpg');
-
-      await sharp(localOriginal)
-        .rotate() // uses EXIF orientation
-        .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 85, progressive: true })
-        .toFile(localProcessed);
-
-      await sharp(localOriginal)
-        .rotate()
-        .resize(400, 400, { fit: 'cover' })
-        .jpeg({ quality: 70 })
-        .toFile(localThumbnail);
-
-      await uploadBlogObject(blogRenditionKey(userId, assetId, 'primary.jpg'), localProcessed, 'image/jpeg');
-      await uploadBlogObject(blogRenditionKey(userId, assetId, 'thumb.jpg'), localThumbnail, 'image/jpeg');
-
-      physicalBytes = fs.statSync(localProcessed).size + fs.statSync(localThumbnail).size;
+      physicalBytes = await renderPhoto(userId, assetId, localOriginal, tempDir);
     }
 
     // 3. Finalize

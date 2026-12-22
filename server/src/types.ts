@@ -297,12 +297,14 @@ export type AuditAction =
   | 'CONTENT_REPORT_RESOLVED'
   | 'BLOG_ASSET_HIDDEN'
   | 'BLOG_ASSET_UNHIDDEN'
+  | 'STORY_HIDDEN'
+  | 'STORY_UNHIDDEN'
   | 'BLOG_ITEM_REMOVED_BY_ADMIN'
   | 'USER_POSTING_SUSPENDED'
   | 'USER_POSTING_RESTORED';
 
-/** What a person can report. Stories and profiles join this list in later steps of docs/social-feed-and-stories-plan.md. */
-export type ContentReportTargetKind = 'comment' | 'item' | 'asset' | 'user';
+/** What a person can report (docs/social-feed-and-stories-plan.md, step 1). */
+export type ContentReportTargetKind = 'comment' | 'item' | 'asset' | 'story' | 'user';
 export type ContentReportReason = 'spam' | 'harassment' | 'inappropriate' | 'private_info' | 'other';
 export type ContentReportState = 'open' | 'actioned' | 'dismissed';
 

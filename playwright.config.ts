@@ -28,6 +28,9 @@ const serverEnv: Record<string, string> = {
   AUTOCOMPLETE_PREWARM: '0',
   NOTIFICATION_OUTBOX_WORKER_ENABLED: '0',
   MAIL_ENABLED: '0',
+  // A file that doesn't exist, so a developer's own sign-in can't reach the production storage bucket.
+  // Photo uploads then use the simulated path, as in CI.
+  GOOGLE_APPLICATION_CREDENTIALS: 'e2e-has-no-cloud-credentials.json',
 };
 
 if (dbBackend === 'firebase') {
