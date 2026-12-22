@@ -779,7 +779,7 @@ caching:
     daysPerPage: 20
     maxDaysCheckedPerRequest: 60
     # Switch to 1 only after deploying the index and backfilling existing days.
-    useFollowersActivity: 0
+    useFollowersActivity: 1
     reconciliationDaysPerRun: 100
     maxFollowedPeople: 300
     firstPageCacheSeconds: 60
