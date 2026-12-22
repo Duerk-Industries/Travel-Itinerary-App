@@ -16,8 +16,10 @@ const commonProjectConfig = {
 };
 
 module.exports = {
-  // Jest 30 accepts maxWorkers only at the root, not per project.
+  // Keep database tests serial. Recycle the worker between files when its
+  // heap grows across suites. --runInBand bypasses worker recycling.
   maxWorkers: 1,
+  workerIdleMemoryLimit: '1GiB',
   projects: [
     {
       ...commonProjectConfig,

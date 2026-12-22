@@ -18,8 +18,8 @@
     "test:single": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --config jest.projects.js",
     "test:firestore": "node scripts/test-firestore.mjs",
     "test:firestore-rules": "node scripts/test-firestore-rules.mjs",
-    "test:shard": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --config jest.projects.js --runInBand",
-    "test:sharded": "node ../scripts/run-jest-shards.mjs --prefix . --script test:single --shards 12 -- --runInBand",
+    "test:shard": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --config jest.projects.js",
+    "test:sharded": "node ../scripts/run-jest-shards.mjs --prefix . --script test:single --shards 12",
     "typecheck": "tsc --noEmit -p ."
   },
   "overrides": {
