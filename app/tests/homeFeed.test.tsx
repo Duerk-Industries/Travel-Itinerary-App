@@ -90,11 +90,12 @@ describe('HomeFeedTab', () => {
     expect(view.getByTestId('home-feed-empty')).toBeTruthy();
   });
 
-  it('uses the initial cache and clears blocked content even on a failed reload', async () => {
+  it('uses the initial cache, clears blocked content on a failed reload, and bypasses cache on retry', async () => {
+    let failRefresh = true;
     const fetchMock = jest.fn((url:string) => {
       if (url.includes('contributions?')) return json({blocking:true,reporting:true,people:[{name:'Olive',posts:[{ref:'post',label:'Lighthouse'}]}]});
       if (url.endsWith('/block')) return json({blocked:true});
-      if (url.endsWith('refresh=1')) return json({error:'Reload failed'},503);
+      if (url.endsWith('refresh=1')) return failRefresh ? json({error:'Reload failed'},503) : json({days:[],nextCursor:null});
       return json({days:[{...blogCard,contributionRef:'opaque'}]});
     });
     global.fetch = fetchMock as typeof fetch;
@@ -106,7 +107,10 @@ describe('HomeFeedTab', () => {
     expect(await view.findByText('Reload failed')).toBeTruthy();
     expect(view.queryByText('Lighthouse')).toBeNull();
     expect(view.queryByText('Coast')).toBeNull();
-    expect(view.getByText('Try again')).toBeTruthy();
+    failRefresh = false;
+    await act(async () => { fireEvent.press(view.getByTestId('home-feed-retry')); });
+    expect(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]).toBe('http://api.test/api/feed?refresh=1');
+    expect(view.getByTestId('home-feed-empty')).toBeTruthy();
   });
 
   it('restarts on a stale cursor after an empty page',async()=>{

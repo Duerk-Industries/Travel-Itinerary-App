@@ -86,6 +86,7 @@ router.get('/:id/open', safe(async (req, res) => {
   // Never return an arbitrary stored URL for the client to follow.
   // Shared/revised draft notifications open the review; an applied one opens the live trip only.
   const draftId = (row.category === 'itinerary_draft_shared' || row.category === 'itinerary_draft_revised') && typeof row.payload?.draftId === 'string' ? row.payload.draftId : null;
-  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : row.category === 'feed_digest' ? 'feed' : (row.category === 'activity_recap' || row.category === 'blog_visibility') ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
+  const blogPages = new Set(['activity_recap', 'blog_visibility', 'blog_comment', 'blog_comment_reply', 'blog_mention']);
+  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : row.category === 'feed_digest' ? 'feed' : blogPages.has(row.category) ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
 }));
 export default router;

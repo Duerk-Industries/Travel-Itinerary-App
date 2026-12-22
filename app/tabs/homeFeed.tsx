@@ -100,13 +100,15 @@ const FeedOptions = ({ backendUrl, headers, card, reset }: Pick<Props, 'backendU
     const response = await fetch(backendUrl+'/api/feed/'+path, body ? {
       method: 'POST', headers: {...headers,'Content-Type':'application/json'}, body: JSON.stringify(body),
     } : {headers, cache:'no-store'});
-    if (response.status === 404) { close(); reset(true); throw new Error('Contribution unavailable'); }
+    if (response.status === 404) { close(); reset(true); const err = new Error('Contribution unavailable'); err.name = 'StaleContribution'; throw err; }
     if (!response.ok) throw new Error((await response.json().catch(()=>null))?.error || 'Please try again.');
     return response.json();
   };
   const run = async (work: () => Promise<void>) => {
     setBusy(true); setError('');
-    try { await work(); } catch (err) { setError(err instanceof Error ? err.message : 'Please try again.'); }
+    try { await work(); } catch (err) {
+      if (!(err instanceof Error && err.name === 'StaleContribution')) setError(err instanceof Error ? err.message : 'Please try again.');
+    }
     finally { setBusy(false); }
   };
   const link = themeStyle('tabs_homeFeed_link', {}, theme);
@@ -276,7 +278,7 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
         </Pressable>
       </View>
       {notice ? <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_homeFeed_meta', {}, theme)}>{notice}</Text> : null}
-      <StoriesRow key={refreshes} backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={afterAction} onPosted={() => void load(null,true)} />
+      <StoriesRow key={refreshes} backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={() => afterAction(false)} onPosted={() => void load(null,true)} />
       {cards.map((card) => (
         <FeedDayCard key={card.id} card={card} onOpen={open} onReact={react}
           canReact={!readOnly && (card.publicPath ? Boolean(publicVisitorId(card.publicPath)) : true)}>
@@ -291,7 +293,7 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
       {error ? (
         <View testID="home-feed-error">
           <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_homeFeed_error', {}, theme)}>{error}</Text>
-          <Pressable testID="home-feed-retry" accessibilityRole="button" onPress={() => void load(cards.length ? cursor : null)} style={themeStyle('tabs_homeFeed_comments', {}, theme)}>
+          <Pressable testID="home-feed-retry" accessibilityRole="button" onPress={() => void load(cards.length ? cursor : null, !cards.length)} style={themeStyle('tabs_homeFeed_comments', {}, theme)}>
             <Text style={themeStyle('tabs_homeFeed_link', {}, theme)}>Try again</Text>
           </Pressable>
         </View>

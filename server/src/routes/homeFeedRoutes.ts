@@ -19,7 +19,7 @@ const handle = (action: 'page'|'contributions'|'report'|'block') => async (req: 
   try {
     const userId = String(req.user.userId);
     if (action === 'contributions') { res.json(await getContributions(userId,req.query.ref)); return; }
-    if (action !== 'page') { res.json(await actOnContribution(userId,req.body?.ref,action,req.body?.reason)); return; }
+    if (action !== 'page') { res.json(await actOnContribution(userId,req.body?.ref,action,req.body?.reason,req.body?.detail)); return; }
     res.json(await getHomeFeed(String(req.user?.userId ?? ''), {
       cursor: typeof req.query.cursor === 'string' ? req.query.cursor : null,
       refresh: req.query.refresh === '1',

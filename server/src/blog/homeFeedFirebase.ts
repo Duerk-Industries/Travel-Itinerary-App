@@ -161,6 +161,7 @@ export const authorNames = async (ids: string[]): Promise<Map<string, string>> =
 };
 
 export const reconciliationDates = async (tripId: string, pivot: string, limit: number): Promise<string[]> => {
+  if (limit <= 0) return [];
   const query = getDb().collection('blog_days').where('tripId','==',tripId).orderBy('localDate');
   const page = await query.startAt(pivot).limit(limit).get();
   const dates = page.docs.map(doc => String(doc.data().localDate));

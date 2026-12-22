@@ -4,7 +4,7 @@
 //
 // A blog follow gives no trip access: those cards hold public posts only, carry no trip id, and link
 // to the public page. Whether each item may be shown is decided by viewerAccess, as everywhere else.
-import { listBlogFollowing, listFollowedTrips, listTrips, loadBlogVisibilityContext } from '../db';
+import { ensureUserFollowsTrip, ensureUserInTrip, listBlogFollowing, listFollowedTrips, listTrips, loadBlogVisibilityContext } from '../db';
 import { homeFeedRepository } from '../blog/dayActivity';
 import { blogEngagementRepository } from '../blog/engagementRepository';
 import type { BlogEngagementSummary } from '../blog/engagementTypes';
@@ -352,24 +352,32 @@ async function contributions(userId: string, token: unknown, action: boolean) {
   } catch { throw unavailable(); }
   await reserveHomeFeedRateLimit(userId);
   await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_API',caller:'BLOG_DOCUMENT_READ',requireConfiguredLimit:true});
-  await reserveReads(60);
+  await reserveReads(20);
   const [day] = await homeFeedRepository().daysById([ref.day]);
   if (!day) throw unavailable();
   const blocked = await getBlockedUserIds(userId,true);
-  const followed = await followedPeople(userId,blocked);
-  const trips = await activeTrips(userId,followed,new Date());
-  await reserveReads(2*followed.size + 8*trips.length + 10);
-  const trip = trips.find(t => t.tripId === day.tripId);
-  if (!trip || (trip.source === 'blog' && !(await publicTripFor(day.tripId,userId,followed)))) throw unavailable();
-  const viewer = (await loadViewers(userId))[trip.source];
+  let source: FeedSource | null = null;
+  if (await ensureUserInTrip(day.tripId, userId)) source = 'traveler';
+  else if (await ensureUserFollowsTrip(day.tripId, userId)) source = 'follower';
+  else {
+    const followed = await followedPeople(userId,blocked);
+    if (followed.size) {
+      await reserveReads(2*followed.size + 10);
+      if (await publicTripFor(day.tripId,userId,followed)) source = 'blog';
+    }
+  }
+  if (!source) throw unavailable();
+  const viewer = source === 'blog'
+    ? { ...PUBLIC_VIEWER, userId, blockedIds: blocked }
+    : await viewerWithMembership(userId, source);
   const entries = (await homeFeedRepository().loadDayEntries(day)).filter(entry => {
     const author = contributionAuthor(entry);
     return author && author !== userId && !entry.fromItinerary &&
       (entry.mediaKind === 'photo' || (entry.kind === 'text' && plainText(entry.body ?? ''))) &&
-      (trip.source !== 'blog' || entry.audience === 'public') && canViewItem(viewer,entry,entry.uploaderUserId);
+      (source !== 'blog' || entry.audience === 'public') && canViewItem(viewer,entry,entry.uploaderUserId);
   });
   if (!entries.length) throw unavailable();
-  return {entries,ref,trip};
+  return {entries,ref,tripId:day.tripId};
 }
 
 export async function getContributions(userId: string, token: unknown) {
@@ -390,8 +398,8 @@ export async function getContributions(userId: string, token: unknown) {
   return {people,blocking,reporting};
 }
 
-export async function actOnContribution(userId: string, token: unknown, action: 'block'|'report', reason: unknown) {
-  const {entries,ref,trip} = await contributions(userId,token,true);
+export async function actOnContribution(userId: string, token: unknown, action: 'block'|'report', reason: unknown, detail?: unknown) {
+  const {entries,ref,tripId} = await contributions(userId,token,true);
   if (!ref.kind || !ref.author || !ref.target || !entries.some(entry =>
     contributionAuthor(entry)===ref.author && (ref.kind === 'asset' ? entry.assetId : entry.itemId)===ref.target)) throw unavailable();
   if (action === 'block') {
@@ -399,6 +407,6 @@ export async function actOnContribution(userId: string, token: unknown, action: 
     return {blocked:true};
   }
   if (!isContentReportReason(reason)) throw new HomeFeedError('Choose a reason',400);
-  await reportContent(userId,{tripId:trip.tripId,targetId:ref.target,targetKind:ref.kind,reason});
+  await reportContent(userId,{tripId,targetId:ref.target,targetKind:ref.kind,reason,detail:detail == null ? null : String(detail)});
   return {reported:true};
 }

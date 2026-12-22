@@ -128,4 +128,4 @@ export const authorNames = async (ids: string[]): Promise<Map<string,string>> =>
 };
 
 export const reconciliationDates = async (tripId: string, pivot: string, limit: number): Promise<string[]> =>
-  (await queryBlog<{local_date:string}>('SELECT local_date FROM blog_days WHERE trip_id=$1 ORDER BY CASE WHEN local_date >= $2::date THEN 0 ELSE 1 END, local_date LIMIT $3', [tripId,pivot,limit])).rows.map(row => blogDateOnly(row.local_date)!);
+  limit <= 0 ? [] : (await queryBlog<{local_date:string}>('SELECT local_date FROM blog_days WHERE trip_id=$1 ORDER BY CASE WHEN local_date >= $2::date THEN 0 ELSE 1 END, local_date LIMIT $3', [tripId,pivot,limit])).rows.map(row => blogDateOnly(row.local_date)!);

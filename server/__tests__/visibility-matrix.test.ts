@@ -279,6 +279,7 @@ describe('after access changes',()=>{
     const allowed = await queue('listed',2);
     expect(await deliverEmail({notificationId:allowed})).toBe(true);
     expect(mail()).toHaveBeenCalledTimes(1);
+    expect((await read('listed','/api/notifications/'+allowed+'/open').expect(200)).body.page).toBe('blog');
 
     mail().mockClear();
     const audience = (i:number,body:object) => request(app).put('/api/trips/'+trips[0]+'/blog/items/'+items[0][i]+'/audience').set(headers('author')).send(body).expect(200);

@@ -8,7 +8,7 @@ type Source = 'traveler' | 'follower' | 'blog';
 const model = {
   trips: new Map<string, Source>(), days: new Map<string, Row>(),
   blocked: new Set<string>(), closed: new Set<string>(),
-  broken: '', followersDate: 1, perPage: 20, cap: 60, reserved: 0, checked: 0, listed: 0,
+  broken: '', followersDate: 1, perPage: 20, cap: 60, reserved: 0, checked: 0, listed: 0, tripsListed: 0,
 };
 const VIEWER = 'viewer';
 const mockModel = model;
@@ -19,11 +19,14 @@ const feedDay = (row: Row, scope = 'feed'): FeedDay => ({ id: row.id, tripId: ro
 // Written out here, not taken from the service: newest first, then the higher id.
 const bySpec = (a: { at: string; id: string }, b: { at: string; id: string }) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1);
 const mockRepo = {
-  listFeedTrips: async (ids: string[]) => ids.map((tripId) => {
+  listFeedTrips: async (ids: string[]) => {
+    model.tripsListed += 1;
+    return ids.map((tripId) => {
     const rows = [...model.days.values()].filter((row) => row.tripId === tripId);
     const latest = (scope: string) => rows.map((row) => storedDate(row, scope)).filter(Boolean).sort().pop() ?? null;
     return { tripId, name: tripId, blogTitle: null, startDate: '2020-01-01', endDate: '2099-01-01', lastActivityAt: latest('feed'), lastFollowersActivityAt: latest('followers'), lastPublicPostAt: latest('public') };
-  }),
+  });
+  },
   listPublicTripsOf: async () => [...model.trips].filter(([, source]) => source === 'blog').map(([id]) => id),
   listFeedDays: async (ids: string[], scope: string, before: FeedPosition, limit: number) => {
     model.listed += 1;
@@ -44,6 +47,9 @@ const mockMine = mine;
 
 jest.mock('../src/blog/dayActivity', () => ({ homeFeedRepository: () => mockRepo }));
 jest.mock('../src/db', () => ({
+  ensureUserInTrip: async (tripId: string) => mockModel.trips.get(tripId) === 'traveler',
+  ensureUserFollowsTrip: async (tripId: string) => mockModel.trips.get(tripId) === 'follower',
+  listAudienceMemberships: async () => [],
   listTrips: async () => mockMine('traveler').map((id) => ({ id })),
   listFollowedTrips: async () => mockMine('follower').map((tripId) => ({ tripId })),
   listBlogFollowing: async () => [{ followedUserId: 'blogger' }],
@@ -54,9 +60,9 @@ jest.mock('../src/services/blogFollowService', () => ({ isBlogFollowingEnabled: 
 jest.mock('../src/blog/repository', () => ({ blogRepository: () => ({ getPublicPath: async (id: string) => `/${id}` }) }));
 jest.mock('../src/blog/engagementRepository', () => ({ blogEngagementRepository: () => ({}) }));
 jest.mock('../src/services/blogStorageClient', () => ({ createBlogReadUrl: async () => null, blogRenditionKey: () => '' }));
-jest.mock('../src/services/entitlementService', () => ({ isFeatureEnabled: async (key: string) => ['home_feed', 'trip_blog', 'user_blocking'].includes(key) }));
+jest.mock('../src/services/entitlementService', () => ({ isFeatureEnabled: async (key: string) => ['home_feed', 'trip_blog', 'user_blocking', 'content_reports'].includes(key) }));
 jest.mock('../src/services/userBlockService', () => ({ getBlockedUserIds: async () => new Set(mockModel.blocked), blockUser: async () => undefined }));
-jest.mock('../src/services/contentReportService', () => ({ reportContent: async () => undefined, isContentReportReason: () => true }));
+jest.mock('../src/services/contentReportService', () => ({ reportContent: jest.fn(async () => undefined), isContentReportReason: () => true }));
 jest.mock('../src/services/httpRateLimitService', () => ({ reserveHomeFeedRateLimit: async () => undefined }));
 jest.mock('../src/authConfig', () => ({ getAuthSecret: () => 'test-secret' }));
 jest.mock('../src/logger', () => ({ logInfo: jest.fn(), logError: jest.fn() }));
@@ -67,7 +73,8 @@ jest.mock('../src/config/apiLimits', () => ({
   getApiCacheSetting: (_group: string, key: string) => ({ useFollowersActivity: mockModel.followersDate, daysPerPage: mockModel.perPage, maxDaysCheckedPerRequest: mockModel.cap } as Record<string, number>)[key],
 }));
 
-import { clearHomeFeedCacheForTesting, countNewFollowedDays, getContributions, getHomeFeed } from '../src/services/homeFeedService';
+import { actOnContribution, clearHomeFeedCacheForTesting, countNewFollowedDays, getContributions, getHomeFeed } from '../src/services/homeFeedService';
+import { reportContent } from '../src/services/contentReportService';
 import { logInfo } from '../src/logger';
 
 // Second-long steps, so equal times are easy to ask for, starting two days ago.
@@ -227,11 +234,16 @@ describe('home feed limits', () => {
     expect(model.listed).toBe(once * 2);
   });
 
-  it('refuses a contribution reference after an hour', async () => {
+  it('refuses a contribution reference after an hour, resolves directly without scanning all trips, and forwards report detail', async () => {
     model.trips.set('mine', 'traveler');
     addDay('mine', entry(1));
     const ref = (await page()).days[0].contributionRef;
-    expect((await getContributions(VIEWER, ref)).people).toHaveLength(1);
+    model.tripsListed = 0;
+    const loaded = await getContributions(VIEWER, ref);
+    expect(loaded.people).toHaveLength(1);
+    expect(model.tripsListed).toBe(0);
+    await actOnContribution(VIEWER, loaded.people[0].posts[0].ref, 'report', 'spam', 'Extra context');
+    expect(reportContent).toHaveBeenCalledWith(VIEWER, expect.objectContaining({ tripId: 'mine', reason: 'spam', detail: 'Extra context' }));
     const real = Date.now;
     const clock = jest.spyOn(Date, 'now').mockImplementation(() => real() + 3_600_000 + 1000);
     try { await expect(getContributions(VIEWER, ref)).rejects.toMatchObject({ status: 404 }); } finally { clock.mockRestore(); }

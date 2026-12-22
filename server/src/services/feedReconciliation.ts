@@ -30,6 +30,7 @@ export async function reconcileFeedActivity(ids: string[], now: Date, owner: str
   let checked = 0;
   for (const [i,trip] of active.entries()) {
     const limit = Math.floor((cap - checked)/(active.length - i));
+    if (limit <= 0) break;
     const first = Date.parse(trip.startDate ?? today);
     const span = Math.max(1, 1 + Math.floor((Date.parse(trip.endDate ?? today) - first)/DAY));
     const pivot = new Date(first + (Math.floor(day/windows) % span)*DAY).toISOString().slice(0,10);
