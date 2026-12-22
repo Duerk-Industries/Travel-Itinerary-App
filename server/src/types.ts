@@ -329,6 +329,13 @@ export interface UserBlock {
   createdAt: string;
 }
 
+/** A blog follow (docs/social-feed-and-stories-plan.md, step 3). Never gives access to a trip. */
+export interface BlogFollow {
+  followerUserId: string;
+  followedUserId: string;
+  createdAt: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   actorUserId?: string | null;

@@ -14,8 +14,7 @@ import {
   getUserPostingSuspendedAt,
   listBlockRelations,
   listUserBlocksBy,
-  removeTripFollowsForBlock,
-} from '../db';
+  removeTripFollowsForBlock, deleteBlogFollow } from '../db';
 import { isFeatureEnabled } from './entitlementService';
 import { reserveUserBlockRateLimit } from './httpRateLimitService';
 
@@ -109,6 +108,8 @@ export const blockUser = async (blockerUserId: string, blockedUserId: string): P
   // and the blocker leaves the blocked person's trips. Trips they are both travelers on are untouched.
   await removeTripFollowsForBlock(blockerUserId, blockedUserId, blockerUserId);
   await removeTripFollowsForBlock(blockedUserId, blockerUserId, blockerUserId);
+  // Blog follows (step 3) go too, both ways. Unblocking does not restore them.
+  await Promise.all([deleteBlogFollow(blockerUserId, blockedUserId), deleteBlogFollow(blockedUserId, blockerUserId)]);
   return { created };
 };
 

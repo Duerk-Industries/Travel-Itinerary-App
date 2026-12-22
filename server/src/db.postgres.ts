@@ -9,6 +9,7 @@ import type {
   ContentReportState,
   ContentReportTargetKind,
   UserBlock,
+  BlogFollow,
   ErasureScope,
   ErasureTombstone,
   JobLease,
@@ -4037,6 +4038,58 @@ export const getUserPostingSuspendedAt = async (userId: string): Promise<string 
     [userId]
   );
   return toIsoOrNull(rows[0]?.posting_suspended_at ?? null);
+};
+
+// ---- Blog follows (docs/social-feed-and-stories-plan.md, step 3). Separate from trip_followers.
+
+export const createBlogFollow = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const p = getPool();
+  const existing = await p.query('SELECT 1 FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  if (existing.rows.length) return false;
+  try {
+    await p.query('INSERT INTO blog_follows (follower_user_id, followed_user_id) VALUES ($1, $2)', [followerUserId, followedUserId]);
+    return true;
+  } catch (err: any) {
+    if (err?.code === '23505' || /duplicate|unique/i.test(String(err?.message ?? ''))) return false;
+    throw err;
+  }
+};
+
+export const deleteBlogFollow = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const removed = await getPool().query('DELETE FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  return Boolean(removed.rowCount);
+};
+
+export const isBlogFollowing = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const { rows } = await getPool().query('SELECT 1 FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  return rows.length > 0;
+};
+
+export const countBlogFollowing = async (followerUserId: string): Promise<number> => {
+  const { rows } = await getPool().query<{ count: string | number }>('SELECT COUNT(*) AS count FROM blog_follows WHERE follower_user_id = $1', [followerUserId]);
+  return Number(rows[0]?.count ?? 0);
+};
+
+const blogFollowRow = (row: { follower_user_id: string; followed_user_id: string; created_at: Date | string }): BlogFollow => ({
+  followerUserId: String(row.follower_user_id), followedUserId: String(row.followed_user_id), createdAt: new Date(row.created_at).toISOString(),
+});
+
+/** People this user blog-follows, newest first. */
+export const listBlogFollowing = async (followerUserId: string, limit: number): Promise<BlogFollow[]> => {
+  const { rows } = await getPool().query<any>(
+    'SELECT follower_user_id, followed_user_id, created_at FROM blog_follows WHERE follower_user_id = $1 ORDER BY created_at DESC LIMIT $2',
+    [followerUserId, Math.max(1, Math.floor(limit))]
+  );
+  return rows.map(blogFollowRow);
+};
+
+/** People who blog-follow this user, newest first. */
+export const listBlogFollowers = async (followedUserId: string, limit: number): Promise<BlogFollow[]> => {
+  const { rows } = await getPool().query<any>(
+    'SELECT follower_user_id, followed_user_id, created_at FROM blog_follows WHERE followed_user_id = $1 ORDER BY created_at DESC LIMIT $2',
+    [followedUserId, Math.max(1, Math.floor(limit))]
+  );
+  return rows.map(blogFollowRow);
 };
 
 export const createTripShareInvite = async (

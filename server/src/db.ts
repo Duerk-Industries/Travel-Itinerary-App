@@ -362,6 +362,18 @@ export const listChatMentionableUsers = async (...args: Parameters<ReturnType<ty
 export const removeTripFollower = async (...args: Parameters<ReturnType<typeof adapter>['removeTripFollower']>) =>
   adapter().removeTripFollower(...args);
 // User safety (docs/social-feed-and-stories-plan.md, step 1)
+export const createBlogFollow = async (...args: Parameters<ReturnType<typeof adapter>['createBlogFollow']>) =>
+  adapter().createBlogFollow(...args);
+export const deleteBlogFollow = async (...args: Parameters<ReturnType<typeof adapter>['deleteBlogFollow']>) =>
+  adapter().deleteBlogFollow(...args);
+export const isBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['isBlogFollowing']>) =>
+  adapter().isBlogFollowing(...args);
+export const countBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['countBlogFollowing']>) =>
+  adapter().countBlogFollowing(...args);
+export const listBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowing']>) =>
+  adapter().listBlogFollowing(...args);
+export const listBlogFollowers = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowers']>) =>
+  adapter().listBlogFollowers(...args);
 export const createUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['createUserBlock']>) =>
   adapter().createUserBlock(...args);
 export const deleteUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['deleteUserBlock']>) =>

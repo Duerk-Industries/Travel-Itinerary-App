@@ -1,6 +1,6 @@
 import type { BlogPhotoFocus } from '../server/src/types';
 import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
-import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
+import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, parsePublicProfilePath, takePublicPageReturnPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
 import { OAuthConsentTab } from './tabs/oauthConsent';
 import { ShareRequestReview, TripAssistantAccess } from './tabs/agentAccess';
 import ScreenCacheStatus from './cache/ScreenCacheStatus';
@@ -214,6 +214,7 @@ import LodgingTab from './tabs/LodgingTab';
 import TripBlogTab from './tabs/tripBlog';
 import ActivityRecapDialog, { type ActivityRecapTarget } from './components/ActivityRecapDialog';
 import PublicTripBlogPage from './components/PublicTripBlogPage';
+import PublicProfilePage from './components/PublicProfilePage';
 const AdminTab = lazy(() => import('./tabs/AdminTab'));
 import PresenceAvatarsContainer from './components/PresenceAvatarsContainer';
 import LazyTabFallback from './components/LazyTabFallback';
@@ -2807,6 +2808,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
   }, [pendingDraftLink, userToken]);
 
+  // Signed in after "Sign in to follow" on a public profile or trip blog: go back to that page.
+  useEffect(() => {
+    if (!userToken || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const path = takePublicPageReturnPath();
+    if (path) window.location.assign(path);
+  }, [userToken]);
+
   useEffect(
     // Any request the server refuses for a missing date of birth opens the prompt right away,
     // even if it lands before the status check below has answered.
@@ -5109,11 +5117,23 @@ const App: React.FC = () => {
     () => (Platform.OS === 'web' && typeof window !== 'undefined' ? parsePublicBlogPath(window.location.pathname) : null),
     []
   );
+  const publicProfileParams = useMemo(
+    () => (Platform.OS === 'web' && typeof window !== 'undefined' ? parsePublicProfilePath(window.location.pathname) : null),
+    []
+  );
 
   if (publicBlogParams) {
     return (
       <RootErrorBoundary>
         <PublicTripBlogPage username={publicBlogParams.username} tripSlug={publicBlogParams.tripSlug} />
+      </RootErrorBoundary>
+    );
+  }
+
+  if (publicProfileParams) {
+    return (
+      <RootErrorBoundary>
+        <PublicProfilePage handle={publicProfileParams.handle} />
       </RootErrorBoundary>
     );
   }

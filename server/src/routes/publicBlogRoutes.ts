@@ -14,6 +14,8 @@ import { clearPublicReaction, getPublicVisitorReactions, setPublicReaction } fro
 import { createBlogReadUrl, blogRenditionKey } from '../services/blogStorageClient';
 import { verifyCurrentToken } from '../auth';
 import { isFollowerCommentingEnabled, resolveActorMembership } from '../services/blogEngagementService';
+import { listPublicTravelers } from '../services/blogFollowService';
+import { optionalViewerId } from './blogFollowRoutes';
 
 const router = Router();
 router.use('/:username/:tripSlug', async (req, res, next) => {
@@ -319,6 +321,24 @@ router.get('/:username/:tripSlug/viewer', async (req, res) => {
     });
   } catch {
     return res.json({ signedIn: true, role: null });
+  }
+});
+
+// The travellers on a public trip blog, each with a Follow button (step 3 of
+// docs/social-feed-and-stories-plan.md, decisions 1 and 2). Empty while blog_following is off.
+// The router middleware above has already checked that this blog is public.
+router.get('/:username/:tripSlug/travelers', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    await reserveHttpRateLimitOrThrow({ name: 'blog_public_travelers', identity: `ip:${clientIp(req)}`, limit: 30, windowMs: 60_000 });
+    const resolved = getCurrentDbProvider() === 'firebase'
+      ? await resolvePublicTripIdFirebase(String(req.params.username), String(req.params.tripSlug))
+      : await resolvePublicTripIdPostgres(String(req.params.username), String(req.params.tripSlug));
+    if (!resolved) return res.status(404).json({ error: 'Public blog not found' });
+    return res.json({ travelers: await listPublicTravelers(resolved.tripId, await optionalViewerId(req)) });
+  } catch (error) {
+    if (error instanceof HttpRateLimitExceededError) return res.status(429).json({ error: 'Please try again shortly' });
+    return res.status(503).json({ error: 'Travelers are unavailable' });
   }
 });
 

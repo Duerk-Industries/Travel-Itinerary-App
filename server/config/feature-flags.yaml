@@ -282,6 +282,11 @@ flags:
   content_reports:
     enabled: true
     description: "People can report comments, posts, photos and people; reports go to the admin review queue"
+  # docs/social-feed-and-stories-plan.md step 3. Off until switched on (fail-closed): it adds public
+  # profile pages and shows travellers' names on public trip blogs.
+  blog_following:
+    enabled: false
+    description: "People can follow a person's public trip blogs (no approval) and open their public profile page; never gives access to a trip"
   # Phase 5 of docs/trip-blog-social-implementation-plan.md — "what actually happened" (C1, C2, C3,
   # C5, C10, C11, A1, A2). trip_blog_authoring_assist is the parent surface for the Day Starter and
   # photo-first composer, per architecture §9.1's flag table; the two children below still apply.

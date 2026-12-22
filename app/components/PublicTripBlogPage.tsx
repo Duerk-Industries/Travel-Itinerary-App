@@ -29,6 +29,9 @@ import { useBlogMediaUrlRefresh } from '../hooks/useBlogMediaUrlRefresh';
 import { loadSession } from '../utils/session';
 import { createIdempotencyKey } from '../utils/idempotencyKey';
 import { clockOptions } from '../utils/timeFormat';
+import FollowButton from './FollowButton';
+import { fetchPublicTravelers, type PublicTraveler } from '../tabs/blogFollows';
+import { publicProfilePath } from '../utils/appRoutes';
 
 type PublicBlogItem = {
   id: string;
@@ -421,6 +424,17 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     })();
     return () => { cancelled = true; };
   }, [backendUrl, username, tripSlug, sessionToken, state.status, preview]);
+  // The travellers on this trip, each with Follow (step 3 of docs/social-feed-and-stories-plan.md).
+  // Empty while blog following is switched off, and never shown in the traveler-only preview.
+  const [travelers, setTravelers] = useState<PublicTraveler[]>([]);
+  useEffect(() => {
+    if (preview || state.status !== 'ready') return undefined;
+    let cancelled = false;
+    fetchPublicTravelers(backendUrl, username, tripSlug, sessionToken)
+      .then((rows) => { if (!cancelled) setTravelers(rows); })
+      .catch(() => { /* The page works without it. */ });
+    return () => { cancelled = true; };
+  }, [backendUrl, username, tripSlug, sessionToken, state.status, preview]);
   const commentAccessFor = (localDate: string): CommentAccess | null => {
     const dayId = viewer?.days?.find((day) => day.localDate === localDate)?.id;
     if (!viewer?.tripId || !dayId || !sessionToken || (!viewer.canComment && !viewer.canModerate)) return null;
@@ -738,6 +752,20 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           <Text style={themeStyle('components_PublicTripBlogPage_46', { displayFontItalic: displayFontItalic }, _styleTheme)}>{blog.subtitle}</Text>
         ) : null}
         {metaLine ? <Text testID="public-blog-meta" style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{metaLine}</Text> : null}
+        {travelers.length ? (
+          <View testID="public-blog-travelers" style={themeStyle('components_PublicTripBlogPage_travelers_1', {}, _styleTheme)}>
+            {travelers.map((traveler) => (
+              <View key={traveler.handle} style={themeStyle('components_PublicTripBlogPage_travelers_2', {}, _styleTheme)}>
+                <Pressable accessibilityRole="link" accessibilityLabel={`${traveler.displayName}'s profile`} testID={`public-blog-traveler-${traveler.handle}`}
+                  onPress={() => { if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(publicProfilePath(traveler.handle)); }}>
+                  <Text style={themeStyle('components_PublicTripBlogPage_travelers_3', {}, _styleTheme)}>{traveler.displayName}</Text>
+                </Pressable>
+                <FollowButton testID={`public-blog-follow-${traveler.handle}`} backendUrl={backendUrl} handle={traveler.handle} displayName={traveler.displayName}
+                  following={traveler.following} isSelf={traveler.isSelf} token={sessionToken} />
+              </View>
+            ))}
+          </View>
+        ) : null}
         {blog.introduction ? (
           <Text style={themeStyle('components_PublicTripBlogPage_47', { bodyDisplayFont: bodyDisplayFont }, _styleTheme)}>{blog.introduction}</Text>
         ) : null}

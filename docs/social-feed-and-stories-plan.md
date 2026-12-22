@@ -207,6 +207,18 @@ People under 16 can't have a profile page or be blog-followed, and their content
 - Flag: `blog_following`, off.
 - Cost to serve: low. Profiles and grids use existing thumbnails and one indexed query.
 
+### As built (December 2026)
+
+- **Data:** migration `20261224_blog_follows.sql` adds `blog_follows`. On Firestore the document id is `${follower}_${followed}`, with indexes `blog_follows (followerUserId, createdAt desc)` and `(followedUserId, createdAt desc)`. Deleting an account deletes its follows both ways, and so does a block.
+- **Profile:** `GET /api/people/:handle`, where the handle is the person's username, shown at `/people/{username}` in the web app (`people` is now a reserved username). It shows the first name and last initial, and a tile for each trip the person travels on whose blog is public now and has at least one public post. Each tile uses the same public projection as the public page (`loadPublicBlogDocument`), so a profile can never show more than the page itself. It looks at the person's 48 most recent trips, shows up to 24, and keeps the result for 60 seconds. People under 16 or of unknown age get 404, and so does a signed-in person with a block either way, while signed-out visitors still see it. No email, account id or trip id is in the response, and the server never looks a handle up as an email.
+- **Following:** `POST /api/account/blog-follows { handle }`, `DELETE /api/account/blog-follows/:handle`, `GET /api/account/blog-follows` and `/blog-followers`, and `DELETE /api/account/blog-followers/:handle`. Following is immediate, refused (404) across a block, limited to 300 people and to 60 follows and unfollows an hour (`api-limits.yaml` `caching.blogFollowing`), and never creates trip access.
+- **Public trip page:** `GET /public/blog/:username/:tripSlug/travelers` lists the trip's travellers with Follow buttons (decisions 1 and 2), and is empty while the flag is off. Signed-out visitors see **Sign in to follow**, which brings them back to the page after signing in.
+- **App:** `PublicProfilePage.tsx`, `FollowButton.tsx`, the travellers row on `PublicTripBlogPage.tsx`, and **Blog followers and following** in Account → Privacy (`BlogFollowsSection.tsx`), which is hidden while the flag is off.
+- **Changed from the plan:**
+  - The profile shows initials, not a photo. The only photo on file is a Google account picture, which we don't publish.
+  - `trip_blogs.publicTravelerIds` and `lastPublicPostAt` move to step 5: the profile reads a bounded number of the person's own trips instead, which is always up to date. The feed, which reads many people's trips, needs the stored fields.
+- **Flag:** `blog_following` is fail-closed and ships off. See [feature activation](operations/feature-activation.md).
+
 ---
 
 ## Step 4: Named audiences

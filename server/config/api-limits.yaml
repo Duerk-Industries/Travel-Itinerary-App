@@ -740,3 +740,10 @@ caching:
     reportsPerDayPerUser: 20
     blocksPerHourPerUser: 60
     reportQueuePageSize: 200
+  # Step 3 of docs/social-feed-and-stories-plan.md (decision 4).
+  blogFollowing:
+    maxFollowingPerUser: 300
+    followChangesPerHourPerUser: 60
+    followListPageSize: 500
+    profileCacheSeconds: 60
+    profileMaxTrips: 24

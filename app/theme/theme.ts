@@ -1558,6 +1558,60 @@ const styleFactories = {
   components_ReportContentButton_5: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 11 }),
   // components/ReportContentButton.tsx
   components_ReportContentButton_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 12, marginTop: 4 }),
+  // components/PublicTripBlogPage.tsx
+  components_PublicTripBlogPage_travelers_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 24 }),
+  // components/PublicTripBlogPage.tsx
+  components_PublicTripBlogPage_travelers_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 999, paddingLeft: 14, paddingRight: 4, paddingVertical: 4 }),
+  // components/PublicTripBlogPage.tsx
+  components_PublicTripBlogPage_travelers_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 14, fontWeight: '600', color: _theme.colors.linkText }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: _theme.colors.border }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 13, fontWeight: '700', marginTop: 12, marginBottom: 4 }),
+  // components/FollowButton.tsx
+  components_FollowButton_1: (_theme: AppTheme, { following }: ThemeStyleValues): any => ({ minHeight: 36, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: following ? _theme.colors.border : _theme.colors.primary, backgroundColor: following ? _theme.colors.surface : _theme.colors.primary, alignItems: 'center', justifyContent: 'center' }),
+  // components/FollowButton.tsx
+  components_FollowButton_2: (_theme: AppTheme, { following }: ThemeStyleValues): any => ({ fontSize: 14, fontWeight: '600', color: following ? _theme.colors.text : _theme.colors.onPrimary }),
+  // components/FollowButton.tsx
+  components_FollowButton_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 12, marginTop: 4 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 15, lineHeight: 22, marginTop: 16 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: 64, height: 64, borderRadius: 32, backgroundColor: _theme.colors.accentSurface, alignItems: 'center', justifyContent: 'center' }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 22, fontWeight: '700', color: _theme.colors.text }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, minWidth: 160 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 24, fontWeight: '700', color: _theme.colors.text }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, color: _theme.colors.textMuted, marginTop: 2 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_8: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, lineHeight: 19, color: _theme.colors.textMuted, marginTop: 12, marginBottom: 20 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_9: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 18 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_10: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '48%' }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_11: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted, marginBottom: 8 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_12: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 15, fontWeight: '600', color: _theme.colors.text }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_13: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.background }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_14: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 28 }),
   // components/BlockedPeopleSection.tsx
   components_BlockedPeopleSection_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }),
   // components/BlockedPeopleSection.tsx

@@ -12,7 +12,7 @@ const UUIDISH = /^[A-Za-z0-9-]{1,64}$/;
  */
 export const RESERVED_TOP_LEVEL_SEGMENTS: ReadonlySet<string> = new Set([
   'oauth', 'app', 'api', 'auth', 'public', 'trips', 'account', 'admin', 'confirm', 'confirm-email', 'reset-password',
-  'socket.io', 'mcp', 'a2a', '.well-known', 'well-known', 'login', 'privacy', 'terms',
+  'socket.io', 'mcp', 'a2a', '.well-known', 'well-known', 'login', 'privacy', 'terms', 'people',
 ]);
 
 /** `/{username}/{tripSlug}` is a public trip blog unless the first segment is reserved for the app. */
@@ -24,6 +24,16 @@ export const parsePublicBlogPath = (pathname: string): { username: string; tripS
   if (!PUBLIC_BLOG_SLUG.test(username) || !PUBLIC_BLOG_SLUG.test(tripSlug)) return null;
   return { username, tripSlug };
 };
+
+/** `/people/{handle}` is a person's public profile (docs/social-feed-and-stories-plan.md, step 3). */
+export const parsePublicProfilePath = (pathname: string): { handle: string } | null => {
+  const parts = pathname.split('/').filter(Boolean);
+  if (parts.length !== 2 || parts[0].toLowerCase() !== 'people') return null;
+  const handle = parts[1].toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(handle) ? { handle } : null;
+};
+
+export const publicProfilePath = (handle: string): string => `/people/${encodeURIComponent(handle)}`;
 
 export type DraftReviewLink = { tripId: string; draftId: string; revision: number | null };
 
@@ -66,7 +76,9 @@ export const isAllowedReturnTo = (value: string): boolean => {
   try {
     const parsed = new URL(value, 'https://placeholder.invalid');
     if (parsed.origin !== 'https://placeholder.invalid') return false;
-    return parsed.pathname === '/oauth/consent' || parsed.pathname.startsWith('/app/trips/');
+    if (parsed.pathname === '/oauth/consent' || parsed.pathname.startsWith('/app/trips/')) return true;
+    // A public profile or trip blog, so "Sign in to follow" comes back to the page it started on.
+    return parsePublicProfilePath(parsed.pathname) !== null || parsePublicBlogPath(parsed.pathname) !== null;
   } catch {
     return false;
   }
@@ -215,4 +227,16 @@ export const initialAgentPageLink = (
   const link = parseAgentPagePath(new URL(saved, 'https://placeholder.invalid').pathname);
   if (link) consumeReturnTo(now, storage);
   return link;
+};
+
+/**
+ * After signing in from a public profile or trip blog ("Sign in to follow"), the page to go back to.
+ * Reads and forgets the saved path only when it is one of those pages.
+ */
+export const takePublicPageReturnPath = (now = Date.now(), storage: StorageLike | null = defaultStorage()): string | null => {
+  const saved = peekReturnTo(now, storage);
+  if (!saved) return null;
+  const pathname = saved.split('?')[0];
+  if (!parsePublicProfilePath(pathname) && !parsePublicBlogPath(pathname)) return null;
+  return consumeReturnTo(now, storage);
 };

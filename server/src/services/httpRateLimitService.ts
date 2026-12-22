@@ -292,6 +292,13 @@ export const reserveContentReportRateLimit = (userId: string): Promise<void> => 
   limit: testSafeDefault(userSafetySetting('reportsPerDayPerUser', 20)), windowMs: 24 * 60 * 60_000,
 });
 
+/** Follows and unfollows together (api-limits.yaml caching.blogFollowing). */
+export const reserveBlogFollowRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'blog_follow', identities: [`user:${userId}`],
+  limit: testSafeDefault((() => { const value = Number(getApiCacheSetting('blogFollowing', 'followChangesPerHourPerUser')); return Number.isFinite(value) && value > 0 ? value : 60; })()),
+  windowMs: 60 * 60_000,
+});
+
 export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
   name: 'user_block', identities: [`user:${userId}`],
   limit: testSafeDefault(userSafetySetting('blocksPerHourPerUser', 60)), windowMs: 60 * 60_000,

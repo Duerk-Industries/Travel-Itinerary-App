@@ -79,6 +79,7 @@ import type {
   ContentReportState,
   ContentReportTargetKind,
   UserBlock,
+  BlogFollow,
   ErasureScope,
   ErasureTombstone,
   JobLease,
@@ -1849,14 +1850,16 @@ export const deleteUserRecord = async (userId: string): Promise<void> => {
   ]);
   const userEmails = await db.collection('user_emails').where('userId', '==', userId).get();
   await deleteDocRefsInBatches([...userEmails.docs.map((doc) => doc.ref), db.collection('password_resets').doc(userId)]);
-  // Same as the ON DELETE CASCADE in migration 20261223_user_safety.sql: the person's blocks in both
-  // directions and the reports they filed go with the account.
-  const [blocksBy, blocksOf, reportsBy] = await Promise.all([
+  // Same as the ON DELETE CASCADE in migrations 20261223_user_safety.sql and 20261224_blog_follows.sql:
+  // the person's blocks and blog follows in both directions, and the reports they filed, go with the account.
+  const [blocksBy, blocksOf, reportsBy, followsBy, followsOf] = await Promise.all([
     db.collection('user_blocks').where('blockerUserId', '==', userId).get(),
     db.collection('user_blocks').where('blockedUserId', '==', userId).get(),
     db.collection('content_reports').where('reporterUserId', '==', userId).get(),
+    db.collection('blog_follows').where('followerUserId', '==', userId).get(),
+    db.collection('blog_follows').where('followedUserId', '==', userId).get(),
   ]);
-  await deleteDocRefsInBatches([...blocksBy.docs, ...blocksOf.docs, ...reportsBy.docs].map((doc) => doc.ref));
+  await deleteDocRefsInBatches([...blocksBy.docs, ...blocksOf.docs, ...reportsBy.docs, ...followsBy.docs, ...followsOf.docs].map((doc) => doc.ref));
   await db.collection('web_users').doc(userId).delete();
   await db.collection('users').doc(userId).delete();
 };
@@ -6156,6 +6159,56 @@ export const setUserPostingSuspended = async (userId: string, suspended: boolean
 export const getUserPostingSuspendedAt = async (userId: string): Promise<string | null> => {
   const snap = await getDb().collection('users').doc(userId).get();
   return snap.exists ? ((snap.data() as any)?.postingSuspendedAt ?? null) : null;
+};
+
+// ---- Blog follows (docs/social-feed-and-stories-plan.md, step 3). Separate from trip_followers.
+// The document id is deterministic, so checking a follow is one direct read.
+
+const blogFollowRef = (followerUserId: string, followedUserId: string) => getDb().collection('blog_follows').doc(`${followerUserId}_${followedUserId}`);
+
+export const createBlogFollow = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const db = getDb();
+  const ref = blogFollowRef(followerUserId, followedUserId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists) return false;
+    tx.set(ref, { followerUserId, followedUserId, createdAt: nowIso() });
+    return true;
+  });
+};
+
+export const deleteBlogFollow = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const ref = blogFollowRef(followerUserId, followedUserId);
+  const snap = await ref.get();
+  if (!snap.exists) return false;
+  await ref.delete();
+  return true;
+};
+
+export const isBlogFollowing = async (followerUserId: string, followedUserId: string): Promise<boolean> =>
+  (await blogFollowRef(followerUserId, followedUserId).get()).exists;
+
+export const countBlogFollowing = async (followerUserId: string): Promise<number> => {
+  const snap = await getDb().collection('blog_follows').where('followerUserId', '==', followerUserId).count().get();
+  return Number(snap.data().count ?? 0);
+};
+
+const blogFollowFromDoc = (data: any): BlogFollow => ({
+  followerUserId: String(data.followerUserId), followedUserId: String(data.followedUserId), createdAt: String(data.createdAt ?? ''),
+});
+
+/** People this user blog-follows, newest first. Index: blog_follows (followerUserId, createdAt desc). */
+export const listBlogFollowing = async (followerUserId: string, limit: number): Promise<BlogFollow[]> => {
+  const snap = await getDb().collection('blog_follows').where('followerUserId', '==', followerUserId)
+    .orderBy('createdAt', 'desc').limit(Math.max(1, Math.floor(limit))).get();
+  return snap.docs.map((doc) => blogFollowFromDoc(doc.data()));
+};
+
+/** People who blog-follow this user, newest first. Index: blog_follows (followedUserId, createdAt desc). */
+export const listBlogFollowers = async (followedUserId: string, limit: number): Promise<BlogFollow[]> => {
+  const snap = await getDb().collection('blog_follows').where('followedUserId', '==', followedUserId)
+    .orderBy('createdAt', 'desc').limit(Math.max(1, Math.floor(limit))).get();
+  return snap.docs.map((doc) => blogFollowFromDoc(doc.data()));
 };
 
 export const insertTripPayment = async (payment: {
