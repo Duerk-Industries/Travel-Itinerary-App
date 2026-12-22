@@ -234,6 +234,15 @@ describe('home feed limits', () => {
     expect(model.listed).toBe(once * 2);
   });
 
+  it.each([0, 1])('shows the first visible post on a day at once, despite a stored first page (followers date %i)', async (followersDate) => {
+    model.followersDate = followersDate;
+    model.trips.set('theirs', 'follower');
+    const old = addDay('theirs', entry(1));
+    expect((await getHomeFeed(VIEWER)).days.map((card) => card.id)).toEqual([cardId(old)]);
+    const fresh = addDay('theirs', entry(2));
+    expect((await getHomeFeed(VIEWER)).days.map((card) => card.id)).toEqual([fresh, old].map(cardId));
+  });
+
   it('refuses a contribution reference after an hour, resolves directly without scanning all trips, and forwards report detail', async () => {
     model.trips.set('mine', 'traveler');
     addDay('mine', entry(1));

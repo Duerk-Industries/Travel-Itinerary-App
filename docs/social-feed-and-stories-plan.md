@@ -324,7 +324,7 @@ Feed entries are worked out when the feed is read, not copied to each follower w
    - For blog-follow trips, run the same query on `publicActivityAt`.
    - Merge the results.
 5. **Filter:** remove days with nothing the viewer may see, using the step 4 helper. For blog-follow trips the helper allows public items only.
-6. **Cache** each viewer's first page of candidate days for 60 seconds. Rebuild cards from current entries and access on each request.
+6. **Cache** each viewer's first page of candidate days for 60 seconds, or until one of their trips gets newer activity. Rebuild cards from current entries and access on each request.
 
 ### Why this way
 

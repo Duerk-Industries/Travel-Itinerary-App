@@ -70,7 +70,7 @@ export const isHomeFeedEnabled = async (): Promise<boolean> => (await isFeatureE
 
 // ---- Which trips ----------------------------------------------------------------------------
 
-type SourceTrip = FeedTrip & { source: FeedSource };
+type SourceTrip = FeedTrip & { source: FeedSource; latest: string | null };
 type Viewers = Record<'traveler' | 'follower' | 'blog', BlogViewer>;
 
 const loadViewers = async (userId: string): Promise<Viewers> => {
@@ -104,11 +104,10 @@ const activeTrips = async (userId: string, followed: ReadonlySet<string>, now: D
   const since = new Date(now.getTime() - setting('activeWindowDays', 30) * DAY_MS).toISOString();
   return (await homeFeedRepository().listFeedTrips([...withAccess, ...blogOnly]))
     .map((trip) => ({ ...trip, source: sources.get(trip.tripId)! }))
-    .map((trip) => ({ trip, latest: trip.source === 'blog' ? trip.lastPublicPostAt : scopeOf(trip.source) === 'followers' ? trip.lastFollowersActivityAt : trip.lastActivityAt }))
-    .filter(({ trip, latest }) => latest && (latest >= since || Boolean(trip.startDate && trip.endDate && trip.startDate <= today && today <= trip.endDate)))
+    .map((trip) => ({ ...trip, latest: trip.source === 'blog' ? trip.lastPublicPostAt : scopeOf(trip.source) === 'followers' ? trip.lastFollowersActivityAt : trip.lastActivityAt }))
+    .filter(({ latest, startDate, endDate }) => latest && (latest >= since || Boolean(startDate && endDate && startDate <= today && today <= endDate)))
     .sort((a, b) => b.latest!.localeCompare(a.latest!))
-    .slice(0, maxTrips)
-    .map(({ trip }) => trip);
+    .slice(0, maxTrips);
 };
 
 // ---- Building cards -------------------------------------------------------------------------
@@ -269,7 +268,8 @@ async function scan(userId: string, now: Date, cursor: Continuation, options: { 
   const byId = new Map(trips.map(t => [t.tripId,t]));
   const limit = digest ? 20 : setting('daysPerPage',20);
   const cap = setting('maxDaysCheckedPerRequest',60);
-  const key = options.first ? JSON.stringify([userId,limit,cap,viewerKey(viewers.follower),trips.map(t=>[t.tripId,scopeOf(t.source)]).sort()]) : undefined;
+  // The latest activity is part of the key, so a day's first visible post is not missed until the page expires.
+  const key = options.first ? JSON.stringify([userId,limit,cap,viewerKey(viewers.follower),trips.map(t=>[t.tripId,scopeOf(t.source),t.latest]).sort()]) : undefined;
   if (key && options.refresh) firstPages.delete(key);
   const pending = new Map<string,Draft>();
   const known = new Map<string,Promise<PublicTrip|null>>();
