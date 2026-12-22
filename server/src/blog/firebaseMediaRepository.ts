@@ -1,8 +1,9 @@
+import { canViewItem, listIdsOf, resolveBlogViewer, type BlogViewer } from './viewerAccess';
 import { randomUUID } from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
-import { ensureUserInTrip, ensureUserCanReadTrip } from '../db.firebase';
+import { ensureUserInTrip } from '../db.firebase';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
@@ -145,7 +146,7 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const data = { tripId: input.tripId, blogItemId, dayDate, uploaderUserId: userId, storageAccountUserId: userId, mediaKind: input.mediaKind, state: 'uploading', sourceMimeType: input.mimeType.toLowerCase(), physicalBytes: input.byteSize, billableBytes: input.byteSize, capturedAt: input.capturedAt ?? null, capturedLat, capturedLng, caption: input.caption ?? null, tags: normalizeBlogTags(input.tags ?? []), altText: input.altText ?? null, objectKey, sourceRef: input.idempotencyKey, isHighlight: false, parentKindKey, position, createdAt: nowIso(), updatedAt: nowIso() };
   await db.collection('blog_media_assets').doc(assetId).set(data);
   if (!input.galleryItemId) {
-    await db.collection('blog_items').doc(blogItemId).set({ tripId: input.tripId, blogDayId: dayDate || null, localDate: dayDate || null, kindKey: parentKindKey, schemaVersion: 1, audience: 'public', sortKey: `${Date.now()}-${blogItemId}`, authorUserId: userId, lastEditorUserId: userId, version: 1, deletedAt: null, createdAt: nowIso(), updatedAt: nowIso() });
+    await db.collection('blog_items').doc(blogItemId).set({ tripId: input.tripId, blogDayId: dayDate || null, localDate: dayDate || null, kindKey: parentKindKey, schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now()}-${blogItemId}`, authorUserId: userId, lastEditorUserId: userId, version: 1, deletedAt: null, createdAt: nowIso(), updatedAt: nowIso() });
   }
   const accountRef = db.collection('blog_storage_accounts').doc(userId);
   await db.runTransaction(async (tx) => { const current = (await tx.get(accountRef)).data() as any; const available = Number(current?.includedBytes ?? 0) + Number(current?.purchasedBytes ?? 0) - Number(current?.visibleCommittedBytes ?? 0) - Number(current?.reservedBytes ?? 0); if (available < input.byteSize) throw new Error('QUOTA_EXCEEDED'); tx.set(accountRef, { reservedBytes: Number(current?.reservedBytes ?? 0) + input.byteSize, updatedAt: nowIso() }, { merge: true }); });
@@ -199,27 +200,29 @@ export const getAssetForProcessing = async (assetId: string): Promise<{ id: stri
   return { id: assetId, uploaderUserId: String(data.uploaderUserId), mediaKind: String(data.mediaKind), objectKey: String(data.objectKey ?? '') };
 };
 
-export const listMedia = async (userId: string, tripId: string): Promise<BlogMediaAsset[]> => {
-  const access = await ensureUserCanReadTrip(tripId, userId);
-  if (!access) throw new Error('Not authorized to view this trip');
+/** The trip's photos, videos and voice notes this person may see. `known` saves looking the viewer up again. */
+export const listMedia = async (userId: string, tripId: string, known?: BlogViewer): Promise<BlogMediaAsset[]> => {
+  const viewer = known ?? await resolveBlogViewer(tripId, userId);
+  if (viewer.membership === 'public') throw new Error('Not authorized to view this trip');
   const db = getDb();
   const snap = await db.collection('blog_media_assets').where('tripId', '==', tripId).get();
-  const blocked = new Set(snap.docs.filter(doc => doc.data().moderationState === 'blocked').map(doc => doc.id));
+  const moderated = new Set(snap.docs.filter(doc => doc.data().moderationState === 'blocked').map(doc => doc.id));
   const assets = snap.docs.map((doc) => map(doc.data(), doc.id)).filter((asset) => asset.state !== 'deleted');
-  // Exclude assets whose underlying blog_items row was soft-deleted (e.g. via "Remove" in the UI)
-  // — without this check a "deleted" photo/video reappears on the next load, since deleting only
-  // ever touches blog_items, not blog_media_assets.
+  // An asset is only as visible as its blog item. A missing or soft-deleted item (e.g. via "Remove"
+  // in the UI, which only touches blog_items) hides its assets too.
   const itemIds = Array.from(new Set(assets.map((asset) => asset.blogItemId).filter(Boolean)));
-  const deletedItemIds = new Set<string>();
+  const items = new Map<string, any>();
   if (itemIds.length) {
     // One batched read instead of a round trip per item.
     const itemSnaps = await db.getAll(...itemIds.map((itemId) => db.collection('blog_items').doc(itemId)));
-    for (const itemSnap of itemSnaps) {
-      const item = itemSnap.data();
-      if (!itemSnap.exists || item?.deletedAt != null || (access.access !== 'member' && !['public','followers'].includes(item?.audience))) deletedItemIds.add(itemSnap.id);
-    }
+    for (const itemSnap of itemSnaps) if (itemSnap.exists && itemSnap.data()?.deletedAt == null) items.set(itemSnap.id, itemSnap.data());
   }
-  return assets.filter((asset) => !deletedItemIds.has(asset.blogItemId) && (access.access === 'member' || (asset.state === 'ready' && !blocked.has(asset.id))));
+  return assets.flatMap((asset) => {
+    const item = items.get(asset.blogItemId);
+    if (!item || !canViewItem(viewer, item, asset.uploaderUserId)) return [];
+    if (viewer.membership !== 'traveler' && (asset.state !== 'ready' || moderated.has(asset.id))) return [];
+    return [{ ...asset, audience: item.audience ?? 'public', audienceListIds: listIdsOf(item), authorUserId: item.authorUserId ? String(item.authorUserId) : null }];
+  });
 };
 // Removes a single asset from a gallery (not for standalone media.photo/media.video items — those
 // are removed whole via DELETE /blog/items/:itemId). If it was the last asset in its gallery, the

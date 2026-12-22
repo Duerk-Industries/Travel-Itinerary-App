@@ -55,6 +55,7 @@ Some rarely-changing Firestore reads are cached in process: the packing preset c
 | `/api/trip-templates`, `/api/template-images`, `/api/traits` | Templates, images and travel preferences |
 | `/api/notifications`, `/api/analytics` | Notifications and analytics intake |
 | `/api/people`, `/api/account/blog-follows`, `/api/account/blog-followers` | Public profiles and blog follows (flag `blog_following`, fail-closed); not Trip Followers |
+| `/api/account/audience-lists` | A person's private lists of Trip Followers, to limit a blog post to some of them (flag `blog_audience_lists`, fail-closed) |
 | `/api/safety` | Blocking people and reporting content (flags `user_blocking`, `content_reports`); the admin review queue is under `/api/admin/reports` |
 | `/api/admin` | Server-authorized administration, including billing/ingestion sections |
 | `/api/internal/*` | Worker, billing, deploy and blog callbacks with their own authentication |
@@ -83,6 +84,7 @@ Many subsystems ship switched off behind flags. The [feature activation guide](o
 | AI | `server/src/ai/`, itinerary services | `ai_*`, `itinerary_*` | [AI chapters](implementation_plans/Chapter_02_Core_AI_Platform_Architecture.md) |
 | Billing and bank import | `server/src/billing/`, `packages/plaid-transactions/` | `premium`, `expense_import_plaid*` | [Tiers](tiers.md), [subscriptions](stripe-premium-subscriptions-checklist.md) |
 | Blog follows and profiles | `blogFollowService.ts`, `blogFollowRoutes.ts`, `publicBlogRoutes.ts` (`/travelers`); client `PublicProfilePage.tsx`, `FollowButton.tsx`, `BlogFollowsSection.tsx`, `app/tabs/blogFollows.ts` | `blog_following` (fail-closed) | [Social plan, step 3](social-feed-and-stories-plan.md#step-3-follow-public-blogs-with-a-simple-profile-page) |
+| Who can see a blog item | `server/src/blog/viewerAccess.ts` (every blog read path uses it), `dayMedia.ts`, `audienceListService.ts`, `audienceListRoutes.ts`; client `AudienceListsSection.tsx`, `BlogAudiencePicker.tsx`, `BlogItemAudienceEditor.tsx`, `app/tabs/audienceLists.ts` | `blog_audience_lists` (fail-closed) for lists; the visibility check itself is always on | [Social plan, step 4](social-feed-and-stories-plan.md#step-4-named-audiences) |
 | Blocking and reporting | `userBlockService.ts`, `contentReportService.ts`, `safetyRoutes.ts`; client `app/tabs/safety.ts`, `BlockedPeopleSection.tsx`, `ReportContentButton.tsx`, `admin/ReportsSection.tsx` | `user_blocking`, `content_reports` | [Social plan, step 1](social-feed-and-stories-plan.md#step-1-blocking-and-reporting), [Admin](admin.md#content-reports-and-posting-suspension) |
 | Chat and presence | `server/src/socket/`, `packages/messaging/` | — | [WebSockets and chat](websockets-and-chat.md) |
 | Outside agents (A2A) | `server/src/agents/a2a/` (Agent Card, JSON-RPC server, task store, executor, skills); shares `server/src/agents/core/agentOperations.ts` with the MCP tools | `agent_a2a_server` (fail-closed) | [Outside assistants](agents.md#a2a-phase-5) |

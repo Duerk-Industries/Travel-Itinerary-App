@@ -1,7 +1,8 @@
+import { canViewItem, listIdsOf, resolveBlogViewer, type BlogViewer } from './viewerAccess';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { ensureUserInTrip, ensureUserCanReadTrip } from '../db';
+import { ensureUserInTrip } from '../db';
 import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
@@ -54,7 +55,8 @@ export const setIncludedStorage = async (userId: string, includedBytes: number):
   );
 };
 
-const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: String(row.trip_id), blogItemId: String(row.blog_item_id ?? ''), dayDate: dateString(row.local_date), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key, state: String(row.state), sourceMimeType: String(row.source_mime_type ?? ''), physicalBytes: Number(row.physical_bytes ?? 0), billableBytes: Number(row.billable_bytes ?? 0), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null, capturedLat: row.captured_lat == null ? null : Number(row.captured_lat), capturedLng: row.captured_lng == null ? null : Number(row.captured_lng), caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative), createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined, isHighlight: Boolean(row.is_highlight), parentKindKey: row.kind_key ? String(row.kind_key) : undefined, position: row.position != null ? Number(row.position) : undefined });
+const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: String(row.trip_id), blogItemId: String(row.blog_item_id ?? ''), dayDate: dateString(row.local_date), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key, state: String(row.state), sourceMimeType: String(row.source_mime_type ?? ''), physicalBytes: Number(row.physical_bytes ?? 0), billableBytes: Number(row.billable_bytes ?? 0), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null, capturedLat: row.captured_lat == null ? null : Number(row.captured_lat), capturedLng: row.captured_lng == null ? null : Number(row.captured_lng), caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative), createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined, isHighlight: Boolean(row.is_highlight), parentKindKey: row.kind_key ? String(row.kind_key) : undefined, position: row.position != null ? Number(row.position) : undefined,
+  ...(row.item_audience ? { audience: row.item_audience, audienceListIds: listIdsOf({ audienceListIds: row.item_audience_list_ids }), authorUserId: row.item_author_user_id ? String(row.item_author_user_id) : null } : {}) });
 
 export const getMediaAuthoringContext = async (userId: string, tripId: string, assetId: string): Promise<BlogMediaAuthoringContext | null> => {
   if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
@@ -202,9 +204,9 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   );
   if (!input.galleryItemId) {
     await queryBlog(
-      `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id)
-       VALUES ($1, $2, $3, $4, 1, 'public', $5, $6, $6)`,
-      [blogItemId, input.tripId, day?.id ?? null, `media.${input.mediaKind}`, `${Date.now().toString().padStart(16, '0')}-${blogItemId}`, userId]
+      `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, audience_list_ids)
+       VALUES ($1, $2, $3, $4, 1, $7, $5, $6, $6, $8::jsonb)`,
+      [blogItemId, input.tripId, day?.id ?? null, `media.${input.mediaKind}`, `${Date.now().toString().padStart(16, '0')}-${blogItemId}`, userId, input.audience ?? 'public', JSON.stringify(input.audienceListIds ?? [])]
     );
   }
   await queryBlog(
@@ -291,16 +293,18 @@ export const getAssetForProcessing = async (assetId: string): Promise<{ id: stri
   return { id: String(row.rows[0].id), uploaderUserId: String(row.rows[0].uploader_user_id), mediaKind: String(row.rows[0].media_kind_key), objectKey: String(row.rows[0].object_key ?? '') };
 };
 
-export const listMedia = async (userId: string, tripId: string): Promise<BlogMediaAsset[]> => {
-  const access = await ensureUserCanReadTrip(tripId, userId);
-  if (!access) throw new Error('Not authorized to view this trip');
+/** The trip's photos, videos and voice notes this person may see. `known` saves looking the viewer up again. */
+export const listMedia = async (userId: string, tripId: string, known?: BlogViewer): Promise<BlogMediaAsset[]> => {
+  const viewer = known ?? await resolveBlogViewer(tripId, userId);
+  if (viewer.membership === 'public') throw new Error('Not authorized to view this trip');
   const rows = await queryBlog<any>(
-    `SELECT a.*, i.id AS blog_item_id, i.kind_key, ia.position, d.local_date, FALSE AS is_highlight
+    `SELECT a.*, i.id AS blog_item_id, i.kind_key, i.audience AS item_audience, i.audience_list_ids AS item_audience_list_ids, i.author_user_id AS item_author_user_id,
+            ia.position, d.local_date, FALSE AS is_highlight
      FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id LEFT JOIN blog_days d ON d.id = i.blog_day_id
-     WHERE a.trip_id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL ${access.access === 'member' ? '' : "AND i.audience IN ('followers','public') AND a.state='ready' AND a.moderation_state <> 'blocked'"} ORDER BY d.local_date ASC, i.sort_key ASC, ia.position ASC`,
+     WHERE a.trip_id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL ${viewer.membership === 'traveler' ? '' : "AND a.state='ready' AND a.moderation_state <> 'blocked'"} ORDER BY d.local_date ASC, i.sort_key ASC, ia.position ASC`,
     [tripId]
   );
-  return rows.rows.map(mapAsset);
+  return rows.rows.map(mapAsset).filter((asset) => canViewItem(viewer, asset, asset.uploaderUserId));
 };
 
 // Removes a single asset from a gallery (not for standalone media.photo/media.video items — those

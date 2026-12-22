@@ -5,8 +5,9 @@ import { routeDistanceKm } from './recapDistance';
 const nowIso = (): string => new Date().toISOString();
 const snapshotId = (revision: BlogRecapRevision, audience: BlogRecapAudienceClass): string =>
   `${revision.tripId}:${revision.contentRevision}:${revision.engagementRevision}:${audience}`;
+// One 'followers' snapshot is shared by every follower, so list-limited items are never counted in it.
 const visibleAudiences = (audience: BlogRecapAudienceClass): string[] =>
-  audience === 'travelers' ? ['travelers', 'followers', 'public'] : ['followers', 'public'];
+  audience === 'travelers' ? ['travelers', 'followers', 'public', 'lists'] : ['followers', 'public'];
 
 export const getRecapRevision = async (tripId: string): Promise<BlogRecapRevision | null> => {
   const snap = await getDb().collection('trip_blogs').doc(tripId).get();
@@ -170,7 +171,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
     videoCount: media.filter((doc) => (doc.data() as any).mediaKind === 'video').length,
     travelerCount: memberSnap ? memberSnap.docs.filter((doc) => (doc.data() as any).userId && !(doc.data() as any).removedAt).length : 0,
     followerParticipantCount: participatingFollowerIds.size,
-    media: media.map((doc) => ({ assetId: doc.id, caption: (doc.data() as any).caption ?? null, altText: (doc.data() as any).altText ?? null, reactionTotal: reactionByAsset.get(doc.id) ?? 0 })),
+    media: media.map((doc) => ({ assetId: doc.id, caption: (doc.data() as any).caption ?? null, altText: (doc.data() as any).altText ?? null, reactionTotal: reactionByAsset.get(doc.id) ?? 0, uploaderUserId: (doc.data() as any).uploaderUserId ? String((doc.data() as any).uploaderUserId) : null })),
     contributors: contributors.sort((a, b) => b.contributionCount - a.contributionCount || a.displayName.localeCompare(b.displayName)),
     topPhotoContributor,
     mostCommentedDay: commented && commented[1] > 0 ? { dayDate: commented[0], commentCount: commented[1] } : null,

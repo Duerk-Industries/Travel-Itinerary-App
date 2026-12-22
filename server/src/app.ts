@@ -62,6 +62,7 @@ import blogInsightRoutes from './routes/blogInsightRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 import safetyRoutes from './routes/safetyRoutes';
 import { accountBlogFollowRouter, peopleRouter } from './routes/blogFollowRoutes';
+import { accountAudienceListRouter } from './routes/audienceListRoutes';
 import { privacyPolicyHtml } from './legal/privacyPolicyHtml';
 import dataTransferRoutes from './routes/dataTransferRoutes';
 
@@ -559,6 +560,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/safety', safetyRoutes);
 app.use('/api/people', peopleRouter);
 app.use('/api/account', accountBlogFollowRouter);
+app.use('/api/account', accountAudienceListRouter);
 app.use('/public/blog', publicBlogRoutes);
 app.use('/api/marketing', marketingRoutes);
 app.use('/', blogSitemapRoutes);

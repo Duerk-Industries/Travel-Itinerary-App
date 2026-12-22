@@ -46,6 +46,9 @@ import AutoGrowTextInput from '../components/AutoGrowTextInput';
 import ConfirmDialog from '../components/ConfirmDialog';
 import DayMediaGallery from '../components/DayMediaGallery';
 import DayMediaLightbox from '../components/DayMediaLightbox';
+import BlogAudiencePicker from '../components/BlogAudiencePicker';
+import BlogItemAudienceEditor from '../components/BlogItemAudienceEditor';
+import { DEFAULT_BLOG_AUDIENCE, fetchAudienceLists, saveItemAudience } from './audienceLists';
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
@@ -168,6 +171,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const photoFocusRequest = useRef(null);
   const dayPositions = useRef({});
   const [capabilities, setCapabilities] = useState({});
+  // null: choosing an audience is switched off (or not for this reader), so no control is shown.
+  const [audienceLists, setAudienceLists] = useState(null);
+  const [newAudience, setNewAudience] = useState(DEFAULT_BLOG_AUDIENCE);
   const [recap, setRecap] = useState(null);
   const [recapBusy, setRecapBusy] = useState(false);
   const [recapNotice, setRecapNotice] = useState(null);
@@ -521,6 +527,19 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     } catch {
       setCapabilities({});
     }
+  };
+
+  // Lists are private to their owner, so the page only ever loads the reader's own.
+  const canChooseAudience = Boolean(capabilities.blog_audience_lists && !readOnly && !publicPreview);
+  useEffect(() => {
+    if (!canChooseAudience) { setAudienceLists(null); return undefined; }
+    let live = true;
+    fetchAudienceLists(backendUrl, headers).catch(() => []).then((rows) => { if (live) setAudienceLists(rows); });
+    return () => { live = false; };
+  }, [canChooseAudience, backendUrl, currentUserId]);
+  const changeItemAudience = async (item, next) => {
+    await saveItemAudience(backendUrl, headers, activeTripId, item.blogItemId ?? item.id, next);
+    await load();
   };
 
   const RECAP_MAX_POLLS = 20;
@@ -1297,23 +1316,25 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     try {
       if (connection.status === 'offline' && capabilities.trip_blog_offline_queue && currentUserId) {
         const queued = await enqueueOfflineBlogEntry(
-          { accountId: currentUserId, tripId: activeTripId, dayDate, body },
+          { accountId: currentUserId, tripId: activeTripId, dayDate, body, ...(audienceLists ? { audience: newAudience } : {}) },
           Number(capabilities?.limits?.offlineQueueMaxEntries ?? 25),
           Number(capabilities?.limits?.offlineQueueRetentionDays ?? 7)
         );
         setOfflineQueueCount(queued.length);
         setNewBody('');
         setNewTags('');
+        setNewAudience(DEFAULT_BLOG_AUDIENCE);
         setAddingDay(null);
         return;
       }
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags: newTags.split(',').map((tag) => tag.trim()).filter(Boolean) }),
+        body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags: newTags.split(',').map((tag) => tag.trim()).filter(Boolean), ...(audienceLists ? newAudience : {}) }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to add blog item');
       setNewBody('');
       setNewTags('');
+      setNewAudience(DEFAULT_BLOG_AUDIENCE);
       setAddingDay(null);
       await load();
     } catch (error) { alertMessage('Trip blog', error.message || 'Unable to add blog item'); }
@@ -1329,11 +1350,18 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     void listOfflineBlogEntries(currentUserId, activeTripId, retentionDays).then((rows) => setOfflineQueueCount(rows.length));
     if (connection.status !== 'online') return;
     void flushOfflineBlogEntries(currentUserId, activeTripId, async (entry) => {
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
+      const send = (audience) => fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': entry.id },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate: entry.dayDate, body: entry.body }),
+        body: JSON.stringify({ kindKey: 'core.text', dayDate: entry.dayDate, body: entry.body, ...(audience ?? {}) }),
       });
+      let response = await send(entry.audience);
+      // The chosen list went away while this was waiting. As with any deleted list, fall back to
+      // travelers only, never to more people.
+      if (!response.ok && entry.audience?.audienceListIds?.length
+        && ['LIST_NOT_FOUND', 'FEATURE_DISABLED'].includes((await response.json().catch(() => ({}))).code)) {
+        response = await send({ audience: 'travelers' });
+      }
       if (!response.ok) throw new Error('Offline entry flush failed');
     }, retentionDays).then(({ remaining, sent }) => {
       setOfflineQueueCount(remaining.length);
@@ -1905,6 +1933,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     theme={theme}
                   />
                 ) : null}
+                {canEdit && audienceLists && currentUserId && item.authorUserId === currentUserId ? (
+                  <BlogItemAudienceEditor testID={`blog-item-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
+                ) : null}
                 {canEdit ? (
                   <>
                     <View style={themeStyle('tabs_tripBlog_90', {  }, (theme ?? _styleTheme))}>
@@ -2063,6 +2094,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     onUnhideComment={(commentId) => comments.unhideComment(day.localDate, commentId)}
                     onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
                     onCommentError={handleCommentError}
+                    audienceLists={audienceLists}
+                    onChangeAudience={changeItemAudience}
                   />
                 </>
               );
@@ -2147,9 +2180,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   placeholderTextColor={mutedColor}
                   style={themeStyle('tabs_tripBlog_119', { textColor: textColor, borderColor: borderColor }, (theme ?? _styleTheme))}
                 />
+                {audienceLists ? <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists} disabled={creating} theme={theme} /> : null}
                 <View style={themeStyle('tabs_tripBlog_120', {  }, (theme ?? _styleTheme))}>
                   <TouchableOpacity style={styles.button} disabled={creating || isRichTextEmpty(newBody)} onPress={() => createTextItem(day.localDate)}><Text style={styles.buttonText}>{creating ? 'Adding…' : 'Add to blog'}</Text></TouchableOpacity>
-                  <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_121', { theme: theme }, (theme ?? _styleTheme))]} onPress={() => { setAddingDay(null); setNewTags(''); }}><Text style={themeStyle('tabs_tripBlog_122', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text></TouchableOpacity>
+                  <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_121', { theme: theme }, (theme ?? _styleTheme))]} onPress={() => { setAddingDay(null); setNewTags(''); setNewAudience(DEFAULT_BLOG_AUDIENCE); }}><Text style={themeStyle('tabs_tripBlog_122', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text></TouchableOpacity>
                 </View>
               </View>
             ) : null}
@@ -2338,6 +2372,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         dayDates={visibleDays.map((day) => day.localDate)}
         defaultDayDate={composerDefaultDay}
         defaultTags={composerDefaultTags}
+        audienceLists={audienceLists}
         context={{ backendUrl, headers, tripId: uploadTripId || activeTripId }}
         onClose={closePhotoComposer}
         onCommitted={handleComposerCommitted}

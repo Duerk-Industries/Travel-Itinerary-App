@@ -1,3 +1,4 @@
+import { canViewItem, listIdsOf, type BlogViewer } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -69,7 +70,7 @@ const ensureDays = async (tripId: string): Promise<void> => {
 
 const mapItem = (doc: any): BlogTextItem => {
   const data = doc.data ? doc.data() : doc;
-  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached) };
+  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached) };
 };
 
 const linkedSourceBody = (data: any): string => buildNarrativeBlogBody({
@@ -281,25 +282,25 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
       return mapItem(replay);
     }
   }
-  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
+  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
   await getDb().collection('blog_items').doc(id).set(data);
   await getDb().collection('trip_blogs').doc(tripId).set({ contentRevision: (await ensureBlog(tripId)).contentRevision + 1, updatedAt: nowIso() }, { merge: true });
   return mapItem({ id, data: () => data });
 };
 
-export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience }): Promise<BlogGalleryItem> => {
+export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[] }): Promise<BlogGalleryItem> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
   const day = await getDay(tripId, input.dayDate);
   const id = randomUUID();
   const now = nowIso();
-  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery', schemaVersion: 1, audience: input.audience ?? 'public', sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, deletedAt: null };
+  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, deletedAt: null };
   await getDb().collection('blog_items').doc(id).set(data);
   await getDb().collection('trip_blogs').doc(tripId).set({ contentRevision: (await ensureBlog(tripId)).contentRevision + 1, updatedAt: now }, { merge: true });
-  return { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery', schemaVersion: 1, audience: data.audience as BlogAudience, sortKey: data.sortKey, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, assets: [] };
+  return { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery', schemaVersion: 1, audience: data.audience as BlogAudience, audienceListIds: data.audienceListIds, sortKey: data.sortKey, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, assets: [] };
 };
 
-export const getGalleryItemsMeta = async (tripId: string, itemIds: string[]): Promise<Record<string, { blogDayId: string; sortKey: string; audience: BlogAudience; authorUserId: string; lastEditorUserId: string; version: number; caption: string | null; createdAt: string; updatedAt: string }>> => {
+export const getGalleryItemsMeta = async (tripId: string, itemIds: string[]): Promise<Record<string, { blogDayId: string; sortKey: string; audience: BlogAudience; audienceListIds: string[]; authorUserId: string; lastEditorUserId: string; version: number; caption: string | null; createdAt: string; updatedAt: string }>> => {
   if (!itemIds.length) return {};
   const docs = await Promise.all(itemIds.map((itemId) => getDb().collection('blog_items').doc(itemId).get()));
   const out: Record<string, any> = {};
@@ -307,7 +308,7 @@ export const getGalleryItemsMeta = async (tripId: string, itemIds: string[]): Pr
     if (!doc.exists) continue;
     const data = doc.data() as any;
     if (String(data.tripId) !== tripId || data.kindKey !== 'core.gallery' || data.deletedAt != null) continue;
-    out[doc.id] = { blogDayId: String(data.blogDayId), sortKey: String(data.sortKey), audience: data.audience ?? 'public', authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), caption: data.caption ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt) };
+    out[doc.id] = { blogDayId: String(data.blogDayId), sortKey: String(data.sortKey), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), caption: data.caption ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt) };
   }
   return out;
 };
@@ -326,7 +327,7 @@ export const updateBlogTextItem = async (userId: string, itemId: string, patch: 
   }
   // Editing detaches an item from its itinerary source (the link, and the item field the API reads).
   const detach = row.sourceId ? { sourceDetached: true } : {};
-  const update = { body: patch.body === undefined ? row.body : String(patch.body), tags: patch.tags === undefined ? normalizeBlogTags(row.tags ?? []) : normalizeBlogTags(patch.tags), languageTag: patch.languageTag === undefined ? row.languageTag ?? null : patch.languageTag, audience: patch.audience ?? row.audience ?? 'public', version: Number(row.version ?? 1) + 1, lastEditorUserId: userId, updatedAt: nowIso(), ...detach };
+  const update = { body: patch.body === undefined ? row.body : String(patch.body), tags: patch.tags === undefined ? normalizeBlogTags(row.tags ?? []) : normalizeBlogTags(patch.tags), languageTag: patch.languageTag === undefined ? row.languageTag ?? null : patch.languageTag, audience: patch.audience ?? row.audience ?? 'public', audienceListIds: patch.audience === undefined ? listIdsOf(row) : patch.audienceListIds ?? [], version: Number(row.version ?? 1) + 1, lastEditorUserId: userId, updatedAt: nowIso(), ...detach };
   await ref.set(update, { merge: true });
   await getDb().collection('blog_item_source_links').where('itemId', '==', itemId).get().then((snap) => Promise.all(snap.docs.map((doc) => doc.ref.set({ detached: true, updatedAt: nowIso() }, { merge: true }))));
   await getDb().collection('trip_blogs').doc(String(row.tripId)).set({ contentRevision: (await ensureBlog(String(row.tripId))).contentRevision + 1, updatedAt: nowIso() }, { merge: true });
@@ -640,7 +641,7 @@ export const createModalityItem = async (
 export const searchBlog = async (
   tripId: string,
   query: string,
-  audiences: string[],
+  viewer: BlogViewer,
   options: { cursor?: string | null; limit?: number; scanLimit?: number } = {}
 ): Promise<any[]> => {
   const q = query.toLowerCase();
@@ -663,7 +664,7 @@ export const searchBlog = async (
   return snapshots.docs
     .map((doc) => ({ id: doc.id, ...(doc.data() as any) }))
     .filter((item) => {
-      if (item.deletedAt != null || !audiences.includes(String(item.audience))) return false;
+      if (item.deletedAt != null || !canViewItem(viewer, item)) return false;
       return String(item.body ?? '').toLowerCase().includes(q)
         || normalizeBlogTags(item.tags ?? []).some((tag) => tag.toLowerCase().includes(q))
         || (mediaTagsByItem.get(String(item.id)) ?? []).some((tag) => tag.toLowerCase().includes(q));
@@ -690,6 +691,21 @@ export const setMainPicture = async (userId: string, tripId: string, assetId: st
 export const getFollowerUserIds = async (tripId: string): Promise<string[]> => {
   const snapshot = await getDb().collection('trip_followers').where('tripId', '==', tripId).get();
   return snapshot.docs.map(doc => String(doc.data().followerUserId));
+};
+
+/** What decides who may see an item. null when it does not exist or was deleted. */
+export const getItemAccess = async (itemId: string): Promise<{ tripId: string; blogDayId: string; authorUserId: string | null; audience: BlogAudience; audienceListIds: string[] } | null> => {
+  const snap = await getDb().collection('blog_items').doc(itemId).get();
+  const data = snap.exists ? snap.data() as any : null;
+  if (!data || data.deletedAt != null) return null;
+  return { tripId: String(data.tripId), blogDayId: String(data.blogDayId), authorUserId: data.authorUserId ? String(data.authorUserId) : null, audience: data.audience ?? 'public', audienceListIds: listIdsOf(data) };
+};
+
+/** Changes who sees any kind of item. The caller checks that the person may (audienceListService). */
+export const setItemAudience = async (tripId: string, itemId: string, audience: BlogAudience, audienceListIds: string[]): Promise<void> => {
+  // Not a new version: the text did not change, so a draft being edited elsewhere stays valid.
+  await getDb().collection('blog_items').doc(itemId).update({ audience, audienceListIds, updatedAt: nowIso() });
+  await getDb().collection('trip_blogs').doc(tripId).set({ contentRevision: FieldValue.increment(1), updatedAt: nowIso() }, { merge: true });
 };
 
 /** For the admin report queue: who wrote an item and what it says. Includes deleted items. */

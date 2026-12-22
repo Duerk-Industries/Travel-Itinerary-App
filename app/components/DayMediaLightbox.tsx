@@ -12,6 +12,8 @@ import React, { useEffect, useState } from 'react';
 import { Image, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
+import BlogItemAudienceEditor from './BlogItemAudienceEditor';
+import type { AudienceList, BlogAudienceChoice } from '../tabs/audienceLists';
 import { BlogMediaPreview } from './BlogMediaPreview';
 import BlogReactionBar from './BlogReactionBar';
 import BlogCommentThread from './BlogCommentThread';
@@ -60,6 +62,9 @@ type DayMediaLightboxProps = {
   onUnhideComment?: (commentId: string) => Promise<void>;
   onShowEarlierReplies?: (commentId: string) => Promise<void>;
   onCommentError?: (message: string) => void;
+  // Who sees the photo. Shown on your own photos only; omitted while choosing an audience is off.
+  audienceLists?: AudienceList[] | null;
+  onChangeAudience?: (item: any, next: BlogAudienceChoice) => Promise<void>;
 };
 
 // PRD §6.5's breakpoint is expressed elsewhere in this feature as "mobile (< 700px)" (§6.9) — reused
@@ -72,7 +77,7 @@ const DayMediaLightbox = ({
   canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, theme: _providedTheme,
   currentUserId = null, canModerate = false, audienceLabel = null, getComments,
   onPostComment, onEditComment, onDeleteComment, onReportComment, onBlockCommentAuthor, onReportAsset, onHideComment, onUnhideComment,
-  onShowEarlierReplies, onCommentError,
+  onShowEarlierReplies, onCommentError, audienceLists = null, onChangeAudience,
 }: DayMediaLightboxProps) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
@@ -124,6 +129,10 @@ const DayMediaLightbox = ({
             </View>
             <BlogMediaPreview item={expandedItem} backgroundColor={backgroundColor} />
             {expandedItem.caption ? <Text style={themeStyle('components_DayMediaLightbox_8', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{expandedItem.caption}</Text> : null}
+            {audienceLists && onChangeAudience && currentUserId && expandedItem.authorUserId === currentUserId ? (
+              <BlogItemAudienceEditor key={`audience-${expandedItem.id}`} testID={`lightbox-audience-${expandedItem.assetId}`} item={expandedItem} lists={audienceLists}
+                onSave={(next) => onChangeAudience(expandedItem, next)} theme={theme} />
+            ) : null}
             {onReportAsset && expandedItem.assetId && currentUserId && (expandedItem.uploaderUserId ?? expandedItem.authorUserId) !== currentUserId ? (
               <ReportContentButton
                 key={`report-${expandedItem.assetId}`}

@@ -8,7 +8,7 @@ import { notify } from './notificationService';
 import { logError, logInfo } from '../logger';
 import { randomUUID } from 'crypto';
 import { isFeatureEnabled } from './entitlementService';
-import { getBlogDayByDate, getVisibleMediaForDay, getGroupMemberUserIdsForTrip } from '../blog/firebaseBlogDayData';
+import { getBlogDayByDate, getGroupMemberUserIdsForTrip } from '../blog/firebaseBlogDayData';
 
 const LEASE_SECONDS = 300;
 const WORKER_ID = `blog-worker-${randomUUID()}`;

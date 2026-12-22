@@ -1,3 +1,4 @@
+import { canViewItem, PUBLIC_VIEWER } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { getDb, ensureUserInTrip } from '../db.firebase';
 const nowIso = () => new Date().toISOString();
@@ -86,7 +87,7 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
   const itemsByDay = new Map<string, any[]>();
   itemsSnap.docs.forEach((doc) => {
     const item = doc.data() as any;
-    if (item.deletedAt != null || item.audience !== 'public') return;
+    if (item.deletedAt != null || item.audience == null || !canViewItem(PUBLIC_VIEWER, item)) return;
     const base = { id: doc.id, kindKey: item.kindKey, schemaVersion: Number(item.schemaVersion ?? 1), audience: item.audience, sortKey: item.sortKey };
     if (item.kindKey === 'core.gallery') {
       const assets = (galleryAssets.get(doc.id) ?? []).sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0)).map(publicAsset);

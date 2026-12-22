@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (139 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (140 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -19,7 +19,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (139 in total), generate
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (35)
+- [Core and other](#core-and-other) (36)
 
 ## Planning, maps and discovery
 
@@ -172,6 +172,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (139 in total), generate
 | `agent_direct_apply` | off | **off** |  | Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval, per trip and per connection (MCP/A2A plan Phase 4). While off, new connections are not offered the permission. Missing row = off. |
 | `agent_mcp_server` | off | **off** |  | Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off. |
 | `agent_share_requests` | off | **off** |  | Owner: planning. Lets outside assistants ask to share a trip (the group owner still approves each request in the app). While off, new connections are not offered the permission and existing ones are refused. Missing row = off. |
+| `blog_audience_lists` | off | **off** |  | People can make named lists of their Trip Followers and limit a trip blog post or photo to them; lists never widen access |
 | `blog_following` | off | **off** |  | People can follow a person's public trip blogs (no approval) and open their public profile page; never gives access to a trip |
 | `car_rental_csv_export` | off | on |  | Enable CSV export of car rentals; also needs csv_export. Off until released |
 | `car_rental_csv_import` | off | on |  | Enable reviewed CSV imports for car rentals; also needs activity_lodging_csv_import. Off until released |

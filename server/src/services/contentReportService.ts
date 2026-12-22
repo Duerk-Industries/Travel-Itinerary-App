@@ -21,7 +21,7 @@ import { blogRenditionKey, createBlogReadUrl } from './blogStorageClient';
 import { hideCommentAsModerator, unhideCommentAsModerator } from './blogModerationService';
 import { isFeatureEnabled } from './entitlementService';
 import { reserveContentReportRateLimit } from './httpRateLimitService';
-import { resolveActorMembership, resolveEngagementTarget } from './blogEngagementService';
+import { resolveActorMembership, resolveComment, resolveEngagementTarget } from './blogEngagementService';
 import { displayNameForUserId, findUserForSafety, UserSafetyError } from './userBlockService';
 
 export const CONTENT_REPORT_TARGET_KINDS: ContentReportTargetKind[] = ['comment', 'item', 'asset', 'user'];
@@ -42,6 +42,12 @@ export type ReportInput = {
 
 type ResolvedReportTarget = { tripId: string | null; targetUserId: string | null };
 
+/** Something anyone can see: on a public blog, and either a day or a public item. */
+const isPublicTarget = async (tripId: string, userId: string, kind: 'day' | 'item' | 'asset', targetId: string): Promise<boolean> => {
+  if (!(await blogRepository().isBlogPublic(tripId))) return false;
+  return (await resolveEngagementTarget(tripId, userId, 'follower', kind, targetId))?.effectiveAudience === 'public';
+};
+
 // The reporter must be able to see what they report: as a traveler or follower of the trip, or
 // because it is public on a public blog. Anything else answers "not found", so reporting can't be
 // used to learn that private content exists.
@@ -56,17 +62,15 @@ const resolveBlogTarget = async (reporterUserId: string, input: ReportInput): Pr
   }
   if (input.targetKind === 'comment') {
     const comment = await blogEngagementRepository().getCommentById(input.targetId);
-    const visible = comment && comment.tripId === tripId && !comment.deletedAt && (
-      membership === 'traveler'
-      || (membership === 'follower' && comment.audience !== 'travelers')
-      || (comment.audience === 'public' && await blogRepository().isBlogPublic(tripId))
-    );
+    const visible = comment && comment.tripId === tripId && !comment.deletedAt && (membership
+      ? await resolveComment(tripId, reporterUserId, membership, input.targetId)
+      : comment.audience === 'public' && await isPublicTarget(tripId, reporterUserId, comment.targetKind, comment.targetId));
     if (!comment || !visible) throw new UserSafetyError('That comment was not found', 404);
     return { tripId, targetUserId: comment.authorUserId };
   }
   const kind = input.targetKind === 'item' ? 'item' : 'asset';
   const target = await resolveEngagementTarget(tripId, reporterUserId, membership ?? 'follower', kind, input.targetId);
-  const visible = target && (membership !== null || (target.effectiveAudience === 'public' && await blogRepository().isBlogPublic(tripId)));
+  const visible = target && (membership !== null || await isPublicTarget(tripId, reporterUserId, kind, input.targetId));
   if (!target || !visible) throw new UserSafetyError(kind === 'item' ? 'That post was not found' : 'That photo was not found', 404);
   return { tripId, targetUserId: target.authorUserId ?? null };
 };

@@ -336,6 +336,18 @@ export interface BlogFollow {
   createdAt: string;
 }
 
+/**
+ * A named audience (docs/social-feed-and-stories-plan.md, step 4). Private to its owner, and only
+ * ever narrows which Trip Followers see the owner's own blog items.
+ */
+export interface AudienceList {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  memberUserIds: string[];
+  createdAt: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   actorUserId?: string | null;

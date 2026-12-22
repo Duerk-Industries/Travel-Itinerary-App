@@ -1578,6 +1578,52 @@ const styleFactories = {
   components_BlogFollowsSection_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
   // components/BlogFollowsSection.tsx
   components_BlogFollowsSection_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 13, fontWeight: '700', marginTop: 12, marginBottom: 4 }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ gap: 8, marginVertical: 8 }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_3: (_theme: AppTheme, { selected }: ThemeStyleValues): any => ({ minHeight: 36, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: selected ? _theme.colors.primary : _theme.colors.border, backgroundColor: selected ? _theme.colors.primary : _theme.colors.surface, alignItems: 'center', justifyContent: 'center' }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_4: (_theme: AppTheme, { selected }: ThemeStyleValues): any => ({ fontSize: 13, fontWeight: '600', color: selected ? _theme.colors.onPrimary : _theme.colors.text }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 13, fontWeight: '700' }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 12, lineHeight: 17 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: 36, justifyContent: 'center' }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: 36, justifyContent: 'center' }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_5: (_theme: AppTheme, { danger, disabled }: ThemeStyleValues): any => ({ color: disabled ? _theme.colors.textMuted : danger ? _theme.colors.dangerText : _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, minHeight: 40, paddingHorizontal: 12, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, color: _theme.colors.text, backgroundColor: _theme.colors.surface, fontSize: 14 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ paddingLeft: 8, paddingBottom: 8, gap: 4 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_8: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_9: (_theme: AppTheme, { on }: ThemeStyleValues): any => ({ width: 22, height: 22, lineHeight: 20, textAlign: 'center', borderWidth: 1, borderRadius: 4, fontSize: 14, fontWeight: '700', borderColor: on ? _theme.colors.primary : _theme.colors.border, backgroundColor: on ? _theme.colors.primary : _theme.colors.surface, color: on ? _theme.colors.onPrimary : _theme.colors.text }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_10: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_11: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ paddingVertical: 4, borderTopWidth: 1, borderTopColor: _theme.colors.border, marginTop: 8 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_12: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
   // components/FollowButton.tsx
   components_FollowButton_1: (_theme: AppTheme, { following }: ThemeStyleValues): any => ({ minHeight: 36, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: following ? _theme.colors.border : _theme.colors.primary, backgroundColor: following ? _theme.colors.surface : _theme.colors.primary, alignItems: 'center', justifyContent: 'center' }),
   // components/FollowButton.tsx

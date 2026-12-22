@@ -79,6 +79,7 @@ import type {
   ContentReportState,
   ContentReportTargetKind,
   UserBlock,
+  AudienceList,
   BlogFollow,
   ErasureScope,
   ErasureTombstone,
@@ -1860,6 +1861,14 @@ export const deleteUserRecord = async (userId: string): Promise<void> => {
     db.collection('blog_follows').where('followedUserId', '==', userId).get(),
   ]);
   await deleteDocRefsInBatches([...blocksBy.docs, ...blocksOf.docs, ...reportsBy.docs, ...followsBy.docs, ...followsOf.docs].map((doc) => doc.ref));
+  // As 20261225_audience_lists.sql: their own lists go, and they leave everyone else's. Items limited to
+  // a deleted list match nobody, so they stay travelers-only.
+  const [ownLists, listsWithMe] = await Promise.all([
+    db.collection('audience_lists').where('ownerUserId', '==', userId).get(),
+    db.collection('audience_lists').where('memberUserIds', 'array-contains', userId).get(),
+  ]);
+  await Promise.all(listsWithMe.docs.map((doc) => doc.ref.update({ memberUserIds: FieldValue.arrayRemove(userId) })));
+  await deleteDocRefsInBatches(ownLists.docs.map((doc) => doc.ref));
   await db.collection('web_users').doc(userId).delete();
   await db.collection('users').doc(userId).delete();
 };
@@ -6209,6 +6218,111 @@ export const listBlogFollowers = async (followedUserId: string, limit: number): 
   const snap = await getDb().collection('blog_follows').where('followedUserId', '==', followedUserId)
     .orderBy('createdAt', 'desc').limit(Math.max(1, Math.floor(limit))).get();
   return snap.docs.map((doc) => blogFollowFromDoc(doc.data()));
+};
+
+// ---- Audience lists (docs/social-feed-and-stories-plan.md, step 4). Members are an array on the
+// list document (at most 200), so checking a viewer is one array-contains query.
+
+const audienceListFromDoc = (doc: FirebaseFirestore.DocumentSnapshot): AudienceList => {
+  const data = doc.data() as any;
+  return { id: doc.id, ownerUserId: String(data.ownerUserId), name: String(data.name ?? ''), memberUserIds: (data.memberUserIds ?? []).map(String), createdAt: String(data.createdAt ?? '') };
+};
+
+export const listAudienceLists = async (ownerUserId: string): Promise<AudienceList[]> => {
+  const snap = await getDb().collection('audience_lists').where('ownerUserId', '==', ownerUserId).get();
+  return snap.docs.map(audienceListFromDoc).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+};
+
+export const createAudienceList = async (ownerUserId: string, name: string, maxLists: number): Promise<AudienceList | 'limit' | 'duplicate'> => {
+  const db = getDb();
+  const ref = db.collection('audience_lists').doc(randomUUID());
+  return db.runTransaction(async (tx): Promise<AudienceList | 'limit' | 'duplicate'> => {
+    const existing = (await tx.get(db.collection('audience_lists').where('ownerUserId', '==', ownerUserId))).docs.map(audienceListFromDoc);
+    if (existing.some((list) => list.name.toLowerCase() === name.toLowerCase())) return 'duplicate';
+    if (existing.length >= maxLists) return 'limit';
+    const data = { ownerUserId, name, memberUserIds: [] as string[], createdAt: nowIso() };
+    tx.set(ref, data);
+    return { id: ref.id, ...data };
+  });
+};
+
+export const renameAudienceList = async (ownerUserId: string, listId: string, name: string): Promise<'ok' | 'missing' | 'duplicate'> => {
+  const db = getDb();
+  return db.runTransaction(async (tx): Promise<'ok' | 'missing' | 'duplicate'> => {
+    const existing = (await tx.get(db.collection('audience_lists').where('ownerUserId', '==', ownerUserId))).docs.map(audienceListFromDoc);
+    if (!existing.some((list) => list.id === listId)) return 'missing';
+    if (existing.some((list) => list.id !== listId && list.name.toLowerCase() === name.toLowerCase())) return 'duplicate';
+    tx.update(db.collection('audience_lists').doc(listId), { name });
+    return 'ok';
+  });
+};
+
+export const addAudienceListMember = async (ownerUserId: string, listId: string, memberUserId: string, maxMembers: number): Promise<'ok' | 'missing' | 'limit'> => {
+  const db = getDb();
+  const ref = db.collection('audience_lists').doc(listId);
+  return db.runTransaction(async (tx): Promise<'ok' | 'missing' | 'limit'> => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || String((snap.data() as any).ownerUserId) !== ownerUserId) return 'missing';
+    const members = audienceListFromDoc(snap).memberUserIds;
+    if (members.includes(memberUserId)) return 'ok';
+    if (members.length >= maxMembers) return 'limit';
+    tx.update(ref, { memberUserIds: [...members, memberUserId] });
+    return 'ok';
+  });
+};
+
+export const removeAudienceListMember = async (ownerUserId: string, listId: string, memberUserId: string): Promise<'ok' | 'missing'> => {
+  const db = getDb();
+  const ref = db.collection('audience_lists').doc(listId);
+  return db.runTransaction(async (tx): Promise<'ok' | 'missing'> => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || String((snap.data() as any).ownerUserId) !== ownerUserId) return 'missing';
+    tx.update(ref, { memberUserIds: FieldValue.arrayRemove(memberUserId) });
+    return 'ok';
+  });
+};
+
+/** Takes one person off all of another person's lists (blocking does this both ways). */
+export const removeFromAudienceLists = async (ownerUserId: string, memberUserId: string): Promise<void> => {
+  const lists = (await listAudienceLists(ownerUserId)).filter((list) => list.memberUserIds.includes(memberUserId));
+  await Promise.all(lists.map((list) => getDb().collection('audience_lists').doc(list.id).update({ memberUserIds: FieldValue.arrayRemove(memberUserId) })));
+};
+
+/** The lists a person is on, with each list's owner. Used only to decide what they may see. */
+export const listAudienceMemberships = async (memberUserId: string): Promise<Array<{ listId: string; ownerUserId: string }>> => {
+  const snap = await getDb().collection('audience_lists').where('memberUserIds', 'array-contains', memberUserId).select('ownerUserId').get();
+  return snap.docs.map((doc) => ({ listId: doc.id, ownerUserId: String((doc.data() as any).ownerUserId) }));
+};
+
+/**
+ * Deletes a list. Blog items left with no list become travelers-only, never followers, and the
+ * number of those is returned so the author can be told. null: no such list.
+ */
+export const deleteAudienceList = async (ownerUserId: string, listId: string): Promise<{ postsNowTravelersOnly: number } | null> => {
+  const db = getDb();
+  const ref = db.collection('audience_lists').doc(listId);
+  const snap = await ref.get();
+  if (!snap.exists || String((snap.data() as any).ownerUserId) !== ownerUserId) return null;
+  // The list goes first: from then on nobody can match it, so an interrupted cleanup can only leave
+  // an item visible to fewer people, never more.
+  await ref.delete();
+  const items = await db.collection('blog_items').where('audienceListIds', 'array-contains', listId).get();
+  const trips = new Set<string>();
+  let postsNowTravelersOnly = 0;
+  for (const doc of items.docs) {
+    const nowTravelersOnly = await db.runTransaction(async (tx) => {
+      const data = (await tx.get(doc.ref)).data() as any;
+      const ids = (data?.audienceListIds ?? []).map(String);
+      if (!data || data.audience !== 'lists' || !ids.includes(listId)) return false;
+      const rest = ids.filter((id: string) => id !== listId);
+      tx.update(doc.ref, { audience: rest.length ? 'lists' : 'travelers', audienceListIds: rest, updatedAt: nowIso() });
+      return !rest.length && data.deletedAt == null;
+    });
+    trips.add(String((doc.data() as any).tripId));
+    if (nowTravelersOnly) postsNowTravelersOnly += 1;
+  }
+  await Promise.all([...trips].map((tripId) => db.collection('trip_blogs').doc(tripId).set({ contentRevision: FieldValue.increment(1), updatedAt: nowIso() }, { merge: true })));
+  return { postsNowTravelersOnly };
 };
 
 export const insertTripPayment = async (payment: {

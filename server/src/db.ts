@@ -374,6 +374,22 @@ export const listBlogFollowing = async (...args: Parameters<ReturnType<typeof ad
   adapter().listBlogFollowing(...args);
 export const listBlogFollowers = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowers']>) =>
   adapter().listBlogFollowers(...args);
+export const listAudienceLists = async (...args: Parameters<ReturnType<typeof adapter>['listAudienceLists']>) =>
+  adapter().listAudienceLists(...args);
+export const createAudienceList = async (...args: Parameters<ReturnType<typeof adapter>['createAudienceList']>) =>
+  adapter().createAudienceList(...args);
+export const renameAudienceList = async (...args: Parameters<ReturnType<typeof adapter>['renameAudienceList']>) =>
+  adapter().renameAudienceList(...args);
+export const addAudienceListMember = async (...args: Parameters<ReturnType<typeof adapter>['addAudienceListMember']>) =>
+  adapter().addAudienceListMember(...args);
+export const removeAudienceListMember = async (...args: Parameters<ReturnType<typeof adapter>['removeAudienceListMember']>) =>
+  adapter().removeAudienceListMember(...args);
+export const removeFromAudienceLists = async (...args: Parameters<ReturnType<typeof adapter>['removeFromAudienceLists']>) =>
+  adapter().removeFromAudienceLists(...args);
+export const listAudienceMemberships = async (...args: Parameters<ReturnType<typeof adapter>['listAudienceMemberships']>) =>
+  adapter().listAudienceMemberships(...args);
+export const deleteAudienceList = async (...args: Parameters<ReturnType<typeof adapter>['deleteAudienceList']>) =>
+  adapter().deleteAudienceList(...args);
 export const createUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['createUserBlock']>) =>
   adapter().createUserBlock(...args);
 export const deleteUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['deleteUserBlock']>) =>

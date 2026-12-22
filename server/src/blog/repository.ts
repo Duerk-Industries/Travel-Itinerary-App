@@ -1,3 +1,4 @@
+import type { BlogViewer } from './viewerAccess';
 import { getCurrentDbProvider } from '../db';
 import * as firebase from './firebaseRepository';
 import * as postgres from './postgresRepository';
@@ -15,6 +16,8 @@ export interface BlogRepository {
   getGalleryItemsMeta: typeof postgres.getGalleryItemsMeta;
   updateBlogTextItem: typeof postgres.updateBlogTextItem;
   deleteBlogItem: typeof postgres.deleteBlogItem;
+  getItemAccess: typeof postgres.getItemAccess;
+  setItemAudience: typeof postgres.setItemAudience;
   getItemForModeration: typeof postgres.getItemForModeration;
   setDayCover: typeof postgres.setDayCover;
   setDayCoverIfUnset: typeof postgres.setDayCoverIfUnset;
@@ -25,7 +28,7 @@ export interface BlogRepository {
   getPublicPath: (tripId: string) => Promise<string | null>;
   isBlogPublic: (tripId: string) => Promise<boolean>;
   createModalityItem: (userId: string, tripId: string, kindKey: string, schemaVersion: number, audience: string, payload: any, dayDate: string) => Promise<{ itemId: string; payload: any }>;
-  searchBlog: (tripId: string, query: string, audiences: string[], options?: { cursor?: string | null; limit?: number; scanLimit?: number }) => Promise<any[]>;
+  searchBlog: (tripId: string, query: string, viewer: BlogViewer, options?: { cursor?: string | null; limit?: number; scanLimit?: number }) => Promise<any[]>;
   syncItineraryToBlog: typeof postgres.syncItineraryToBlog;
 }
 

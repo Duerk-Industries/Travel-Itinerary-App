@@ -747,3 +747,9 @@ caching:
     followListPageSize: 500
     profileCacheSeconds: 60
     profileMaxTrips: 24
+  # Step 4 of docs/social-feed-and-stories-plan.md. Read by server/src/services/audienceListService.ts.
+  audienceLists:
+    maxListsPerUser: 10
+    maxPeoplePerList: 200
+    changesPerHourPerUser: 300
+    maxTripsForPeople: 60

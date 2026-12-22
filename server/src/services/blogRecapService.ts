@@ -5,6 +5,7 @@ import { blogRecapRepository } from '../blog/recapRepository';
 import type { BlogRecapAudienceClass, BlogRecapPayload, BlogRecapRevision } from '../blog/recapTypes';
 import { commitCapacityReservation, releaseCapacityReservation, reserveApiUsageOrThrow, reserveCapacityOrThrow } from '../apis/usageLimiter';
 import { logError } from '../logger';
+import { getBlockedUserIds } from './userBlockService';
 import { atomicIncrementApiUsageIfUnderLimit } from '../db';
 
 export type BlogRecapResult = { status: 'ready'; payload: BlogRecapPayload } | { status: 'pending'; retryAfterSeconds: number };
@@ -76,6 +77,20 @@ const generateClaimedSnapshot = async (revision: BlogRecapRevision, audienceClas
   }
 };
 
+// Snapshots are shared, so blocks are applied when one is read. The totals stay as they are: they
+// don't say who posted what.
+const withoutBlockedPeople = (payload: BlogRecapPayload, blocked: ReadonlySet<string>): BlogRecapPayload => {
+  const { uploaderUserId, ...topPhoto } = payload.topPhoto ?? { uploaderUserId: null };
+  // A snapshot from before uploaders were stored can't be checked, so its photo is left out.
+  const hidePhoto = !payload.topPhoto || (blocked.size > 0 && (!uploaderUserId || blocked.has(uploaderUserId)));
+  return {
+    ...payload,
+    topPhoto: hidePhoto ? null : topPhoto as NonNullable<BlogRecapPayload['topPhoto']>,
+    topContributors: payload.topContributors.filter((person) => !blocked.has(person.userId)),
+    topPhotoContributor: payload.topPhotoContributor && blocked.has(payload.topPhotoContributor.userId) ? null : payload.topPhotoContributor,
+  };
+};
+
 export const getOrQueueBlogRecap = async (tripId: string, actorUserId: string): Promise<BlogRecapResult> => {
   const access = await ensureUserCanReadTrip(tripId, actorUserId);
   if (!access) throw new Error('Not authorized to view this trip');
@@ -85,7 +100,7 @@ export const getOrQueueBlogRecap = async (tripId: string, actorUserId: string): 
   const revision = await blogRecapRepository().getRecapRevision(tripId);
   if (!revision) throw new Error('Trip blog not found');
   const current = await blogRecapRepository().getRecapSnapshot(revision, audienceClass);
-  if (current?.state === 'ready' && current.payload) return { status: 'ready', payload: current.payload };
+  if (current?.state === 'ready' && current.payload) return { status: 'ready', payload: withoutBlockedPeople(current.payload, await getBlockedUserIds(actorUserId)) };
   const leaseOwner = `recap-${randomUUID()}`;
   await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_WRITE_UNIT', requireConfiguredLimit: true });
   const claimed = await blogRecapRepository().claimRecapSnapshot(revision, audienceClass, leaseOwner, leaseSeconds());

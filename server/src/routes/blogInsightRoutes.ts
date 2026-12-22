@@ -16,6 +16,7 @@ import { blogMediaRepository } from '../blog/repository';
 import { logError } from '../logger';
 import { getApiCacheSetting } from '../config/apiLimits';
 import { listBlogPlaces, ratePlace } from '../services/blogPlacesService';
+import { engagementAudiences } from '../blog/viewerAccess';
 import { itemRatingDto } from './itemRatingDto';
 
 // Phase 5 of docs/trip-blog-social-implementation-plan.md (C1, C2, C3, C5) — architecture §5.2.
@@ -212,7 +213,7 @@ router.get('/:tripId/blog/days/:dayDate/cover-proposal', async (req, res) => {
       return;
     }
     const targets = media.map((asset) => ({ targetKind: 'asset' as const, targetId: asset.id }));
-    const summaries = await blogEngagementRepository().getEngagementSummaries(userIdOf(req), targets, ['travelers', 'followers', 'public']);
+    const summaries = await blogEngagementRepository().getEngagementSummaries(userIdOf(req), targets, engagementAudiences('traveler', null));
     const winner = [...media].sort((a, b) => {
       const delta = Number(summaries[`asset:${b.id}`]?.reactionTotal ?? 0) - Number(summaries[`asset:${a.id}`]?.reactionTotal ?? 0);
       return delta || a.id.localeCompare(b.id);

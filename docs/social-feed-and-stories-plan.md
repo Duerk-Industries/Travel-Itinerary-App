@@ -129,7 +129,7 @@ Today reports exist only for comments (`blog_comment_reports`), no screen lists 
 
 **App:** Block in the comment menu, Report on other people's posts, photos and videos, Blocked people in Account → Privacy, and a Reports section in the admin tab.
 
-**Not done yet, waiting for step 4's shared visibility check:** the recap, exports, search, public blog pages and AI highlights do not apply blocks yet. Stories, profiles and the feed get Block and Report when they are built.
+**Added in step 4 with the shared visibility check:** search, day facts, maps, live updates and the recap also apply blocks. The keepsake export is made in the app from the reader's own filtered blog page, and nothing reads AI highlights back yet. Public blog pages stay the same for everyone, because a signed-out visitor could see them anyway. Stories and the feed get Block and Report when they are built.
 
 ---
 
@@ -264,6 +264,20 @@ They combine trip membership, Trip Follower access, blog-follower status (public
 
 - Flag: `blog_audience_lists`, off.
 - Cost to serve: low, one extra read per viewer per request.
+
+### As built (December 2026)
+
+- **Data:** migration `20261225_audience_lists.sql` adds `audience_lists`, `audience_list_members` and `blog_items.audience_list_ids`. On Firestore the members are an array on the list document. No new composite index is needed.
+- **Limits:** 10 lists per person, 200 people per list, 300 changes an hour (`api-limits.yaml` `caching.audienceLists`).
+- **Lists:** `/api/account/audience-lists` (create, rename, delete, add and remove people). People are the Trip Followers of the person's 60 most recent trips, never shown with an email. Deleting a list returns how many posts became travelers-only, and the app says so. A block takes each person off the other's lists, and deleting an account removes its lists and its place on others'.
+- **Choosing an audience:** creating a post, gallery or upload accepts `audience` and `audienceListIds`. `PUT /api/trips/:tripId/blog/items/:itemId/audience` changes any item, and only its author can. An older app that sends back `followers` for a list-limited post does not widen it.
+- **`viewerAccess.ts`** decides who sees an item for the blog page, media list, search, day facts, maps, comments, replies, reactions, live updates, @mentions, notifications and reports. The recap uses one shared copy for all followers, so list-limited items are never counted in it. The public page keeps its own exact `public` filter on Postgres and uses the helper on Firestore.
+- **App:** `AudienceListsSection.tsx` in Account → Privacy; `BlogAudiencePicker.tsx` when writing a post or adding photos; `BlogItemAudienceEditor.tsx` on the author's own posts in edit mode and on their own photos in the photo viewer. There was no audience choice in the app before this, so everything was posted to everyone. New posts still start as **Everyone**. Quick-capture photos and voice notes are posted to everyone and can be changed afterwards.
+- **Changed from the plan:**
+  - A list-limited item is stored as `audience: 'lists'`, not `'followers'` with list ids. A read path that doesn't know about lists then hides the item instead of showing it to every follower. The API never returns `'lists'`: the author gets `followers` with the list ids, and everyone else gets plain `followers`.
+  - Comments and reactions on a list-limited item keep that audience, so they stay hidden from other followers if the item is later shown to all of them.
+- **Leaks fixed on the way:** Trip Followers were sent `travelers` text posts by the blog page API, kept seeing older comments after a post was narrowed, and could be notified by an @mention on a post they can't see.
+- **Flag:** `blog_audience_lists` is fail-closed and ships off. Switching it off again hides list-limited items from every follower. See [feature activation](operations/feature-activation.md).
 
 ---
 

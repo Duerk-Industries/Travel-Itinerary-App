@@ -2,7 +2,7 @@
 /// <reference types="node" />
 
 // firebaseMediaRepository.initUpload writes a media blog_items doc with `blogDayId = <date
-// string>` while text items use `blogDayId = <blog_days doc id>`. getVisibleMediaForDay used to
+// string>` while text items use `blogDayId = <blog_days doc id>`. getDayMedia used to
 // query on `blogDayId == <doc id>`, so it never found composer/gallery photos on the Firebase
 // deployment — the day-fact strip silently dropped its "Photos & videos" (and distance) chips.
 // This pins the lookup to `localDate`, which every blog_items doc sets consistently.
@@ -12,7 +12,9 @@ jest.mock('firebase-admin/app', () => ({ initializeApp: jest.fn(() => ({ name: '
 jest.mock('firebase-admin/firestore', () => ({ getFirestore: () => fakeDb, FieldValue: { increment: (v: number) => ({ __increment: v }) } }));
 jest.mock('../src/db.firebase', () => ({ getDb: () => fakeDb }));
 
-import { getVisibleMediaForDay, hasTextItemForDay } from '../src/blog/firebaseBlogDayData';
+import { getDayMedia, hasTextItemForDay } from '../src/blog/firebaseBlogDayData';
+
+const only = (...audiences: string[]) => (item: { audience?: string | null }) => audiences.includes(String(item.audience));
 
 class Snap { constructor(public id: string, private value: any) {} get exists() { return this.value !== undefined; } data() { return this.value; } }
 class Query {
@@ -36,7 +38,7 @@ class FakeDb {
   collection(name: string) { if (!this.cols.has(name)) this.cols.set(name, new Col()); return this.cols.get(name)!; }
 }
 
-describe('getVisibleMediaForDay (Firebase) — keyed on localDate, not the blog_days doc id', () => {
+describe('getDayMedia (Firebase) — keyed on localDate, not the blog_days doc id', () => {
   beforeEach(() => {
     fakeDb = new FakeDb();
     // A media item as firebaseMediaRepository.initUpload actually writes it: blogDayId is the DATE.
@@ -48,7 +50,7 @@ describe('getVisibleMediaForDay (Firebase) — keyed on localDate, not the blog_
   });
 
   it('finds the day\'s ready media even though the item\'s blogDayId is a date string', async () => {
-    const rows = await getVisibleMediaForDay('t1', '2026-08-28', ['public']);
+    const rows = await getDayMedia('t1', '2026-08-28', only('public'));
     expect(rows).toHaveLength(1); // only the ready one
     expect(rows[0].media_kind_key).toBe('photo');
     expect(rows[0].captured_lat).toBe(46.5);
@@ -56,8 +58,8 @@ describe('getVisibleMediaForDay (Firebase) — keyed on localDate, not the blog_
 
   it('respects the audience filter', async () => {
     fakeDb.collection('blog_items')._seed('item-media', { tripId: 't1', blogDayId: '2026-08-28', localDate: '2026-08-28', kindKey: 'media.photo', audience: 'travelers', deletedAt: null });
-    expect(await getVisibleMediaForDay('t1', '2026-08-28', ['public'])).toHaveLength(0);
-    expect(await getVisibleMediaForDay('t1', '2026-08-28', ['travelers', 'public'])).toHaveLength(1);
+    expect(await getDayMedia('t1', '2026-08-28', only('public'))).toHaveLength(0);
+    expect(await getDayMedia('t1', '2026-08-28', only('travelers', 'public'))).toHaveLength(1);
   });
 
   it('hasTextItemForDay also keys on localDate', async () => {

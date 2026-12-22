@@ -18,6 +18,7 @@ import AccountTraits from './AccountTraits';
 import AccountProfileManagement from './AccountProfileManagement';
 import BlogPublicDefaultToggle from '../components/BlogPublicDefaultToggle';
 import BlockedPeopleSection from '../components/BlockedPeopleSection';
+import AudienceListsSection from '../components/AudienceListsSection';
 import BlogFollowsSection from '../components/BlogFollowsSection';
 import PackingListTable from '../components/PackingListTable';
 import PremiumSubscriptionPanel from '../components/PremiumSubscriptionPanel';
@@ -429,6 +430,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
       /> : null}
       {page === 'account-privacy' ? <View style={styles.card}><BlogPublicDefaultToggle backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
       {page === 'account-privacy' ? <BlogFollowsSection backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} cardStyle={styles.card} /> : null}
+      {page === 'account-privacy' ? <AudienceListsSection backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} cardStyle={styles.card} /> : null}
       {page === 'account-privacy' ? <View style={styles.card}><BlockedPeopleSection backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
       {page === 'account-preferences' ? <AssistantSetupSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-preferences' ? <ConnectedAppsSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}

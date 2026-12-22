@@ -299,6 +299,15 @@ export const reserveBlogFollowRateLimit = (userId: string): Promise<void> => res
   windowMs: 60 * 60_000,
 });
 
+/** Every change to a person's audience lists together (api-limits.yaml caching.audienceLists). */
+export const reserveAudienceListRateLimit = (userId: string): Promise<void> => {
+  const value = Number(getApiCacheSetting('audienceLists', 'changesPerHourPerUser'));
+  return reserveRequestRateLimits({
+    name: 'audience_list', identities: [`user:${userId}`],
+    limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 300), windowMs: 60 * 60_000,
+  });
+};
+
 export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
   name: 'user_block', identities: [`user:${userId}`],
   limit: testSafeDefault(userSafetySetting('blocksPerHourPerUser', 60)), windowMs: 60 * 60_000,

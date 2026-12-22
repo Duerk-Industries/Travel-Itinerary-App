@@ -9,6 +9,7 @@ import type {
   ContentReportState,
   ContentReportTargetKind,
   UserBlock,
+  AudienceList,
   BlogFollow,
   ErasureScope,
   ErasureTombstone,
@@ -4091,6 +4092,104 @@ export const listBlogFollowers = async (followedUserId: string, limit: number): 
   );
   return rows.map(blogFollowRow);
 };
+
+// ---- Audience lists (docs/social-feed-and-stories-plan.md, step 4). Every write takes the owner's
+// id, so nobody can change or learn about someone else's list.
+
+const loadAudienceLists = async (ownerUserId: string): Promise<AudienceList[]> => {
+  const p = getPool();
+  const { rows } = await p.query<{ id: string; name: string; created_at: Date | string }>(
+    'SELECT id, name, created_at FROM audience_lists WHERE owner_user_id = $1 ORDER BY created_at ASC', [ownerUserId]);
+  if (!rows.length) return [];
+  const members = await p.query<{ list_id: string; member_user_id: string }>(
+    'SELECT m.list_id, m.member_user_id FROM audience_list_members m JOIN audience_lists l ON l.id = m.list_id WHERE l.owner_user_id = $1 ORDER BY m.created_at ASC', [ownerUserId]);
+  return rows.map((row) => ({
+    id: String(row.id), ownerUserId, name: String(row.name),
+    memberUserIds: members.rows.filter((member) => String(member.list_id) === String(row.id)).map((member) => String(member.member_user_id)),
+    createdAt: toIsoOrNull(row.created_at) ?? '',
+  }));
+};
+
+export const listAudienceLists = async (ownerUserId: string): Promise<AudienceList[]> => loadAudienceLists(ownerUserId);
+
+export const createAudienceList = async (ownerUserId: string, name: string, maxLists: number): Promise<AudienceList | 'limit' | 'duplicate'> => {
+  const existing = await loadAudienceLists(ownerUserId);
+  if (existing.some((list) => list.name.toLowerCase() === name.toLowerCase())) return 'duplicate';
+  if (existing.length >= maxLists) return 'limit';
+  const id = randomUUID();
+  await getPool().query('INSERT INTO audience_lists (id, owner_user_id, name) VALUES ($1, $2, $3)', [id, ownerUserId, name]);
+  return (await loadAudienceLists(ownerUserId)).find((list) => list.id === id)!;
+};
+
+export const renameAudienceList = async (ownerUserId: string, listId: string, name: string): Promise<'ok' | 'missing' | 'duplicate'> => {
+  const existing = await loadAudienceLists(ownerUserId);
+  if (!existing.some((list) => list.id === listId)) return 'missing';
+  if (existing.some((list) => list.id !== listId && list.name.toLowerCase() === name.toLowerCase())) return 'duplicate';
+  await getPool().query('UPDATE audience_lists SET name = $3 WHERE id = $1 AND owner_user_id = $2', [listId, ownerUserId, name]);
+  return 'ok';
+};
+
+export const addAudienceListMember = async (ownerUserId: string, listId: string, memberUserId: string, maxMembers: number): Promise<'ok' | 'missing' | 'limit'> => {
+  const list = (await loadAudienceLists(ownerUserId)).find((candidate) => candidate.id === listId);
+  if (!list) return 'missing';
+  if (list.memberUserIds.includes(memberUserId)) return 'ok';
+  if (list.memberUserIds.length >= maxMembers) return 'limit';
+  try {
+    await getPool().query('INSERT INTO audience_list_members (list_id, member_user_id) VALUES ($1, $2)', [listId, memberUserId]);
+  } catch (err: any) {
+    if (!(err?.code === '23505' || /duplicate|unique/i.test(String(err?.message ?? '')))) throw err;
+  }
+  return 'ok';
+};
+
+export const removeAudienceListMember = async (ownerUserId: string, listId: string, memberUserId: string): Promise<'ok' | 'missing'> => {
+  const list = (await loadAudienceLists(ownerUserId)).find((candidate) => candidate.id === listId);
+  if (!list) return 'missing';
+  await getPool().query('DELETE FROM audience_list_members WHERE list_id = $1 AND member_user_id = $2', [listId, memberUserId]);
+  return 'ok';
+};
+
+/** Takes one person off all of another person's lists (blocking does this both ways). */
+export const removeFromAudienceLists = async (ownerUserId: string, memberUserId: string): Promise<void> => {
+  await getPool().query(
+    'DELETE FROM audience_list_members WHERE member_user_id = $2 AND list_id IN (SELECT id FROM audience_lists WHERE owner_user_id = $1)',
+    [ownerUserId, memberUserId]
+  );
+};
+
+/** The lists a person is on, with each list's owner. Used only to decide what they may see. */
+export const listAudienceMemberships = async (memberUserId: string): Promise<Array<{ listId: string; ownerUserId: string }>> => {
+  const { rows } = await getPool().query<{ id: string; owner_user_id: string }>(
+    'SELECT l.id, l.owner_user_id FROM audience_list_members m JOIN audience_lists l ON l.id = m.list_id WHERE m.member_user_id = $1', [memberUserId]);
+  return rows.map((row) => ({ listId: String(row.id), ownerUserId: String(row.owner_user_id) }));
+};
+
+/**
+ * Deletes a list. Blog items left with no list become travelers-only, never followers, and the
+ * number of those is returned so the author can be told. null: no such list.
+ */
+export const deleteAudienceList = async (ownerUserId: string, listId: string): Promise<{ postsNowTravelersOnly: number } | null> =>
+  withBlogTransaction(async (client) => {
+    const owned = await client.query('SELECT id FROM audience_lists WHERE id = $1 AND owner_user_id = $2', [listId, ownerUserId]);
+    if (!owned.rows.length) return null;
+    const items = await client.query<{ id: string; trip_id: string; audience_list_ids: unknown; deleted_at: Date | null }>(
+      "SELECT id, trip_id, audience_list_ids, deleted_at FROM blog_items WHERE author_user_id = $1 AND audience = 'lists'", [ownerUserId]);
+    const trips = new Set<string>();
+    let postsNowTravelersOnly = 0;
+    for (const item of items.rows) {
+      const ids = Array.isArray(item.audience_list_ids) ? item.audience_list_ids.map(String) : [];
+      if (!ids.includes(listId)) continue;
+      const rest = ids.filter((id) => id !== listId);
+      await client.query('UPDATE blog_items SET audience = $2, audience_list_ids = $3::jsonb, updated_at = NOW() WHERE id = $1',
+        [item.id, rest.length ? 'lists' : 'travelers', JSON.stringify(rest)]);
+      trips.add(String(item.trip_id));
+      if (!rest.length && item.deleted_at == null) postsNowTravelersOnly += 1;
+    }
+    for (const tripId of trips) await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+    await client.query('DELETE FROM audience_list_members WHERE list_id = $1', [listId]);
+    await client.query('DELETE FROM audience_lists WHERE id = $1', [listId]);
+    return { postsNowTravelersOnly };
+  });
 
 export const createTripShareInvite = async (
   inviterId: string,

@@ -8,6 +8,8 @@ import { logError } from '../logger';
 export const emitToAuthorizedTripRoom = async (
   io: Server, tripId: string, event: string, payload: unknown,
   audience: 'chat' | 'travelers' | 'followers' = 'chat',
+  /** An extra per-person check. Refusing skips this one message; the person stays in the room. */
+  maySee?: (userId: string) => Promise<boolean>,
 ): Promise<void> => {
   const room = audience === 'chat' ? `trip:${tripId}` : `trip:${tripId}:${audience}`;
   try {
@@ -27,7 +29,7 @@ export const emitToAuthorizedTripRoom = async (
           typeof expires === 'number' && Number.isFinite(expires) && expires > Date.now();
         if (!sessionValid) { socket.disconnect(true); return; }
         if (access && (audience !== 'travelers' || access.access === 'member')) {
-          socket.emit(event, payload);
+          if (!maySee || await maySee(userId)) socket.emit(event, payload);
         } else await socket.leave(room);
       } catch (error) {
         logError('[socket] recipient authorization failed', error);
