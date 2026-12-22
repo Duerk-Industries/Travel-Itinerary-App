@@ -299,7 +299,10 @@ initPassport();
 app.use(passport.initialize());
 app.use(canarySafeMode);
 
-const GOOGLE_OAUTH_NONCE_COOKIE = 'google_oauth_nonce';
+// wander-bunnies.com reaches Cloud Run through Firebase Hosting, which strips every cookie except
+// `__session`. Google's callback URL is on that domain, so any other name never arrives and every
+// Google sign-in fails the nonce check (googleOAuthRoutes.test.ts guards the name).
+const GOOGLE_OAUTH_NONCE_COOKIE = '__session';
 const APPLE_OAUTH_NONCE_COOKIE = 'apple_oauth_nonce';
 
 const getRequestCookie = (req: express.Request, name: string): string | undefined => {
