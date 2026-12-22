@@ -10,13 +10,34 @@ It covers seven steps, in build order:
 |---|---|---|---|
 | 1 | Blocking and reporting | M | — |
 | 2 | Photo reactions and comments: switch on and check | S | 1 |
-| 3 | Follow people, with a simple profile page | M | 1 |
-| 4 | Named audiences (Family, Close friends) | M | 1, 3 |
+| 3 | Follow public blogs, with a simple profile page | M | 1 |
+| 4 | Named audiences (Family, Close friends) | M | 1 |
 | 5 | Home feed | L | 1, 3, 4 |
 | 6 | Save to my trip | S | — (can run alongside 3–5) |
 | 7 | Photo-only Stories | M | 1, 4, 5 |
 
 Sizes are rough: S is a few days, M is one to two weeks, L is two to three weeks, for one developer, tests included.
+
+## Two kinds of follow
+
+There are two separate ways to follow. They give different access and must never be mixed.
+
+| | **Trip Follower** (exists today) | **Blog follower** (new, step 3) |
+|---|---|---|
+| How it starts | A traveller shares the trip's follow code | Anyone signed in taps **Follow** on a person's profile or public trip blog. No approval, like a public Instagram account |
+| What it gives | The trip itself: the trip details the app already shows Trip Followers, and blog items set to `followers` or `public` | Only the **public blog** of that person's published trips: public items that the current public rules allow (sharing on, trip started, age, opt-outs, moderation) |
+| What it never gives | Items set to `travelers` | The itinerary, bookings, costs, the travellers list, and any item set to `travelers` or `followers` |
+| Trips with no public posts | — | Nothing is shown, not even the trip's name |
+| Named audiences (step 4) | Can narrow what a Trip Follower sees | Do not apply. Lists never widen a blog follower's access |
+| Who removes it | Travellers, through the trip's followers list (exists today) | The person followed, with **Remove follower**, or by blocking |
+
+A person can be both for the same trip. They then get the Trip Follower access, which already includes everything public.
+
+The code keeps them apart:
+
+- Trip Followers stay in `trip_followers`.
+- Blog followers go in a new `blog_follows` collection.
+- Being a blog follower never creates trip access.
 
 ---
 
@@ -50,7 +71,8 @@ Today reports exist only for comments (`blog_comment_reports`), no screen lists 
 
 ### Effects of blocking, applied to both people
 
-- **Following:** neither can follow the other. Existing follows between them are removed. If the blocker organizes a trip, the blocked person also loses follower access to it.
+- **Following:** neither can blog-follow the other, and existing blog follows between them are removed. If the blocker organizes a trip, the blocked person also loses Trip Follower access to it.
+- **Signed-out visitors:** a public blog page can still be opened signed out, so blocking can't stop someone reading what is public. The block screen says so.
 - **Content:** each stops seeing the other's blog items, photos, comments, reactions and Stories, in the feed and on trip blogs.
 - **Mentions and notifications:** neither appears in the other's list of people to @mention, and neither gets notifications caused by the other.
 - **People on the same trip:** blocking does not remove someone from a trip or hide the shared plans (flights, stays, costs), because the rest of the group still needs those. It hides only the social layer listed above. The block screen says this and suggests leaving the trip if someone needs to be fully apart.
@@ -101,68 +123,79 @@ Cost to serve: close to zero, since it uses existing collections and counters.
 
 ---
 
-## Step 3: Follow people, with a simple profile page
+## Step 3: Follow public blogs, with a simple profile page
 
-Today people follow a single trip with a follow code. This step lets someone follow a person, so they see that person's future shared trips without a new code each time.
+This adds the **blog follower** described in "Two kinds of follow". It works like following an Instagram account: a blog follower sees a person's public trip blogs, and nothing from inside the trip. Trip Followers with a follow code are unchanged.
 
 ### What people see
 
-- **Profile page** for each person: name, photo, a grid of the trips they chose to show, made from each trip's main picture (`blogMainPictureService`), and a **Follow** button.
-  - A trip shows on the grid only if the viewer is allowed to see it.
-  - Strangers see only public trips.
-- **Follow requests need approval.** This is the recommended default and is open decision 1. The person gets a request, then chooses **Approve** or **Decline**.
-- **Followers and Following lists** in Account, with **Remove follower** and **Unfollow**.
+- **Profile page** for each person: name, photo, a grid of their **published** trip blogs, and a **Follow** button.
+  - Each grid tile uses the trip's main picture (`blogMainPictureService`) and opens the public trip blog.
+  - A trip appears only if its blog is public under the current rules and has at least one public item. Trips with no public posts don't appear at all.
+  - Everyone sees the same grid, signed in or not, because it only shows what is already public.
+- **Follow** on a profile, and on each public trip blog page (decision 1), starts a blog follow at once, with no approval.
+- **Followers and Following lists** in Account, with **Remove follower** and **Unfollow**. Blog followers and Trip Followers are listed separately and labelled, so nobody confuses the two.
+- Signed-out visitors see **Sign in to follow**.
 
-### Which trips followers get
+### What blog followers get
 
-This is open decision 2. The recommendation:
+- In the Home feed (step 5), new public days from the published trip blogs of the people they follow.
+- Public Stories from those people (step 7).
+- Everything else follows the current public page rules:
+  - **Reactions:** signed-in users can react.
+  - **Comments:** comment threads are read-only (decision 3).
 
-- Each trip has a **Share with my followers** switch, chosen per traveller.
-- It is on by default for trips the person organizes and off for trips they joined.
-- When it is on, approved followers get the existing follower access to that trip, the same as using its follow code.
-- Other travellers on the trip see these followers in the existing trip followers list. They can keep their own posts from them with audiences (step 4) or `travelers` visibility.
-- If the switch is turned off, or the follower is removed, that follower access ends, unless they also hold access from a follow code.
+### Joint blogs
 
-Travellers under 16: keep the current rules. Their content is never public, and follow requests to them are turned off.
+A trip blog belongs to everyone on the trip. Decided (decision 2): its public posts reach the blog followers of **every traveller on the trip**, like an Instagram collaboration post. This shows nothing new, because the post is already public, and the trip only becomes public when the current rules allow it (no traveller has opted out, and the age rules are met).
+
+### Young travellers
+
+People under 16 can't have a profile page or be blog-followed, and their content is never public. This matches today's rules.
 
 ### Data
 
-- `user_follows`: `{ followerUserId, followedUserId, state: pending|approved, createdAt, approvedAt }`.
-- Per-trip `shareWithFollowers` on the traveller's membership record.
-- Follower access from a person follow is stored with `source: 'person_follow'`, so it can be removed without touching access granted by a follow code.
+- `blog_follows`: `{ followerUserId, followedUserId, createdAt }`.
+  - On Firestore the document id is `${follower}_${followed}`.
+  - It is a separate collection from `trip_followers` and never creates trip access.
+- `trip_blogs` gains `publicTravelerIds[]` and `lastPublicPostAt`. They are updated when the blog's public status changes (existing `blogVisibility` and publication code) and when a public item is added or removed. The feed and profile use these to find public blogs without reading each trip.
 - Firestore indexes:
-  - `user_follows (followedUserId, state, createdAt)`
-  - `user_follows (followerUserId, state)`
+  - `blog_follows (followedUserId, createdAt)`
+  - `blog_follows (followerUserId, createdAt)`
+  - `trip_blogs (publicTravelerIds array-contains, lastPublicPostAt desc)`
 
 ### Routes
 
-- Under `/api/account`: follow, approve, decline, unfollow, remove follower, list followers and following.
-- `GET /api/people/:username` returns the profile.
-- All of these check blocks and are rate limited (follow requests: 30 per hour).
+- Under `/api/account`: follow, unfollow, remove follower, list followers and following.
+- `GET /api/people/:username` returns the profile. It is public and cached.
+- Follow and unfollow check blocks and are rate limited (follows: 60 per hour).
 
 ### Flags and cost
 
-- Flag: `people_following`, off.
-- Cost to serve: low. The profile grid uses existing thumbnails.
+- Flag: `blog_following`, off.
+- Cost to serve: low. Profiles and grids use existing thumbnails and one indexed query.
 
 ---
 
 ## Step 4: Named audiences
 
-Blog items have three audiences today: `travelers`, `followers` and `public`. This step adds **lists**, such as Family or Close friends, so an author can show an item to only some of their followers.
+Blog items have three audiences today: `travelers`, `followers` and `public`. This step adds **lists**, such as Family or Close friends, so an author can show a `followers` item to only some of the trip's **Trip Followers**.
+
+Lists only narrow Trip Follower access. They never apply to blog followers (step 3), who only ever see public items.
 
 ### What people see
 
-- **Lists in Account:** create, rename and delete lists, and add or remove followers.
+- **Lists in Account:** create, rename and delete lists, and add or remove people. People are chosen from the Trip Followers of the person's trips.
 - **On each blog item and Story,** the audience picker gains the author's lists. An item can go to one or more lists.
 - **Lists are private.** Nobody learns which lists they are in, or that a list exists.
 
 ### Rules
 
 - An item with `audience: 'followers'` and no lists works as it does now.
-- With lists, a follower sees the item only if they are in at least one of the **item author's** lists. Each traveller's lists apply only to that traveller's own items.
+- With lists, a Trip Follower sees the item only if they are in at least one of the **item author's** lists. Each traveller's lists apply only to that traveller's own items.
 - Travellers on the trip always see every item.
 - Public items ignore lists.
+- Being on a list never gives access by itself. A person on a list who is only a blog follower, or not a follower at all, still sees only public items.
 - If a list is deleted, items that used it fall back to `travelers` and the author is told. They are not widened to all followers.
 
 ### The shared visibility helper
@@ -172,9 +205,9 @@ Add `server/src/blog/viewerAccess.ts`, with:
 - `canViewItem(viewer, item, context)`
 - `visibleItemFilter(viewer, context)`
 
-They combine membership, audience, lists, blocks (step 1) and the existing public rules (age, opt-outs, start date in `visibility*.ts`).
+They combine trip membership, Trip Follower access, blog-follower status (public items only), audience, lists, blocks (step 1) and the existing public rules (age, opt-outs, start date in `visibility*.ts`).
 
-**Every read path moves onto this helper in this step,** including the media list, recap, exports, search, AI highlights, engagement summaries and notification recipients. Each of those gets a test showing a follower outside the list cannot see the item through it.
+**Every read path moves onto this helper in this step,** including the media list, recap, exports, search, AI highlights, engagement summaries and notification recipients. Each of those gets tests showing that a Trip Follower outside the list, and a blog follower, cannot see the item through it.
 
 ### Data
 
@@ -194,13 +227,19 @@ They combine membership, audience, lists, blocks (step 1) and the existing publi
 
 ### What people see
 
-- A new **Home feed** with the latest blog days from trips the person follows, through a follow code or a person follow, and from trips they are on, newest first.
+- A new **Home feed**, newest first, with the latest blog days from three sources:
+  - trips the person is on;
+  - trips they are a **Trip Follower** of;
+  - published public blogs of people they **blog-follow**.
 - Each card shows:
   - the day's headline and cover photo (thumbnail size);
   - the first lines of text;
-  - the travellers' names;
+  - the travellers' names, only as the public page shows them for blog-follow cards;
   - reaction and comment counts.
-- Tapping a card opens that day in the trip blog.
+- **Tapping a card:**
+  - For trips the person is on or Trip-Follows, it opens that day in the trip blog, with their usual access.
+  - For blog-follow cards, it opens the **public** trip blog page. It never opens the trip.
+- **Blog-follow cards** are built only from public items, using the same rules as the public page. A day with no public items never appears, so the feed doesn't even reveal that a private post was made that day.
 - The person can react from the card. Comments open the day.
 - Sorting is by time only. There is no ranking.
 - Stories (step 7) appear as a row at the top.
@@ -209,11 +248,15 @@ They combine membership, audience, lists, blocks (step 1) and the existing publi
 
 Feed entries are worked out when the feed is read, not copied to each follower when content is posted.
 
-1. Collect the viewer's trips: memberships, plus follower access from both sources.
-2. Keep only **active** trips: trips under way, or ended in the last 30 days. Cap the list at 60 trips, taking the most recently updated first.
-3. Query `blog_days` where `tripId in [up to 30]` and `feedActivityAt < cursor`, ordered by `feedActivityAt desc`, 20 per page. That is two queries for 60 trips, merged.
-4. Remove days with nothing the viewer may see, using the step 4 helper (audiences, lists and blocks).
-5. Cache each viewer's first page for 60 seconds.
+1. **Trip access:** collect the viewer's memberships and Trip Follower trips.
+2. **Blog follows:** query `trip_blogs` where `publicTravelerIds` contains any of the followed people (30 per query), ordered by `lastPublicPostAt desc`. Count at most the 300 most recently followed people, so at most 10 queries. Remove trips the viewer already has trip access to.
+3. **Active trips only:** keep trips under way, or with a public post in the last 30 days. Cap at 60 trips in total, most recently updated first.
+4. **Days:**
+   - For trips with access, query `blog_days` where `tripId in [up to 30]` and `feedActivityAt < cursor`, ordered by `feedActivityAt desc`, 20 per page.
+   - For blog-follow trips, run the same query on `publicActivityAt`.
+   - Merge the results.
+5. **Filter:** remove days with nothing the viewer may see, using the step 4 helper. For blog-follow trips the helper allows public items only.
+6. **Cache** each viewer's first page for 60 seconds.
 
 ### Why this way
 
@@ -221,8 +264,15 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 
 ### Data
 
-- Add `blog_days.feedActivityAt`. Set it when visible content is added to a day: a new item, or photos committed. Do not change it for edits such as setting a cover photo, which also change `updatedAt`. Fill it in for existing days with a one-time script, using each day's latest item time.
-- Firestore index: `blog_days (tripId, feedActivityAt desc)`.
+- Add two fields to `blog_days`:
+  - `feedActivityAt`: set when any content is added to a day, such as a new item or committed photos.
+  - `publicActivityAt`: set only when **public** content is added, and cleared if the day has no public items left.
+  - Neither changes for edits such as setting a cover photo, which also change `updatedAt`.
+- A separate public field means blog-follow queries never touch, or hint at, private activity.
+- Fill both in for existing days with a one-time script, using each day's latest item time.
+- Firestore indexes:
+  - `blog_days (tripId, feedActivityAt desc)`
+  - `blog_days (tripId, publicActivityAt desc)`
 
 ### Notifications
 
@@ -232,7 +282,9 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 
 - Flag: `home_feed`, off.
 - Cost to serve: moderate and bounded.
-  - At most 2 queries of 20 documents per page, plus one batched read of the matching items.
+  - At most 2 queries of 20 documents per page for days, plus one batched read of the matching items.
+  - Up to 10 small `trip_blogs` queries for blog follows, cached with the page.
+  - If people come to follow thousands of accounts, switch blog follows to copying each new public day to followers when it is posted.
   - Images are the existing thumbnails.
   - Watch Firestore read counts in the first weeks after launch. If they rise, lower the active-trip window or the cap.
 
@@ -273,11 +325,16 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 - **A Stories row** at the top of the Home feed. It has one circle for each person with a live Story the viewer may see, plus **Your story**.
 - **Posting a Story:**
   - Pick one or more photos and add an optional caption (up to 200 characters).
-  - Choose an audience: travellers, followers, a list, or public if the trip allows public sharing.
-  - Optionally tag the trip and day.
+  - Choose an audience:
+    - the trip's travellers;
+    - its Trip Followers;
+    - a list (step 4);
+    - **public**.
+  - Every Story belongs to a trip and day, so it follows that trip's rules.
 - **Viewing a Story:** each photo shows for 5 seconds. Tap to go forward or back, and hold to pause. The viewer can react with an emoji.
 - A Story disappears after **24 hours**. Before then, the author can choose **Add to the day**, which moves the photo into the trip blog so it is kept.
-- **No view list and no replies** in this version. These are open decisions 3 and 4.
+- **Blog followers** see a person's Story only if it is public and that trip's blog is currently public under the existing rules. Otherwise they see nothing, the same as for blog posts.
+- **No view list and no replies** in this version. These are open decisions 5 and 6.
 - Circles the viewer has already seen are tracked on their device only.
 
 ### How it is built
@@ -289,22 +346,24 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
   - Run it like the existing internal blog workers (`internalBlogWorkerRoutes.ts`).
   - It must be safe to run twice or on two servers at once: deletes are repeat-safe, and a small batch is claimed in a transaction before work starts.
   - Expired Stories are also filtered out when read, in case the job is late.
-- **Visibility** is checked with the step 4 helper. Blocks apply.
+- **Visibility** is checked with the step 4 helper, which allows only public Stories for blog followers. Blocks apply.
 - **Reports** use the `story` target from step 1, so an admin can hide a Story at once.
 
 ### Data
 
-- `stories`: `{ authorUserId, tripId?, localDate?, assetIds[], caption, audience, audienceListIds[], createdAt, expiresAt, keptAt? }`.
+- `stories`: `{ authorUserId, tripId, localDate, assetIds[], caption, audience, audienceListIds[], createdAt, expiresAt, keptAt? }`.
 - Firestore indexes:
   - `stories (authorUserId, expiresAt)`
   - `stories (tripId, expiresAt)`
   - `stories (expiresAt)` for the expiry job
-- **The Stories row:** read live Stories from the authors the viewer follows and from the viewer's active trips, using the same capped approach as step 5.
+- **The Stories row** uses the same capped approach as step 5:
+  - all live Stories the viewer may see from trips they are on or Trip-Follow;
+  - public Stories from the people they blog-follow, on trips whose blog is public.
 
 ### Flags
 
 - Flag: `trip_stories`, off.
-- Consider making Stories free on every tier, since they bring people back to the app. Storage limits still apply.
+- Stories are free on every tier (decision 4), within the limits in that decision.
 
 ### Cost to serve
 
@@ -315,11 +374,31 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
   - No record of each view.
 - The main cost is image bandwidth for viewers, using normal photo sizes.
 
+### Viewer list (optional, open decision 5)
+
+If added, the author of a Story sees **Seen by N** and the names of the signed-in people who viewed it. Nobody else sees the list.
+
+How it would work:
+
+- **Recording a view:** the app sends one `POST /api/stories/:id/view` the first time a viewer opens a Story, not once per photo.
+  - The server creates `story_views/${storyId}_${viewerId}` = `{ storyId, viewerUserId, viewedAt }`, using create-if-absent, so repeat views don't write again or count twice.
+  - The same transaction raises a `viewCount` on the Story.
+- **Who is counted:**
+  - Signed-out visitors aren't counted, because they can't be identified.
+  - The author's own views aren't counted.
+  - Blocked people can't view the Story, so they never appear.
+- **Reading the list:** `GET /api/stories/:id/viewers`, for the author only, 50 names per page, newest first. Firestore index: `story_views (storyId, viewedAt desc)`.
+- **Retention:** views are deleted with the Story after 24 hours, by the expiry job and a Firestore TTL policy on `expiresAt`. They are never kept after the Story, even if the author keeps its photo with **Add to the day**.
+- **Privacy:**
+  - Viewers must know they're seen. The Story viewer shows "The author can see who viewed this," and the privacy policy says so.
+  - Under the current plan, Stories are free of tracking. This adds a record of who looked at what for 24 hours.
+- **Cost to serve:** one small write per viewer per Story, plus one read per name when the author opens the list. That is roughly one Firestore write per follower who looks, which is small next to the photo bandwidth.
+- **Effort:** S, a few days. That covers two routes on both databases, the index and TTL policy, a **Seen by** sheet in the author's own Story viewer, privacy policy wording, and visibility matrix rows (a non-author can't read the list, and a blocked person never appears).
+
 ### Later, not in this version
 
 - Video Stories, which would need video conversion and much more bandwidth.
 - Replies, which are private messages.
-- View lists.
 - Stickers and music.
 
 ---
@@ -328,8 +407,24 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 
 Add one shared test, run on pg-mem and Firestore, that covers every combination of:
 
-- **Viewer:** traveller; follower by follow code; follower by person follow; follower in a list; follower not in the list; stranger; blocked by the author; the author blocked by the viewer.
-- **Content:** item for travellers; item for followers; item for a list; public item; Story with each of those audiences.
+- **Viewer:**
+  - traveller;
+  - Trip Follower;
+  - Trip Follower in a list;
+  - Trip Follower not in the list;
+  - blog follower;
+  - blog follower who is also on a list (must still see public items only);
+  - signed-in stranger;
+  - signed-out visitor;
+  - blocked by the author;
+  - the author blocked by the viewer.
+- **Content:** each is tested on a trip whose blog is public and on one whose blog isn't public:
+  - item for travellers;
+  - item for followers;
+  - item for a list;
+  - public item;
+  - a Story with each of those audiences;
+  - trip details (itinerary, bookings, costs), which blog followers must never see.
 - **Read path:** trip blog; media list; Home feed; Stories row; profile grid; recap; export; search; engagement summary; notifications.
 
 Each cell states whether the content is visible. This test is the main protection against leaks as these features grow.
@@ -347,13 +442,32 @@ Each cell states whether the content is visible. This test is the main protectio
 
 ---
 
+## Decisions
+
+Confirmed on December 21, 2026:
+
+1. **Blog follows are for a person**, like an Instagram account, with a **Follow** button on the person's profile and on their public trip pages. There is no follow for a single trip's public blog.
+2. **Joint blogs:** a trip's public posts reach the blog followers of every traveller on the trip, like an Instagram collaboration post.
+3. **Comments on public pages stay read-only for now.** Signed-in users can react. Revisit once the step 1 review queue is running.
+4. **Everything in this plan is on the free tier for now,** with limits to keep running costs down. The limits are settings in `server/config/api-limits.yaml`, so they can change without code changes. The starting values are below and can be adjusted. Add each feature's running cost to `server/config/cost-model.yaml` alongside `tripBlogSocial`.
+
+| Limit | Starting value | Why |
+|---|---|---|
+| Story photos posted | 20 per person per 24 hours | Photo processing and bandwidth |
+| Story photo size | Same as blog photos (20 MB), counted against storage while live | Storage |
+| Audience lists | 10 per person, 200 people each | Visibility check size |
+| People a person can blog-follow | 300 | Keeps every followed person inside the feed's query cap |
+| Follows and unfollows | 60 per hour | Spam |
+| Saved places | 500 per person, saves at 60 per hour | Abuse |
+| Reports filed | 20 per person per day | Abuse of the review queue |
+| Home feed | 60 active trips, 20 days a page, first page cached 60 seconds | Firestore reads |
+| Storage | The existing storage tiers (`server/config/blog-storage-tiers.json`) | Unchanged |
+
 ## Open decisions
 
 Each has a recommended default. The plan above assumes these defaults.
 
-1. **Following a person needs approval.** Recommended: yes, like a private Instagram account, because trips involve families and children. The alternative is open following with an optional "private account" switch.
-2. **Which trips a person's followers get.** Recommended: trips the person chooses with **Share with my followers**, on by default only for trips they organize.
-3. **Story view lists.** Recommended: none in this version. It is cheaper and more private.
-4. **Story replies.** Recommended: none in this version. Replies are private messages, which are deferred.
-5. **Blocking someone on the same trip.** Recommended: hide only the social layer, not the shared plans, and suggest leaving the trip if needed.
-6. **Tiers.** Recommended: blocking, reporting, following, the feed and Save to my trip are free on every tier. Audience lists and Stories could be free too, or limited on the free tier, for example to 3 lists.
+5. **Story viewer list.** Recommended: none in this version, because it is more private. It is cheap to add later. See "Viewer list" in step 7.
+6. **Story replies.** Recommended: none in this version. Replies are private messages, which are deferred.
+7. **Blocking someone on the same trip.** Recommended: hide only the social layer, not the shared plans, and suggest leaving the trip if needed.
+
