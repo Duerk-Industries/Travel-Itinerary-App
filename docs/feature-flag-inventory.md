@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (140 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (141 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -19,7 +19,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (140 in total), generate
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (36)
+- [Core and other](#core-and-other) (37)
 
 ## Planning, maps and discovery
 
@@ -188,6 +188,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (140 in total), generate
 | `feature_tap_to_edit_tables` | on | on |  | Tap/click a Transfers, Lodging, Activities, or Car Rentals row to edit it, with sticky identity/actions columns. Kill switch for the row-press + sticky-column UX pass; disabling reverts to Edit-button-only rows with no sticky columns. |
 | `ground_transfer_csv_export` | off | on |  | Enable CSV export of ground transfers; also needs csv_export. Off until released |
 | `ground_transfer_csv_import` | off | on |  | Enable reviewed CSV imports for ground transfers (train, bus, ferry, transit, private); also needs activity_lodging_csv_import. Off until released |
+| `home_feed` | off | **off** |  | Home feed: the latest blog days from a person's trips, trips they Trip-Follow, and public blogs of people they follow |
 | `multiple_groups` | on | on |  | Enable multiple traveler groups per account |
 | `overview_weather` | on | on |  | Show daily overview weather for nearby trips |
 | `packing_lists_v2` | on | **off** |  | Enable preset, provenance-aware packing lists v2 |

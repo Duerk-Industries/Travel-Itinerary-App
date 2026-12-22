@@ -346,6 +346,21 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
   - Images are the existing thumbnails.
   - Watch Firestore read counts in the first weeks after launch. If they rise, lower the active-trip window or the cap.
 
+### As built (December 2026)
+
+- **API:** `GET /api/feed?cursor=&refresh=1`, 20 days a page, 30 reads a minute per person. All limits are in `api-limits.yaml` `caching.homeFeed`.
+- **Data:** `blog_days.feedActivityAt` and `publicActivityAt`, and `trip_blogs.lastActivityAt`, `lastPublicPostAt` and `publicTravelerIds` (Firestore only; Postgres joins memberships). `dayActivity.ts` updates them when something is posted, deleted, hidden by a moderator or shown to different people. Migration `20261226_home_feed.sql`; three Firestore indexes.
+- **Backfill:** `server/scripts/backfill-feed-activity.ts`, a dry run unless given `--apply`, and safe to run again.
+- **Blog-follow cards:** before each page, the server checks again that the blog is public and that a followed person is still on the trip. The card has no trip id or day id, only the public path.
+- **Times:** a card's time is the newest post this viewer can see, so a hidden post never moves a card.
+- **App:** a **Feed** button on Home. Tapping a trip card opens that day in the trip blog; a blog card opens the public page at that day in a new tab.
+- **Reactions:** on trips they belong to the account. On public blogs they belong to the browser, as on the public page, so a reaction made in one shows in the other.
+- **Digest:** notification category `feed_digest`, off by default. It counts only trips and blogs the person follows, not their own trips.
+- **Changed from the plan:**
+  - Notes copied from the itinerary don't count as posts, so changing the itinerary doesn't put a day in the feed.
+  - A page reads at most three batches of days when many of them are hidden from the viewer, so it can hold fewer than 20 cards.
+- **Flag:** `home_feed` is fail-closed and ships off. See [feature activation](operations/feature-activation.md).
+
 ---
 
 ## Step 6: Save to my trip

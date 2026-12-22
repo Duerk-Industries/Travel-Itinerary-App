@@ -32,6 +32,7 @@ import { clockOptions } from '../utils/timeFormat';
 import FollowButton from './FollowButton';
 import { fetchPublicTravelers, type PublicTraveler } from '../tabs/blogFollows';
 import { publicProfilePath } from '../utils/appRoutes';
+import { readPublicSelections, savePublicSelections, sendPublicReaction } from '../utils/publicReactions';
 
 type PublicBlogItem = {
   id: string;
@@ -453,58 +454,23 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const [selectedReactions, setSelectedReactions] = useState<Record<string, string>>({});
   const [reactingTarget, setReactingTarget] = useState<string | null>(null);
   const [reactionError, setReactionError] = useState<Record<string, string>>({});
-  const visitorKey = `wanderbunnies:public-reaction:${username}:${tripSlug}`;
-  const getVisitorId = (): string | null => {
-    if (typeof window === 'undefined' || !window.localStorage || !window.crypto?.getRandomValues) return null;
-    try {
-      let id = window.localStorage.getItem(`${visitorKey}:id`);
-      if (id) return id;
-      const bytes = new Uint8Array(16);
-      window.crypto.getRandomValues(bytes);
-      bytes[6] = (bytes[6] & 0x0f) | 0x40;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
-      const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-      id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-      window.localStorage.setItem(`${visitorKey}:id`, id);
-      return id;
-    } catch { return null; }
-  };
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(`${visitorKey}:selected`);
-      if (stored) setSelectedReactions(JSON.parse(stored));
-    } catch { /* Browsers may block session storage. */ }
-  }, [visitorKey]);
+  // Opened from a Home feed card: start at that day.
+  const linkedDay = useRef<string | null>(!preview && Platform.OS === 'web' && typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('day') : null);
+  const publicPath = `/${username}/${tripSlug}`;
+  useEffect(() => { setSelectedReactions(readPublicSelections(publicPath)); }, [publicPath]);
   const reactToTarget = async (kind: 'day' | 'item' | 'asset', targetId: string, selectionKey: string, emoji: string) => {
-    const visitorId = getVisitorId();
-    if (!visitorId) {
-      setReactionError((current) => ({ ...current, [selectionKey]: 'Reactions are unavailable in this browser.' }));
-      return;
-    }
     const clear = selectedReactions[selectionKey] === emoji;
     setReactingTarget(selectionKey);
     setReactionError((current) => ({ ...current, [selectionKey]: '' }));
     try {
-      const response = await fetch(`${backendUrl}/public/blog/${encodeURIComponent(username)}/${encodeURIComponent(tripSlug)}/engagement/${kind}/${encodeURIComponent(targetId)}/reaction`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ visitorId, action: clear ? 'clear' : 'set', emoji }).toString(),
-      });
-      if (!response.ok) throw new Error(response.status === 429 ? 'Please wait a moment before reacting again.' : 'Could not save your reaction. Please try again.');
-      const summary = await response.json();
+      const summary = await sendPublicReaction(backendUrl, publicPath, kind, targetId, emoji, clear);
       if (kind === 'day') setEngagement((current) => ({ ...current, [targetId]: summary }));
       else setPostEngagement((current) => ({ ...current, [`${kind}:${targetId}`]: summary }));
       const next = { ...selectedReactions };
       if (clear) delete next[selectionKey];
       else next[selectionKey] = emoji;
       setSelectedReactions(next);
-      try {
-        if (Object.keys(next).length) window.localStorage.setItem(`${visitorKey}:selected`, JSON.stringify(next));
-        else {
-          window.localStorage.removeItem(`${visitorKey}:selected`);
-          window.localStorage.removeItem(`${visitorKey}:id`);
-        }
-      } catch { /* The reaction is still saved. */ }
+      savePublicSelections(publicPath, next);
     } catch (error) {
       setReactionError((current) => ({ ...current, [selectionKey]: error instanceof Error ? error.message : 'Could not save your reaction.' }));
     } finally {
@@ -543,7 +509,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       }
     })();
     return () => { cancelled = true; };
-  }, [backendUrl, username, tripSlug, state.status, visitorKey]);
+  }, [backendUrl, username, tripSlug, state.status]);
 
   // The server resolves the selected blog cover or the shared itinerary picture.
   // Never turn the first day's uploaded photo into an implicit trip cover.
@@ -687,7 +653,9 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     const map = mapDays.find((d) => d.dayDate === day.localDate)?.mapPoints;
     return (
       <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
-        onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current; }}>
+        onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current;
+          if (linkedDay.current === day.localDate) { linkedDay.current = null; setTimeout(() => jumpToDay(day.localDate), 0); }
+        }}>
         <Text style={themeStyle('components_PublicTripBlogPage_30', {  }, _styleTheme)}>
           {`Day ${dayNumber(day.localDate)}  ·  ${formatDateLong(day.localDate)}`}
         </Text>

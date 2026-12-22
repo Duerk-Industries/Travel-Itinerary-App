@@ -76,8 +76,8 @@ export const completedPlanningSourcePage = async (source: 'imports' | 'generatio
 export const prunePlanningWork = async (): Promise<void> => {
   if (firebase()) {
     const db = getDb();
-    const jobs = await db.collection('notification_work').where('completed', '==', true).where('expiresAt', '<=', new Date()).limit(100).get();
-    const receipts = await db.collection('operation_receipts').where('expiresAt', '<=', new Date().toISOString()).limit(100).get();
+    const jobs = await db.collection('notification_work').where('completed', '==', true).where('expiresAt', '<=', new Date(Date.now())).limit(100).get();
+    const receipts = await db.collection('operation_receipts').where('expiresAt', '<=', new Date(Date.now()).toISOString()).limit(100).get();
     const batch = db.batch(); [...jobs.docs, ...receipts.docs].forEach(doc => batch.delete(doc.ref)); await batch.commit();
   } else {
     await queryBlog('DELETE FROM notification_work WHERE id IN (SELECT id FROM notification_work WHERE completed=true AND expires_at < $1 LIMIT 100)', [new Date(Date.now())]);

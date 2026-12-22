@@ -171,6 +171,8 @@ const FAIL_CLOSED_FLAGS = new Set([
   'blog_following',
   // Step 4: with no row, list-limited posts stay hidden from followers and lists can't be used.
   'blog_audience_lists',
+  // Step 5: the Home feed.
+  'home_feed',
   'planning_optimize_order',
   // External geocoding contacts a provider and the native renderer needs a compatible binary;
   // a missing row must never turn either on (planning_geocoding still also needs reviewed config).

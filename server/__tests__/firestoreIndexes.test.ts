@@ -32,6 +32,9 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   { collection: 'content_reports', fields: ['state', 'createdAt'], query: 'listContentReports: admin report queue, state == x, orderBy createdAt desc' },
   { collection: 'blog_follows', fields: ['followerUserId', 'createdAt'], query: 'listBlogFollowing: followerUserId == x, orderBy createdAt desc' },
   { collection: 'blog_follows', fields: ['followedUserId', 'createdAt'], query: 'listBlogFollowers: followedUserId == x, orderBy createdAt desc' },
+  { collection: 'blog_days', fields: ['tripId', 'feedActivityAt'], query: 'homeFeedFirebase.listFeedDays: tripId in [...], feedActivityAt < cursor, orderBy feedActivityAt desc' },
+  { collection: 'blog_days', fields: ['tripId', 'publicActivityAt'], query: 'homeFeedFirebase.listFeedDays: tripId in [...], publicActivityAt < cursor, orderBy publicActivityAt desc' },
+  { collection: 'trip_blogs', fields: ['publicTravelerIds', 'lastPublicPostAt'], query: 'homeFeedFirebase.listPublicTripsOf: publicTravelerIds array-contains-any [...], orderBy lastPublicPostAt desc' },
 ];
 
 describe('firestore.indexes.json', () => {

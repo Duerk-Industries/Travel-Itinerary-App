@@ -1564,6 +1564,36 @@ const styleFactories = {
   components_PublicTripBlogPage_travelers_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 999, paddingLeft: 14, paddingRight: 4, paddingVertical: 4 }),
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_travelers_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 14, fontWeight: '600', color: _theme.colors.linkText }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_page: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_content: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: _theme.spacing.lg, paddingVertical: _theme.spacing.lg, gap: _theme.spacing.lg }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_header: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_heading: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 24, fontWeight: '700' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_card: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surface, borderRadius: 12, borderWidth: 1, borderColor: _theme.colors.border, overflow: 'hidden' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_cover: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 1.5, backgroundColor: _theme.colors.surfaceMuted }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_body: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ padding: _theme.spacing.lg, gap: 6 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_title: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 18, lineHeight: 24, fontWeight: '700' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_excerpt: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 15, lineHeight: 22 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_meta: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_footer: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: _theme.spacing.sm, paddingHorizontal: _theme.spacing.lg, paddingBottom: _theme.spacing.sm }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_comments: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_link: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontSize: 14, fontWeight: '600' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_error: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, lineHeight: 18, paddingHorizontal: _theme.spacing.lg, paddingBottom: _theme.spacing.sm }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_more: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' }),
   // components/BlogFollowsSection.tsx
   components_BlogFollowsSection_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }),
   // components/BlogFollowsSection.tsx

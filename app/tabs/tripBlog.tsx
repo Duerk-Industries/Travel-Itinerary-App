@@ -89,7 +89,7 @@ const isRichTextEmpty = (html) => !String(html || '').replace(/<[^>]*>/g, '').re
 const isUnavailableVoiceNote = (item) =>
   (item?.mediaKind === 'audio' || item?.kindKey === 'media.audio') && (item.state !== 'ready' || !item.primaryUrl);
 
-const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as import("../../server/src/types").BlogPhotoFocus | null, onPhotoFocusHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
+const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
   const finalTripDay = String(tripEndDate ?? trips.find((trip) => trip.id === activeTripId)?.endDate ?? '').slice(0, 10);
   const canReliveTrip = /^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && currentDay > finalTripDay;
@@ -170,6 +170,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [notificationReading, setNotificationReading] = useState(false);
   const photoFocusRequest = useRef(null);
   const dayPositions = useRef({});
+  const focusedDay = useRef<string | null>(null);
   const [capabilities, setCapabilities] = useState({});
   // null: choosing an audience is switched off (or not for this reader), so no control is shown.
   const [audienceLists, setAudienceLists] = useState(null);
@@ -487,7 +488,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   useEffect(() => {
     if (!focusPhoto || focusPhoto.tripId !== activeTripId || loading || !blog) return;
-    const key = `${blogReadScope}:${focusPhoto.assetId}`;
+    const key = `${blogReadScope}:${focusPhoto.assetId ?? focusPhoto.dayDate}`;
     if (photoFocusRequest.current === key) return;
     photoFocusRequest.current = key;
     let live = true;
@@ -502,12 +503,18 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         }
         if (!live || blogReadScopeRef.current !== blogReadScope) return;
         setNotificationReading(true);
-        setLightboxAsset(focusPhoto.assetId);
-        setLightboxDay(focusPhoto.dayDate);
+        if (focusPhoto.assetId) {
+          setLightboxAsset(focusPhoto.assetId);
+          setLightboxDay(focusPhoto.dayDate);
+        } else {
+          // A day opened from the Home feed. Days above it can still be growing, so keep to it briefly.
+          focusedDay.current = focusPhoto.dayDate;
+          setTimeout(() => { focusedDay.current = null; }, 2000);
+        }
         scrollRef.current?.scrollTo({ y: Math.max(0, (dayPositions.current[focusPhoto.dayDate] || 0) - 16), animated: true });
         onPhotoFocusHandled();
       } catch (error) {
-        if (live && blogReadScopeRef.current === blogReadScope) { alertMessage('New trip photos', error.message); onPhotoFocusHandled(); }
+        if (live && blogReadScopeRef.current === blogReadScope) { alertMessage(focusPhoto.assetId ? 'New trip photos' : 'Trip blog', error.message); onPhotoFocusHandled(); }
       }
     };
     void focus();
@@ -1679,7 +1686,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             testID={`blog-day-${day.localDate}`}
             onLayout={event => {
               dayPositions.current[day.localDate] = event.nativeEvent.layout.y;
-              if (lightboxAsset && lightboxDay === day.localDate) scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
+              if ((lightboxAsset && lightboxDay === day.localDate) || focusedDay.current === day.localDate) scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
             }}
             style={themeStyle('tabs_tripBlog_50', { canEdit: canEdit, theme: theme, surfaceColor: surfaceColor, borderColor: borderColor }, (theme ?? _styleTheme))}
           >

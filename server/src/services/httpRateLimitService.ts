@@ -308,6 +308,14 @@ export const reserveAudienceListRateLimit = (userId: string): Promise<void> => {
   });
 };
 
+export const reserveHomeFeedRateLimit = (userId: string): Promise<void> => {
+  const value = Number(getApiCacheSetting('homeFeed', 'readsPerMinutePerUser'));
+  return reserveRequestRateLimits({
+    name: 'home_feed', identities: [`user:${userId}`],
+    limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 30), windowMs: 60_000,
+  });
+};
+
 export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
   name: 'user_block', identities: [`user:${userId}`],
   limit: testSafeDefault(userSafetySetting('blocksPerHourPerUser', 60)), windowMs: 60 * 60_000,

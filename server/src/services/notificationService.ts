@@ -25,6 +25,8 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
   cancellation_deadline: { inApp: true, push: false, email: false },
   ai_finished: { inApp: true, push: false, email: false },
   trip_digest: { inApp: false, push: false, email: false },
+  // "3 new days from trips you follow" (docs/social-feed-and-stories-plan.md, step 5). Opt-in.
+  feed_digest: { inApp: false, push: false, email: false },
   blog_mention: { inApp: true, push: true, email: false },
   // A new comment on your photo, video or post (docs/social-feed-and-stories-plan.md, step 2).
   // Comments can come in bursts, so mobile alerts stay off until the person turns them on.

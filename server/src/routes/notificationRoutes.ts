@@ -47,7 +47,8 @@ router.post('/read', safe(async (req, res) => {
 }));
 router.get('/preferences', safe(async (req, res) => {
   const saved = await notificationRepository().getPreferences([owner(req)]);
-  const preferences = await Promise.all((Object.keys(DEFAULT_PREFERENCES) as NotificationCategory[]).map(async category => ({ category, ...await getNotificationPreference(owner(req), category, saved) })));
+  const homeFeed = await isFeatureEnabled('home_feed');
+  const preferences = await Promise.all((Object.keys(DEFAULT_PREFERENCES) as NotificationCategory[]).filter(category => category !== 'feed_digest' || homeFeed).map(async category => ({ category, ...await getNotificationPreference(owner(req), category, saved) })));
   res.json({ preferences });
 }));
 router.patch('/preferences', safe(async (req, res) => {
@@ -83,6 +84,6 @@ router.get('/:id/open', safe(async (req, res) => {
   // Never return an arbitrary stored URL for the client to follow.
   // Shared/revised draft notifications open the review; an applied one opens the live trip only.
   const draftId = (row.category === 'itinerary_draft_shared' || row.category === 'itinerary_draft_revised') && typeof row.payload?.draftId === 'string' ? row.payload.draftId : null;
-  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : (row.category === 'activity_recap' || row.category === 'blog_visibility') ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
+  res.json({ draftId, tripId: tripId || null, page: row.category === 'import_result' ? 'ingest' : row.category === 'feed_digest' ? 'feed' : (row.category === 'activity_recap' || row.category === 'blog_visibility') ? 'blog' : 'overview', activityId: activityId || null, openChat: row.category === 'chat_mention' });
 }));
 export default router;

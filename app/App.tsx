@@ -121,6 +121,7 @@ const ADD_OPTION_PAGE: Record<AddOptionKey, Page> = {
 };
 import { FloatingInsetContext } from './contexts/FloatingInsetContext';
 import { nextFirstSignInDialog } from './utils/firstSignInDialogs';
+import HomeFeedTab from './tabs/homeFeed';
 import { FOLLOWED_TRIP_HIDDEN_PAGES, shouldAllowPageChange, shouldDisableTab } from './utils/wizardGuard';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -274,6 +275,7 @@ const formatMemberName = (member: GroupMemberOption): string => {
 type Page =
   | 'all-trips'
   | 'home'
+  | 'feed'
   | 'overview'
   | 'blog'
   | 'flights'
@@ -686,7 +688,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const connection = useConnectionState();
   const offlineReadOnly = offlineMode || connection.status === 'offline';
   // userEmail / userId / userRole are owned by useAuthSession (declared above).
-  const [blogPhotoFocus, setBlogPhotoFocus] = useState<BlogPhotoFocus | null>(null);
+  const [blogPhotoFocus, setBlogPhotoFocus] = useState<(Omit<BlogPhotoFocus, 'assetId'> & { assetId: string | null }) | null>(null);
   const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
     const id = new URLSearchParams(window.location.search).get('notificationId');
@@ -777,6 +779,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   // not doing anything. Default to `true` (not `false` like the others) so a slow first fetch
   // doesn't make reactions/checklist toggling look broken for the common case where the flag is
   // actually on — matches each flag's own fail-open default at the real API gate.
+  const [featureHomeFeed, setFeatureHomeFeed] = useState(false);
   const [featureItineraryReactions, setFeatureItineraryReactions] = useState(true);
   const [featureItineraryItemKinds, setFeatureItineraryItemKinds] = useState(true);
   const [featureItineraryDocumentImport, setFeatureItineraryDocumentImport] = useState(false);
@@ -809,6 +812,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           setFeatureTapToEditTables(Boolean(data.featureTapToEditTables));
           setFeatureCoverPhotoFallbackV2(Boolean(data.featureCoverPhotoFallbackV2));
           setFeatureQuickStartTripWizard(Boolean(data.featureQuickStartTripWizard));
+          setFeatureHomeFeed(Boolean(data.featureHomeFeed));
           setFeatureItineraryReactions(Boolean(data.featureItineraryReactions));
           setFeatureItineraryItemKinds(Boolean(data.featureItineraryItemKinds));
           setFeatureItineraryDocumentImport(Boolean(data.featureItineraryDocumentImport));
@@ -3831,6 +3835,23 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   disabledPages={disabledPages}
                   hiddenPages={hiddenPages}
                   featureCoverPhotoFallbackV2={featureCoverPhotoFallbackV2}
+                  showFeed={featureHomeFeed}
+                />
+              )
+            : null}
+
+          {activePage === 'feed' && featureHomeFeed
+            ? renderBoundedPage(
+                <HomeFeedTab
+                  backendUrl={backendUrl}
+                  headers={headers}
+                  readOnly={offlineReadOnly}
+                  onOpenTripDay={(tripId, dayDate) => {
+                    setActiveTripId(tripId);
+                    setSelectedFollowedTripId(followedTripById.has(tripId) ? tripId : null);
+                    setBlogPhotoFocus({ tripId, dayDate, assetId: null });
+                    requestPageChange('blog');
+                  }}
                 />
               )
             : null}

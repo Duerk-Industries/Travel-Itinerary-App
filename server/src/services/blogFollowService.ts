@@ -69,7 +69,7 @@ const isOldEnough = async (userId: string): Promise<boolean> => {
 const handleOf = (user: { username?: string | null } | null | undefined): string => String(user?.username ?? '').toLowerCase();
 
 /** First name and last initial: enough to recognise someone, without their full name on a public page. */
-const publicNameFor = async (userId: string, fallback: string): Promise<string> => {
+export const publicNameFor = async (userId: string, fallback: string): Promise<string> => {
   let first = '', last = '';
   try {
     const profile = await getWebUserProfile(userId);
