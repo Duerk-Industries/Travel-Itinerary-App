@@ -1,3 +1,4 @@
+import { isHomeFeedEnabled } from '../services/homeFeedService';
 import { Router } from 'express';
 import bodyParser from 'body-parser';
 import {
@@ -319,6 +320,7 @@ router.get('/features', async (_req, res) => {
     aiItineraryGeneration,
     premiumEnabled,
     itineraryDrafts,
+    homeFeed,
   ] = await Promise.all([
     getCachedFeatureFlag('feature_grid_editing'),
     getCachedFeatureFlag('feature_grid_editing_clipboard'),
@@ -346,6 +348,7 @@ router.get('/features', async (_req, res) => {
     isPremiumEnabled(),
     // Fail-closed flag (FAIL_CLOSED_FLAGS): a missing row hides the draft review UI.
     isFeatureEnabled('itinerary_drafts'),
+    isHomeFeedEnabled(),
   ]);
   res.json({
     usernameLoginEnabled: getAuthFlag('usernameLoginEnabled'),
@@ -358,6 +361,7 @@ router.get('/features', async (_req, res) => {
     featureTapToEditTables: tapToEditTables?.enabled === true,
     featureCoverPhotoFallbackV2: coverPhotoFallbackV2?.enabled === true,
     featureQuickStartTripWizard: quickStartTripWizard?.enabled === true,
+    featureHomeFeed: homeFeed === true,
     featureItineraryReactions: itineraryReactions === true,
     featureItineraryItemKinds: itineraryItemKinds === true,
     featureItineraryDocumentImport: itineraryDocumentImport === true,

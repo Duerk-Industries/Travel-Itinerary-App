@@ -309,7 +309,7 @@ export const getEngagementSummaries = async (
 export const listReactors = async (
   targetKind: BlogEngagementTargetKind,
   targetId: string,
-  options: { cursor?: string; limit?: number } = {}
+  options: { cursor?: string; limit?: number; audiences?: BlogAudience[] } = {}
 ): Promise<BlogReactorRow[]> => {
   const column = targetColumn(targetKind);
   const limit = Math.min(100, Math.max(1, options.limit ?? 20));
@@ -319,12 +319,13 @@ export const listReactors = async (
   // its own target_kind column for the composite-index/type-safety reasons noted on the table —
   // filter on both so the query can't be fooled by an id that happens to collide across kinds.
   if (options.cursor) params.push(options.cursor);
+  const audienceClause = options.audiences ? `AND r.audience IN (${options.audiences.map((audience) => { params.push(audience); return `$${params.length}`; }).join(',')})` : '';
   const result = await queryBlog<{ user_id: string; first_name: string | null; last_name: string | null; email: string | null; emoji: string; created_at: Date }>(
     `SELECT r.user_id, COALESCE(u.first_name, wu.first_name) AS first_name, COALESCE(u.last_name, wu.last_name) AS last_name, u.email, r.emoji, r.created_at
      FROM blog_reactions r
      JOIN users u ON u.id = r.user_id
      LEFT JOIN web_users wu ON wu.id = u.id
-     WHERE r.${column} = $1 AND r.target_kind = $2 ${cursorClause}
+     WHERE r.${column} = $1 AND r.target_kind = $2 ${cursorClause} ${audienceClause}
      ORDER BY r.created_at DESC
      LIMIT ${limit}`,
     params

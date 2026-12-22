@@ -46,7 +46,7 @@ export const synchronizeBlogVisibility = async (tripId: string, now = new Date()
   const result = await evaluateBlogVisibility(tripId, now);
   const context = await loadBlogVisibilityContext(tripId);
   if (!context?.members.length) return false;
-  return persistBlogVisibility(tripId, result, context.members[0].userId, now.toISOString());
+  return persistBlogVisibility(tripId, result, context.members[0].userId, now.toISOString(), context.members.map((member) => member.userId));
 };
 
 export class BlogVisibilityError extends Error {

@@ -1,5 +1,6 @@
 import { listTripsForBlogVisibility } from '../db';
 import { synchronizeBlogVisibility } from './blogVisibilityService';
+import { runStoryExpiryJob } from './storyService';
 import { sendBlogVisibilityNotices } from './blogVisibilityNoticeService';
 import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { getDb } from '../db.firebase';
@@ -8,12 +9,14 @@ import { notify } from './notificationService';
 import { logError, logInfo } from '../logger';
 import { randomUUID } from 'crypto';
 import { isFeatureEnabled } from './entitlementService';
-import { getBlogDayByDate, getVisibleMediaForDay, getGroupMemberUserIdsForTrip } from '../blog/firebaseBlogDayData';
+import { getBlogDayByDate, getGroupMemberUserIdsForTrip } from '../blog/firebaseBlogDayData';
 
 const LEASE_SECONDS = 300;
 const WORKER_ID = `blog-worker-${randomUUID()}`;
 
 export const runBlogBackgroundJobs = async () => {
+  // First, and on its own: a problem in another job must not leave expired Stories behind.
+  await runStoryExpiryJob().catch((err) => logError('[stories] clean-up failed', err));
   if (getCurrentDbProvider() === 'firebase') {
     await runGoLiveJobFirebase();
     await runMemoryLaneJobFirebase();

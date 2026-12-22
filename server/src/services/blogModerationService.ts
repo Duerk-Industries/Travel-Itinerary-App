@@ -1,6 +1,7 @@
 import { ensureUserInTrip, writeAuditLog } from '../db';
 import { blogEngagementRepository } from '../blog/engagementRepository';
 import { BlogComment } from '../blog/engagementTypes';
+import { presentComment } from '../blog/viewerAccess';
 import { BlogEngagementUnauthorizedError, BlogTargetNotFoundError } from './blogEngagementErrors';
 
 // Phase 4 of docs/trip-blog-social-implementation-plan.md — moderation primitives: automated spam
@@ -104,7 +105,7 @@ export const hideCommentAsModerator = async (
     afterState: { hiddenAt: updated.hiddenAt, hiddenByUserId: actorUserId },
     ipAddress: ipAddress ?? null,
   });
-  return updated;
+  return presentComment(updated);
 };
 
 // Reverses one hide — and, symmetrically, removes exactly one strike from the author, so a
@@ -134,5 +135,5 @@ export const unhideCommentAsModerator = async (
     afterState: { hiddenAt: null },
     ipAddress: ipAddress ?? null,
   });
-  return updated;
+  return presentComment(updated);
 };

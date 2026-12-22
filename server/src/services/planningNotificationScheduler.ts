@@ -6,6 +6,8 @@ import { getNotificationPreference, notify } from './notificationService';
 import { claimNotificationWork, completedPlanningSourcePage, finishNotificationWork, planningTripScanPage, prunePlanningWork, putNotificationWork, type NotificationWork } from './notificationWorkRepository';
 import { notificationRepository } from './notificationRepository';
 import { getExpoPushReceipts } from '../apis/expoPushApi';
+import { homeFeedRepository } from '../blog/dayActivity';
+import { countNewFollowedDays, isHomeFeedEnabled } from './homeFeedService';
 import { logError } from '../logger';
 
 const DAY = 86400_000;
@@ -19,7 +21,32 @@ export const cancellationInstant = (value: unknown): number | null => {
   return Number.isFinite(date) ? date : null;
 };
 
+// Once a day for each person who switched on the Home feed summary: how many followed days were
+// posted to in the last completed UTC day, sent at the time they chose.
+const scanFeedDigests = async (job: NotificationWork, now: number) => {
+  const page = await homeFeedRepository().listNotificationSubscribers('feed_digest', String(job.data.cursor || ''), 25);
+  const day = new Date(now).toISOString().slice(0, 10), dayEnd = Date.parse(`${day}T00:00:00Z`) + DAY;
+  for (const userId of page.userIds) {
+    const { digestTiming } = await getNotificationPreference(userId, 'feed_digest');
+    await putNotificationWork({ id: key(['feed-digest', userId, day]), kind: 'digest', dueAt: digestTiming ? digestDueAt(digestTiming, dayEnd) : dayEnd, data: { feedDigest: true, userId, day } });
+  }
+  // Each person is queued once a day, so this only needs to notice people who have just switched it on.
+  await finishNotificationWork(job, { dueAt: now + (page.nextCursor ? 1000 : 3600_000), data: { source: 'feed', cursor: page.nextCursor } });
+};
+
+const deliverFeedDigest = async (job: NotificationWork, now: number) => {
+  const userId = String(job.data.userId), start = Date.parse(`${job.data.day}T00:00:00Z`);
+  const preference = await getNotificationPreference(userId, 'feed_digest');
+  if (now <= start + 3 * DAY && (preference.inApp || preference.push || preference.email) && await isHomeFeedEnabled()) {
+    const count = await countNewFollowedDays(userId, new Date(start).toISOString(), new Date(start + DAY).toISOString());
+    if (count) await notify({ userIds: [userId], category: 'feed_digest', title: 'New from trips you follow',
+      body: `${count >= 20 ? '20 or more' : count} new ${count === 1 ? 'day' : 'days'} from trips you follow.`, dedupeKey: job.id, requireDurable: true });
+  }
+  await finishNotificationWork(job);
+};
+
 const scan = async (job: NotificationWork, now: number) => {
+  if (job.data.source === 'feed') return scanFeedDigests(job, now);
   if (job.data.source === 'imports' || job.data.source === 'generation') {
     const source = job.data.source;
     const page = await completedPlanningSourcePage(source, String(job.data.cursor || ''));
@@ -66,6 +93,7 @@ const deliver = async (job: NotificationWork, now: number) => {
     }
     await finishNotificationWork(job); return;
   }
+  if (job.data.feedDigest) return deliverFeedDigest(job, now);
   const tripId = String(job.data.tripId); const ownerId = String(job.data.ownerId);
   if (!(await db.ensureUserInTrip(tripId, ownerId))) { await finishNotificationWork(job); return; }
   const trip = await db.getTripById(tripId);
@@ -119,6 +147,7 @@ export const runPlanningNotifications = async (): Promise<{ processed: number; f
   await prunePlanningWork();
   await putNotificationWork({ id: 'planning-scan-v1', kind: 'scan', dueAt: now, data: { cursor: '' } });
   for (const source of ['imports', 'generation']) await putNotificationWork({ id: `planning-${source}-scan-v1`, kind: 'scan', dueAt: now, data: { source, cursor: '' } });
+  if (await isHomeFeedEnabled()) await putNotificationWork({ id: 'planning-feed-scan-v1', kind: 'scan', dueAt: now, data: { source: 'feed', cursor: '' } });
   const jobs = await claimNotificationWork(now); let failed = 0;
   for (const job of jobs) {
     try { if (job.kind === 'scan') await scan(job, now); else await deliver(job, now); }

@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (136 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (143 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -19,7 +19,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (136 in total), generate
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (32)
+- [Core and other](#core-and-other) (39)
 
 ## Planning, maps and discovery
 
@@ -172,9 +172,12 @@ Every flag seeded in `server/config/feature-flags.yaml` (136 in total), generate
 | `agent_direct_apply` | off | **off** |  | Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval, per trip and per connection (MCP/A2A plan Phase 4). While off, new connections are not offered the permission. Missing row = off. |
 | `agent_mcp_server` | off | **off** |  | Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off. |
 | `agent_share_requests` | off | **off** |  | Owner: planning. Lets outside assistants ask to share a trip (the group owner still approves each request in the app). While off, new connections are not offered the permission and existing ones are refused. Missing row = off. |
+| `blog_audience_lists` | off | **off** |  | People can make named lists of their Trip Followers and limit a trip blog post or photo to them; lists never widen access |
+| `blog_following` | off | **off** |  | People can follow a person's public trip blogs (no approval) and open their public profile page; never gives access to a trip |
 | `car_rental_csv_export` | off | on |  | Enable CSV export of car rentals; also needs csv_export. Off until released |
 | `car_rental_csv_import` | off | on |  | Enable reviewed CSV imports for car rentals; also needs activity_lodging_csv_import. Off until released |
 | `car_rentals` | on | on |  | Enable car rental booking integration |
+| `content_reports` | on | on |  | People can report comments, posts, photos and people; reports go to the admin review queue |
 | `day_plan_csv_export` | off | on |  | Enable CSV export of day-plan items; also needs csv_export. Off until released |
 | `day_plan_csv_import` | off | on |  | Enable reviewed CSV imports for day-plan items (notes, checklists, places); also needs activity_lodging_csv_import. Off until released |
 | `feature_cover_photo_fallback_v2` | on | on |  | Render a designed gradient placeholder (destination name) instead of a blank tile when a trip or day cover photo has no image yet. Kill switch for the placeholder art; disabling reverts to the plain empty fallback tile. |
@@ -185,9 +188,11 @@ Every flag seeded in `server/config/feature-flags.yaml` (136 in total), generate
 | `feature_tap_to_edit_tables` | on | on |  | Tap/click a Transfers, Lodging, Activities, or Car Rentals row to edit it, with sticky identity/actions columns. Kill switch for the row-press + sticky-column UX pass; disabling reverts to Edit-button-only rows with no sticky columns. |
 | `ground_transfer_csv_export` | off | on |  | Enable CSV export of ground transfers; also needs csv_export. Off until released |
 | `ground_transfer_csv_import` | off | on |  | Enable reviewed CSV imports for ground transfers (train, bus, ferry, transit, private); also needs activity_lodging_csv_import. Off until released |
+| `home_feed` | off | **off** |  | Home feed: the latest blog days from a person's trips, trips they Trip-Follow, and public blogs of people they follow |
 | `multiple_groups` | on | on |  | Enable multiple traveler groups per account |
 | `overview_weather` | on | on |  | Show daily overview weather for nearby trips |
 | `packing_lists_v2` | on | **off** |  | Enable preset, provenance-aware packing lists v2 |
+| `save_to_trip` | off | **off** |  | Save to my trip: copy a place from a trip blog into one of your trips or your Saved places list |
 | `stripe_billing` | on | on |  | Enable Stripe billing integration (master switch for all billing features) |
 | `stripe_checkout` | on | on |  | Enable Stripe Checkout for new Premium subscription signups (web only for initial release) |
 | `stripe_customer_portal` | on | on |  | Enable Stripe Customer Portal for subscription management (cancellation, payment update, plan switch) |
@@ -195,4 +200,6 @@ Every flag seeded in `server/config/feature-flags.yaml` (136 in total), generate
 | `trip_creation` | on | on |  | Enable creation of new trips |
 | `trip_following` | on | on |  | Enable following other users' public trips |
 | `trip_sharing` | on | on |  | Enable sharing trips with other users |
+| `trip_stories` | off | **off** |  | Photo Stories at the top of the Home feed (needs home_feed), removed 24 hours after they are posted |
 | `trip_templates` | on | on |  | Offer seeded itinerary templates for the destination a traveler chose in the Create Trip wizard; free for every tier |
+| `user_blocking` | on | on |  | People can block others; blocked people stop seeing each other's posts, photos, comments and reactions, and can't follow each other's trips |

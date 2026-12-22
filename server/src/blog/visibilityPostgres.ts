@@ -30,7 +30,7 @@ export const writeBlogPrivacyChoice = async (tripId: string, userId: string, cho
 
 const slug = (value: string) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'trip';
 
-export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisibilityResult, actorUserId: string, now: string): Promise<boolean> => withBlogTransaction(async client => {
+export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisibilityResult, actorUserId: string, now: string, _travelerIds: string[] = []): Promise<boolean> => withBlogTransaction(async client => {
   const trip = (await client.query('SELECT name FROM trips WHERE id=$1 FOR UPDATE', [tripId])).rows[0];
   if (!trip) return false;
   let blog = (await client.query('SELECT * FROM trip_blogs WHERE trip_id=$1', [tripId])).rows[0];

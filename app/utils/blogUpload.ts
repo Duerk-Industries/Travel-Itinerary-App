@@ -1,3 +1,4 @@
+import type { BlogAudienceChoice } from '../tabs/audienceLists';
 import { screenFetch as fetch } from '../cache/screenFetch';
 // Shared trip-blog media upload plumbing — used by both the in-tab "+ Photo/Video" button
 // (app/tabs/tripBlog.tsx) and the native "send to WanderBunnies" share-intent flow
@@ -73,7 +74,8 @@ export const uploadOneBlogFile = async (
   pickedFile: PickedMediaFile,
   caption?: string | null,
   tags?: string[],
-  tripCover = false
+  tripCover = false,
+  audience?: BlogAudienceChoice
 ): Promise<UploadOneFileResult> => {
   const mediaKind = isAudioMimeType(pickedFile.mimeType) ? 'audio' : isVideoMimeType(pickedFile.mimeType) ? 'video' : 'photo';
   const idempotencyKey = createIdempotencyKey('up');
@@ -95,6 +97,7 @@ export const uploadOneBlogFile = async (
         byteSize: Number.isFinite(Number(pickedFile.size)) ? Number(pickedFile.size) : 0,
         caption: caption == null ? null : String(caption),
         tags: Array.isArray(tags) ? tags : [],
+        ...(audience ? { audience: audience.audience, audienceListIds: audience.audienceListIds } : {}),
         capturedAt: typeof pickedFile.capturedAt === 'string' ? pickedFile.capturedAt : null,
         capturedLat: num(pickedFile.capturedLat),
         capturedLng: num(pickedFile.capturedLng),
@@ -162,7 +165,7 @@ export const uploadBlogFiles = async (
   context: BlogUploadContext,
   dayDate: string,
   files: PickedMediaFile[],
-  options: { caption?: string | null; tags?: string[]; onProgress?: (current: number, total: number) => void } = {}
+  options: { caption?: string | null; tags?: string[]; audience?: BlogAudienceChoice; onProgress?: (current: number, total: number) => void } = {}
 ): Promise<UploadBatchResult> => {
   let succeeded = 0;
   let failed = 0;
@@ -177,7 +180,7 @@ export const uploadBlogFiles = async (
     try {
       // A caption only ever applies to a lone shared item (see planShareUpload in
       // incomingShare.ts) — a multi-file batch never sets one here.
-      const result = await uploadOneBlogFile(context, dayDate, files[index], files.length === 1 ? options.caption ?? null : null, options.tags);
+      const result = await uploadOneBlogFile(context, dayDate, files[index], files.length === 1 ? options.caption ?? null : null, options.tags, false, options.audience);
       if (result.outcome === 'quota_exceeded') { quotaBlocked = true; break; }
       if (result.outcome === 'entitlement_required') { entitlementSkipped += 1; continue; }
       if (result.outcome === 'error') { failed += 1; if (result.error) errors.push(result.error); continue; }

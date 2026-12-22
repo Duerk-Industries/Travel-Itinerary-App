@@ -29,6 +29,15 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   // indexes; Firestore rejects a composite for them (HTTP 400 "this index is not necessary"), so none is declared.
   { collection: 'blog_media_assets', fields: ['state', 'createdAt'], query: 'day photo job: state == ready, orderBy createdAt desc' },
   { collection: 'blog_items', fields: ['tripId', 'createdAt'], query: 'day photo reminder: tripId == x, createdAt > cutoff' },
+  { collection: 'content_reports', fields: ['state', 'createdAt'], query: 'listContentReports: admin report queue, state == x, orderBy createdAt desc' },
+  { collection: 'blog_follows', fields: ['followerUserId', 'createdAt'], query: 'listBlogFollowing: followerUserId == x, orderBy createdAt desc' },
+  { collection: 'blog_follows', fields: ['followedUserId', 'createdAt'], query: 'listBlogFollowers: followedUserId == x, orderBy createdAt desc' },
+  { collection: 'blog_days', fields: ['tripId', 'feedActivityAt'], query: 'homeFeedFirebase.listFeedDays: tripId in [...], feedActivityAt < cursor, orderBy feedActivityAt desc' },
+  { collection: 'blog_days', fields: ['tripId', 'publicActivityAt'], query: 'homeFeedFirebase.listFeedDays: tripId in [...], publicActivityAt < cursor, orderBy publicActivityAt desc' },
+  { collection: 'trip_blogs', fields: ['publicTravelerIds', 'lastPublicPostAt'], query: 'homeFeedFirebase.listPublicTripsOf: publicTravelerIds array-contains-any [...], orderBy lastPublicPostAt desc' },
+  { collection: 'saved_places', fields: ['userId', 'savedAt'], query: 'savedPlacesFirebase.listSavedPlaces: userId == x, orderBy savedAt desc' },
+  { collection: 'stories', fields: ['tripId', 'expiresAt'], query: 'storyFirebase.listLiveByTrips: tripId in [...], expiresAt > now, orderBy expiresAt desc' },
+  { collection: 'stories', fields: ['authorUserId', 'expiresAt'], query: 'storyFirebase.listLiveByAuthors: authorUserId in [...], expiresAt > now, orderBy expiresAt desc' },
 ];
 
 describe('firestore.indexes.json', () => {

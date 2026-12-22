@@ -6,7 +6,8 @@ import { getBlogItemDescriptor } from '../blog/registry';
 import { blogRepository } from '../blog/repository';
 import { ApiLimitExceededError, reserveApiUsageOrThrow } from '../apis/usageLimiter';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { resolveActorMembership, visibleAudiencesForMembership } from '../services/blogEngagementService';
+import { viewerWithMembership } from '../blog/viewerAccess';
+import { resolveActorMembership } from '../services/blogEngagementService';
 import { logError } from '../logger';
 
 const router = Router(); router.use(authenticate);
@@ -53,7 +54,7 @@ router.get('/:tripId/blog/search', async (req: any, res) => {
     const scanLimit = Math.min(2000, Math.max(pageSize + 1, Number(getApiCacheSetting('tripBlog', 'searchScanMaxItems') ?? 500)));
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_SEARCH_READ', requireConfiguredLimit: true });
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', units: getCurrentDbProvider() === 'firebase' ? scanLimit + 2 : 2, requireConfiguredLimit: true });
-    const rows = await blogRepository().searchBlog(req.params.tripId, query, visibleAudiencesForMembership(membership), { cursor: String(req.query.cursor ?? '') || null, limit: pageSize, scanLimit });
+    const rows = await blogRepository().searchBlog(req.params.tripId, query, await viewerWithMembership(String(req.user.userId), membership), { cursor: String(req.query.cursor ?? '') || null, limit: pageSize, scanLimit });
     const hasMore = rows.length > pageSize;
     const results = rows.slice(0, pageSize);
     const last = results[results.length - 1];

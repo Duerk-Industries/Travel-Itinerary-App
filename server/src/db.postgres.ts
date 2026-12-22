@@ -5,6 +5,12 @@ import { AsyncLocalStorage } from 'async_hooks';
 // server/src/db.ts
 import type {
   AnalyticsEventRecord,
+  ContentReport,
+  ContentReportState,
+  ContentReportTargetKind,
+  UserBlock,
+  AudienceList,
+  BlogFollow,
   ErasureScope,
   ErasureTombstone,
   JobLease,
@@ -2482,6 +2488,8 @@ export const removeUserEmail = async (userId: string, email: string): Promise<Ac
 
 export const deleteUserRecord = async (userId: string): Promise<void> => {
   const p = getPool();
+  // Their Stories stop showing now. The clean-up job deletes the photos, then the record (storyService.ts).
+  await p.query(`UPDATE stories SET state = 'removing', expires_at = NOW() WHERE author_user_id = $1`, [userId]);
   await p.query(`DELETE FROM web_users WHERE id = $1`, [userId]);
   await p.query(`DELETE FROM users WHERE id = $1`, [userId]);
 };
@@ -3861,6 +3869,329 @@ export const removeTripFollower = async (userId: string, tripId: string, followe
   if (!removed.rowCount) throw new Error('Follower not found');
   await writeActivity(tripId, userId, 'FOLLOW_REMOVED', 'Follower removed', 'A trip owner removed a follower.', { followerUserId });
 };
+
+// ---- User safety: blocks, reports and posting suspension (docs/social-feed-and-stories-plan.md, step 1).
+
+export const createUserBlock = async (blockerUserId: string, blockedUserId: string): Promise<boolean> => {
+  const p = getPool();
+  const existing = await p.query('SELECT 1 FROM user_blocks WHERE blocker_user_id = $1 AND blocked_user_id = $2', [blockerUserId, blockedUserId]);
+  if (existing.rows.length) return false;
+  try {
+    await p.query('INSERT INTO user_blocks (blocker_user_id, blocked_user_id) VALUES ($1, $2)', [blockerUserId, blockedUserId]);
+    return true;
+  } catch (err: any) {
+    if (err?.code === '23505' || /duplicate|unique/i.test(String(err?.message ?? ''))) return false;
+    throw err;
+  }
+};
+
+export const deleteUserBlock = async (blockerUserId: string, blockedUserId: string): Promise<boolean> => {
+  const removed = await getPool().query('DELETE FROM user_blocks WHERE blocker_user_id = $1 AND blocked_user_id = $2', [blockerUserId, blockedUserId]);
+  return Boolean(removed.rowCount);
+};
+
+export const listUserBlocksBy = async (blockerUserId: string): Promise<UserBlock[]> => {
+  const { rows } = await getPool().query<{ blocker_user_id: string; blocked_user_id: string; created_at: Date | string }>(
+    'SELECT blocker_user_id, blocked_user_id, created_at FROM user_blocks WHERE blocker_user_id = $1 ORDER BY created_at DESC',
+    [blockerUserId]
+  );
+  return rows.map((row) => ({ blockerUserId: String(row.blocker_user_id), blockedUserId: String(row.blocked_user_id), createdAt: new Date(row.created_at).toISOString() }));
+};
+
+/** Both directions: people this user blocked, and people who blocked this user. */
+export const listBlockRelations = async (userId: string): Promise<{ blocked: string[]; blockedBy: string[] }> => {
+  const p = getPool();
+  const [blocked, blockedBy] = await Promise.all([
+    p.query<{ id: string }>('SELECT blocked_user_id AS id FROM user_blocks WHERE blocker_user_id = $1', [userId]),
+    p.query<{ id: string }>('SELECT blocker_user_id AS id FROM user_blocks WHERE blocked_user_id = $1', [userId]),
+  ]);
+  return { blocked: blocked.rows.map((row) => String(row.id)), blockedBy: blockedBy.rows.map((row) => String(row.id)) };
+};
+
+/**
+ * Removes `followerUserId` from every trip owned by `ownerUserId`. Used when one of them blocks the
+ * other. `actorUserId` is whoever blocked, so the trip activity says who acted.
+ */
+export const removeTripFollowsForBlock = async (ownerUserId: string, followerUserId: string, actorUserId: string): Promise<string[]> => {
+  const p = getPool();
+  const { rows } = await p.query<{ trip_id: string }>(
+    `SELECT tf.trip_id FROM trip_followers tf
+     JOIN trips t ON t.id = tf.trip_id
+     JOIN groups g ON g.id = t.group_id
+     WHERE tf.follower_user_id = $1 AND g.owner_id = $2`,
+    [followerUserId, ownerUserId]
+  );
+  const tripIds = Array.from(new Set(rows.map((row) => String(row.trip_id))));
+  for (const tripId of tripIds) {
+    await p.query('DELETE FROM trip_followers WHERE trip_id = $1 AND follower_user_id = $2', [tripId, followerUserId]);
+    if (actorUserId === followerUserId) {
+      await writeActivity(tripId, actorUserId, 'FOLLOW_REMOVED', 'Follower left', 'A user unfollowed this trip.', { followerUserId });
+    } else {
+      await writeActivity(tripId, actorUserId, 'FOLLOW_REMOVED', 'Follower removed', 'A trip owner removed a follower.', { followerUserId });
+    }
+  }
+  return tripIds;
+};
+
+type ContentReportRow = {
+  id: string; target_kind: string; target_id: string; trip_id: string | null; target_user_id: string | null;
+  reporter_user_id: string; reason: string; detail: string | null; state: string; created_at: Date | string;
+  resolved_at: Date | string | null; resolved_by_user_id: string | null; resolution: string | null;
+};
+
+const mapContentReportRow = (row: ContentReportRow): ContentReport => ({
+  id: String(row.id),
+  targetKind: row.target_kind as ContentReportTargetKind,
+  targetId: String(row.target_id),
+  tripId: row.trip_id == null ? null : String(row.trip_id),
+  targetUserId: row.target_user_id == null ? null : String(row.target_user_id),
+  reporterUserId: String(row.reporter_user_id),
+  reason: row.reason as ContentReport['reason'],
+  detail: row.detail ?? null,
+  state: row.state as ContentReportState,
+  createdAt: new Date(row.created_at).toISOString(),
+  resolvedAt: toIsoOrNull(row.resolved_at),
+  resolvedByUserId: row.resolved_by_user_id ?? null,
+  resolution: row.resolution ?? null,
+});
+
+export type NewContentReport = Pick<ContentReport, 'targetKind' | 'targetId' | 'tripId' | 'targetUserId' | 'reporterUserId' | 'reason' | 'detail'>;
+
+/** Returns false when this person already reported this target. */
+export const createContentReport = async (report: NewContentReport): Promise<boolean> => {
+  const p = getPool();
+  const targetKey = `${report.targetKind}:${report.targetId}`;
+  const id = `${targetKey}:${report.reporterUserId}`;
+  const existing = await p.query('SELECT 1 FROM content_reports WHERE id = $1', [id]);
+  if (existing.rows.length) return false;
+  try {
+    await p.query(
+      `INSERT INTO content_reports (id, target_kind, target_id, target_key, trip_id, target_user_id, reporter_user_id, reason, detail)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [id, report.targetKind, report.targetId, targetKey, report.tripId, report.targetUserId, report.reporterUserId, report.reason, report.detail]
+    );
+    return true;
+  } catch (err: any) {
+    if (err?.code === '23505' || /duplicate|unique/i.test(String(err?.message ?? ''))) return false;
+    throw err;
+  }
+};
+
+export const listContentReports = async (options: { state: ContentReportState; limit: number }): Promise<ContentReport[]> => {
+  const { rows } = await getPool().query<ContentReportRow>(
+    'SELECT * FROM content_reports WHERE state = $1 ORDER BY created_at DESC LIMIT $2',
+    [options.state, options.limit]
+  );
+  return rows.map(mapContentReportRow);
+};
+
+export const listContentReportsForTarget = async (targetKind: ContentReportTargetKind, targetId: string): Promise<ContentReport[]> => {
+  const { rows } = await getPool().query<ContentReportRow>(
+    'SELECT * FROM content_reports WHERE target_key = $1 ORDER BY created_at DESC',
+    [`${targetKind}:${targetId}`]
+  );
+  return rows.map(mapContentReportRow);
+};
+
+/** Closes every open report on one target. Returns how many were closed. */
+export const resolveContentReports = async (
+  targetKind: ContentReportTargetKind,
+  targetId: string,
+  update: { state: Exclude<ContentReportState, 'open'>; resolvedByUserId: string; resolution: string }
+): Promise<number> => {
+  const result = await getPool().query(
+    `UPDATE content_reports SET state = $2, resolved_at = NOW(), resolved_by_user_id = $3, resolution = $4
+     WHERE target_key = $1 AND state = 'open'`,
+    [`${targetKind}:${targetId}`, update.state, update.resolvedByUserId, update.resolution]
+  );
+  return result.rowCount ?? 0;
+};
+
+/** Copies open reports from the older comment-only table, so the admin queue sees them. Safe to repeat. */
+export const importLegacyCommentReports = async (): Promise<number> => {
+  const p = getPool();
+  const { rows } = await p.query<{ comment_id: string; reporter_user_id: string; reason: string; detail: string | null; trip_id: string; author_user_id: string | null }>(
+    `SELECT r.comment_id, r.reporter_user_id, r.reason, r.detail, c.trip_id, c.author_user_id
+     FROM blog_comment_reports r JOIN blog_comments c ON c.id = r.comment_id
+     WHERE r.state = 'open'`
+  );
+  let imported = 0;
+  for (const row of rows) {
+    const created = await createContentReport({
+      targetKind: 'comment', targetId: String(row.comment_id), tripId: String(row.trip_id),
+      targetUserId: row.author_user_id == null ? null : String(row.author_user_id),
+      reporterUserId: String(row.reporter_user_id), reason: row.reason as ContentReport['reason'], detail: row.detail ?? null,
+    });
+    if (created) imported += 1;
+  }
+  return imported;
+};
+
+export const setUserPostingSuspended = async (userId: string, suspended: boolean): Promise<boolean> => {
+  const result = await getPool().query(
+    `UPDATE users SET posting_suspended_at = ${suspended ? 'COALESCE(posting_suspended_at, NOW())' : 'NULL'} WHERE id = $1`,
+    [userId]
+  );
+  return Boolean(result.rowCount);
+};
+
+export const getUserPostingSuspendedAt = async (userId: string): Promise<string | null> => {
+  const { rows } = await getPool().query<{ posting_suspended_at: Date | string | null }>(
+    'SELECT posting_suspended_at FROM users WHERE id = $1',
+    [userId]
+  );
+  return toIsoOrNull(rows[0]?.posting_suspended_at ?? null);
+};
+
+// ---- Blog follows (docs/social-feed-and-stories-plan.md, step 3). Separate from trip_followers.
+
+export const createBlogFollow = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const p = getPool();
+  const existing = await p.query('SELECT 1 FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  if (existing.rows.length) return false;
+  try {
+    await p.query('INSERT INTO blog_follows (follower_user_id, followed_user_id) VALUES ($1, $2)', [followerUserId, followedUserId]);
+    return true;
+  } catch (err: any) {
+    if (err?.code === '23505' || /duplicate|unique/i.test(String(err?.message ?? ''))) return false;
+    throw err;
+  }
+};
+
+export const deleteBlogFollow = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const removed = await getPool().query('DELETE FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  return Boolean(removed.rowCount);
+};
+
+export const isBlogFollowing = async (followerUserId: string, followedUserId: string): Promise<boolean> => {
+  const { rows } = await getPool().query('SELECT 1 FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  return rows.length > 0;
+};
+
+export const countBlogFollowing = async (followerUserId: string): Promise<number> => {
+  const { rows } = await getPool().query<{ count: string | number }>('SELECT COUNT(*) AS count FROM blog_follows WHERE follower_user_id = $1', [followerUserId]);
+  return Number(rows[0]?.count ?? 0);
+};
+
+const blogFollowRow = (row: { follower_user_id: string; followed_user_id: string; created_at: Date | string }): BlogFollow => ({
+  followerUserId: String(row.follower_user_id), followedUserId: String(row.followed_user_id), createdAt: new Date(row.created_at).toISOString(),
+});
+
+/** People this user blog-follows, newest first. */
+export const listBlogFollowing = async (followerUserId: string, limit: number): Promise<BlogFollow[]> => {
+  const { rows } = await getPool().query<any>(
+    'SELECT follower_user_id, followed_user_id, created_at FROM blog_follows WHERE follower_user_id = $1 ORDER BY created_at DESC LIMIT $2',
+    [followerUserId, Math.max(1, Math.floor(limit))]
+  );
+  return rows.map(blogFollowRow);
+};
+
+/** People who blog-follow this user, newest first. */
+export const listBlogFollowers = async (followedUserId: string, limit: number): Promise<BlogFollow[]> => {
+  const { rows } = await getPool().query<any>(
+    'SELECT follower_user_id, followed_user_id, created_at FROM blog_follows WHERE followed_user_id = $1 ORDER BY created_at DESC LIMIT $2',
+    [followedUserId, Math.max(1, Math.floor(limit))]
+  );
+  return rows.map(blogFollowRow);
+};
+
+// ---- Audience lists (docs/social-feed-and-stories-plan.md, step 4). Every write takes the owner's
+// id, so nobody can change or learn about someone else's list.
+
+const loadAudienceLists = async (ownerUserId: string): Promise<AudienceList[]> => {
+  const p = getPool();
+  const { rows } = await p.query<{ id: string; name: string; created_at: Date | string }>(
+    'SELECT id, name, created_at FROM audience_lists WHERE owner_user_id = $1 ORDER BY created_at ASC', [ownerUserId]);
+  if (!rows.length) return [];
+  const members = await p.query<{ list_id: string; member_user_id: string }>(
+    'SELECT m.list_id, m.member_user_id FROM audience_list_members m JOIN audience_lists l ON l.id = m.list_id WHERE l.owner_user_id = $1 ORDER BY m.created_at ASC', [ownerUserId]);
+  return rows.map((row) => ({
+    id: String(row.id), ownerUserId, name: String(row.name),
+    memberUserIds: members.rows.filter((member) => String(member.list_id) === String(row.id)).map((member) => String(member.member_user_id)),
+    createdAt: toIsoOrNull(row.created_at) ?? '',
+  }));
+};
+
+export const listAudienceLists = async (ownerUserId: string): Promise<AudienceList[]> => loadAudienceLists(ownerUserId);
+
+export const createAudienceList = async (ownerUserId: string, name: string, maxLists: number): Promise<AudienceList | 'limit' | 'duplicate'> => {
+  const existing = await loadAudienceLists(ownerUserId);
+  if (existing.some((list) => list.name.toLowerCase() === name.toLowerCase())) return 'duplicate';
+  if (existing.length >= maxLists) return 'limit';
+  const id = randomUUID();
+  await getPool().query('INSERT INTO audience_lists (id, owner_user_id, name) VALUES ($1, $2, $3)', [id, ownerUserId, name]);
+  return (await loadAudienceLists(ownerUserId)).find((list) => list.id === id)!;
+};
+
+export const renameAudienceList = async (ownerUserId: string, listId: string, name: string): Promise<'ok' | 'missing' | 'duplicate'> => {
+  const existing = await loadAudienceLists(ownerUserId);
+  if (!existing.some((list) => list.id === listId)) return 'missing';
+  if (existing.some((list) => list.id !== listId && list.name.toLowerCase() === name.toLowerCase())) return 'duplicate';
+  await getPool().query('UPDATE audience_lists SET name = $3 WHERE id = $1 AND owner_user_id = $2', [listId, ownerUserId, name]);
+  return 'ok';
+};
+
+export const addAudienceListMember = async (ownerUserId: string, listId: string, memberUserId: string, maxMembers: number): Promise<'ok' | 'missing' | 'limit'> => {
+  const list = (await loadAudienceLists(ownerUserId)).find((candidate) => candidate.id === listId);
+  if (!list) return 'missing';
+  if (list.memberUserIds.includes(memberUserId)) return 'ok';
+  if (list.memberUserIds.length >= maxMembers) return 'limit';
+  try {
+    await getPool().query('INSERT INTO audience_list_members (list_id, member_user_id) VALUES ($1, $2)', [listId, memberUserId]);
+  } catch (err: any) {
+    if (!(err?.code === '23505' || /duplicate|unique/i.test(String(err?.message ?? '')))) throw err;
+  }
+  return 'ok';
+};
+
+export const removeAudienceListMember = async (ownerUserId: string, listId: string, memberUserId: string): Promise<'ok' | 'missing'> => {
+  const list = (await loadAudienceLists(ownerUserId)).find((candidate) => candidate.id === listId);
+  if (!list) return 'missing';
+  await getPool().query('DELETE FROM audience_list_members WHERE list_id = $1 AND member_user_id = $2', [listId, memberUserId]);
+  return 'ok';
+};
+
+/** Takes one person off all of another person's lists (blocking does this both ways). */
+export const removeFromAudienceLists = async (ownerUserId: string, memberUserId: string): Promise<void> => {
+  await getPool().query(
+    'DELETE FROM audience_list_members WHERE member_user_id = $2 AND list_id IN (SELECT id FROM audience_lists WHERE owner_user_id = $1)',
+    [ownerUserId, memberUserId]
+  );
+};
+
+/** The lists a person is on, with each list's owner. Used only to decide what they may see. */
+export const listAudienceMemberships = async (memberUserId: string): Promise<Array<{ listId: string; ownerUserId: string }>> => {
+  const { rows } = await getPool().query<{ id: string; owner_user_id: string }>(
+    'SELECT l.id, l.owner_user_id FROM audience_list_members m JOIN audience_lists l ON l.id = m.list_id WHERE m.member_user_id = $1', [memberUserId]);
+  return rows.map((row) => ({ listId: String(row.id), ownerUserId: String(row.owner_user_id) }));
+};
+
+/**
+ * Deletes a list. Blog items left with no list become travelers-only, never followers, and the
+ * number of those is returned so the author can be told. null: no such list.
+ */
+export const deleteAudienceList = async (ownerUserId: string, listId: string): Promise<{ postsNowTravelersOnly: number } | null> =>
+  withBlogTransaction(async (client) => {
+    const owned = await client.query('SELECT id FROM audience_lists WHERE id = $1 AND owner_user_id = $2', [listId, ownerUserId]);
+    if (!owned.rows.length) return null;
+    const items = await client.query<{ id: string; trip_id: string; audience_list_ids: unknown; deleted_at: Date | null }>(
+      "SELECT id, trip_id, audience_list_ids, deleted_at FROM blog_items WHERE author_user_id = $1 AND audience = 'lists'", [ownerUserId]);
+    const trips = new Set<string>();
+    let postsNowTravelersOnly = 0;
+    for (const item of items.rows) {
+      const ids = Array.isArray(item.audience_list_ids) ? item.audience_list_ids.map(String) : [];
+      if (!ids.includes(listId)) continue;
+      const rest = ids.filter((id) => id !== listId);
+      await client.query('UPDATE blog_items SET audience = $2, audience_list_ids = $3::jsonb, updated_at = NOW() WHERE id = $1',
+        [item.id, rest.length ? 'lists' : 'travelers', JSON.stringify(rest)]);
+      trips.add(String(item.trip_id));
+      if (!rest.length && item.deleted_at == null) postsNowTravelersOnly += 1;
+    }
+    for (const tripId of trips) await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+    await client.query('DELETE FROM audience_list_members WHERE list_id = $1', [listId]);
+    await client.query('DELETE FROM audience_lists WHERE id = $1', [listId]);
+    return { postsNowTravelersOnly };
+  });
 
 export const createTripShareInvite = async (
   inviterId: string,

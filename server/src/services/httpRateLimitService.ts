@@ -49,6 +49,8 @@ export const reserveHttpRateLimitOrThrow = async (params: {
   limit: number;
   windowMs: number;
   nowMs?: number;
+  /** How much of the limit this uses; 1 when left out. Taken all together or not at all. */
+  units?: number;
 }): Promise<void> => {
   const windowMs = Math.max(1, Math.floor(params.windowMs));
   const limit = Math.max(1, Math.floor(params.limit));
@@ -60,6 +62,7 @@ export const reserveHttpRateLimitOrThrow = async (params: {
     scope: 'caller',
     windowKey,
     limit,
+    ...(params.units ? { units: params.units } : {}),
   });
   if (!result.allowed) {
     const currentWindowStartedAt = Math.floor(nowMs / windowMs) * windowMs;
@@ -279,4 +282,65 @@ export const reserveTransferShareRateLimit = (userId: string, ip?: string | null
 /** Only called after cheap request validation and trip authorization. */
 export const reserveMapRenderRateLimit = (userId: string, ip?: string | null): Promise<void> => reserveRequestRateLimits({
   name: 'map_render', identities: [`user:${userId}`, ip ? `ip:${ip}` : null], limit: 30, windowMs: 5 * 60_000,
+});
+
+const userSafetySetting = (setting: string, fallback: number): number => {
+  const value = Number(getApiCacheSetting('userSafety', setting));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+/** Reports go to a person for review, so each account is limited (api-limits.yaml caching.userSafety). */
+export const reserveContentReportRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'content_report', identities: [`user:${userId}`],
+  limit: testSafeDefault(userSafetySetting('reportsPerDayPerUser', 20)), windowMs: 24 * 60 * 60_000,
+});
+
+/** Follows and unfollows together (api-limits.yaml caching.blogFollowing). */
+export const reserveBlogFollowRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'blog_follow', identities: [`user:${userId}`],
+  limit: testSafeDefault((() => { const value = Number(getApiCacheSetting('blogFollowing', 'followChangesPerHourPerUser')); return Number.isFinite(value) && value > 0 ? value : 60; })()),
+  windowMs: 60 * 60_000,
+});
+
+/** Every change to a person's audience lists together (api-limits.yaml caching.audienceLists). */
+export const reserveAudienceListRateLimit = (userId: string): Promise<void> => {
+  const value = Number(getApiCacheSetting('audienceLists', 'changesPerHourPerUser'));
+  return reserveRequestRateLimits({
+    name: 'audience_list', identities: [`user:${userId}`],
+    limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 300), windowMs: 60 * 60_000,
+  });
+};
+
+export const reserveHomeFeedRateLimit = (userId: string): Promise<void> => {
+  const value = Number(getApiCacheSetting('homeFeed', 'readsPerMinutePerUser'));
+  return reserveRequestRateLimits({
+    name: 'home_feed', identities: [`user:${userId}`],
+    limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 30), windowMs: 60_000,
+  });
+};
+
+/** Places saved to a trip or for later, together (api-limits.yaml caching.savedPlaces). */
+export const reserveSavePlaceRateLimit = (userId: string): Promise<void> => {
+  const value = Number(getApiCacheSetting('savedPlaces', 'savesPerHourPerUser'));
+  return reserveRequestRateLimits({
+    name: 'save_place', identities: [`user:${userId}`],
+    limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 60), windowMs: 60 * 60_000,
+  });
+};
+
+const storySetting = (key: string, fallback: number): number => {
+  const value = Number(getApiCacheSetting('stories', key));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+/** Story photos posted per person per day (api-limits.yaml caching.stories). */
+export const reserveStoryPhotoLimit = (userId: string, photos: number): Promise<void> => reserveHttpRateLimitOrThrow({
+  name: 'story_photo', identity: `user:${userId}`, limit: storySetting('photosPerDayPerUser', 20), windowMs: 24 * 60 * 60_000, units: photos,
+});
+export const reserveStoryReadRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'story_read', identities: [`user:${userId}`], limit: testSafeDefault(storySetting('readsPerMinutePerUser', 30)), windowMs: 60_000,
+});
+
+export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'user_block', identities: [`user:${userId}`],
+  limit: testSafeDefault(userSafetySetting('blocksPerHourPerUser', 60)), windowMs: 60 * 60_000,
 });

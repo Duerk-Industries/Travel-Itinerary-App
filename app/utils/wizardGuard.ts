@@ -1,6 +1,7 @@
 export type PageKey =
   | 'all-trips'
   | 'home'
+  | 'feed'
   | 'overview'
   | 'blog'
   | 'flights'

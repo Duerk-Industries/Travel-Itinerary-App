@@ -19,6 +19,10 @@ import { render, fireEvent, waitFor, within } from '@testing-library/react-nativ
 import { Image } from 'react-native';
 import { OverviewTab, buildDayWeatherLocation, makeWeatherLocationGeofriendly } from '../tabs/overview';
 import React from 'react';
+jest.mock('../components/TripAssistantToolsDialog', () => {
+  const { Text, View } = require('react-native');
+  return { __esModule: true, default: ({ tool, onClose }: { tool: string; onClose: () => void }) => <View testID={`itinerary-${tool}-dialog`}><Text onPress={onClose}>Close trip popup</Text></View> };
+});
 import NearbyPlacesPanel from '../components/NearbyPlacesPanel';
 import { localIsoDate } from '../utils/tripDayFocus';
 
@@ -356,6 +360,15 @@ describe('Overview UI (nested itinerary)', () => {
       expect(await findByTestId('day-details-back')).toBeTruthy();
     });
 
+    test('opens today when dates arrive or change for the same trip', async () => {
+      const screen = await renderOverview(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, startDate: null, endDate: null }} />);
+      expect(screen.queryByTestId('day-details-back')).toBeNull();
+      screen.rerender(<OverviewTab {...underway} />);
+      expect(await screen.findByTestId('day-details-back')).toBeTruthy();
+      screen.rerender(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, startDate: isoOffset(3), endDate: isoOffset(4) }} />);
+      await waitFor(() => expect(screen.queryByTestId('day-details-back')).toBeNull());
+    });
+
     test('does not open a made-up today for a trip whose dates are not set', async () => {
       const { findByTestId, queryByTestId } = await renderOverview(<OverviewTab {...baseProps}
         trip={{ ...baseProps.trip, startDate: null, endDate: null, durationDays: null }}
@@ -389,6 +402,36 @@ describe('Overview UI (nested itinerary)', () => {
       fireEvent.press(await findByTestId('overview-actions-menu'));
       fireEvent.press(await findByTestId('overview-actions-menu-dismiss'));
       expect(queryByTestId('overview-actions-menu-panel')).toBeNull();
+    });
+
+    test.each(['overview', 'day'])('moves assistant and daily-review sections into separate menu popups (%s view)', async mode => {
+      const view = await renderOverview(<OverviewTab {...baseProps} featureItineraryDrafts />);
+      expect(view.queryByTestId('daily-trip-review')).toBeNull();
+      expect(view.queryByText(/Import itinerary JSON/)).toBeNull();
+      expect(view.queryByTestId('itinerary-assistant-dialog')).toBeNull();
+      if (mode === 'day') fireEvent.press(await view.findByTestId('overview-day-card-1'));
+      const menu = mode === 'overview' ? 'overview-actions-menu' : 'itinerary-tools-menu';
+      fireEvent.press(await view.findByTestId(menu));
+      fireEvent.press(await view.findByTestId('itinerary-ask-about-trip'));
+      expect(view.getByTestId('itinerary-assistant-dialog')).toBeTruthy();
+      expect(view.queryByTestId('itinerary-daily-dialog')).toBeNull();
+      fireEvent.press(view.getByText('Close trip popup'));
+      fireEvent.press(await view.findByTestId(menu));
+      fireEvent.press(await view.findByTestId('itinerary-daily-trip-review'));
+      expect(view.getByTestId('itinerary-daily-dialog')).toBeTruthy();
+      expect(view.queryByTestId('itinerary-assistant-dialog')).toBeNull();
+      fireEvent.press(view.getByText('Close trip popup'));
+      fireEvent.press(await view.findByTestId(menu));
+      fireEvent.press(await view.findByTestId('itinerary-assistant-access'));
+      expect(view.getByTestId('itinerary-access-dialog')).toBeTruthy();
+    });
+
+    test('does not expose assistant settings to a read-only follower', async () => {
+      const view = await renderOverview(<OverviewTab {...baseProps} featureItineraryDrafts readOnly />);
+      fireEvent.press(await view.findByTestId('overview-actions-menu'));
+      expect(view.queryByTestId('itinerary-ask-about-trip')).toBeNull();
+      expect(view.queryByTestId('itinerary-daily-trip-review')).toBeNull();
+      expect(view.queryByTestId('itinerary-assistant-access')).toBeNull();
     });
 
     test('orders the trip menu actions with traveler actions first and print last', async () => {

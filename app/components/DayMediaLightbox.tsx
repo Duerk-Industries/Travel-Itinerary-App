@@ -8,16 +8,21 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // Tiled grid of every photo/video for a day, opened by tapping the DayMediaGallery default view.
 // Tapping a photo tile enlarges it inline; tapping a video tile plays it inline (via the same
 // platform-conditional BlogMediaPreview branch the default view already uses).
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
+import BlogItemAudienceEditor from './BlogItemAudienceEditor';
+import type { AudienceList, BlogAudienceChoice } from '../tabs/audienceLists';
 import { BlogMediaPreview } from './BlogMediaPreview';
 import BlogReactionBar from './BlogReactionBar';
 import BlogCommentThread from './BlogCommentThread';
+import ReportContentButton from './ReportContentButton';
+import type { ReportReason } from '../tabs/safety';
 
 type DayMediaLightboxProps = {
   visible: boolean;
+  initialAssetId?: string | null;
   items: any[];
   onClose: () => void;
   dayDate?: string;
@@ -49,11 +54,17 @@ type DayMediaLightboxProps = {
   onPostComment?: (assetId: string, body: string, parentCommentId?: string | null) => Promise<any>;
   onEditComment?: (commentId: string, body: string) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
-  onReportComment?: (commentId: string, reason: 'spam' | 'harassment' | 'private_info' | 'other') => Promise<void>;
+  onReportComment?: (commentId: string, reason: ReportReason) => Promise<void>;
+  // Blocking a comment's author, and reporting a photo someone else uploaded. Both optional.
+  onBlockCommentAuthor?: (userId: string, displayName: string) => Promise<void>;
+  onReportAsset?: (assetId: string, reason: ReportReason) => Promise<void>;
   onHideComment?: (commentId: string) => Promise<void>;
   onUnhideComment?: (commentId: string) => Promise<void>;
   onShowEarlierReplies?: (commentId: string) => Promise<void>;
   onCommentError?: (message: string) => void;
+  // Who sees the photo. Shown on your own photos only; omitted while choosing an audience is off.
+  audienceLists?: AudienceList[] | null;
+  onChangeAudience?: (item: any, next: BlogAudienceChoice) => Promise<void>;
 };
 
 // PRD §6.5's breakpoint is expressed elsewhere in this feature as "mobile (< 700px)" (§6.9) — reused
@@ -61,17 +72,23 @@ type DayMediaLightboxProps = {
 const WIDE_LAYOUT_MIN_WIDTH = layoutMetrics.DayMediaLightbox_WIDE_LAYOUT_MIN_WIDTH;
 
 const DayMediaLightbox = ({
-  visible, items, onClose, dayDate, styles, textColor, mutedColor, borderColor: _borderColorOverride, backgroundColor,
+  visible, items, onClose, dayDate, initialAssetId = null, styles, textColor, mutedColor, borderColor: _borderColorOverride, backgroundColor,
   canRemove = false, removing = false, onRemove = () => {},
   canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, theme: _providedTheme,
   currentUserId = null, canModerate = false, audienceLabel = null, getComments,
-  onPostComment, onEditComment, onDeleteComment, onReportComment, onHideComment, onUnhideComment,
-  onShowEarlierReplies, onCommentError,
+  onPostComment, onEditComment, onDeleteComment, onReportComment, onBlockCommentAuthor, onReportAsset, onHideComment, onUnhideComment,
+  onShowEarlierReplies, onCommentError, audienceLists = null, onChangeAudience,
 }: DayMediaLightboxProps) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const borderColor = _borderColorOverride ?? themeStyle('components_DayMediaLightbox_32', {  }, (theme ?? _styleTheme));
   const [expandedIndex, setExpandedIndex] = useState(null);
+  useEffect(() => {
+    if (visible && initialAssetId) {
+      const index = items.findIndex(item => (item.assetId ?? item.id) === initialAssetId);
+      setExpandedIndex(index < 0 ? null : index);
+    }
+  }, [visible, initialAssetId, items]);
   const { width } = useWindowDimensions();
   const wideLayout = width >= WIDE_LAYOUT_MIN_WIDTH;
 
@@ -112,6 +129,22 @@ const DayMediaLightbox = ({
             </View>
             <BlogMediaPreview item={expandedItem} backgroundColor={backgroundColor} />
             {expandedItem.caption ? <Text style={themeStyle('components_DayMediaLightbox_8', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{expandedItem.caption}</Text> : null}
+            {audienceLists && onChangeAudience && currentUserId && expandedItem.authorUserId === currentUserId ? (
+              <BlogItemAudienceEditor key={`audience-${expandedItem.id}`} testID={`lightbox-audience-${expandedItem.assetId}`} item={expandedItem} lists={audienceLists}
+                onSave={(next) => onChangeAudience(expandedItem, next)} theme={theme} />
+            ) : null}
+            {onReportAsset && expandedItem.assetId && currentUserId && (expandedItem.uploaderUserId ?? expandedItem.authorUserId) !== currentUserId ? (
+              <ReportContentButton
+                key={`report-${expandedItem.assetId}`}
+                testID={`lightbox-report-${expandedItem.assetId}`}
+                label={expandedItem.mediaKind === 'video' ? 'Report video' : 'Report photo'}
+                onReport={(reason) => onReportAsset(expandedItem.assetId, reason)}
+                textColor={textColor ?? theme.colors.text}
+                mutedColor={mutedColor ?? theme.colors.textMuted}
+                borderColor={borderColor}
+                theme={theme}
+              />
+            ) : null}
             {canReact && getEngagementSummary && onToggleReaction ? (
               <View style={themeStyle('components_DayMediaLightbox_9', {  }, (theme ?? _styleTheme))}>
                 <BlogReactionBar
@@ -152,6 +185,7 @@ const DayMediaLightbox = ({
                   onEdit={(commentId, body) => onEditComment?.(commentId, body) ?? Promise.resolve()}
                   onDelete={(commentId) => onDeleteComment?.(commentId) ?? Promise.resolve()}
                   onReport={(commentId, reason) => onReportComment?.(commentId, reason) ?? Promise.resolve()}
+                  onBlock={onBlockCommentAuthor}
                   onHide={(commentId) => onHideComment?.(commentId) ?? Promise.resolve()}
                   onUnhide={(commentId) => onUnhideComment?.(commentId) ?? Promise.resolve()}
                   onShowEarlierReplies={onShowEarlierReplies}

@@ -17,6 +17,10 @@ import FamilyRelationships from './FamilyRelationships';
 import AccountTraits from './AccountTraits';
 import AccountProfileManagement from './AccountProfileManagement';
 import BlogPublicDefaultToggle from '../components/BlogPublicDefaultToggle';
+import BlockedPeopleSection from '../components/BlockedPeopleSection';
+import AudienceListsSection from '../components/AudienceListsSection';
+import BlogFollowsSection from '../components/BlogFollowsSection';
+import SavedPlacesSection from '../components/SavedPlacesSection';
 import PackingListTable from '../components/PackingListTable';
 import PremiumSubscriptionPanel from '../components/PremiumSubscriptionPanel';
 import { useBillingStatus } from '../hooks/useBillingStatus';
@@ -425,7 +429,11 @@ const AccountTab: React.FC<AccountTabProps> = ({
         logout={logout}
         styles={styles}
       /> : null}
+      {page === 'account' ? <SavedPlacesSection backendUrl={backendUrl} headers={headers} styles={styles} cardStyle={styles.card} mapPreference={accountProfile.mapPreference} /> : null}
       {page === 'account-privacy' ? <View style={styles.card}><BlogPublicDefaultToggle backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
+      {page === 'account-privacy' ? <BlogFollowsSection backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} cardStyle={styles.card} /> : null}
+      {page === 'account-privacy' ? <AudienceListsSection backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} cardStyle={styles.card} /> : null}
+      {page === 'account-privacy' ? <View style={styles.card}><BlockedPeopleSection backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
       {page === 'account-preferences' ? <AssistantSetupSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-preferences' ? <ConnectedAppsSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-privacy' && privacy ? <AccountPrivacySettings privacy={privacy} backendUrl={backendUrl} token={userToken} theme={theme} /> : null}

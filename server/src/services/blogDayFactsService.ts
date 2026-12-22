@@ -3,10 +3,12 @@ import { getCurrentDbProvider, listFlights, listLodgings, listActivities, listCa
 import { fetchOverviewWeather } from '../apis/openMeteoWeatherApi';
 import { createTtlCache } from '../utils/ttlCache';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { resolveActorMembership, visibleAudiencesForMembership, BlogEngagementUnauthorizedError } from './blogEngagementService';
+import { loadVisibleDayMedia } from '../blog/dayMedia';
+import { ANY_FOLLOWER, viewerKey, viewerWithMembership, type BlogViewer } from '../blog/viewerAccess';
+import { resolveActorMembership, BlogEngagementUnauthorizedError } from './blogEngagementService';
 import { BlogTargetNotFoundError } from './blogEngagementErrors';
 import { findBundledAirport } from './airportCatalog';
-import { getBlogDayByDate, listBlogDayDates, getTripName, getVisibleMediaForDay, getSharedMapEnabled, getTripLodgingAnchors } from '../blog/firebaseBlogDayData';
+import { getBlogDayByDate, listBlogDayDates, getTripName, getSharedMapEnabled, getTripLodgingAnchors } from '../blog/firebaseBlogDayData';
 import { projectBlogDayMapPoints, type BlogDayMapPoints } from './blogMapProjection';
 
 // Phase 5 of docs/trip-blog-social-implementation-plan.md (C1, C2, C3, C5) — architecture §7.1.
@@ -95,8 +97,10 @@ export const getDayFacts = async (tripId: string, actorUserId: string, dayDate: 
   // The sharing choice is part of the key, so turning it off takes effect on the next request
   // instead of after the cache window; a follower never keeps seeing points the trip withdrew.
   const sharedMapEnabled = await readSharedMapEnabled(tripId);
-  const cacheKey = `${tripId}:${dayDate}:${membership}:${sharedMapEnabled ? 'map' : 'nomap'}`;
-  return factsCache.getOrFetch(cacheKey, () => computeDayFacts(tripId, actorUserId, dayDate, membership, sharedMapEnabled), getFactsCacheTtlMs());
+  // Lists and blocks are in the key too: two followers can see different photos of the same day.
+  const viewer = await viewerWithMembership(actorUserId, membership);
+  const cacheKey = `${tripId}:${dayDate}:${viewerKey(viewer)}:${sharedMapEnabled ? 'map' : 'nomap'}`;
+  return factsCache.getOrFetch(cacheKey, () => computeDayFacts(tripId, actorUserId, dayDate, membership, sharedMapEnabled, viewer), getFactsCacheTtlMs());
 };
 
 const readSharedMapEnabled = async (tripId: string): Promise<boolean> => {
@@ -111,7 +115,7 @@ const readLodgingAnchors = async (tripId: string): Promise<Array<{ lat: number; 
   return rows.rows.map((r) => ({ lat: Number(r.lat), lng: Number(r.lng) }));
 };
 
-const computeDayFacts = async (tripId: string, actorUserId: string, dayDate: string, membership: 'traveler' | 'follower', sharedMapEnabled: boolean): Promise<BlogDayFactsResult> => {
+const computeDayFacts = async (tripId: string, actorUserId: string, dayDate: string, membership: 'traveler' | 'follower', sharedMapEnabled: boolean, viewer: BlogViewer): Promise<BlogDayFactsResult> => {
   const isFirebase = getCurrentDbProvider() === 'firebase';
 
   let dayRow: { rows: Array<{ id: string; headline: string | null; summary: string | null; local_date: string }> };
@@ -246,21 +250,7 @@ const computeDayFacts = async (tripId: string, actorUserId: string, dayDate: str
   // Media facts — the one source set both membership levels ever see, itself still filtered to
   // the audiences that membership level can see (architecture §3.2's own visibility rule, reused
   // rather than re-derived).
-  const visibleAudiences = visibleAudiencesForMembership(membership);
-  let mediaRows: { rows: MediaRow[] };
-  if (isFirebase) {
-    mediaRows = { rows: (await getVisibleMediaForDay(tripId, dayDate, visibleAudiences)) as unknown as MediaRow[] };
-  } else {
-    const audiencePlaceholders = visibleAudiences.map((_, i) => `$${i + 2}`).join(',');
-    mediaRows = await queryBlog<MediaRow>(
-      `SELECT a.id, a.captured_at, a.captured_lat, a.captured_lng, a.media_kind_key
-       FROM blog_media_assets a
-       JOIN blog_item_assets ia ON ia.asset_id = a.id
-       JOIN blog_items i ON i.id = ia.item_id
-       WHERE i.blog_day_id = $1 AND i.deleted_at IS NULL AND i.audience IN (${audiencePlaceholders}) AND a.state = 'ready'`,
-      [dayId, ...visibleAudiences]
-    );
-  }
+  const mediaRows = { rows: await loadVisibleDayMedia(tripId, dayDate, viewer) };
   const mediaPoints = mediaRows.rows
     .filter((r) => r.captured_lat != null && r.captured_lng != null && r.captured_at != null)
     .map((r) => ({ lat: Number(r.captured_lat), lng: Number(r.captured_lng), time: new Date(r.captured_at!).getTime() }));
@@ -390,27 +380,13 @@ export interface SharedMapPreviewDay { dayDate: string; points: Array<{ lat: num
 export const previewSharedMapPoints = async (tripId: string, actorUserId: string): Promise<SharedMapPreviewDay[]> => {
   if ((await resolveActorMembership(tripId, actorUserId)) !== 'traveler') throw new BlogEngagementUnauthorizedError('Only travelers can preview shared maps');
   const isFirebase = getCurrentDbProvider() === 'firebase';
-  const audiences = visibleAudiencesForMembership('follower');
   let dayDates: string[];
   if (isFirebase) dayDates = await listBlogDayDates(tripId);
   else dayDates = (await queryBlog<{ local_date: string }>('SELECT local_date FROM blog_days WHERE trip_id = $1 ORDER BY local_date', [tripId])).rows.map((r) => new Date(String(r.local_date)).toISOString().slice(0, 10));
   const anchors = await readLodgingAnchors(tripId);
   const days: SharedMapPreviewDay[] = [];
   for (const dayDate of dayDates.slice(0, 60)) {
-    let rows: MediaRow[];
-    if (isFirebase) rows = (await getVisibleMediaForDay(tripId, dayDate, audiences)) as unknown as MediaRow[];
-    else {
-      const placeholders = audiences.map((_, i) => `$${i + 3}`).join(',');
-      rows = (await queryBlog<MediaRow>(
-        `SELECT a.id, a.captured_at, a.captured_lat, a.captured_lng, a.media_kind_key
-         FROM blog_media_assets a
-         JOIN blog_item_assets ia ON ia.asset_id = a.id
-         JOIN blog_items i ON i.id = ia.item_id
-         JOIN blog_days d ON d.id = i.blog_day_id
-         WHERE d.trip_id = $1 AND d.local_date = $2::date AND i.deleted_at IS NULL AND i.audience IN (${placeholders}) AND a.state = 'ready'`,
-        [tripId, dayDate, ...audiences]
-      )).rows;
-    }
+    const rows = await loadVisibleDayMedia(tripId, dayDate, ANY_FOLLOWER);
     const sources = rows
       .filter((r) => r.captured_lat != null && r.captured_lng != null && r.captured_at != null)
       .map((r) => ({ lat: Number(r.captured_lat), lng: Number(r.captured_lng), time: new Date(r.captured_at!).getTime() }));

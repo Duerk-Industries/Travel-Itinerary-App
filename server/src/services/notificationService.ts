@@ -3,6 +3,7 @@ import { getIo } from '../socket';
 import { notificationRepository } from './notificationRepository';
 import { NotificationCategory } from './notificationTypes';
 import { logError } from '../logger';
+import { getBlockedUserIds } from './userBlockService';
 
 export interface NotifyOptions {
   userIds: string[];
@@ -24,7 +25,12 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
   cancellation_deadline: { inApp: true, push: false, email: false },
   ai_finished: { inApp: true, push: false, email: false },
   trip_digest: { inApp: false, push: false, email: false },
+  // "3 new days from trips you follow" (docs/social-feed-and-stories-plan.md, step 5). Opt-in.
+  feed_digest: { inApp: false, push: false, email: false },
   blog_mention: { inApp: true, push: true, email: false },
+  // A new comment on your photo, video or post (docs/social-feed-and-stories-plan.md, step 2).
+  // Comments can come in bursts, so mobile alerts stay off until the person turns them on.
+  blog_comment: { inApp: true, push: false, email: false },
   blog_comment_reply: { inApp: true, push: true, email: false },
   blog_nudge: { inApp: true, push: false, email: false },
   blog_reaction_digest: { inApp: true, push: false, email: false },
@@ -32,6 +38,7 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
   blog_milestone: { inApp: true, push: false, email: false },
   // R5: the blog is about to go public / now is public. Safety-relevant, so push is on by default.
   blog_visibility: { inApp: true, push: true, email: false },
+  blog_photos_added: { inApp: true, push: true, email: false },
   // End-of-day nudge — unlike every other category above, this one defaults fully off on every
   // channel. It's opt-in by design, on top of the separate trip-level
   // trip_blogs.day_photo_reminders_enabled gate (blogBackgroundWorker.ts's
@@ -50,10 +57,14 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
 export const IN_APP_ONLY_CATEGORIES: ReadonlySet<string> = new Set(['itinerary_draft_revised']);
 
 export const notify = async (options: NotifyOptions): Promise<void> => {
-  const { userIds, category, threadKey } = options;
-  if (!userIds.length) return;
+  const { category, threadKey } = options;
+  if (!options.userIds.length) return;
 
   try {
+    // Nobody is notified about something done by a person they have a block with, either way.
+    const blocked = options.actorUserId ? await getBlockedUserIds(options.actorUserId) : new Set<string>();
+    const userIds = blocked.size ? options.userIds.filter((userId) => !blocked.has(userId)) : options.userIds;
+    if (!userIds.length) return;
     const preferences = await notificationRepository().getPreferences(userIds);
     // Preferences are per user *and* category. Keying only by user meant whichever row happened
     // to be returned first controlled every notification type, including the new activity recap.

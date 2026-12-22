@@ -2,6 +2,7 @@ import { useCachedViewScope } from '../cache/useCachedViewScope';
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createIdempotencyKey } from './idempotencyKey';
+import type { ReportReason } from '../tabs/safety';
 
 export type BlogCommentAuthorRole = 'traveler' | 'follower';
 export type BlogCommentAudience = 'travelers' | 'followers' | 'public';
@@ -110,7 +111,7 @@ export function useBlogComments(backendUrl: string, headers: Record<string, stri
     await loadDay(dayDate);
   }, [backendUrl, headers, loadDay]);
 
-  const reportComment = useCallback(async (commentId: string, reason: 'spam' | 'harassment' | 'private_info' | 'other', detail?: string | null): Promise<void> => {
+  const reportComment = useCallback(async (commentId: string, reason: ReportReason, detail?: string | null): Promise<void> => {
     if (!tripIdRef.current) throw new Error('No active trip');
     const response = await fetch(`${backendUrl}/api/trips/${tripIdRef.current}/blog/comments/${commentId}/report`, {
       method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason, detail: detail ?? null }),

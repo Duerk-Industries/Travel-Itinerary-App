@@ -16,12 +16,7 @@ import { initialsForName } from '../../packages/messaging/src/colors';
 import type { BlogComment, BlogCommentTargetKind } from '../utils/useBlogComments';
 import { clockOptions } from '../utils/timeFormat';
 
-const REPORT_REASONS: Array<{ value: 'spam' | 'harassment' | 'private_info' | 'other'; label: string }> = [
-  { value: 'spam', label: 'Spam' },
-  { value: 'harassment', label: 'Harassment' },
-  { value: 'private_info', label: 'Private info' },
-  { value: 'other', label: 'Other' },
-];
+import { REPORT_REASONS, type ReportReason } from '../tabs/safety';
 
 const EDIT_WINDOW_MS = 15 * 60 * 1000; // FR-B2.3 — server is the real enforcement; this only hides a button that would 500 past the window.
 
@@ -38,7 +33,9 @@ type CommonProps = {
   onReply?: (parentCommentId: string, body: string) => Promise<any>;
   onEdit: (commentId: string, body: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
-  onReport: (commentId: string, reason: 'spam' | 'harassment' | 'private_info' | 'other') => Promise<void>;
+  onReport: (commentId: string, reason: ReportReason) => Promise<void>;
+  // Optional: shown as "Block" on other people's comments when given. The caller reloads.
+  onBlock?: (userId: string, displayName: string) => Promise<void>;
   onHide: (commentId: string) => Promise<void>;
   onUnhide: (commentId: string) => Promise<void>;
   onError: (message: string) => void;
@@ -59,7 +56,7 @@ const audienceChipLabel = (audience: BlogComment['audience']): string | null => 
 
 const CommentRow: React.FC<CommonProps & { comment: BlogComment; isReply: boolean }> = ({
   comment, isReply, currentUserId, canModerate, canEngage,
-  onReply, onEdit, onDelete, onReport, onHide, onUnhide, onError,
+  onReply, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError,
   textColor, mutedColor, borderColor, backgroundColor, styles, theme: _providedTheme, testID,
 }) => {
   const _styleTheme = useStyleTheme();
@@ -68,6 +65,7 @@ const CommentRow: React.FC<CommonProps & { comment: BlogComment; isReply: boolea
   const [replying, setReplying] = useState(false);
   const [editing, setEditing] = useState(false);
   const [reporting, setReporting] = useState(false);
+  const [confirmingBlock, setConfirmingBlock] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const isOwn = Boolean(currentUserId) && comment.authorUserId === currentUserId;
@@ -186,8 +184,13 @@ const CommentRow: React.FC<CommonProps & { comment: BlogComment; isReply: boolea
                 </TouchableOpacity>
               ) : null}
               {!isOwn && !isTombstone ? (
-                <TouchableOpacity testID={testID ? `${testID}-report-action` : undefined} accessibilityRole="button" onPress={() => setReporting((v) => !v)}>
+                <TouchableOpacity testID={testID ? `${testID}-report-action` : undefined} accessibilityRole="button" onPress={() => { setReporting((v) => !v); setConfirmingBlock(false); }}>
                   <Text style={themeStyle('components_BlogCommentThread_22', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Report</Text>
+                </TouchableOpacity>
+              ) : null}
+              {onBlock && !isOwn && comment.authorUserId ? (
+                <TouchableOpacity testID={testID ? `${testID}-block-action` : undefined} accessibilityRole="button" onPress={() => { setConfirmingBlock((v) => !v); setReporting(false); }}>
+                  <Text style={themeStyle('components_BlogCommentThread_22', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Block</Text>
                 </TouchableOpacity>
               ) : null}
               {canModerate && !isTombstone && !isHidden ? (
@@ -208,7 +211,7 @@ const CommentRow: React.FC<CommonProps & { comment: BlogComment; isReply: boolea
                   <Text style={themeStyle('components_BlogCommentThread_24', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Unhide</Text>
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity testID={testID ? `${testID}-menu-close` : undefined} accessibilityRole="button" onPress={() => { setMenuOpen(false); setReporting(false); }}>
+              <TouchableOpacity testID={testID ? `${testID}-menu-close` : undefined} accessibilityRole="button" onPress={() => { setMenuOpen(false); setReporting(false); setConfirmingBlock(false); }}>
                 <Text style={themeStyle('components_BlogCommentThread_25', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Close</Text>
               </TouchableOpacity>
             </View>
@@ -227,6 +230,26 @@ const CommentRow: React.FC<CommonProps & { comment: BlogComment; isReply: boolea
                   <Text style={themeStyle('components_BlogCommentThread_28', { textColor: textColor }, (theme ?? _styleTheme))}>{reason.label}</Text>
                 </TouchableOpacity>
               ))}
+            </View>
+          ) : null}
+
+          {confirmingBlock && onBlock && comment.authorUserId ? (
+            <View testID={testID ? `${testID}-block-confirm` : undefined} style={themeStyle('components_BlogCommentThread_34', {  }, (theme ?? _styleTheme))}>
+              <Text style={themeStyle('components_BlogCommentThread_35', { textColor: textColor }, (theme ?? _styleTheme))}>
+                Block {displayName}? They won't be told. You'll stop seeing each other's posts, photos, comments and reactions, and they can't follow your trips. Trips you share stay shared.
+              </Text>
+              <View style={themeStyle('components_BlogCommentThread_36', {  }, (theme ?? _styleTheme))}>
+                <TouchableOpacity
+                  testID={testID ? `${testID}-block-confirm-action` : undefined}
+                  accessibilityRole="button"
+                  onPress={() => run(async () => { await onBlock(comment.authorUserId as string, displayName); setConfirmingBlock(false); setMenuOpen(false); })}
+                >
+                  <Text style={themeStyle('components_BlogCommentThread_21', { theme: theme }, (theme ?? _styleTheme))}>Block</Text>
+                </TouchableOpacity>
+                <TouchableOpacity testID={testID ? `${testID}-block-cancel` : undefined} accessibilityRole="button" onPress={() => setConfirmingBlock(false)}>
+                  <Text style={themeStyle('components_BlogCommentThread_25', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           ) : null}
 
@@ -267,14 +290,14 @@ type ThreadProps = Omit<CommonProps, 'onReply'> & {
 
 const BlogCommentThread: React.FC<ThreadProps> = ({
   comments, audienceLabel, onPostTopLevel, onReply, onShowEarlierReplies,
-  currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onHide, onUnhide, onError,
+  currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError,
   textColor, mutedColor, borderColor, backgroundColor, styles, theme: _providedTheme, testID,
 }) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
 
-  const commonRowProps = themeStyle('components_BlogCommentThread_30', { currentUserId: currentUserId, canModerate: canModerate, canEngage: canEngage, onEdit: onEdit, onDelete: onDelete, onReport: onReport, onHide: onHide, onUnhide: onUnhide, onError: onError, textColor: textColor, mutedColor: mutedColor, borderColor: borderColor, backgroundColor: backgroundColor, styles: styles, theme: theme }, (theme ?? _styleTheme));
+  const commonRowProps = themeStyle('components_BlogCommentThread_30', { currentUserId: currentUserId, canModerate: canModerate, canEngage: canEngage, onEdit: onEdit, onDelete: onDelete, onReport: onReport, onBlock: onBlock, onHide: onHide, onUnhide: onUnhide, onError: onError, textColor: textColor, mutedColor: mutedColor, borderColor: borderColor, backgroundColor: backgroundColor, styles: styles, theme: theme }, (theme ?? _styleTheme));
 
   return (
     <View testID={testID}>

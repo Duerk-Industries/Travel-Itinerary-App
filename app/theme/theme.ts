@@ -960,6 +960,42 @@ const styleFactories = {
   // components/admin/PrivacyRequestsSection.tsx
   components_admin_PrivacyRequestsSection_47: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ color: c.textMuted }),
   // components/admin/PrivacyRequestsSection.tsx
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ gap: 10 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_2: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 20, fontWeight: '700', color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_3: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 12, lineHeight: 18, color: c.textMuted }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_5: (_theme: AppTheme, { c, selected }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, borderColor: selected ? c.primary : c.border, backgroundColor: selected ? c.primary : _theme.colors.transparent }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_6: (_theme: AppTheme, { c, selected }: ThemeStyleValues): any => ({ color: selected ? c.onPrimary : c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_7: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, borderColor: c.border, color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_8: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 8, padding: 12, gap: 6, borderColor: c.border }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_9: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 15, fontWeight: '700', color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_10: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 12, lineHeight: 18, color: c.textMuted }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_11: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 14, lineHeight: 20, color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_12: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ width: 160, height: 120, borderRadius: 6, backgroundColor: c.surfaceMuted }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_13: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_14: (_theme: AppTheme, { c, danger, disabled }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, borderColor: danger ? c.dangerAction : c.primary, opacity: disabled ? 0.5 : 1 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_15: (_theme: AppTheme, { c, danger }: ThemeStyleValues): any => ({ color: danger ? c.dangerText : c.text, fontWeight: '600' }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_16: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 13, color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_17: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 13, color: c.dangerText }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_18: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 11, fontWeight: '700', color: c.warningText }),
   components_admin_PrivacyRequestsSection_48: (_theme: AppTheme, { StyleSheet }: ThemeStyleValues): any => (StyleSheet.create({
   section: { gap: 8 },
   title: { fontSize: 20, fontWeight: '700' },
@@ -1497,13 +1533,261 @@ const styleFactories = {
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_29: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6 }),
   // components/BlogCommentThread.tsx
-  components_BlogCommentThread_30: (_theme: AppTheme, { currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }: ThemeStyleValues): any => ({ currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }),
+  components_BlogCommentThread_30: (_theme: AppTheme, { currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }: ThemeStyleValues): any => ({ currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }),
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_31: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginLeft: 20, marginTop: 2 }),
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_32: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontWeight: '600', fontSize: 12 }),
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_33: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 12 }),
+  // components/BlogCommentThread.tsx — block confirmation
+  components_BlogCommentThread_34: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6, gap: 6 }),
+  // components/BlogCommentThread.tsx
+  components_BlogCommentThread_35: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 12, lineHeight: 17 }),
+  // components/BlogCommentThread.tsx
+  components_BlogCommentThread_36: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', gap: 16 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_2: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontWeight: '600', fontSize: 12 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_4: (_theme: AppTheme, { borderColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_5: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 11 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 12, marginTop: 4 }),
+  // components/PublicTripBlogPage.tsx
+  components_PublicTripBlogPage_travelers_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 24 }),
+  // components/PublicTripBlogPage.tsx
+  components_PublicTripBlogPage_travelers_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 999, paddingLeft: 14, paddingRight: 4, paddingVertical: 4 }),
+  // components/PublicTripBlogPage.tsx
+  components_PublicTripBlogPage_travelers_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 14, fontWeight: '600', color: _theme.colors.linkText }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_page: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_content: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: _theme.spacing.lg, paddingVertical: _theme.spacing.lg, gap: _theme.spacing.lg }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_header: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_heading: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 24, fontWeight: '700' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_card: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surface, borderRadius: 12, borderWidth: 1, borderColor: _theme.colors.border, overflow: 'hidden' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_cover: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 1.5, backgroundColor: _theme.colors.surfaceMuted }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_body: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ padding: _theme.spacing.lg, gap: 6 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_title: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 18, lineHeight: 24, fontWeight: '700' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_excerpt: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 15, lineHeight: 22 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_meta: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_footer: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: _theme.spacing.sm, paddingHorizontal: _theme.spacing.lg, paddingBottom: _theme.spacing.sm }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_comments: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_link: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontSize: 14, fontWeight: '600' }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_error: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, lineHeight: 18, paddingHorizontal: _theme.spacing.lg, paddingBottom: _theme.spacing.sm }),
+  // tabs/homeFeed.tsx
+  tabs_homeFeed_more: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: MIN_TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_row: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ gap: _theme.spacing.md, paddingVertical: 4 }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_person: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: 76, alignItems: 'center', gap: 4 }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_ring: (_theme: AppTheme, { unseen }: ThemeStyleValues): any => ({ width: 68, height: 68, borderRadius: 34, borderWidth: unseen ? 3 : 1, padding: unseen ? 2 : 4, borderColor: unseen ? _theme.colors.primary : _theme.colors.border }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_photo: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, borderRadius: 32, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_initial: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 22, fontWeight: '700' }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_name: (_theme: AppTheme, { unseen }: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 12, fontWeight: unseen ? '700' : '400', maxWidth: 76 }),
+  // components/StoriesRow.tsx
+  components_StoriesRow_add: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: 68, height: 68, borderRadius: 34, borderWidth: 1, borderStyle: 'dashed', borderColor: _theme.colors.textMuted, alignItems: 'center', justifyContent: 'center' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_root: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.background, padding: _theme.spacing.md, gap: _theme.spacing.sm }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_bars: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', gap: 4 }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_bar: (_theme: AppTheme, { done }: ThemeStyleValues): any => ({ flex: 1, height: 3, borderRadius: 2, backgroundColor: done ? _theme.colors.text : _theme.colors.border }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_header: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: _theme.spacing.md }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_titles: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, minWidth: 0 }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_name: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 16, fontWeight: '700' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_meta: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_stage: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, minHeight: 0, alignItems: 'center', justifyContent: 'center' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_photo: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', height: '100%' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_taps: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, flexDirection: 'row' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_tap: (_theme: AppTheme, { flex }: ThemeStyleValues): any => ({ flex }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_footer: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ gap: 4, width: '100%', maxWidth: 640, alignSelf: 'center' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_caption: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 16, lineHeight: 22 }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_actions: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: _theme.spacing.md }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_action: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: MIN_TOUCH_TARGET, minWidth: MIN_TOUCH_TARGET, justifyContent: 'center' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_link: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontSize: 14, fontWeight: '600' }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_emoji: (_theme: AppTheme, { selected }: ThemeStyleValues): any => ({ width: MIN_TOUCH_TARGET, height: MIN_TOUCH_TARGET, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: selected ? 2 : 0, borderColor: _theme.colors.primary }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_glyph: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 24 }),
+  // components/StoryViewer.tsx
+  components_StoryViewer_error: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, lineHeight: 18 }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_overlay: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.scrim, alignItems: 'center', justifyContent: 'center', padding: _theme.spacing.lg }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_card: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', maxWidth: 560, maxHeight: '92%', backgroundColor: _theme.colors.surface, borderRadius: 12, padding: _theme.spacing.lg, gap: _theme.spacing.sm }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_title: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 20, fontWeight: '700' }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_content: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ gap: _theme.spacing.sm }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_label: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14, fontWeight: '600', marginTop: 4 }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_photoRow: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: _theme.spacing.sm }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_thumb: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: 56, height: 56, borderRadius: 8, backgroundColor: _theme.colors.surfaceMuted }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_input: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: MIN_TOUCH_TARGET, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: _theme.colors.text, fontSize: 16 }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_days: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ gap: 8 }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_post: (_theme: AppTheme, { disabled }: ThemeStyleValues): any => ({ minHeight: MIN_TOUCH_TARGET, paddingHorizontal: _theme.spacing.lg, borderRadius: 10, justifyContent: 'center', backgroundColor: whiteLabelButtonColor(_theme), opacity: disabled ? 0.5 : 1 }),
+  // components/StoryComposer.tsx
+  components_StoryComposer_postText: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.onAccent, fontSize: 15, fontWeight: '600' }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: _theme.colors.border }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  // components/BlogFollowsSection.tsx
+  components_BlogFollowsSection_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 13, fontWeight: '700', marginTop: 12, marginBottom: 4 }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ gap: 8, marginVertical: 8 }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_3: (_theme: AppTheme, { selected }: ThemeStyleValues): any => ({ minHeight: 36, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: selected ? _theme.colors.primary : _theme.colors.border, backgroundColor: selected ? _theme.colors.primary : _theme.colors.surface, alignItems: 'center', justifyContent: 'center' }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_4: (_theme: AppTheme, { selected }: ThemeStyleValues): any => ({ fontSize: 13, fontWeight: '600', color: selected ? _theme.colors.onPrimary : _theme.colors.text }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 13, fontWeight: '700' }),
+  // components/BlogAudiencePicker.tsx
+  components_BlogAudiencePicker_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 12, lineHeight: 17 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_root: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ marginTop: 4 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_action: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: 36, justifyContent: 'center', alignSelf: 'flex-start' }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_link: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_text: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_error: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/SavedPlacesSection.tsx
+  components_SavedPlacesSection_row: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ paddingVertical: 8, borderTopWidth: 1, borderTopColor: _theme.colors.border, marginTop: 8 }),
+  // components/SavedPlacesSection.tsx
+  components_SavedPlacesSection_name: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14, fontWeight: '600' }),
+  // components/SavedPlacesSection.tsx
+  components_SavedPlacesSection_actions: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: 36, justifyContent: 'center' }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13 }),
+  // components/BlogItemAudienceEditor.tsx
+  components_BlogItemAudienceEditor_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: 36, justifyContent: 'center' }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_5: (_theme: AppTheme, { danger, disabled }: ThemeStyleValues): any => ({ color: disabled ? _theme.colors.textMuted : danger ? _theme.colors.dangerText : _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, minHeight: 40, paddingHorizontal: 12, borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, color: _theme.colors.text, backgroundColor: _theme.colors.surface, fontSize: 14 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ paddingLeft: 8, paddingBottom: 8, gap: 4 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_8: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_9: (_theme: AppTheme, { on }: ThemeStyleValues): any => ({ width: 22, height: 22, lineHeight: 20, textAlign: 'center', borderWidth: 1, borderRadius: 4, fontSize: 14, fontWeight: '700', borderColor: on ? _theme.colors.primary : _theme.colors.border, backgroundColor: on ? _theme.colors.primary : _theme.colors.surface, color: on ? _theme.colors.onPrimary : _theme.colors.text }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_10: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_11: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ paddingVertical: 4, borderTopWidth: 1, borderTopColor: _theme.colors.border, marginTop: 8 }),
+  // components/AudienceListsSection.tsx
+  components_AudienceListsSection_12: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/FollowButton.tsx
+  components_FollowButton_1: (_theme: AppTheme, { following }: ThemeStyleValues): any => ({ minHeight: 36, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: following ? _theme.colors.border : _theme.colors.primary, backgroundColor: following ? _theme.colors.surface : _theme.colors.primary, alignItems: 'center', justifyContent: 'center' }),
+  // components/FollowButton.tsx
+  components_FollowButton_2: (_theme: AppTheme, { following }: ThemeStyleValues): any => ({ fontSize: 14, fontWeight: '600', color: following ? _theme.colors.text : _theme.colors.onPrimary }),
+  // components/FollowButton.tsx
+  components_FollowButton_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 12, marginTop: 4 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 15, lineHeight: 22, marginTop: 16 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_2: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_3: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: 64, height: 64, borderRadius: 32, backgroundColor: _theme.colors.accentSurface, alignItems: 'center', justifyContent: 'center' }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_4: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 22, fontWeight: '700', color: _theme.colors.text }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, minWidth: 160 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 24, fontWeight: '700', color: _theme.colors.text }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_7: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, color: _theme.colors.textMuted, marginTop: 2 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_8: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, lineHeight: 19, color: _theme.colors.textMuted, marginTop: 12, marginBottom: 20 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_9: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 18 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_10: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '48%' }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_11: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted, marginBottom: 8 }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_12: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 15, fontWeight: '600', color: _theme.colors.text }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_13: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.background }),
+  // components/PublicProfilePage.tsx
+  components_PublicProfilePage_14: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 28 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: _theme.colors.border }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14, flex: 1 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_5: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
   // components/BlogConflictBanner.tsx
   components_BlogConflictBanner_1: (_theme: AppTheme, { borderColor, backgroundColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, backgroundColor, borderRadius: 8, padding: 10, marginTop: 6, marginBottom: 6 }),
   // components/BlogConflictBanner.tsx
@@ -6684,6 +6968,15 @@ const styleFactories = {
   changeFill: { color: c.textMuted, fontSize: 13, flex: 1 },
   dangerLink: { color: c.dangerText, fontSize: 14, paddingVertical: 6, paddingHorizontal: 4 },
   spinner: { color: c.onCta },
+  }),
+  blogMainPicture: ({ colors: c }: AppTheme, {}: ThemeStyleValues): any => ({
+    section: { gap: 8, marginVertical: 12 },
+    image: { width: '100%', height: 240, borderRadius: 12, backgroundColor: c.surfaceMuted },
+    thumbnail: { width: 88, height: 88, borderRadius: 8 },
+    photos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 8 },
+    text: { color: c.text, fontSize: 14, lineHeight: 20 },
+    error: { color: c.dangerText, fontSize: 14, lineHeight: 20 },
+    button: { minHeight: 44, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: c.border, justifyContent: 'center' },
   }),
   itineraryDraftsPanel: ({ colors: c }: AppTheme, {}: ThemeStyleValues): any => ({
   reviewInput: { borderWidth: 1, borderColor: c.border, borderRadius: 6, padding: 8, minHeight: 44, color: c.text, backgroundColor: c.background },

@@ -147,11 +147,8 @@ describe('GET /:tripId/blog — batched engagement and contributors block', () =
     await request(app).delete(`/api/trips/${tripId}/blog/item/${itemId}/reactions`).set('Authorization', `Bearer ${bobToken}`);
   });
 
-  it('a follower\'s engagement sum excludes travelers-only reactions, even though the item row itself is still returned', async () => {
-    // GET /:tripId/blog already returns every item to any authenticated traveler/follower — that
-    // is existing, unrelated behavior (the client applies its own public-preview filtering; see
-    // the comment on `publicPreview` in app/tabs/tripBlog.tsx). What Phase 3 actually governs is
-    // which audiences get summed into `engagement`, not which item rows are present.
+  it('a follower gets neither a travelers-only post nor its reactions', async () => {
+    // Which items a person is sent is decided in blog/viewerAccess.ts.
     const travelersOnly = await request(app)
       .post(`/api/trips/${tripId}/blog/items`)
       .set('Authorization', `Bearer ${aliceToken}`)
@@ -164,9 +161,8 @@ describe('GET /:tripId/blog — batched engagement and contributors block', () =
     expect(aliceItem.engagement.reactionTotal).toBe(1);
 
     const bobView = await request(app).get(`/api/trips/${tripId}/blog?date=${TRIP_DAY}`).set('Authorization', `Bearer ${bobToken}`).expect(200);
-    const bobItem = bobView.body.days[0].items.find((i: any) => i.id === travelersOnly.body.id);
-    expect(bobItem.engagement.reactionTotal).toBe(0);
-    expect(bobItem.engagement.userReaction).toBeNull();
+    expect(bobView.body.days[0].items.length).toBeGreaterThan(0);
+    expect(JSON.stringify(bobView.body)).not.toContain(travelersOnly.body.id);
 
     await request(app).delete(`/api/trips/${tripId}/blog/item/${travelersOnly.body.id}/reactions`).set('Authorization', `Bearer ${aliceToken}`);
   });

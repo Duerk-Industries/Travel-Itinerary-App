@@ -35,6 +35,7 @@ Email matching is case-insensitive and normalized before comparison. Bootstrap a
 | Metrics | Admin panel section | In-process counters and cache behavior |
 | Analytics | Admin panel section | Privacy-suppressed aggregate product reports |
 | Privacy Requests | Admin panel section | Rights-request deadlines and erasure jobs |
+| Reports | Admin panel section | Reported comments, posts, photos, videos and people; hide, restore, remove, dismiss, and suspend posting |
 | Itinerary Templates | Admin panel section | Import and manage itinerary templates |
 
 The section inventory is defined in `app/tabs/AdminTab.tsx`; only routes declared in `app/navigationConfig.ts` have dedicated deep links. Open other sections through the Admin panel. The client handles web routes and native section navigation. Changes to roles require a fresh JWT to reliably verify the new session role. The role endpoint prevents self-demotion.
@@ -133,6 +134,18 @@ Admin → **Privacy Requests** is the UI for everything below. Its **Requests** 
 - `GET /api/admin/privacy/rights-requests[?status=open]` lists requests ordered by due date, each with an `overdue` flag, plus `overdueCount`.
 - `PATCH /api/admin/privacy/rights-requests/:id` with `{ status?, extend?, notes?, reason }` changes a request's status or applies the statutory extension. The extension can be applied once and moves the deadline to three months (GDPR) or 90 days (CCPA); tell the requester when you extend. `completed` and `rejected` close the request. Every change is audited.
 - `GET /api/admin/privacy/erasure-jobs[?status=failed]` shows deletion jobs and their per-step results, without user IDs. Failed steps are retried by the daily retention tick (up to 5 attempts). A job that stays `failed` after that needs manual follow-up.
+
+## Content reports and posting suspension
+
+Admin → **Reports** is the review queue for reports people send from the app (`content_reports`; see [the social plan, step 1](social-feed-and-stories-plan.md#step-1-blocking-and-reporting)). App Store guideline 1.2 asks for timely action on reports, so check it regularly.
+
+- **Order:** each reported comment, post, photo, video, Story or person is one entry, most-reported first. The entry shows the content, its author, the reasons and any details people added.
+- **Reports never hide anything by themselves.** Hiding is always an admin decision (threat S8 in the blog threat model).
+- **Actions**, each needing a written reason and each recorded in the audit log: comments, photos, videos and Stories can be **hidden** (and later **restored**); text posts can be **removed**; any entry can be **dismissed**. Hiding, removing or dismissing closes all open reports on that content; restoring does not.
+- **Stories** are deleted 24 hours after they are posted, so review their reports the same day. Hiding a Story also hides copies its author added to the blog. Once it has expired, the report stays but there is nothing left to hide.
+- **Suspend posting** stops the author adding posts, Stories, comments, replies and uploads until you restore it. They can still read and report. You cannot suspend yourself.
+- **API:** `GET /api/admin/reports?state=open|resolved`, `POST /api/admin/reports/resolve` with `{ targetKind, targetId, action, reason }`, and `PUT /api/admin/users/:id/posting-suspension` with `{ suspended, reason }`.
+- **Flags:** `content_reports` turns reporting off; `user_blocking` turns blocking off. Both are on by default.
 
 ## Product analytics reports
 

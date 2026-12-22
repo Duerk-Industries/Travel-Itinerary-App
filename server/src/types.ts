@@ -293,7 +293,73 @@ export type AuditAction =
   | 'AGENT_DIRECT_APPLY_CHANGED'
   | 'AGENT_SHARE_REQUESTED'
   | 'AGENT_SHARE_DECIDED'
-  | 'MARKETING_SIGNUP_DELETED';
+  | 'MARKETING_SIGNUP_DELETED'
+  | 'CONTENT_REPORT_RESOLVED'
+  | 'BLOG_ASSET_HIDDEN'
+  | 'BLOG_ASSET_UNHIDDEN'
+  | 'STORY_HIDDEN'
+  | 'STORY_UNHIDDEN'
+  | 'BLOG_ITEM_REMOVED_BY_ADMIN'
+  | 'USER_POSTING_SUSPENDED'
+  | 'USER_POSTING_RESTORED';
+
+/** What a person can report (docs/social-feed-and-stories-plan.md, step 1). */
+export type ContentReportTargetKind = 'comment' | 'item' | 'asset' | 'story' | 'user';
+export type ContentReportReason = 'spam' | 'harassment' | 'inappropriate' | 'private_info' | 'other';
+export type ContentReportState = 'open' | 'actioned' | 'dismissed';
+
+export interface ContentReport {
+  id: string;
+  targetKind: ContentReportTargetKind;
+  targetId: string;
+  tripId: string | null;
+  /** The person whose content (or account) was reported. */
+  targetUserId: string | null;
+  reporterUserId: string;
+  reason: ContentReportReason;
+  detail: string | null;
+  state: ContentReportState;
+  createdAt: string;
+  resolvedAt: string | null;
+  resolvedByUserId: string | null;
+  resolution: string | null;
+}
+
+export interface UserBlock {
+  blockerUserId: string;
+  blockedUserId: string;
+  createdAt: string;
+}
+
+/** A blog follow (docs/social-feed-and-stories-plan.md, step 3). Never gives access to a trip. */
+export interface BlogFollow {
+  followerUserId: string;
+  followedUserId: string;
+  createdAt: string;
+}
+
+/**
+ * A named audience (docs/social-feed-and-stories-plan.md, step 4). Private to its owner, and only
+ * ever narrows which Trip Followers see the owner's own blog items.
+ */
+export interface AudienceList {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  memberUserIds: string[];
+  createdAt: string;
+}
+
+/** A place saved from a trip blog (docs/social-feed-and-stories-plan.md, step 6). Private to its owner. */
+export interface SavedPlace {
+  id: string;
+  userId: string;
+  placeId: string | null;
+  name: string;
+  address: string;
+  activityType: ActivityType;
+  savedAt: string;
+}
 
 export interface AuditLogEntry {
   id: string;
@@ -1486,7 +1552,7 @@ export interface AnalyticsEventRecord {
   expiresAt: string;
 }
 
-export type NotificationCategory = 'chat_mention' | 'blog_mention' | 'blog_comment_reply' | 'blog_nudge' | 'blog_reaction_digest' | 'blog_memory_lane' | 'blog_milestone' | 'blog_visibility' | 'blog_day_photo_reminder' | 'activity_recap' | 'itinerary_draft_shared' | 'itinerary_draft_applied' | 'itinerary_draft_revised' | 'import_result' | 'cancellation_deadline' | 'ai_finished' | 'trip_digest';
+export type NotificationCategory = 'chat_mention' | 'blog_mention' | 'blog_comment' | 'blog_comment_reply' | 'blog_nudge' | 'blog_reaction_digest' | 'blog_memory_lane' | 'blog_milestone' | 'blog_visibility' | 'blog_photos_added' | 'blog_day_photo_reminder' | 'activity_recap' | 'itinerary_draft_shared' | 'itinerary_draft_applied' | 'itinerary_draft_revised' | 'import_result' | 'cancellation_deadline' | 'ai_finished' | 'trip_digest' | 'feed_digest';
 
 export interface ChatMentionableUser {
   userId: string;
@@ -2079,3 +2145,7 @@ export interface DomainEvent {
   nextAttemptAt: string;
   lastError?: string | null;
 }
+
+
+export type BlogMainPicture = { assetId: string | null; url: string; source: 'blog' | 'itinerary' };
+export type BlogPhotoFocus = { tripId: string; dayDate: string | null; assetId: string };

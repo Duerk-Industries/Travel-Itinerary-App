@@ -12,7 +12,8 @@ export type BlogRecapPayload = {
   videoCount: number;
   travelerCount: number;
   followerParticipantCount: number;
-  topPhoto: { assetId: string; reactionTotal: number; caption: string | null; altText: string | null } | null;
+  // uploaderUserId is stored so a block can hide the photo; it is not sent to the reader.
+  topPhoto: { assetId: string; reactionTotal: number; caption: string | null; altText: string | null; uploaderUserId?: string | null } | null;
   topContributors: Array<{ userId: string; displayName: string; contributionCount: number }>;
   topPhotoContributor: { userId: string; displayName: string; photoCount: number } | null;
   mostCommentedDay: { dayDate: string; commentCount: number } | null;
@@ -46,7 +47,7 @@ export type BlogRecapSource = {
   videoCount: number;
   travelerCount: number;
   followerParticipantCount: number;
-  media: Array<{ assetId: string; caption: string | null; altText: string | null; reactionTotal: number }>;
+  media: Array<{ assetId: string; caption: string | null; altText: string | null; reactionTotal: number; uploaderUserId: string | null }>;
   contributors: Array<{ userId: string; displayName: string; contributionCount: number }>;
   topPhotoContributor: { userId: string; displayName: string; photoCount: number } | null;
   mostCommentedDay: { dayDate: string; commentCount: number } | null;

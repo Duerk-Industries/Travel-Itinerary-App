@@ -167,6 +167,14 @@ export const applyStartupFeatureFlagOverrides = async (): Promise<void> => {
 const flagCache = new Map<string, { enabled: boolean; expiresAt: number }>();
 const FLAG_CACHE_TTL_MS = 60_000;
 const FAIL_CLOSED_FLAGS = new Set([
+  // Step 3 of docs/social-feed-and-stories-plan.md: public profiles and blog follows stay off with no DB row.
+  'blog_following',
+  // Step 4: with no row, list-limited posts stay hidden from followers and lists can't be used.
+  'blog_audience_lists',
+  // Step 5: the Home feed.
+  'home_feed',
+  'save_to_trip',
+  'trip_stories',
   'planning_optimize_order',
   // External geocoding contacts a provider and the native renderer needs a compatible binary;
   // a missing row must never turn either on (planning_geocoding still also needs reviewed config).

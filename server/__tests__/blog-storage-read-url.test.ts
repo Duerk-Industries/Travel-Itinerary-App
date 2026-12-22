@@ -29,6 +29,18 @@ describe('createBlogReadUrl', () => {
     expect(mockSign).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps Story links separate from permanent blog links and respects expiry', async () => {
+    jest.useFakeTimers();
+    const key = 'trip-blog/u/a/thumb.jpg';
+    const expiresAt = Date.now() + 5000;
+    await createBlogReadUrl(key);
+    await createBlogReadUrl(key, { expiresAt });
+    expect(mockSign).toHaveBeenCalledTimes(2);
+    expect(mockSign).toHaveBeenLastCalledWith(expect.objectContaining({ expires: expiresAt }));
+    jest.advanceTimersByTime(5000);
+    expect(await createBlogReadUrl(key, { expiresAt })).toBeNull();
+  });
+
   it('reuses a signed URL for repeat requests', async () => {
     await createBlogReadUrl('trip-blog/u/a/thumb.jpg', { verifyExists: false });
     await createBlogReadUrl('trip-blog/u/a/thumb.jpg', { verifyExists: false });

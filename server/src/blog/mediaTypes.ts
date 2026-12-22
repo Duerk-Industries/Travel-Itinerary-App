@@ -1,3 +1,5 @@
+import type { BlogAudience } from './types';
+
 export type BlogMediaKind = 'photo' | 'video' | 'audio' | 'panorama';
 
 export interface BlogStorageSummary {
@@ -46,6 +48,11 @@ export interface BlogMediaAsset {
   // into its parent gallery's `assets` array.
   parentKindKey?: string;
   position?: number;
+  // The parent item's stored audience and author, set by listMedia. Pass responses through
+  // presentItem (viewerAccess.ts), which removes what the reader may not know.
+  audience?: BlogAudience;
+  audienceListIds?: string[];
+  authorUserId?: string | null;
 }
 
 export interface BlogUploadInitInput {
@@ -68,6 +75,9 @@ export interface BlogUploadInitInput {
   // When set, the uploaded asset joins this existing core.gallery item instead of creating a new
   // standalone blog item. The gallery's own day is authoritative; dayDate above is ignored in that case.
   galleryItemId?: string | null;
+  // Who sees the new standalone item; ignored for a gallery, which has its own audience.
+  audience?: BlogAudience;
+  audienceListIds?: string[];
 }
 
 export type BlogMediaAuthoringContext = {

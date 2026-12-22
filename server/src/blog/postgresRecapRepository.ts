@@ -2,8 +2,9 @@ import { queryBlog } from '../db.postgres';
 import type { BlogRecapAudienceClass, BlogRecapPayload, BlogRecapRevision, BlogRecapSnapshot, BlogRecapSource } from './recapTypes';
 import { routeDistanceKm } from './recapDistance';
 
+// One 'followers' snapshot is shared by every follower, so list-limited items are never counted in it.
 const audiencesSql = (audience: BlogRecapAudienceClass): string =>
-  audience === 'travelers' ? "'travelers','followers','public'" : "'followers','public'";
+  audience === 'travelers' ? "'travelers','followers','public','lists'" : "'followers','public'";
 
 const mapSnapshot = (row: any): BlogRecapSnapshot => ({
   tripId: String(row.trip_id),
@@ -117,7 +118,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
   const [days, media, contributors, photoContributors, travelers, followers, places, flightLegs, commentedDays] = await Promise.all([
     queryBlog<any>('SELECT COUNT(*)::int AS count, MIN(local_date) AS start_date, MAX(local_date) AS end_date FROM blog_days WHERE trip_id = $1', [tripId]),
     queryBlog<any>(
-      `SELECT a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text,
+      `SELECT a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.uploader_user_id,
               COALESCE(SUM(c.reaction_total), 0)::int AS reaction_total
          FROM blog_media_assets a
          JOIN blog_item_assets ia ON ia.asset_id = a.id
@@ -125,7 +126,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
          LEFT JOIN blog_engagement_counters c ON c.target_kind = 'asset' AND c.target_id = a.id
             AND c.audience IN (${visible})
         WHERE a.trip_id = $1 AND a.state = 'ready' AND i.deleted_at IS NULL AND i.audience IN (${visible})
-        GROUP BY a.id, a.media_kind_key, a.caption, a.alt_text`,
+        GROUP BY a.id, a.media_kind_key, a.caption, a.alt_text, a.uploader_user_id`,
       [tripId]
     ),
     queryBlog<any>(
@@ -217,7 +218,7 @@ export const getRecapSource = async (tripId: string, audienceClass: BlogRecapAud
     videoCount: media.rows.filter((row) => row.media_kind_key === 'video').length,
     travelerCount: Number(travelers.rows[0]?.count ?? 0),
     followerParticipantCount: Number(followers.rows[0]?.count ?? 0),
-    media: media.rows.map((row) => ({ assetId: String(row.asset_id), caption: row.caption ?? null, altText: row.alt_text ?? null, reactionTotal: Number(row.reaction_total ?? 0) })),
+    media: media.rows.map((row) => ({ assetId: String(row.asset_id), caption: row.caption ?? null, altText: row.alt_text ?? null, reactionTotal: Number(row.reaction_total ?? 0), uploaderUserId: row.uploader_user_id ? String(row.uploader_user_id) : null })),
     contributors: audienceClass === 'travelers' ? contributors.rows.map((row) => ({ userId: String(row.user_id), displayName: String(row.display_name), contributionCount: Number(row.contribution_count) })) : [],
     topPhotoContributor: audienceClass === 'travelers' && photoContributors.rows[0] ? { userId: String(photoContributors.rows[0].user_id), displayName: String(photoContributors.rows[0].display_name), photoCount: Number(photoContributors.rows[0].photo_count) } : null,
     mostCommentedDay: commented && Number(commented.comment_count) > 0 ? { dayDate: new Date(commented.local_date).toISOString().slice(0, 10), commentCount: Number(commented.comment_count) } : null,

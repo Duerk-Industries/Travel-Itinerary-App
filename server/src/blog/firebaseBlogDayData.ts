@@ -1,5 +1,6 @@
 import { getDb } from '../db.firebase';
 import { BlogAudience } from './types';
+import { listIdsOf, type AudienceItem } from './viewerAccess';
 
 // Shared Firestore data-access primitives for the trip-blog "read/derive" services
 // (blogDayFactsService, blogDayStarterService, blogMediaGroupingService, blogEngagementService,
@@ -63,15 +64,12 @@ const chunk = <T>(items: T[], size = 10): T[][] => {
 // Scoped to the trip: another trip's photos on the same calendar date are never this trip's day (the
 // Postgres query joins through the trip's own blog_days). Without this a day's facts, and the map
 // points derived from them, could include another trip's photo locations.
-export const getVisibleMediaForDay = async (tripId: string, dayDate: string, visibleAudiences: BlogAudience[]): Promise<FirebaseMediaRow[]> => {
+// `canView` decides per item and uploader. Readers go through dayMedia.ts, which supplies it.
+export const getDayMedia = async (tripId: string, dayDate: string, canView: (item: AudienceItem, uploaderUserId: string | null) => boolean): Promise<FirebaseMediaRow[]> => {
   const db = getDb();
   const itemSnap = await db.collection('blog_items').where('tripId', '==', tripId).where('localDate', '==', dayDate).get();
-  const itemIds = itemSnap.docs
-    .filter((doc) => {
-      const data = doc.data() as any;
-      return data.deletedAt == null && visibleAudiences.includes((data.audience ?? 'public') as BlogAudience);
-    })
-    .map((doc) => doc.id);
+  const items = new Map(itemSnap.docs.filter((doc) => (doc.data() as any).deletedAt == null).map((doc) => [doc.id, doc.data() as AudienceItem]));
+  const itemIds = [...items.keys()];
   if (!itemIds.length) return [];
   const rows: FirebaseMediaRow[] = [];
   for (const ids of chunk(itemIds)) {
@@ -81,6 +79,7 @@ export const getVisibleMediaForDay = async (tripId: string, dayDate: string, vis
     assetSnap.docs.forEach((doc) => {
       const data = doc.data() as any;
       if (String(data.state) !== 'ready' || data.moderationState === 'blocked') return;
+      if (!canView(items.get(String(data.blogItemId))!, data.uploaderUserId ? String(data.uploaderUserId) : null)) return;
       rows.push({
         id: doc.id,
         captured_at: data.capturedAt ? new Date(data.capturedAt) : null,
@@ -93,11 +92,9 @@ export const getVisibleMediaForDay = async (tripId: string, dayDate: string, vis
   return rows;
 };
 
-const ALL_AUDIENCES: BlogAudience[] = ['travelers', 'followers', 'public'];
-
 // Postgres's day-starter media count has no audience filter (`blogDayStarterService.ts`'s
-// mediaCount query) — passing every audience reproduces that.
-export const countAllReadyMediaForDay = async (tripId: string, dayDate: string): Promise<number> => (await getVisibleMediaForDay(tripId, dayDate, ALL_AUDIENCES)).length;
+// mediaCount query), so everything counts.
+export const countAllReadyMediaForDay = async (tripId: string, dayDate: string): Promise<number> => (await getDayMedia(tripId, dayDate, () => true)).length;
 
 export const hasTextItemForDay = async (tripId: string, dayDate: string): Promise<boolean> => {
   const snap = await getDb().collection('blog_items').where('tripId', '==', tripId).where('localDate', '==', dayDate).where('kindKey', '==', 'core.text').get();
@@ -153,14 +150,16 @@ export const getGroupMemberUserIdsForTrip = async (tripId: string): Promise<stri
     .map((data) => String(data.userId));
 };
 
-export type FirebaseEngagementTargetRow = { id: string; tripId: string; blogDayId: string; audience: BlogAudience };
+// authorUserId: who wrote the item, or uploaded the photo (used by blocking and reporting).
+// itemAuthorUserId: who wrote the post, whose lists decide who sees it.
+export type FirebaseEngagementTargetRow = { id: string; tripId: string; blogDayId: string; audience: BlogAudience; audienceListIds: string[]; authorUserId: string | null; itemAuthorUserId: string | null };
 
 export const getBlogItemTarget = async (itemId: string): Promise<FirebaseEngagementTargetRow | null> => {
   const doc = await getDb().collection('blog_items').doc(itemId).get();
   if (!doc.exists) return null;
   const data = doc.data() as any;
   if (data.deletedAt != null) return null;
-  return { id: doc.id, tripId: String(data.tripId), blogDayId: String(data.blogDayId), audience: (data.audience ?? 'public') as BlogAudience };
+  return { id: doc.id, tripId: String(data.tripId), blogDayId: String(data.blogDayId), audience: (data.audience ?? 'public') as BlogAudience, audienceListIds: listIdsOf(data), authorUserId: data.authorUserId ? String(data.authorUserId) : null, itemAuthorUserId: data.authorUserId ? String(data.authorUserId) : null };
 };
 
 // Mirrors resolveAssetTarget's Postgres join (blog_media_assets -> blog_item_assets -> blog_items):
@@ -176,5 +175,5 @@ export const getBlogAssetTarget = async (assetId: string): Promise<FirebaseEngag
   if (!itemDoc.exists) return null;
   const itemData = itemDoc.data() as any;
   if (itemData.deletedAt != null) return null;
-  return { id: assetId, tripId: String(assetData.tripId), blogDayId: String(itemData.blogDayId), audience: (itemData.audience ?? 'public') as BlogAudience };
+  return { id: assetId, tripId: String(assetData.tripId), blogDayId: String(itemData.blogDayId), audience: (itemData.audience ?? 'public') as BlogAudience, audienceListIds: listIdsOf(itemData), authorUserId: assetData.uploaderUserId ? String(assetData.uploaderUserId) : null, itemAuthorUserId: itemData.authorUserId ? String(itemData.authorUserId) : null };
 };

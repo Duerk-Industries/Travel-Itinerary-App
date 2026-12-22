@@ -1,3 +1,4 @@
+import type { BlogMainPicture } from '../../server/src/types';
 // @ts-nocheck
 import { screenFetch as fetch } from '../cache/screenFetch';
 import IconText from './IconText';
@@ -28,6 +29,11 @@ import { useBlogMediaUrlRefresh } from '../hooks/useBlogMediaUrlRefresh';
 import { loadSession } from '../utils/session';
 import { createIdempotencyKey } from '../utils/idempotencyKey';
 import { clockOptions } from '../utils/timeFormat';
+import FollowButton from './FollowButton';
+import SaveToTripButton from './SaveToTripButton';
+import { fetchPublicTravelers, type PublicTraveler } from '../tabs/blogFollows';
+import { publicProfilePath } from '../utils/appRoutes';
+import { readPublicSelections, savePublicSelections, sendPublicReaction } from '../utils/publicReactions';
 
 type PublicBlogItem = {
   id: string;
@@ -39,6 +45,8 @@ type PublicBlogItem = {
   altText?: string | null;
   primaryUrl?: string | null;
   thumbnailUrl?: string | null;
+  /** The itinerary stop named in this note, which a signed-in reader can save. */
+  placeName?: string | null;
   /** A gallery post (kindKey core.gallery) holds its photos here. */
   assets?: PublicBlogItem[];
 };
@@ -51,6 +59,7 @@ type PublicBlogDay = {
 };
 
 type PublicBlogPayload = {
+  cover?: BlogMainPicture | null;
   title: string;
   subtitle: string | null;
   introduction: string | null;
@@ -76,6 +85,7 @@ type PublicViewer = {
   tripId?: string;
   canComment?: boolean;
   canModerate?: boolean;
+  canSavePlaces?: boolean;
   days?: Array<{ localDate: string; id: string }>;
 };
 
@@ -178,7 +188,7 @@ const DayEngagementFooter: React.FC<{
   // Comments added or hidden from this page since the counts were loaded.
   const [delta, setDelta] = useState(0);
 
-  const authHeaders = access ? { Authorization: `Bearer ${access.token}` } : {};
+  const authHeaders: Record<string, string> = access ? { Authorization: `Bearer ${access.token}` } : {};
   const postComment = async () => {
     if (!access || !draft.trim() || posting) return;
     setPosting(true);
@@ -419,6 +429,17 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     })();
     return () => { cancelled = true; };
   }, [backendUrl, username, tripSlug, sessionToken, state.status, preview]);
+  // The travellers on this trip, each with Follow (step 3 of docs/social-feed-and-stories-plan.md).
+  // Empty while blog following is switched off, and never shown in the traveler-only preview.
+  const [travelers, setTravelers] = useState<PublicTraveler[]>([]);
+  useEffect(() => {
+    if (preview || state.status !== 'ready') return undefined;
+    let cancelled = false;
+    fetchPublicTravelers(backendUrl, username, tripSlug, sessionToken)
+      .then((rows) => { if (!cancelled) setTravelers(rows); })
+      .catch(() => { /* The page works without it. */ });
+    return () => { cancelled = true; };
+  }, [backendUrl, username, tripSlug, sessionToken, state.status, preview]);
   const commentAccessFor = (localDate: string): CommentAccess | null => {
     const dayId = viewer?.days?.find((day) => day.localDate === localDate)?.id;
     if (!viewer?.tripId || !dayId || !sessionToken || (!viewer.canComment && !viewer.canModerate)) return null;
@@ -437,58 +458,23 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const [selectedReactions, setSelectedReactions] = useState<Record<string, string>>({});
   const [reactingTarget, setReactingTarget] = useState<string | null>(null);
   const [reactionError, setReactionError] = useState<Record<string, string>>({});
-  const visitorKey = `wanderbunnies:public-reaction:${username}:${tripSlug}`;
-  const getVisitorId = (): string | null => {
-    if (typeof window === 'undefined' || !window.localStorage || !window.crypto?.getRandomValues) return null;
-    try {
-      let id = window.localStorage.getItem(`${visitorKey}:id`);
-      if (id) return id;
-      const bytes = new Uint8Array(16);
-      window.crypto.getRandomValues(bytes);
-      bytes[6] = (bytes[6] & 0x0f) | 0x40;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
-      const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-      id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-      window.localStorage.setItem(`${visitorKey}:id`, id);
-      return id;
-    } catch { return null; }
-  };
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(`${visitorKey}:selected`);
-      if (stored) setSelectedReactions(JSON.parse(stored));
-    } catch { /* Browsers may block session storage. */ }
-  }, [visitorKey]);
+  // Opened from a Home feed card: start at that day.
+  const linkedDay = useRef<string | null>(!preview && Platform.OS === 'web' && typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('day') : null);
+  const publicPath = `/${username}/${tripSlug}`;
+  useEffect(() => { setSelectedReactions(readPublicSelections(publicPath)); }, [publicPath]);
   const reactToTarget = async (kind: 'day' | 'item' | 'asset', targetId: string, selectionKey: string, emoji: string) => {
-    const visitorId = getVisitorId();
-    if (!visitorId) {
-      setReactionError((current) => ({ ...current, [selectionKey]: 'Reactions are unavailable in this browser.' }));
-      return;
-    }
     const clear = selectedReactions[selectionKey] === emoji;
     setReactingTarget(selectionKey);
     setReactionError((current) => ({ ...current, [selectionKey]: '' }));
     try {
-      const response = await fetch(`${backendUrl}/public/blog/${encodeURIComponent(username)}/${encodeURIComponent(tripSlug)}/engagement/${kind}/${encodeURIComponent(targetId)}/reaction`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ visitorId, action: clear ? 'clear' : 'set', emoji }).toString(),
-      });
-      if (!response.ok) throw new Error(response.status === 429 ? 'Please wait a moment before reacting again.' : 'Could not save your reaction. Please try again.');
-      const summary = await response.json();
+      const summary = await sendPublicReaction(backendUrl, publicPath, kind, targetId, emoji, clear);
       if (kind === 'day') setEngagement((current) => ({ ...current, [targetId]: summary }));
       else setPostEngagement((current) => ({ ...current, [`${kind}:${targetId}`]: summary }));
       const next = { ...selectedReactions };
       if (clear) delete next[selectionKey];
       else next[selectionKey] = emoji;
       setSelectedReactions(next);
-      try {
-        if (Object.keys(next).length) window.localStorage.setItem(`${visitorKey}:selected`, JSON.stringify(next));
-        else {
-          window.localStorage.removeItem(`${visitorKey}:selected`);
-          window.localStorage.removeItem(`${visitorKey}:id`);
-        }
-      } catch { /* The reaction is still saved. */ }
+      savePublicSelections(publicPath, next);
     } catch (error) {
       setReactionError((current) => ({ ...current, [selectionKey]: error instanceof Error ? error.message : 'Could not save your reaction.' }));
     } finally {
@@ -527,19 +513,14 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       }
     })();
     return () => { cancelled = true; };
-  }, [backendUrl, username, tripSlug, state.status, visitorKey]);
+  }, [backendUrl, username, tripSlug, state.status]);
 
-  // The trip's own most-loved photo isn't in this payload (no engagement data on the public
-  // document endpoint) — the first available photo, in day order, is a reasonable stand-in for a
-  // cover image without a second request.
+  // The server resolves the selected blog cover or the shared itinerary picture.
+  // Never turn the first day's uploaded photo into an implicit trip cover.
   const coverPhoto = useMemo(() => {
-    const tripCover = state.blog?.tripPhotos?.find((photo) => photo.primaryUrl);
-    if (tripCover) return tripCover;
-    for (const day of state.blog?.days ?? []) {
-      const photo = day.items.find((item) => item.mediaKind === 'photo' && item.primaryUrl);
-      if (photo) return photo;
-    }
-    return null;
+    const cover = state.blog?.cover;
+    if (cover?.url) return { assetId: cover.assetId, primaryUrl: cover.url, altText: 'Trip main picture', caption: null };
+    return state.blog?.tripPhotos?.find(photo => photo.primaryUrl) ?? null;
   }, [state.blog]);
 
   const displayFont = fontsLoaded ? themeFontFamilies.display : undefined;
@@ -584,7 +565,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const dayNumber = (localDate: string) => dateIndex(localDate) - dateIndex(blog.days[0].localDate) + 1;
   const mediaOf = (item: PublicBlogItem): PublicBlogItem[] => (item.kindKey === 'core.gallery' ? item.assets ?? [] : [item]);
   const photoCount = blog.days.flatMap((day) => day.items.flatMap(mediaOf)).filter((item) => item.mediaKind === 'photo' && item.primaryUrl).length;
-  const tripPhotos = (blog.tripPhotos ?? []).filter((photo) => photo.primaryUrl && photo !== coverPhoto);
+  const tripPhotos = (blog.tripPhotos ?? []).filter((photo) => photo.primaryUrl && photo.primaryUrl !== coverPhoto?.primaryUrl);
   const firstDate = blog.days[0]?.localDate;
   const lastDate = blog.days[blog.days.length - 1]?.localDate;
   const metaLine = [
@@ -676,7 +657,9 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     const map = mapDays.find((d) => d.dayDate === day.localDate)?.mapPoints;
     return (
       <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
-        onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current; }}>
+        onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current;
+          if (linkedDay.current === day.localDate) { linkedDay.current = null; setTimeout(() => jumpToDay(day.localDate), 0); }
+        }}>
         <Text style={themeStyle('components_PublicTripBlogPage_30', {  }, _styleTheme)}>
           {`Day ${dayNumber(day.localDate)}  ·  ${formatDateLong(day.localDate)}`}
         </Text>
@@ -694,6 +677,9 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
               <View key={item.id} testID={`public-blog-note-${item.id}`} style={themeStyle('components_PublicTripBlogPage_33', {  }, _styleTheme)}>
                 <BlogRichTextView html={item.body || ''} />
                 {renderPostReactions(item)}
+                {item.placeName && viewer?.canSavePlaces && sessionToken ? (
+                  <SaveToTripButton testID={`public-blog-save-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }} placeName={item.placeName} source={{ itemId: item.id }} />
+                ) : null}
               </View>
             );
           }
@@ -741,6 +727,20 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           <Text style={themeStyle('components_PublicTripBlogPage_46', { displayFontItalic: displayFontItalic }, _styleTheme)}>{blog.subtitle}</Text>
         ) : null}
         {metaLine ? <Text testID="public-blog-meta" style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{metaLine}</Text> : null}
+        {travelers.length ? (
+          <View testID="public-blog-travelers" style={themeStyle('components_PublicTripBlogPage_travelers_1', {}, _styleTheme)}>
+            {travelers.map((traveler) => (
+              <View key={traveler.handle} style={themeStyle('components_PublicTripBlogPage_travelers_2', {}, _styleTheme)}>
+                <Pressable accessibilityRole="link" accessibilityLabel={`${traveler.displayName}'s profile`} testID={`public-blog-traveler-${traveler.handle}`}
+                  onPress={() => { if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(publicProfilePath(traveler.handle)); }}>
+                  <Text style={themeStyle('components_PublicTripBlogPage_travelers_3', {}, _styleTheme)}>{traveler.displayName}</Text>
+                </Pressable>
+                <FollowButton testID={`public-blog-follow-${traveler.handle}`} backendUrl={backendUrl} handle={traveler.handle} displayName={traveler.displayName}
+                  following={traveler.following} isSelf={traveler.isSelf} token={sessionToken} />
+              </View>
+            ))}
+          </View>
+        ) : null}
         {blog.introduction ? (
           <Text style={themeStyle('components_PublicTripBlogPage_47', { bodyDisplayFont: bodyDisplayFont }, _styleTheme)}>{blog.introduction}</Text>
         ) : null}

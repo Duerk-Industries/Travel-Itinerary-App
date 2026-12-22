@@ -22,6 +22,8 @@ import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { uploadBlogFiles, type PickedMediaFile } from '../utils/blogUpload';
 import { formatDateLong } from '../utils/formatDateLong';
+import BlogAudiencePicker from './BlogAudiencePicker';
+import { DEFAULT_BLOG_AUDIENCE, type AudienceList } from '../tabs/audienceLists';
 
 type Ctx = { backendUrl: string; headers: Record<string, string>; tripId: string };
 
@@ -34,8 +36,10 @@ type Props = {
   // can't place by capture date default to that day instead of blocking commit.
   defaultDayDate?: string;
   defaultTags?: string[];
+  /** The author's audience lists. Omitted while choosing an audience is switched off. */
+  audienceLists?: AudienceList[] | null;
   onClose: () => void;
-  onCommitted: (summary: { succeeded: number; failed: number; quotaBlocked: boolean }) => void;
+  onCommitted: (summary: { succeeded: number; failed: number; quotaBlocked: boolean; tripId?: string; photoAssetIds?: string[] }) => void;
   styles: any;
   theme?: any;
   textColor?: string;
@@ -49,7 +53,7 @@ const MB = 1024 * 1024;
 const mb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 
 const PhotoFirstComposer: React.FC<Props> = ({
-  visible, files, dayDates, context, defaultDayDate, defaultTags = [], onClose, onCommitted,
+  visible, files, dayDates, context, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
   styles, theme: _providedTheme, textColor: _textColorOverride, mutedColor: _mutedColorOverride, borderColor: _borderColorOverride,
   backgroundColor: _backgroundColorOverride, testID = 'photo-composer',
 }) => {
@@ -71,6 +75,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [headroom, setHeadroom] = useState<{ availableBytes: number; entitlementActive: boolean } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [audience, setAudience] = useState(DEFAULT_BLOG_AUDIENCE);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   // The full trip day list from the grouping response — so a photo can be placed on ANY trip
   // day, not just the ones the blog tab has paged in (the `dayDates` prop). Falls back to the prop.
@@ -82,6 +87,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setPhase('grouping');
     setMessage(null);
     setRemoved(new Set());
+    setAudience(DEFAULT_BLOG_AUDIENCE);
     let cancelled = false;
     (async () => {
       try {
@@ -155,6 +161,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
       if (!day) continue;
       byDay.set(day, [...(byDay.get(day) ?? []), file]);
     }
+    const photoAssetIds: string[] = [];
     let succeeded = 0;
     let failed = 0;
     let quotaBlocked = false;
@@ -163,8 +170,10 @@ const PhotoFirstComposer: React.FC<Props> = ({
     for (const [dayDate, group] of byDay) {
       const result = await uploadBlogFiles(context, dayDate, group, {
         tags: defaultTags,
+        ...(audienceLists ? { audience } : {}),
         onProgress: (current) => setProgress({ current: done + current, total: included.length }),
       });
+      photoAssetIds.push(...(result.assets ?? []).filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id));
       succeeded += result.succeeded;
       failed += result.failed;
       errors.push(...result.errors);
@@ -177,10 +186,10 @@ const PhotoFirstComposer: React.FC<Props> = ({
     if (failed > 0 && !quotaBlocked) {
       setMessage(errors[0] || `${failed} photo${failed === 1 ? '' : 's'} failed to upload.`);
       setPhase('ready');
-      if (succeeded > 0) onCommitted({ succeeded, failed: 0, quotaBlocked: false });
+      if (succeeded > 0) onCommitted({ succeeded, failed: 0, quotaBlocked: false, tripId: context.tripId, photoAssetIds });
       return;
     }
-    onCommitted({ succeeded, failed, quotaBlocked });
+    onCommitted({ succeeded, failed, quotaBlocked, tripId: context.tripId, photoAssetIds });
   };
 
   const dayChips = (clientId: string) => (
@@ -289,6 +298,9 @@ const PhotoFirstComposer: React.FC<Props> = ({
                 ))}
               </ScrollView>
 
+              {audienceLists ? (
+                <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists} disabled={phase === 'committing'} theme={theme} />
+              ) : null}
               {message ? (
                 <Text testID={`${testID}-error`} style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>{message}</Text>
               ) : null}

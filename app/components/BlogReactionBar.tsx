@@ -10,7 +10,7 @@ import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { BLOG_REACTION_EMOJIS, type BlogEngagementSummary, type BlogEngagementTargetKind, type BlogReactionEmoji } from '../utils/useBlogEngagement';
 
-const EMOJI_GLYPH: Record<BlogReactionEmoji, string> = {
+export const EMOJI_GLYPH: Record<BlogReactionEmoji, string> = {
   heart: '❤️', laugh: '😂', wow: '😮', fire: '🔥', clap: '👏', thanks: '🙏',
 };
 

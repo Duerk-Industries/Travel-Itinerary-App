@@ -16,6 +16,7 @@ import PackingListTable from '../components/PackingListTable';
 import { AiOperationsSection } from '../components/admin/aiOps/AiOperationsSection';
 import { AnalyticsSection } from '../components/admin/AnalyticsSection';
 import { PrivacyRequestsSection } from '../components/admin/PrivacyRequestsSection';
+import { ReportsSection } from '../components/admin/ReportsSection';
 import { TripTemplatesSection } from '../components/admin/TripTemplatesSection';
 import type { AiOpsSection } from '../components/admin/aiOps/types';
 export type { AiOpsSection } from '../components/admin/aiOps/types';
@@ -24,7 +25,7 @@ export type { AiOpsSection } from '../components/admin/aiOps/types';
 // Types
 // ---------------------------------------------------------------------------
 
-type AdminSection = 'overview' | 'users' | 'user-detail' | 'tiers' | 'features' | 'ai-ops' | 'packing-defaults' | 'user-data' | 'audit-log' | 'ingestion' | 'api-limits' | 'cost-estimate' | 'metrics' | 'billing' | 'analytics' | 'privacy-requests' | 'trip-templates' | 'email-signups';
+type AdminSection = 'overview' | 'users' | 'user-detail' | 'tiers' | 'features' | 'ai-ops' | 'packing-defaults' | 'user-data' | 'audit-log' | 'ingestion' | 'api-limits' | 'cost-estimate' | 'metrics' | 'billing' | 'analytics' | 'privacy-requests' | 'reports' | 'trip-templates' | 'email-signups';
 
 type CacheRatioRow = { namespace: string; hits: number; misses: number; total: number; hitRate: number };
 type MetricsSnapshot = {
@@ -288,6 +289,7 @@ const OverviewSection: React.FC<{ onNav: (s: AdminSection) => void } & ThemedSec
         { label: 'Metrics', section: 'metrics' as AdminSection, desc: 'In-process counters and cache hit rates' },
         { label: 'Analytics', section: 'analytics' as AdminSection, desc: 'Feature adoption, cost, reliability, platform mix and trip-phase engagement (consenting users)' },
         { label: 'Privacy Requests', section: 'privacy-requests' as AdminSection, desc: 'Rights requests with statutory due dates, and account/analytics erasure jobs' },
+        { label: 'Reports', section: 'reports' as AdminSection, desc: 'Reported comments, posts, photos and people: hide, remove, dismiss, or suspend posting' },
         { label: 'Itinerary Templates', section: 'trip-templates' as AdminSection, desc: 'Download LLM instructions, import sample itineraries, and update the live templates' },
         { label: 'Email Signups', section: 'email-signups' as AdminSection, desc: 'People who asked for trip tips and launch news on the homepage; export as CSV' },
       ] as { label: string; section: AdminSection; desc: string }[]
@@ -3708,6 +3710,8 @@ const AdminTab: React.FC<AdminTabProps> = ({
         return <AnalyticsSection backendUrl={backendUrl} headers={headers} theme={theme} />;
       case 'privacy-requests':
         return <PrivacyRequestsSection backendUrl={backendUrl} headers={headers} theme={theme} />;
+      case 'reports':
+        return <ReportsSection backendUrl={backendUrl} headers={headers} theme={theme} />;
       case 'trip-templates':
         return <TripTemplatesSection backendUrl={backendUrl} headers={headers} theme={theme} />;
       case 'email-signups':
@@ -3737,6 +3741,7 @@ const AdminTab: React.FC<AdminTabProps> = ({
     metrics: 'Metrics',
     analytics: 'Analytics',
     'privacy-requests': 'Privacy Requests',
+    reports: 'Reports',
     'trip-templates': 'Itinerary Templates',
     'email-signups': 'Email Signups',
     billing: 'Billing',

@@ -25,6 +25,8 @@ export interface ResolvedEngagementTarget {
   // the audience of engagement already attached to it (architecture §4.1: audience is frozen at
   // creation time, so existing rows may differ from this value).
   effectiveAudience: BlogAudience;
+  // Who wrote the item or uploaded the photo; null for a day. Used by blocking and reporting.
+  authorUserId?: string | null;
 }
 
 export interface ResolvedComment {

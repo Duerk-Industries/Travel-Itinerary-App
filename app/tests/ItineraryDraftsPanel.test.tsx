@@ -1,15 +1,15 @@
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
-import { fetchDrafts, importDraftJson, type DraftSummary } from '../tabs/itineraryDrafts';
+import { fetchDrafts, type DraftSummary } from '../tabs/itineraryDrafts';
 
-jest.mock('../tabs/itineraryDrafts', () => ({ fetchDrafts: jest.fn(), importDraftJson: jest.fn() }));
+jest.mock('../tabs/itineraryDrafts', () => ({ fetchDrafts: jest.fn() }));
 jest.mock('../utils/socket', () => ({ getSocket: () => { throw new Error('offline'); }, SERVER_EVENTS: {} }));
 jest.mock('../components/DailyTripReview', () => () => null);
 jest.mock('../components/KeyboardAwareModal', () => ({ visible, children }: { visible: boolean; children: React.ReactNode }) => visible ? children : null);
 jest.mock('../components/ItineraryDraftReview', () => {
   const { Text } = require('react-native');
-  return { __esModule: true, default: ({ onClose }: { onClose: () => void }) => <Text testID="close-review" onPress={onClose}>Close review</Text> };
+  return { __esModule: true, default: ({ onClose, onTripChanged }: { onClose: () => void; onTripChanged: () => void }) => <><Text testID="apply-reviewed-draft" onPress={onTripChanged}>Apply</Text><Text testID="close-review" onPress={onClose}>Close review</Text></> };
 });
 const props = { backendUrl: 'https://api.test', headers: {}, tripId: 't1', currentUserId: 'u1', onTripChanged: jest.fn() };
 const draft = (id: string, status: DraftSummary['status']): DraftSummary => ({
@@ -17,7 +17,7 @@ const draft = (id: string, status: DraftSummary['status']): DraftSummary => ({
   forkedFrom: null, latestRevision: 1, createdBy: 'u1', createdAt: '', updatedAt: '', sharedAt: null,
 });
 const fetchMock = jest.mocked(fetchDrafts);
-beforeEach(() => { fetchMock.mockReset(); jest.mocked(importDraftJson).mockReset(); });
+beforeEach(() => { fetchMock.mockReset(); });
 
 it('shows pending drafts and hides completed drafts from the banner', async () => {
   fetchMock.mockResolvedValue([draft('pending', 'partially_applied'), draft('done', 'applied')]);
@@ -69,16 +69,31 @@ it('ignores old responses and removes open private reviews on an account/trip sw
   expect(view.queryByTestId('itinerary-draft-open-new-account')).toBeNull();
 });
 
-it('prevents duplicate imports while a request is pending', async () => {
-  fetchMock.mockResolvedValue([]);
-  jest.mocked(importDraftJson).mockImplementation(() => new Promise(() => {}));
+it('has no JSON importer or daily-review settings in the normal itinerary panel', async () => {
+  fetchMock.mockResolvedValue([draft('pending', 'open')]);
   const view = render(<ItineraryDraftsPanel {...props} />);
-  fireEvent.press(view.getByTestId('itinerary-draft-import-open'));
-  fireEvent.changeText(view.getByTestId('itinerary-draft-import-text'), '{}');
-  fireEvent.press(view.getByTestId('itinerary-draft-import-submit'));
-  fireEvent.press(view.getByTestId('itinerary-draft-import-submit'));
-  expect(importDraftJson).toHaveBeenCalledTimes(1);
-  expect(view.getByText('Creating draft…')).toBeTruthy();
+  await view.findByTestId('itinerary-draft-open-pending');
+  expect(view.queryByTestId('itinerary-draft-import-open')).toBeNull();
+  expect(view.queryByText(/JSON/)).toBeNull();
+  expect(view.queryByTestId('daily-trip-review')).toBeNull();
+});
+
+it('hides applied drafts immediately after applying, while keeping the review open', async () => {
+  fetchMock.mockResolvedValueOnce([draft('plan', 'open')]).mockResolvedValue([draft('plan', 'applied')]);
+  const view = render(<ItineraryDraftsPanel {...props} />);
+  fireEvent.press(await view.findByTestId('itinerary-draft-open-plan'));
+  fireEvent.press(view.getByTestId('apply-reviewed-draft'));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(view.queryByTestId('itinerary-drafts-banner')).toBeNull());
+  expect(view.getByTestId('close-review')).toBeTruthy();
+  expect(props.onTripChanged).toHaveBeenCalled();
+});
+
+it('renders no inline section for already applied drafts in the full itinerary', async () => {
+  fetchMock.mockResolvedValue([draft('done', 'applied'), draft('old', 'discarded')]);
+  const view = render(<ItineraryDraftsPanel {...props} />);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  expect(view.queryByTestId('itinerary-drafts-panel')).toBeNull();
 });
 
 it('does not request drafts for a read-only trip', () => {

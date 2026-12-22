@@ -1,3 +1,6 @@
+import { isSaveToTripEnabled } from '../services/savedPlaceService';
+import { placeNameOf } from '../blog/placeName';
+import { attachPublicBlogMainPicture } from '../services/blogMainPictureService';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { readBlogMaps } from '../services/blogMapService';
 import { Router } from 'express';
@@ -13,6 +16,8 @@ import { clearPublicReaction, getPublicVisitorReactions, setPublicReaction } fro
 import { createBlogReadUrl, blogRenditionKey } from '../services/blogStorageClient';
 import { verifyCurrentToken } from '../auth';
 import { isFollowerCommentingEnabled, resolveActorMembership } from '../services/blogEngagementService';
+import { listPublicTravelers } from '../services/blogFollowService';
+import { optionalViewerId } from './blogFollowRoutes';
 
 const router = Router();
 router.use('/:username/:tripSlug', async (req, res, next) => {
@@ -300,16 +305,18 @@ router.get('/:username/:tripSlug/viewer', async (req, res) => {
       ? await resolvePublicTripIdFirebase(String(req.params.username), String(req.params.tripSlug))
       : await resolvePublicTripIdPostgres(String(req.params.username), String(req.params.tripSlug));
     if (!resolved) return res.status(404).json({ error: 'Public blog not found' });
+    const saving = (await isSaveToTripEnabled()) ? { canSavePlaces: true } : {};
     let role: 'traveler' | 'follower';
     try {
       role = await resolveActorMembership(resolved.tripId, userId);
     } catch {
-      return res.json({ signedIn: true, role: null });
+      return res.json({ signedIn: true, role: null, ...saving });
     }
     const commentsOn = (await isFeatureEnabled('trip_blog_social_layer')) && (await isFeatureEnabled('trip_blog_comments'));
     const canComment = commentsOn && (role === 'traveler' || (await isFollowerCommentingEnabled(resolved.tripId)));
     return res.json({
       signedIn: true,
+      ...saving,
       role,
       tripId: resolved.tripId,
       canComment,
@@ -318,6 +325,24 @@ router.get('/:username/:tripSlug/viewer', async (req, res) => {
     });
   } catch {
     return res.json({ signedIn: true, role: null });
+  }
+});
+
+// The travellers on a public trip blog, each with a Follow button (step 3 of
+// docs/social-feed-and-stories-plan.md, decisions 1 and 2). Empty while blog_following is off.
+// The router middleware above has already checked that this blog is public.
+router.get('/:username/:tripSlug/travelers', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    await reserveHttpRateLimitOrThrow({ name: 'blog_public_travelers', identity: `ip:${clientIp(req)}`, limit: 30, windowMs: 60_000 });
+    const resolved = getCurrentDbProvider() === 'firebase'
+      ? await resolvePublicTripIdFirebase(String(req.params.username), String(req.params.tripSlug))
+      : await resolvePublicTripIdPostgres(String(req.params.username), String(req.params.tripSlug));
+    if (!resolved) return res.status(404).json({ error: 'Public blog not found' });
+    return res.json({ travelers: await listPublicTravelers(resolved.tripId, await optionalViewerId(req)) });
+  } catch (error) {
+    if (error instanceof HttpRateLimitExceededError) return res.status(429).json({ error: 'Please try again shortly' });
+    return res.status(503).json({ error: 'Travelers are unavailable' });
   }
 });
 
@@ -351,10 +376,12 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
   const items = await queryBlog<any>(
     `SELECT i.id, i.blog_day_id, i.kind_key, i.schema_version, i.audience, i.sort_key, t.body, t.language_tag,
             a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.object_key, a.uploader_user_id,
-            p.payload ->> 'caption' AS gallery_caption
+            p.payload ->> 'caption' AS gallery_caption,
+            sl.source_type, sl.source_snapshot ->> 'activity' AS place_name, sl.source_snapshot ->> 'kind' AS place_kind
      FROM blog_items i
      LEFT JOIN blog_text_contents t ON t.item_id = i.id
      LEFT JOIN blog_item_payloads p ON p.item_id = i.id
+     LEFT JOIN blog_item_source_links sl ON sl.item_id = i.id
      LEFT JOIN blog_item_assets ia ON ia.item_id = i.id
      LEFT JOIN blog_media_assets a ON a.id = ia.asset_id AND a.state = 'ready' AND a.moderation_state <> 'blocked'
      WHERE i.trip_id = $1 AND i.deleted_at IS NULL AND i.audience = 'public'
@@ -368,7 +395,8 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
     const base = { id: item.id, kindKey: item.kind_key, schemaVersion: item.schema_version, audience: item.audience, sortKey: item.sort_key };
     const asset = item.asset_id ? { assetId: item.asset_id, mediaKind: item.media_kind_key, caption: item.caption, altText: item.alt_text, objectKey: item.object_key, uploaderUserId: item.uploader_user_id } : null;
     if (item.kind_key === 'core.text') {
-      list.push({ ...base, body: item.body ?? '', languageTag: item.language_tag ?? null });
+      list.push({ ...base, body: item.body ?? '', languageTag: item.language_tag ?? null,
+        placeName: item.place_kind === 'place' ? placeNameOf({ sourceType: item.source_type, placeName: item.place_name, body: item.body }) : null });
     } else if (item.kind_key === 'core.gallery') {
       // A gallery is one post holding several photos, one row per photo here.
       let gallery = galleries.get(String(item.id));
@@ -387,7 +415,7 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
   const responseDays = days.rows.map((d) => ({ localDate: new Date(d.local_date).toISOString().slice(0, 10), headline: d.headline, summary: d.summary, items: byDay.get(String(d.id)) ?? [] }));
   const tripPhotos = (byDay.get('null') ?? []).filter((item) => item.mediaKind === 'photo').reverse();
   await attachPublicMediaUrls([...responseDays, { items: tripPhotos }]);
-  return { tripPhotos, title: meta.title, subtitle: meta.subtitle, introduction: meta.introduction, contentRevision: Number(meta.contentRevision ?? 0), visibilityEpoch: Number(meta.visibilityEpoch ?? 0), days: responseDays };
+  return attachPublicBlogMainPicture(tripId, { tripPhotos, title: meta.title, subtitle: meta.subtitle, introduction: meta.introduction, contentRevision: Number(meta.contentRevision ?? 0), visibilityEpoch: Number(meta.visibilityEpoch ?? 0), days: responseDays });
 };
 
 /** The document the public would see, for a traveler previewing before (or after) publication. */
@@ -396,7 +424,7 @@ export const loadPublicBlogDocument = async (tripId: string): Promise<any | null
     const blog = await loadPublicBlogDocumentFirebase(tripId);
     if (!blog) return null;
     await attachPublicMediaUrls([...blog.days, { items: blog.tripPhotos ?? [] }]);
-    return blog;
+    return attachPublicBlogMainPicture(tripId, blog);
   }
   const [blog, trip] = await Promise.all([
     queryBlog<any>('SELECT title, subtitle, introduction, content_revision, visibility_epoch FROM trip_blogs WHERE trip_id = $1 LIMIT 1', [tripId]),
@@ -431,7 +459,9 @@ router.get('/:username/:tripSlug', async (req, res) => {
     await attachPublicMediaUrls([...blog.days, { items: blog.tripPhotos ?? [] }]);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Robots-Tag', blog.indexingEnabled ? 'index,follow' : 'noindex');
-    return res.json(blog);
+    const resolved = await resolvePublicTripIdFirebase(String(req.params.username), String(req.params.tripSlug));
+    if (!resolved) return res.status(404).json({ error: 'Public blog not found' });
+    return res.json(await attachPublicBlogMainPicture(resolved.tripId, blog));
   }
   const alias = await queryBlog<any>(`SELECT a.trip_id, a.username_slug, a.trip_slug, b.title, b.subtitle, b.introduction, b.content_revision, b.visibility_epoch, b.indexing_enabled FROM blog_public_aliases a JOIN trip_blogs b ON b.trip_id = a.trip_id WHERE a.username_slug = $1 AND a.trip_slug = $2 AND (a.redirect_until IS NULL OR a.redirect_until > NOW()::timestamp) ORDER BY a.canonical DESC LIMIT 1`, [String(req.params.username).toLowerCase(), String(req.params.tripSlug).toLowerCase()]);
   if (!alias.rows[0]) return res.status(404).json({ error: 'Public blog not found' });

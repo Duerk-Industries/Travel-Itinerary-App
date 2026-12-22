@@ -19,6 +19,7 @@ const PAGE_FEATURES: Record<string, { feature: AnalyticsFeature; tripScoped: boo
   packing: { feature: 'packing', tripScoped: true },
   ingest: { feature: 'imports', tripScoped: true },
   blog: { feature: 'blog', tripScoped: true },
+  feed: { feature: 'blog', tripScoped: false },
   cost: { feature: 'cost_report', tripScoped: true },
   follow: { feature: 'follow', tripScoped: false },
   following: { feature: 'follow', tripScoped: false },

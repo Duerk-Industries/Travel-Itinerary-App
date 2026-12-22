@@ -1,3 +1,5 @@
+import type { BlogViewer } from './viewerAccess';
+import { homeFeedRepository, noteItemChanged, noteMediaAdded, noteTextAdded } from './dayActivity';
 import { getCurrentDbProvider } from '../db';
 import * as firebase from './firebaseRepository';
 import * as postgres from './postgresRepository';
@@ -5,6 +7,9 @@ import * as postgresMedia from './postgresMediaRepository';
 import * as firebaseMedia from './firebaseMediaRepository';
 
 export interface BlogRepository {
+  getMainPicture: typeof postgres.getMainPicture;
+  setMainPicture: typeof postgres.setMainPicture;
+  getFollowerUserIds: typeof postgres.getFollowerUserIds;
   getBlog: typeof postgres.getBlog;
   getBlogCapabilities: typeof postgres.getBlogCapabilities;
   createBlogTextItem: typeof postgres.createBlogTextItem;
@@ -12,6 +17,9 @@ export interface BlogRepository {
   getGalleryItemsMeta: typeof postgres.getGalleryItemsMeta;
   updateBlogTextItem: typeof postgres.updateBlogTextItem;
   deleteBlogItem: typeof postgres.deleteBlogItem;
+  getItemAccess: typeof postgres.getItemAccess;
+  setItemAudience: typeof postgres.setItemAudience;
+  getItemForModeration: typeof postgres.getItemForModeration;
   setDayCover: typeof postgres.setDayCover;
   setDayCoverIfUnset: typeof postgres.setDayCoverIfUnset;
   updateBlogDayMeta: typeof postgres.updateBlogDayMeta;
@@ -21,9 +29,56 @@ export interface BlogRepository {
   getPublicPath: (tripId: string) => Promise<string | null>;
   isBlogPublic: (tripId: string) => Promise<boolean>;
   createModalityItem: (userId: string, tripId: string, kindKey: string, schemaVersion: number, audience: string, payload: any, dayDate: string) => Promise<{ itemId: string; payload: any }>;
-  searchBlog: (tripId: string, query: string, audiences: string[], options?: { cursor?: string | null; limit?: number; scanLimit?: number }) => Promise<any[]>;
+  searchBlog: (tripId: string, query: string, viewer: BlogViewer, options?: { cursor?: string | null; limit?: number; scanLimit?: number }) => Promise<any[]>;
   syncItineraryToBlog: typeof postgres.syncItineraryToBlog;
 }
 
-export const blogRepository = (): BlogRepository => getCurrentDbProvider() === 'firebase' ? (firebase as unknown as BlogRepository) : (postgres as unknown as BlogRepository);
-export const blogMediaRepository = (): typeof postgresMedia => getCurrentDbProvider() === 'firebase' ? (firebaseMedia as unknown as typeof postgresMedia) : postgresMedia;
+// The writes that add, remove or re-target a post also update the dates the Home feed sorts by, here
+// rather than in each adapter or route (dayActivity.ts).
+const withActivity = (repository: BlogRepository): BlogRepository => ({
+  ...repository,
+  createBlogTextItem: async (...args) => {
+    const item = await repository.createBlogTextItem(...args);
+    await noteTextAdded(item);
+    return item;
+  },
+  updateBlogTextItem: async (userId, itemId, patch) => {
+    const result = await repository.updateBlogTextItem(userId, itemId, patch);
+    // Rewording a post doesn't move its day. Editing a note copied from the itinerary makes it a post.
+    if (result && !('conflict' in result) && (patch.audience !== undefined || result.sourceType === 'itinerary_detail')) await noteItemChanged(itemId);
+    return result;
+  },
+  deleteBlogItem: async (userId, itemId, ...rest) => {
+    const deleted = await repository.deleteBlogItem(userId, itemId, ...rest);
+    if (deleted) await noteItemChanged(itemId);
+    return deleted;
+  },
+  setItemAudience: async (tripId, itemId, ...rest) => {
+    await repository.setItemAudience(tripId, itemId, ...rest);
+    await noteItemChanged(itemId);
+  },
+});
+
+const mediaWithActivity = (repository: typeof postgresMedia): typeof postgresMedia => ({
+  ...repository,
+  completeUpload: async (...args) => {
+    const asset = await repository.completeUpload(...args);
+    await noteMediaAdded(asset.blogItemId, asset.createdAt);
+    return asset;
+  },
+  deleteMediaAsset: async (userId, assetId) => {
+    // Looked up first: Postgres drops the link between a photo and its post.
+    const itemId = await homeFeedRepository().getAssetItemId(assetId).catch(() => null);
+    const result = await repository.deleteMediaAsset(userId, assetId);
+    if (result.deleted) await noteItemChanged(itemId);
+    return result;
+  },
+  setAssetModerationState: async (assetId, state) => {
+    const tripId = await repository.setAssetModerationState(assetId, state);
+    if (tripId) await noteItemChanged(await homeFeedRepository().getAssetItemId(assetId).catch(() => null));
+    return tripId;
+  },
+});
+
+export const blogRepository = (): BlogRepository => withActivity(getCurrentDbProvider() === 'firebase' ? (firebase as unknown as BlogRepository) : (postgres as unknown as BlogRepository));
+export const blogMediaRepository = (): typeof postgresMedia => mediaWithActivity(getCurrentDbProvider() === 'firebase' ? (firebaseMedia as unknown as typeof postgresMedia) : postgresMedia);

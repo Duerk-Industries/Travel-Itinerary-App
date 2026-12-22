@@ -1,5 +1,6 @@
+import type { BlogPhotoFocus } from '../server/src/types';
 import { areScreenReadsPaused, subscribeScreenReadResume } from './cache/screenSession';
-import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
+import { consumeReturnTo, initialConsentLink, initialAgentPageLink, initialDraftReviewLink, parsePublicBlogPath, parsePublicProfilePath, takePublicPageReturnPath, type AgentPageLink, type ConsentLink, type DraftReviewLink } from './utils/appRoutes';
 import { OAuthConsentTab } from './tabs/oauthConsent';
 import { ShareRequestReview, TripAssistantAccess } from './tabs/agentAccess';
 import ScreenCacheStatus from './cache/ScreenCacheStatus';
@@ -120,6 +121,7 @@ const ADD_OPTION_PAGE: Record<AddOptionKey, Page> = {
 };
 import { FloatingInsetContext } from './contexts/FloatingInsetContext';
 import { nextFirstSignInDialog } from './utils/firstSignInDialogs';
+import HomeFeedTab from './tabs/homeFeed';
 import { FOLLOWED_TRIP_HIDDEN_PAGES, shouldAllowPageChange, shouldDisableTab } from './utils/wizardGuard';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -213,6 +215,7 @@ import LodgingTab from './tabs/LodgingTab';
 import TripBlogTab from './tabs/tripBlog';
 import ActivityRecapDialog, { type ActivityRecapTarget } from './components/ActivityRecapDialog';
 import PublicTripBlogPage from './components/PublicTripBlogPage';
+import PublicProfilePage from './components/PublicProfilePage';
 const AdminTab = lazy(() => import('./tabs/AdminTab'));
 import PresenceAvatarsContainer from './components/PresenceAvatarsContainer';
 import LazyTabFallback from './components/LazyTabFallback';
@@ -272,6 +275,7 @@ const formatMemberName = (member: GroupMemberOption): string => {
 type Page =
   | 'all-trips'
   | 'home'
+  | 'feed'
   | 'overview'
   | 'blog'
   | 'flights'
@@ -684,7 +688,12 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const connection = useConnectionState();
   const offlineReadOnly = offlineMode || connection.status === 'offline';
   // userEmail / userId / userRole are owned by useAuthSession (declared above).
-  const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(null);
+  const [blogPhotoFocus, setBlogPhotoFocus] = useState<(Omit<BlogPhotoFocus, 'assetId'> & { assetId: string | null }) | null>(null);
+  const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+    const id = new URLSearchParams(window.location.search).get('notificationId');
+    return id && /^[A-Za-z0-9_-]{8,100}$/.test(id) ? id : null;
+  });
   const [chatNotificationRequest, setChatNotificationRequest] = useState<{ tripId: string; key: number } | null>(null);
   const [shareTripModalOpen, setShareTripModalOpen] = useState(false);
   const [draftHistoryOpen, setDraftHistoryOpen] = useState(false);
@@ -770,6 +779,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   // not doing anything. Default to `true` (not `false` like the others) so a slow first fetch
   // doesn't make reactions/checklist toggling look broken for the common case where the flag is
   // actually on — matches each flag's own fail-open default at the real API gate.
+  const [featureHomeFeed, setFeatureHomeFeed] = useState(false);
   const [featureItineraryReactions, setFeatureItineraryReactions] = useState(true);
   const [featureItineraryItemKinds, setFeatureItineraryItemKinds] = useState(true);
   const [featureItineraryDocumentImport, setFeatureItineraryDocumentImport] = useState(false);
@@ -802,6 +812,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           setFeatureTapToEditTables(Boolean(data.featureTapToEditTables));
           setFeatureCoverPhotoFallbackV2(Boolean(data.featureCoverPhotoFallbackV2));
           setFeatureQuickStartTripWizard(Boolean(data.featureQuickStartTripWizard));
+          setFeatureHomeFeed(Boolean(data.featureHomeFeed));
           setFeatureItineraryReactions(Boolean(data.featureItineraryReactions));
           setFeatureItineraryItemKinds(Boolean(data.featureItineraryItemKinds));
           setFeatureItineraryDocumentImport(Boolean(data.featureItineraryDocumentImport));
@@ -2801,6 +2812,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
   }, [pendingDraftLink, userToken]);
 
+  // Signed in after "Sign in to follow" on a public profile or trip blog: go back to that page.
+  useEffect(() => {
+    if (!userToken || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const path = takePublicPageReturnPath();
+    if (path) window.location.assign(path);
+  }, [userToken]);
+
   useEffect(
     // Any request the server refuses for a missing date of birth opens the prompt right away,
     // even if it lands before the status check below has answered.
@@ -3684,7 +3702,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
             <View style={[styles.topRight, isNarrowLayout && !showBottomTabs && styles.topRightNarrow, showBottomTabs && styles.topBarActionsPhone]}>
               <OfflineSaveButton controller={offlineSave} theme={theme} />
               {!offlineReadOnly && <NotificationInbox backendUrl={backendUrl} token={userToken} openNotificationId={pendingNotificationId} onOpenHandled={() => setPendingNotificationId(null)} onOpen={target => {
-                if (target.tripId) setActiveTripId(target.tripId);
+                if (target.tripId) { setActiveTripId(target.tripId); setSelectedFollowedTripId(followedTripById.has(target.tripId) ? target.tripId : null); }
+                if (target.blogPhoto) setBlogPhotoFocus(target.blogPhoto);
                 if (target.openChat && target.tripId) setChatNotificationRequest({ tripId: target.tripId, key: Date.now() });
                 if (target.draftId && target.tripId) setOpenDraftLink({ tripId: target.tripId, draftId: target.draftId, revision: null });
                 requestPageChange(target.page);
@@ -3816,6 +3835,23 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   disabledPages={disabledPages}
                   hiddenPages={hiddenPages}
                   featureCoverPhotoFallbackV2={featureCoverPhotoFallbackV2}
+                  showFeed={featureHomeFeed}
+                />
+              )
+            : null}
+
+          {activePage === 'feed' && featureHomeFeed
+            ? renderBoundedPage(
+                <HomeFeedTab
+                  backendUrl={backendUrl}
+                  headers={headers}
+                  readOnly={offlineReadOnly}
+                  onOpenTripDay={(tripId, dayDate) => {
+                    setActiveTripId(tripId);
+                    setSelectedFollowedTripId(followedTripById.has(tripId) ? tripId : null);
+                    setBlogPhotoFocus({ tripId, dayDate, assetId: null });
+                    requestPageChange('blog');
+                  }}
                 />
               )
             : null}
@@ -3832,6 +3868,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           {activePage === 'blog'
             ? renderBoundedPage(
                 <TripBlogTab
+                  focusPhoto={blogPhotoFocus?.tripId === activeTripId ? blogPhotoFocus : null}
+                  onPhotoFocusHandled={() => setBlogPhotoFocus(null)}
                   backendUrl={backendUrl}
                   headers={headers}
                   activeTripId={activeTripId}
@@ -5100,11 +5138,23 @@ const App: React.FC = () => {
     () => (Platform.OS === 'web' && typeof window !== 'undefined' ? parsePublicBlogPath(window.location.pathname) : null),
     []
   );
+  const publicProfileParams = useMemo(
+    () => (Platform.OS === 'web' && typeof window !== 'undefined' ? parsePublicProfilePath(window.location.pathname) : null),
+    []
+  );
 
   if (publicBlogParams) {
     return (
       <RootErrorBoundary>
         <PublicTripBlogPage username={publicBlogParams.username} tripSlug={publicBlogParams.tripSlug} />
+      </RootErrorBoundary>
+    );
+  }
+
+  if (publicProfileParams) {
+    return (
+      <RootErrorBoundary>
+        <PublicProfilePage handle={publicProfileParams.handle} />
       </RootErrorBoundary>
     );
   }

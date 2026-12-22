@@ -1,3 +1,4 @@
+import type { BlogAudienceChoice } from '../tabs/audienceLists';
 import { readAsync, removeAsync, writeAsync } from './persistentStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { canAccessWebStorage } from './persistentStorage';
@@ -8,6 +9,8 @@ export type OfflineBlogEntry = {
   tripId: string;
   dayDate: string;
   body: string;
+  /** Who the author chose to show it to; missing means the default (everyone). */
+  audience?: BlogAudienceChoice;
   createdAt: string;
   attempts: number;
 };

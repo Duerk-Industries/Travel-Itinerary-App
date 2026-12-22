@@ -1,6 +1,8 @@
 import { BlogMediaAsset } from './mediaTypes';
 
-export type BlogAudience = 'travelers' | 'followers' | 'public';
+// 'lists' is internal: some of the author's Trip Followers, chosen by named list (see viewerAccess.ts).
+// Clients send and receive 'followers' plus audienceListIds instead.
+export type BlogAudience = 'travelers' | 'followers' | 'public' | 'lists';
 
 export type BlogItemKind =
   | 'core.text'
@@ -32,6 +34,7 @@ export interface BlogTextItem {
   kindKey: 'core.text';
   schemaVersion: number;
   audience: BlogAudience;
+  audienceListIds?: string[];
   sortKey: string;
   authorUserId: string;
   lastEditorUserId: string;
@@ -44,6 +47,8 @@ export interface BlogTextItem {
   sourceType?: 'itinerary_detail' | 'day_starter' | null;
   sourceId?: string | null;
   sourceDetached?: boolean;
+  /** The itinerary stop named in this note, which a reader can save to a trip (placeName.ts). */
+  placeName?: string | null;
 }
 
 export interface BlogGalleryItem {
@@ -54,6 +59,7 @@ export interface BlogGalleryItem {
   kindKey: 'core.gallery';
   schemaVersion: number;
   audience: BlogAudience;
+  audienceListIds?: string[];
   sortKey: string;
   authorUserId: string;
   lastEditorUserId: string;
@@ -144,6 +150,7 @@ export interface BlogTextInput {
   body: string;
   languageTag?: string | null;
   audience?: BlogAudience;
+  audienceListIds?: string[];
   tags?: string[];
   // Phase 5 (A1) — stamped 'day_starter' when this item was accepted from the Day Starter
   // suggestion, so its acceptance rate is measurable (architecture §8's stage-2 rollout gate
@@ -156,6 +163,7 @@ export interface BlogTextPatch {
   body?: string;
   languageTag?: string | null;
   audience?: BlogAudience;
+  audienceListIds?: string[];
   tags?: string[];
   version: number;
 }

@@ -57,7 +57,7 @@ export const writeBlogPrivacyChoice = async (tripId: string, userId: string, cho
 };
 
 const slug = (v: string) => v.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'trip';
-export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisibilityResult, actorUserId: string, now: string): Promise<boolean> => {
+export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisibilityResult, actorUserId: string, now: string, travelerIds: string[] = []): Promise<boolean> => {
   const db = getDb();
   return db.runTransaction(async tx => {
     const ref = db.collection('trip_blogs').doc(tripId);
@@ -80,7 +80,9 @@ export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisi
       if (collisions.docs.some(d => d.data().tripId !== tripId)) tripSlug += `-${tripId.slice(0, 8)}`;
     }
     tx.set(ref, { ...(!blog.exists ? { tripId, title: trip.data()?.name || 'Trip Blog', contentRevision: 0, createdAt: now } : {}),
-      visibilityState: state, visibilityEpoch: epoch, r1VisibilityPublic: evaluation.isPublic, updatedAt: now }, { merge: true });
+      visibilityState: state, visibilityEpoch: epoch, r1VisibilityPublic: evaluation.isPublic, updatedAt: now,
+      // Finds public blogs by traveller for the Home feed. Empty while private; the feed checks again when it reads.
+      publicTravelerIds: evaluation.isPublic ? travelerIds : [] }, { merge: true });
     if (changed || previous === undefined) tx.create(db.collection('blog_visibility_transitions').doc(randomUUID()), { tripId, isPublic: evaluation.isPublic, reasons: evaluation.reasons, occurredAt: now });
     for (const doc of epochs.docs) if (['public', 'pending_consent'].includes(doc.data().state)) tx.update(doc.ref, { state: 'revoked', updatedAt: now });
     if (evaluation.isPublic) {

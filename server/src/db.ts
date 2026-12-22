@@ -361,6 +361,59 @@ export const listChatMentionableUsers = async (...args: Parameters<ReturnType<ty
   adapter().listChatMentionableUsers(...args);
 export const removeTripFollower = async (...args: Parameters<ReturnType<typeof adapter>['removeTripFollower']>) =>
   adapter().removeTripFollower(...args);
+// User safety (docs/social-feed-and-stories-plan.md, step 1)
+export const createBlogFollow = async (...args: Parameters<ReturnType<typeof adapter>['createBlogFollow']>) =>
+  adapter().createBlogFollow(...args);
+export const deleteBlogFollow = async (...args: Parameters<ReturnType<typeof adapter>['deleteBlogFollow']>) =>
+  adapter().deleteBlogFollow(...args);
+export const isBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['isBlogFollowing']>) =>
+  adapter().isBlogFollowing(...args);
+export const countBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['countBlogFollowing']>) =>
+  adapter().countBlogFollowing(...args);
+export const listBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowing']>) =>
+  adapter().listBlogFollowing(...args);
+export const listBlogFollowers = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowers']>) =>
+  adapter().listBlogFollowers(...args);
+export const listAudienceLists = async (...args: Parameters<ReturnType<typeof adapter>['listAudienceLists']>) =>
+  adapter().listAudienceLists(...args);
+export const createAudienceList = async (...args: Parameters<ReturnType<typeof adapter>['createAudienceList']>) =>
+  adapter().createAudienceList(...args);
+export const renameAudienceList = async (...args: Parameters<ReturnType<typeof adapter>['renameAudienceList']>) =>
+  adapter().renameAudienceList(...args);
+export const addAudienceListMember = async (...args: Parameters<ReturnType<typeof adapter>['addAudienceListMember']>) =>
+  adapter().addAudienceListMember(...args);
+export const removeAudienceListMember = async (...args: Parameters<ReturnType<typeof adapter>['removeAudienceListMember']>) =>
+  adapter().removeAudienceListMember(...args);
+export const removeFromAudienceLists = async (...args: Parameters<ReturnType<typeof adapter>['removeFromAudienceLists']>) =>
+  adapter().removeFromAudienceLists(...args);
+export const listAudienceMemberships = async (...args: Parameters<ReturnType<typeof adapter>['listAudienceMemberships']>) =>
+  adapter().listAudienceMemberships(...args);
+export const deleteAudienceList = async (...args: Parameters<ReturnType<typeof adapter>['deleteAudienceList']>) =>
+  adapter().deleteAudienceList(...args);
+export const createUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['createUserBlock']>) =>
+  adapter().createUserBlock(...args);
+export const deleteUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['deleteUserBlock']>) =>
+  adapter().deleteUserBlock(...args);
+export const listUserBlocksBy = async (...args: Parameters<ReturnType<typeof adapter>['listUserBlocksBy']>) =>
+  adapter().listUserBlocksBy(...args);
+export const listBlockRelations = async (...args: Parameters<ReturnType<typeof adapter>['listBlockRelations']>) =>
+  adapter().listBlockRelations(...args);
+export const removeTripFollowsForBlock = async (...args: Parameters<ReturnType<typeof adapter>['removeTripFollowsForBlock']>) =>
+  adapter().removeTripFollowsForBlock(...args);
+export const createContentReport = async (...args: Parameters<ReturnType<typeof adapter>['createContentReport']>) =>
+  adapter().createContentReport(...args);
+export const listContentReports = async (...args: Parameters<ReturnType<typeof adapter>['listContentReports']>) =>
+  adapter().listContentReports(...args);
+export const listContentReportsForTarget = async (...args: Parameters<ReturnType<typeof adapter>['listContentReportsForTarget']>) =>
+  adapter().listContentReportsForTarget(...args);
+export const resolveContentReports = async (...args: Parameters<ReturnType<typeof adapter>['resolveContentReports']>) =>
+  adapter().resolveContentReports(...args);
+export const importLegacyCommentReports = async (...args: Parameters<ReturnType<typeof adapter>['importLegacyCommentReports']>) =>
+  adapter().importLegacyCommentReports(...args);
+export const setUserPostingSuspended = async (...args: Parameters<ReturnType<typeof adapter>['setUserPostingSuspended']>) =>
+  adapter().setUserPostingSuspended(...args);
+export const getUserPostingSuspendedAt = async (...args: Parameters<ReturnType<typeof adapter>['getUserPostingSuspendedAt']>) =>
+  adapter().getUserPostingSuspendedAt(...args);
 export const createTripShareInvite = async (...args: Parameters<ReturnType<typeof adapter>['createTripShareInvite']>) =>
   adapter().createTripShareInvite(...args);
 export const listPendingTripShareInvitesForUser = async (

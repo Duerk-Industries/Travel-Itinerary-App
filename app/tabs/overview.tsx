@@ -112,7 +112,9 @@ import ChecklistInputDialog, { type ChecklistSubmit } from '../components/Checkl
 import ItineraryDocumentImport, { canShowItineraryDocumentImport } from '../components/ItineraryDocumentImport';
 import ItineraryDraftsPanel from '../components/ItineraryDraftsPanel';
 import InlineDraftProposals from '../components/InlineDraftProposals';
-import { AskAssistantPanel, TripAssistantsNotice } from './agentAccess';
+import TripAssistantToolsDialog from '../components/TripAssistantToolsDialog';
+import { useAccountScopeKey } from '../hooks/useAccountScopeKey';
+import type { DraftReviewLink } from '../utils/appRoutes';
 // AsyncStorage is loaded lazily (see getAsyncStorage below) so the day-card
 // cache import doesn't add @react-native-async-storage/async-storage to the
 // module-evaluation graph of every tab that ends up importing this file.
@@ -560,6 +562,11 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
 }) => {
   const _styleTheme = useStyleTheme();
   const scrollClearance = usePageScrollClearance();
+  const assistantScope = useAccountScopeKey(backendUrl, headers.Authorization ?? headers.authorization);
+  const [assistantTool, setAssistantTool] = useState<{ kind: 'access' | 'assistant' | 'daily'; tripId: string; scope: number } | null>(null);
+  const [localDraftLink, setLocalDraftLink] = useState<DraftReviewLink | null>(null);
+  useEffect(() => { setAssistantTool(null); setLocalDraftLink(null); }, [trip?.id, assistantScope]);
+
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const { width: viewportWidth } = useWindowDimensions();
   const isPhoneLayout = viewportWidth < 700;
@@ -1569,12 +1576,15 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   // range, so a previous trip's cards cannot be mistaken for this one's.
   const openedTodayForTrip = useRef<string | null>(null);
   useEffect(() => {
-    if (!trip?.id || !trip.startDate || !trip.endDate || openedTodayForTrip.current === trip.id || !dayCards.length) return;
+    if (!trip?.id) return;
+    const focusKey = `${trip.id}:${trip.startDate ?? ''}:${trip.endDate ?? ''}:${localIsoDate()}`;
+    if (openedTodayForTrip.current === focusKey) return;
+    if (!trip.startDate || !trip.endDate) { openedTodayForTrip.current = focusKey; setSelectedDay(null); return; }
+    if (!dayCards.length) return;
     const matchesRange = dayCards.length === allDates.length && dayCards.every((card, idx) => card.date === allDates[idx]);
     if (!matchesRange) return;
-    openedTodayForTrip.current = trip.id;
-    const today = dayToOpen(dayCards.map((card) => card.date), localIsoDate());
-    if (today) setSelectedDay(today);
+    openedTodayForTrip.current = focusKey;
+    setSelectedDay(dayToOpen(dayCards.map((card) => card.date), localIsoDate()));
   }, [trip?.id, trip?.startDate, trip?.endDate, dayCards, allDates]);
 
   useEffect(() => {
@@ -2824,24 +2834,19 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     ]);
   }, [onRefreshTrips, onFlightDataChanged, onLodgingDataChanged, onTourDataChanged, onCarRentalDataChanged]);
 
-  const renderDraftsPanel = (compact = false) => (trip?.id ? (
-    <>
-    {!compact && !readOnly ? <TripAssistantsNotice backendUrl={backendUrl} headers={headers} styles={styles} tripId={trip.id} /> : null}
-    {featureItineraryDrafts ? renderDrafts(trip, compact) : null}
-    </>
-  ) : null);
+  const assistantToolActions = !readOnly && trip?.id ? [
+    { id: 'itinerary-assistant-access', label: 'AI assistants with access', onSelect: () => setAssistantTool({ kind: 'access', tripId: trip.id, scope: assistantScope }) },
+    { id: 'itinerary-ask-about-trip', label: 'Ask about this trip', onSelect: () => setAssistantTool({ kind: 'assistant', tripId: trip.id, scope: assistantScope }) },
+    ...(featureItineraryDrafts ? [{ id: 'itinerary-daily-trip-review', label: 'Daily trip review', onSelect: () => setAssistantTool({ kind: 'daily', tripId: trip.id, scope: assistantScope }) }] : []),
+  ] : [];
+  const renderAssistantToolsMenu = () => assistantToolActions.length ? <ActionDropdown testID="itinerary-tools-menu" accessibilityLabel="Itinerary menu" styles={styles} actions={[
+    ...assistantToolActions,
+    ...(featureItineraryDrafts && onOpenDraftHistory ? [{ id: 'overview-itinerary-drafts', label: 'Itinerary drafts', onSelect: onOpenDraftHistory }] : []),
+  ]} /> : null;
+  const renderDraftsPanel = (compact = false) => trip?.id && featureItineraryDrafts ? renderDrafts(trip, compact) : null;
 
   const renderDrafts = (trip: Trip, compact: boolean) => (
     <>
-    {!compact ? (
-      <AskAssistantPanel
-        backendUrl={backendUrl}
-        headers={headers}
-        styles={styles}
-        readOnly={readOnly}
-        trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
-      />
-    ) : null}
     {!compact ? ([
       { filter: { kind: 'trip' as const }, heading: 'Suggested trip changes' },
       { filter: { kind: 'day' as const, dayNumber: null, includeUnscheduled: true }, heading: 'Ideas without a day' },
@@ -2868,8 +2873,8 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
       currentUserId={currentUserId}
       readOnly={readOnly}
       compact={compact}
-      openLink={openDraftLink}
-      onOpenLinkHandled={onOpenDraftLinkHandled}
+      openLink={localDraftLink ?? openDraftLink}
+      onOpenLinkHandled={() => { if (localDraftLink) setLocalDraftLink(null); else onOpenDraftLinkHandled?.(); }}
       onTripChanged={() => {
         void refreshAllTripData();
       }}
@@ -3240,6 +3245,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
               scrollEventThrottle={16}
             >
               <Text style={styles.sectionTitle}>My itinerary</Text>
+              {renderAssistantToolsMenu()}
               <Text style={styles.flightTitle}>{trip.name}</Text>
               {renderDayBar(selectedDay)}
               {renderDraftsPanel(true)}
@@ -3267,21 +3273,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
               {!readOnly && visibleMapDate === activeDayCard.date && dayMapPoints.length > 0 && <NearbyPlacesPanel tripId={trip.id} date={activeDayCard.date} backendUrl={backendUrl} headers={headers} destination={trip.destination}
                 center={nearbyAnchor ? { lat: nearbyAnchor.lat!, lng: nearbyAnchor.lng! } : undefined} onAdded={onTourDataChanged} />}
               {!readOnly && !isUnscheduled && <TripsLikeThis tripId={trip.id} date={activeDayCard.date} backendUrl={backendUrl} headers={headers} onAdded={onTourDataChanged} />}
-              {featureItineraryDrafts && trip?.id && !readOnly ? (
-                <AskAssistantPanel
-                  backendUrl={backendUrl}
-                  headers={headers}
-                  styles={styles}
-                  readOnly={readOnly}
-                  compact
-                  trip={{ id: trip.id, name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate }}
-                  day={{
-                    date: isUnscheduled ? null : activeDayCard.date,
-                    dayNumber: activeDayIndex && activeDayIndex > 0 ? activeDayIndex : null,
-                    isToday: !isUnscheduled && activeDayCard.date === localIsoDate(),
-                  }}
-                />
-              ) : null}
+
               {narrativeLines.length ? (
                 <View style={styles.dayNarrativeBox}>
                   {narrativeLines.map((line, idx) => (
@@ -3555,7 +3547,8 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
                   ...(canImportCsv ? [{ id: 'day-plan-import', label: 'Import Table', onSelect: importCsv }] : []),
                   ...(canExportCsv ? [{ id: 'day-plan-export', label: 'Export Table', onSelect: exportCsv }] : []),
                   ...(onGenerateAiItinerary && aiItineraryGenerationAllowed && !readOnly && !aiItineraryPending ? [{ id: 'overview-generate-itinerary', label: 'Generate itinerary', onSelect: () => setConfirmGenerate(true) }] : []),
-                  ...(featureItineraryDrafts && onOpenDraftHistory ? [{ id: 'overview-itinerary-drafts', label: 'Itinerary drafts', onSelect: onOpenDraftHistory }] : []),
+                  ...assistantToolActions,
+                  ...(featureItineraryDrafts && !readOnly && onOpenDraftHistory ? [{ id: 'overview-itinerary-drafts', label: 'Itinerary drafts', onSelect: onOpenDraftHistory }] : []),
                   { id: 'overview-print-itinerary', label: 'Print itinerary', onSelect: handlePrintItinerary },
                 ]} />}
               />
@@ -3664,6 +3657,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
           ) : (
             <View style={[styles.row, themeStyle('tabs_overview_60', {  }, (theme ?? _styleTheme)), isPhoneLayout ? themeStyle('tabs_overview_61', {  }, (theme ?? _styleTheme)) : null]}>
               {renderDocumentImportButton()}
+              {renderAssistantToolsMenu()}
               <TouchableOpacity style={[styles.button, styles.smallButton]} onPress={() => setIsEditing(true)}>
                 <Text style={styles.buttonText}>Edit</Text>
               </TouchableOpacity>
@@ -4123,6 +4117,16 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
 
   return (
     <View style={themeStyle('tabs_overview_90', {  }, (theme ?? _styleTheme))}>
+      {trip?.id && !readOnly && assistantTool?.tripId === trip.id && assistantTool.scope === assistantScope ? <TripAssistantToolsDialog
+        tool={assistantTool.kind}
+        trip={trip}
+        backendUrl={backendUrl}
+        headers={headers}
+        styles={styles}
+        onClose={() => setAssistantTool(null)}
+        onOpenDraft={draftId => { setAssistantTool(null); setLocalDraftLink({ tripId: trip.id, draftId, revision: null }); }}
+      /> : null}
+
       {trip && aiItineraryPending ? (
         <View
           style={[styles.card, themeStyle('tabs_overview_91', {  }, (theme ?? _styleTheme))]}

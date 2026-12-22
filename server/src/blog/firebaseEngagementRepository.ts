@@ -145,7 +145,7 @@ const displayNameFromUserDoc = (data: any): string => {
 export const listReactors = async (
   targetKind: BlogEngagementTargetKind,
   targetId: string,
-  options: { cursor?: string; limit?: number } = {}
+  options: { cursor?: string; limit?: number; audiences?: BlogAudience[] } = {}
 ): Promise<BlogReactor[]> => {
   const limit = Math.min(100, Math.max(1, options.limit ?? 20));
   const db = getDb();
@@ -156,6 +156,7 @@ export const listReactors = async (
   const rows = snap.docs
     .map((doc: any) => doc.data() as any)
     .filter((data: any) => typeof data.userId === 'string' && !data.userId.startsWith('public-visitor:'))
+    .filter((data: any) => !options.audiences || options.audiences.includes(data.audience ?? 'public'))
     .filter((data: any) => !options.cursor || data.createdAt < options.cursor)
     .sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limit);
