@@ -35,6 +35,7 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   { collection: 'blog_days', fields: ['tripId', 'feedActivityAt'], query: 'homeFeedFirebase.listFeedDays: tripId in [...], feedActivityAt < cursor, orderBy feedActivityAt desc' },
   { collection: 'blog_days', fields: ['tripId', 'publicActivityAt'], query: 'homeFeedFirebase.listFeedDays: tripId in [...], publicActivityAt < cursor, orderBy publicActivityAt desc' },
   { collection: 'trip_blogs', fields: ['publicTravelerIds', 'lastPublicPostAt'], query: 'homeFeedFirebase.listPublicTripsOf: publicTravelerIds array-contains-any [...], orderBy lastPublicPostAt desc' },
+  { collection: 'saved_places', fields: ['userId', 'savedAt'], query: 'savedPlacesFirebase.listSavedPlaces: userId == x, orderBy savedAt desc' },
 ];
 
 describe('firestore.indexes.json', () => {

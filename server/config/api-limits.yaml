@@ -753,6 +753,11 @@ caching:
     maxPeoplePerList: 200
     changesPerHourPerUser: 300
     maxTripsForPeople: 60
+  # Step 6 of docs/social-feed-and-stories-plan.md. Read by server/src/services/savedPlaceService.ts.
+  savedPlaces:
+    maxPerUser: 500
+    savesPerHourPerUser: 60
+    perPage: 50
   # Step 5 of docs/social-feed-and-stories-plan.md. Read by server/src/services/homeFeedService.ts.
   # Lower maxActiveTrips or activeWindowDays first if Firestore reads climb.
   homeFeed:

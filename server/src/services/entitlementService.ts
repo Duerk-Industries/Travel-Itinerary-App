@@ -173,6 +173,7 @@ const FAIL_CLOSED_FLAGS = new Set([
   'blog_audience_lists',
   // Step 5: the Home feed.
   'home_feed',
+  'save_to_trip',
   'planning_optimize_order',
   // External geocoding contacts a provider and the native renderer needs a compatible binary;
   // a missing row must never turn either on (planning_geocoding still also needs reviewed config).

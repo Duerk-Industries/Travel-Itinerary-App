@@ -1,3 +1,4 @@
+import { placeNameOf } from './placeName';
 import { canViewItem, listIdsOf, type BlogViewer } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
@@ -70,7 +71,7 @@ const ensureDays = async (tripId: string): Promise<void> => {
 
 const mapItem = (doc: any): BlogTextItem => {
   const data = doc.data ? doc.data() : doc;
-  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached) };
+  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached), placeName: placeNameOf(data) };
 };
 
 const linkedSourceBody = (data: any): string => buildNarrativeBlogBody({
@@ -108,7 +109,7 @@ const syncOneItineraryDetail = async (
   if (!link.exists) {
     const itemId = randomUUID();
     const now = nowIso();
-    const item = { id: itemId, tripId, blogDayId: day.id, localDate: String(day.localDate), kindKey: 'core.text', schemaVersion: 1, audience: 'public', sortKey: `${Date.now().toString().padStart(16, '0')}-${itemId}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body, languageTag: null, sourceType: 'itinerary_detail', sourceId: detail.id, sourceDetached: false, createdAt: now, updatedAt: now, deletedAt: null };
+    const item = { id: itemId, tripId, blogDayId: day.id, localDate: String(day.localDate), kindKey: 'core.text', schemaVersion: 1, audience: 'public', sortKey: `${Date.now().toString().padStart(16, '0')}-${itemId}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body, languageTag: null, sourceType: 'itinerary_detail', sourceId: detail.id, sourceDetached: false, placeName: data.kind === 'place' ? snapshot.activity : null, createdAt: now, updatedAt: now, deletedAt: null };
     await Promise.all([
       db.collection('blog_items').doc(itemId).set(item),
       linkRef.set({ itemId, sourceType: 'itinerary_detail', sourceId: detail.id, sourceSnapshot: snapshot, detached: false, createdAt: now, updatedAt: now }),
@@ -125,7 +126,7 @@ const syncOneItineraryDetail = async (
   const current = itemSnap.data() as any;
   const now = nowIso();
   await Promise.all([
-    itemRef.set({ body, blogDayId: day.id, localDate: String(day.localDate), version: Number(current.version ?? 1) + 1, lastEditorUserId: userId, updatedAt: now }, { merge: true }),
+    itemRef.set({ body, placeName: data.kind === 'place' ? snapshot.activity : null, blogDayId: day.id, localDate: String(day.localDate), version: Number(current.version ?? 1) + 1, lastEditorUserId: userId, updatedAt: now }, { merge: true }),
     linkRef.set({ sourceSnapshot: snapshot, updatedAt: now }, { merge: true }),
     db.collection('trip_blogs').doc(tripId).set({ contentRevision: FieldValue.increment(1), updatedAt: now }, { merge: true }),
   ]);

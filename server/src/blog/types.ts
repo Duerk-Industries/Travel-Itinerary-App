@@ -47,6 +47,8 @@ export interface BlogTextItem {
   sourceType?: 'itinerary_detail' | 'day_starter' | null;
   sourceId?: string | null;
   sourceDetached?: boolean;
+  /** The itinerary stop named in this note, which a reader can save to a trip (placeName.ts). */
+  placeName?: string | null;
 }
 
 export interface BlogGalleryItem {

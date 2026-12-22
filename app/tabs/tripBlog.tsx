@@ -48,6 +48,7 @@ import DayMediaGallery from '../components/DayMediaGallery';
 import DayMediaLightbox from '../components/DayMediaLightbox';
 import BlogAudiencePicker from '../components/BlogAudiencePicker';
 import BlogItemAudienceEditor from '../components/BlogItemAudienceEditor';
+import SaveToTripButton from '../components/SaveToTripButton';
 import { DEFAULT_BLOG_AUDIENCE, fetchAudienceLists, saveItemAudience } from './audienceLists';
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
@@ -1929,6 +1930,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                       size="compact"
                     />
                   </View>
+                ) : null}
+                {!editMode && !publicPreview && capabilities.save_to_trip && item.placeName ? (
+                  <SaveToTripButton testID={`blog-item-save-${item.id}`} backendUrl={backendUrl} headers={headers} placeName={item.placeName} source={{ itemId: item.id }} />
                 ) : null}
                 {!editMode && !publicPreview && currentUserId && item.authorUserId && item.authorUserId !== currentUserId ? (
                   <ReportContentButton

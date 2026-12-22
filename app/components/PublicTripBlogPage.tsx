@@ -30,6 +30,7 @@ import { loadSession } from '../utils/session';
 import { createIdempotencyKey } from '../utils/idempotencyKey';
 import { clockOptions } from '../utils/timeFormat';
 import FollowButton from './FollowButton';
+import SaveToTripButton from './SaveToTripButton';
 import { fetchPublicTravelers, type PublicTraveler } from '../tabs/blogFollows';
 import { publicProfilePath } from '../utils/appRoutes';
 import { readPublicSelections, savePublicSelections, sendPublicReaction } from '../utils/publicReactions';
@@ -44,6 +45,8 @@ type PublicBlogItem = {
   altText?: string | null;
   primaryUrl?: string | null;
   thumbnailUrl?: string | null;
+  /** The itinerary stop named in this note, which a signed-in reader can save. */
+  placeName?: string | null;
   /** A gallery post (kindKey core.gallery) holds its photos here. */
   assets?: PublicBlogItem[];
 };
@@ -82,6 +85,7 @@ type PublicViewer = {
   tripId?: string;
   canComment?: boolean;
   canModerate?: boolean;
+  canSavePlaces?: boolean;
   days?: Array<{ localDate: string; id: string }>;
 };
 
@@ -673,6 +677,9 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
               <View key={item.id} testID={`public-blog-note-${item.id}`} style={themeStyle('components_PublicTripBlogPage_33', {  }, _styleTheme)}>
                 <BlogRichTextView html={item.body || ''} />
                 {renderPostReactions(item)}
+                {item.placeName && viewer?.canSavePlaces && sessionToken ? (
+                  <SaveToTripButton testID={`public-blog-save-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }} placeName={item.placeName} source={{ itemId: item.id }} />
+                ) : null}
               </View>
             );
           }

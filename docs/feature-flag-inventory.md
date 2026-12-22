@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (141 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (142 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -19,7 +19,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (141 in total), generate
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (37)
+- [Core and other](#core-and-other) (38)
 
 ## Planning, maps and discovery
 
@@ -192,6 +192,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (141 in total), generate
 | `multiple_groups` | on | on |  | Enable multiple traveler groups per account |
 | `overview_weather` | on | on |  | Show daily overview weather for nearby trips |
 | `packing_lists_v2` | on | **off** |  | Enable preset, provenance-aware packing lists v2 |
+| `save_to_trip` | off | **off** |  | Save to my trip: copy a place from a trip blog into one of your trips or your Saved places list |
 | `stripe_billing` | on | on |  | Enable Stripe billing integration (master switch for all billing features) |
 | `stripe_checkout` | on | on |  | Enable Stripe Checkout for new Premium subscription signups (web only for initial release) |
 | `stripe_customer_portal` | on | on |  | Enable Stripe Customer Portal for subscription management (cancellation, payment update, plan switch) |

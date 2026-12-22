@@ -1620,6 +1620,22 @@ const styleFactories = {
   components_BlogAudiencePicker_5: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 13, fontWeight: '700' }),
   // components/BlogAudiencePicker.tsx
   components_BlogAudiencePicker_6: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 12, lineHeight: 17 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_root: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ marginTop: 4 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_action: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ minHeight: 36, justifyContent: 'center', alignSelf: 'flex-start' }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_link: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_text: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18 }),
+  // components/SaveToTripButton.tsx
+  components_SaveToTripButton_error: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
+  // components/SavedPlacesSection.tsx
+  components_SavedPlacesSection_row: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ paddingVertical: 8, borderTopWidth: 1, borderTopColor: _theme.colors.border, marginTop: 8 }),
+  // components/SavedPlacesSection.tsx
+  components_SavedPlacesSection_name: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14, fontWeight: '600' }),
+  // components/SavedPlacesSection.tsx
+  components_SavedPlacesSection_actions: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }),
   // components/BlogItemAudienceEditor.tsx
   components_BlogItemAudienceEditor_1: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 }),
   // components/BlogItemAudienceEditor.tsx

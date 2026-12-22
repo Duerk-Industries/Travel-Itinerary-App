@@ -389,6 +389,17 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 - Flag: `save_to_trip`, off.
 - Cost to serve: close to zero.
 
+### As built (December 2026)
+
+- **API:** `/api/account/saved-places`: list, save for later, add to a trip, remove. Limits are in `api-limits.yaml` `caching.savedPlaces`: 500 places and 60 saves an hour.
+- **Which posts have the button:** notes the app writes from an itinerary **place**. These are the only blog posts linked to a place or activity. Posts a traveller writes, and photos, have no such link, so they have no button. If the author edits the place's name out of the note, the button goes away.
+- **Where:** in the trip blog for travellers and Trip Followers, and on the public page for anyone signed in.
+- **What is copied:** the name and place id. The category and address come from the place catalog. If the place isn't in the catalog, they come from the trip's activity with the same name, but only for someone who can already open the trip. Otherwise the category is **Other** and the address is empty. Map links are built from the address or name.
+- **In the trip:** a **Proposed** activity with no day. If the trip already has an activity with that name, nothing is added and the person is told.
+- **Saved places:** on the Account page, with **Add to a trip**, **Map** and **Remove**. Migration `20261227_saved_places.sql`; one Firestore index. Deleted with the account.
+- **Changed from the plan:** `sourceTripId` is not stored. Nothing needed it, and it would have recorded which trip a person was reading.
+- **Flag:** `save_to_trip` is fail-closed and ships off. See [feature activation](operations/feature-activation.md).
+
 ---
 
 ## Step 7: Photo-only Stories

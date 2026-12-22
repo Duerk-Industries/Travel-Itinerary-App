@@ -348,6 +348,17 @@ export interface AudienceList {
   createdAt: string;
 }
 
+/** A place saved from a trip blog (docs/social-feed-and-stories-plan.md, step 6). Private to its owner. */
+export interface SavedPlace {
+  id: string;
+  userId: string;
+  placeId: string | null;
+  name: string;
+  address: string;
+  activityType: ActivityType;
+  savedAt: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   actorUserId?: string | null;

@@ -1,3 +1,4 @@
+import { placeNameOf } from './placeName';
 import { candidateAudiences, canViewItem, listIdsOf, type BlogViewer } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
@@ -105,6 +106,12 @@ const removeDaysOutsideTripDates = async (tripId: string, start: string, end: st
   }
 };
 
+/** The stop's name, from the copy of the itinerary entry kept with the note. */
+const linkedPlaceName = (snapshot: any): string | null => {
+  const data = typeof snapshot === 'string' ? JSON.parse(snapshot) : snapshot;
+  return data?.kind === 'place' && data.activity ? String(data.activity) : null;
+};
+
 const mapItem = (row: any): BlogTextItem => ({
   id: String(row.id),
   tripId: String(row.trip_id),
@@ -126,6 +133,7 @@ const mapItem = (row: any): BlogTextItem => ({
   sourceType: row.source_type == null ? null : String(row.source_type) as 'itinerary_detail' | 'day_starter',
   sourceId: row.source_id == null ? null : String(row.source_id),
   sourceDetached: Boolean(row.source_detached),
+  placeName: placeNameOf({ sourceType: row.source_type, placeName: row.source_place_name, body: row.body }),
 });
 
 const sourceBody = (row: any): string => buildNarrativeBlogBody({
@@ -273,7 +281,7 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
   const placeholders = dayIds.map((_, i) => `$${i + 2}`).join(',');
   const itemsResult = dayIds.length ? await queryBlog<any>(
     `SELECT i.*, t.body, t.language_tag, d.local_date,
-            sl.source_type, sl.source_id, sl.detached AS source_detached
+            sl.source_type, sl.source_id, sl.detached AS source_detached, sl.source_snapshot
      FROM blog_items i
      JOIN blog_days d ON d.id = i.blog_day_id
      LEFT JOIN blog_text_contents t ON t.item_id = i.id
@@ -300,7 +308,7 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
     if (row.kind_key !== 'core.text') continue;
     const key = String(row.blog_day_id);
     const list = byDay.get(key) ?? [];
-    list.push(mapItem(row));
+    list.push(mapItem({ ...row, source_place_name: linkedPlaceName(row.source_snapshot) }));
     byDay.set(key, list);
   }
 

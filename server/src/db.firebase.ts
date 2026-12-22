@@ -1869,6 +1869,8 @@ export const deleteUserRecord = async (userId: string): Promise<void> => {
   ]);
   await Promise.all(listsWithMe.docs.map((doc) => doc.ref.update({ memberUserIds: FieldValue.arrayRemove(userId) })));
   await deleteDocRefsInBatches(ownLists.docs.map((doc) => doc.ref));
+  // As 20261227_saved_places.sql.
+  await deleteDocRefsInBatches((await db.collection('saved_places').where('userId', '==', userId).get()).docs.map((doc) => doc.ref));
   await db.collection('web_users').doc(userId).delete();
   await db.collection('users').doc(userId).delete();
 };

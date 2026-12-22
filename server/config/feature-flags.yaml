@@ -297,6 +297,9 @@ flags:
   home_feed:
     enabled: false
     description: "Home feed: the latest blog days from a person's trips, trips they Trip-Follow, and public blogs of people they follow"
+  save_to_trip:
+    enabled: false
+    description: "Save to my trip: copy a place from a trip blog into one of your trips or your Saved places list"
   # Phase 5 of docs/trip-blog-social-implementation-plan.md — "what actually happened" (C1, C2, C3,
   # C5, C10, C11, A1, A2). trip_blog_authoring_assist is the parent surface for the Day Starter and
   # photo-first composer, per architecture §9.1's flag table; the two children below still apply.

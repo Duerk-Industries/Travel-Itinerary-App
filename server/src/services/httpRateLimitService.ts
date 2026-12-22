@@ -316,6 +316,15 @@ export const reserveHomeFeedRateLimit = (userId: string): Promise<void> => {
   });
 };
 
+/** Places saved to a trip or for later, together (api-limits.yaml caching.savedPlaces). */
+export const reserveSavePlaceRateLimit = (userId: string): Promise<void> => {
+  const value = Number(getApiCacheSetting('savedPlaces', 'savesPerHourPerUser'));
+  return reserveRequestRateLimits({
+    name: 'save_place', identities: [`user:${userId}`],
+    limit: testSafeDefault(Number.isFinite(value) && value > 0 ? value : 60), windowMs: 60 * 60_000,
+  });
+};
+
 export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
   name: 'user_block', identities: [`user:${userId}`],
   limit: testSafeDefault(userSafetySetting('blocksPerHourPerUser', 60)), windowMs: 60 * 60_000,
