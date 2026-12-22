@@ -1,5 +1,5 @@
 import { emitToAuthorizedTripRoom } from '../socket/tripRoomAccess';
-import { ensureUserInTrip, ensureUserFollowsTrip, getCurrentDbProvider, getUserById } from '../db';
+import { ensureUserInTrip, ensureUserFollowsTrip, getCurrentDbProvider } from '../db';
 import { queryBlog } from '../db.postgres';
 import { blogRepository } from '../blog/repository';
 import {
@@ -28,7 +28,7 @@ import { BlogEngagementUnauthorizedError, BlogTargetNotFoundError } from './blog
 import { getIo } from '../socket';
 import { logError } from '../logger';
 import { isFeatureEnabled } from './entitlementService';
-import { assertCanPost, filterOutBlocked, getBlockedUserIds, isBlockedBetween } from './userBlockService';
+import { assertCanPost, displayNameForUserId, filterOutBlocked, getBlockedUserIds, isBlockedBetween } from './userBlockService';
 
 export { BlogEngagementUnauthorizedError, BlogTargetNotFoundError };
 
@@ -276,7 +276,7 @@ export const postComment = async (
   if (comment && !spamResult.isSpam) {
     broadcastEngagement(tripId, target.effectiveAudience, 'BLOG_COMMENT_NEW', { comment });
     void mentionableRecipients(tripId, actorUserId, mentions ?? [])
-      .then((recipients) => dispatchCommentNotifications(comment, recipients))
+      .then((recipients) => dispatchCommentNotifications(comment, recipients, target.authorUserId ?? null))
       .catch((err) => logError('[blog-engagement] failed to resolve mentions', err));
   }
 
@@ -301,16 +301,10 @@ const mentionableRecipients = async (tripId: string, actorUserId: string, mentio
   return allowed;
 };
 
-const dispatchCommentNotifications = async (comment: BlogComment, mentions: string[]): Promise<void> => {
+const dispatchCommentNotifications = async (comment: BlogComment, mentions: string[], contentOwnerUserId: string | null = null): Promise<void> => {
   try {
-    let actorName: string;
-    if (getCurrentDbProvider() === 'firebase') {
-      const user = comment.authorUserId ? await getUserById(comment.authorUserId) : null;
-      actorName = user ? `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim() || 'A traveler' : 'A traveler';
-    } else {
-      const actorRow = await queryBlog<{ first_name: string | null; last_name: string | null }>('SELECT first_name, last_name FROM users WHERE id = $1', [comment.authorUserId]);
-      actorName = actorRow.rows[0] ? `${actorRow.rows[0].first_name ?? ''} ${actorRow.rows[0].last_name ?? ''}`.trim() || 'A traveler' : 'A traveler';
-    }
+    // Profile names first: web accounts keep their name there, not on the users row.
+    const actorName = (await displayNameForUserId(comment.authorUserId)) ?? 'A traveler';
 
     if (mentions.length > 0) {
       await notify({
@@ -322,6 +316,23 @@ const dispatchCommentNotifications = async (comment: BlogComment, mentions: stri
         body: `${actorName} mentioned you in a comment`,
         deepLink: `trip/${comment.tripId}/blog?comment=${comment.id}`,
         dedupeKey: `comment:${comment.id}:mention`,
+      });
+    }
+
+    // The owner of a photo, video or post hears about a new top-level comment on it. Replies go to
+    // the parent comment's author instead, and someone who was @mentioned already heard about it.
+    if (!comment.parentCommentId && (comment.targetKind === 'asset' || comment.targetKind === 'item')
+      && contentOwnerUserId && contentOwnerUserId !== comment.authorUserId && !mentions.includes(contentOwnerUserId)) {
+      await notify({
+        userIds: [contentOwnerUserId],
+        category: 'blog_comment',
+        tripId: comment.tripId,
+        actorUserId: comment.authorUserId,
+        title: 'New comment',
+        body: `${actorName} commented on your ${comment.targetKind === 'asset' ? 'photo' : 'post'}`,
+        deepLink: `trip/${comment.tripId}/blog?comment=${comment.id}`,
+        dedupeKey: `comment:${comment.id}:owner`,
+        threadKey: `${comment.targetKind}:${comment.targetId}`,
       });
     }
 

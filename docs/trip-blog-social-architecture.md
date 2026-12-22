@@ -1120,7 +1120,7 @@ never silently opts somebody into email.
 CREATE TABLE IF NOT EXISTS notifications (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  category TEXT NOT NULL,          -- 'blog_mention','blog_comment_reply','blog_nudge','blog_reaction_digest'
+  category TEXT NOT NULL,          -- 'blog_mention','blog_comment','blog_comment_reply','blog_nudge','blog_reaction_digest'
   trip_id UUID REFERENCES trips(id) ON DELETE CASCADE,
   actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   title TEXT NOT NULL,

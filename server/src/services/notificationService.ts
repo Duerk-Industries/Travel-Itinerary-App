@@ -26,6 +26,9 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
   ai_finished: { inApp: true, push: false, email: false },
   trip_digest: { inApp: false, push: false, email: false },
   blog_mention: { inApp: true, push: true, email: false },
+  // A new comment on your photo, video or post (docs/social-feed-and-stories-plan.md, step 2).
+  // Comments can come in bursts, so mobile alerts stay off until the person turns them on.
+  blog_comment: { inApp: true, push: false, email: false },
   blog_comment_reply: { inApp: true, push: true, email: false },
   blog_nudge: { inApp: true, push: false, email: false },
   blog_reaction_digest: { inApp: true, push: false, email: false },

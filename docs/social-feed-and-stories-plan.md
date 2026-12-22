@@ -145,6 +145,14 @@ Today reports exist only for comments (`blog_comment_reports`), no screen lists 
 
 Cost to serve: close to zero, since it uses existing collections and counters.
 
+### As built (December 2026)
+
+- **Wiring:** each day's photo viewer in `tripBlog.tsx` already had reactions and the full comment thread. The public blog page has reactions on each photo, and its comments stay read-only (decision 3). The trip-wide gallery at the top of the blog (photos with no day) has neither, because comments are loaded per day. That is left for later.
+- **Blocking:** step 1 already covers photos. Comments and the list of who reacted leave out blocked people both ways, and reacting or commenting on a blocked person's photo returns "not found". Reaction totals still count everyone, because they show no names.
+- **Notifications:** a new `blog_comment` category tells the owner of a photo, video or post about a new top-level comment. It is on in the inbox and off for mobile alerts until the person turns them on in notification settings. Replies still go to the parent comment's author, and an owner who was @mentioned gets only the mention. Comment notifications now use the name from the person's profile, so they no longer say "A traveler" for web accounts. The inbox itself needs `notifications_in_app`, which still ships off.
+- **Flags:** `trip_blog_social_layer`, `trip_blog_reactions`, `trip_blog_comments` and `trip_blog_mentions` already default to on in `feature-flags.yaml`. Check their values in each environment's database, because the database wins, and turn them on there in that order if needed.
+- **Tests:** `server/__tests__/blog-photo-engagement.test.ts` on pg-mem and Firestore, and `app/e2e/blog-photo-engagement.test.ts`. The browser test has one traveler react to and comment on another traveler's photo. The owner then blocks them from the comment menu, after which the owner no longer sees the comment and the traveler no longer sees the photo.
+
 ---
 
 ## Step 3: Follow public blogs, with a simple profile page
