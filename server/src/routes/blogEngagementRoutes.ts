@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { UserSafetyError } from '../services/userBlockService';
+import { CONTENT_REPORT_REASONS, isContentReportReason } from '../services/contentReportService';
 import { logError } from '../logger';
 import { authenticate } from '../auth';
 import { isFeatureEnabled } from '../services/entitlementService';
@@ -70,6 +72,10 @@ export const engagementErrorResponse = (res: any, err: any): void => {
     res.status(404).json({ error: err.message });
     return;
   }
+  if (err instanceof UserSafetyError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
   // The repositories report a person's own mistakes as plain errors: answer them as such, with their wording.
   const message = String(err?.message ?? '');
   if (/^Comment must be between|edit window for this comment has closed/.test(message)) {
@@ -100,9 +106,8 @@ const requireCommentsEnabled = async (res: any): Promise<boolean> => {
   return true;
 };
 
-const VALID_REPORT_REASONS = ['spam', 'harassment', 'private_info', 'other'];
-const isValidReportReason = (value: unknown): value is 'spam' | 'harassment' | 'private_info' | 'other' =>
-  VALID_REPORT_REASONS.includes(value as string);
+const VALID_REPORT_REASONS = CONTENT_REPORT_REASONS;
+const isValidReportReason = isContentReportReason;
 
 // PUT idempotently sets/replaces the reaction — never toggles off on a repeat call with the same
 // emoji (architecture §5.1, revised after Phase 2 — see the comment on upsertReaction in

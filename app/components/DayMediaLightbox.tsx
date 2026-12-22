@@ -15,6 +15,8 @@ import DialogShell from './DialogShell';
 import { BlogMediaPreview } from './BlogMediaPreview';
 import BlogReactionBar from './BlogReactionBar';
 import BlogCommentThread from './BlogCommentThread';
+import ReportContentButton from './ReportContentButton';
+import type { ReportReason } from '../tabs/safety';
 
 type DayMediaLightboxProps = {
   visible: boolean;
@@ -50,7 +52,10 @@ type DayMediaLightboxProps = {
   onPostComment?: (assetId: string, body: string, parentCommentId?: string | null) => Promise<any>;
   onEditComment?: (commentId: string, body: string) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
-  onReportComment?: (commentId: string, reason: 'spam' | 'harassment' | 'private_info' | 'other') => Promise<void>;
+  onReportComment?: (commentId: string, reason: ReportReason) => Promise<void>;
+  // Blocking a comment's author, and reporting a photo someone else uploaded. Both optional.
+  onBlockCommentAuthor?: (userId: string, displayName: string) => Promise<void>;
+  onReportAsset?: (assetId: string, reason: ReportReason) => Promise<void>;
   onHideComment?: (commentId: string) => Promise<void>;
   onUnhideComment?: (commentId: string) => Promise<void>;
   onShowEarlierReplies?: (commentId: string) => Promise<void>;
@@ -66,7 +71,7 @@ const DayMediaLightbox = ({
   canRemove = false, removing = false, onRemove = () => {},
   canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, theme: _providedTheme,
   currentUserId = null, canModerate = false, audienceLabel = null, getComments,
-  onPostComment, onEditComment, onDeleteComment, onReportComment, onHideComment, onUnhideComment,
+  onPostComment, onEditComment, onDeleteComment, onReportComment, onBlockCommentAuthor, onReportAsset, onHideComment, onUnhideComment,
   onShowEarlierReplies, onCommentError,
 }: DayMediaLightboxProps) => {
   const _styleTheme = useStyleTheme();
@@ -119,6 +124,18 @@ const DayMediaLightbox = ({
             </View>
             <BlogMediaPreview item={expandedItem} backgroundColor={backgroundColor} />
             {expandedItem.caption ? <Text style={themeStyle('components_DayMediaLightbox_8', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{expandedItem.caption}</Text> : null}
+            {onReportAsset && expandedItem.assetId && currentUserId && (expandedItem.uploaderUserId ?? expandedItem.authorUserId) !== currentUserId ? (
+              <ReportContentButton
+                key={`report-${expandedItem.assetId}`}
+                testID={`lightbox-report-${expandedItem.assetId}`}
+                label={expandedItem.mediaKind === 'video' ? 'Report video' : 'Report photo'}
+                onReport={(reason) => onReportAsset(expandedItem.assetId, reason)}
+                textColor={textColor ?? theme.colors.text}
+                mutedColor={mutedColor ?? theme.colors.textMuted}
+                borderColor={borderColor}
+                theme={theme}
+              />
+            ) : null}
             {canReact && getEngagementSummary && onToggleReaction ? (
               <View style={themeStyle('components_DayMediaLightbox_9', {  }, (theme ?? _styleTheme))}>
                 <BlogReactionBar
@@ -159,6 +176,7 @@ const DayMediaLightbox = ({
                   onEdit={(commentId, body) => onEditComment?.(commentId, body) ?? Promise.resolve()}
                   onDelete={(commentId) => onDeleteComment?.(commentId) ?? Promise.resolve()}
                   onReport={(commentId, reason) => onReportComment?.(commentId, reason) ?? Promise.resolve()}
+                  onBlock={onBlockCommentAuthor}
                   onHide={(commentId) => onHideComment?.(commentId) ?? Promise.resolve()}
                   onUnhide={(commentId) => onUnhideComment?.(commentId) ?? Promise.resolve()}
                   onShowEarlierReplies={onShowEarlierReplies}

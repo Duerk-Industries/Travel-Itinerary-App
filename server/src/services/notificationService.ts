@@ -3,6 +3,7 @@ import { getIo } from '../socket';
 import { notificationRepository } from './notificationRepository';
 import { NotificationCategory } from './notificationTypes';
 import { logError } from '../logger';
+import { getBlockedUserIds } from './userBlockService';
 
 export interface NotifyOptions {
   userIds: string[];
@@ -51,10 +52,14 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
 export const IN_APP_ONLY_CATEGORIES: ReadonlySet<string> = new Set(['itinerary_draft_revised']);
 
 export const notify = async (options: NotifyOptions): Promise<void> => {
-  const { userIds, category, threadKey } = options;
-  if (!userIds.length) return;
+  const { category, threadKey } = options;
+  if (!options.userIds.length) return;
 
   try {
+    // Nobody is notified about something done by a person they have a block with, either way.
+    const blocked = options.actorUserId ? await getBlockedUserIds(options.actorUserId) : new Set<string>();
+    const userIds = blocked.size ? options.userIds.filter((userId) => !blocked.has(userId)) : options.userIds;
+    if (!userIds.length) return;
     const preferences = await notificationRepository().getPreferences(userIds);
     // Preferences are per user *and* category. Keying only by user meant whichever row happened
     // to be returned first controlled every notification type, including the new activity recap.

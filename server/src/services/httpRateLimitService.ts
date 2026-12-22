@@ -280,3 +280,19 @@ export const reserveTransferShareRateLimit = (userId: string, ip?: string | null
 export const reserveMapRenderRateLimit = (userId: string, ip?: string | null): Promise<void> => reserveRequestRateLimits({
   name: 'map_render', identities: [`user:${userId}`, ip ? `ip:${ip}` : null], limit: 30, windowMs: 5 * 60_000,
 });
+
+const userSafetySetting = (setting: string, fallback: number): number => {
+  const value = Number(getApiCacheSetting('userSafety', setting));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+/** Reports go to a person for review, so each account is limited (api-limits.yaml caching.userSafety). */
+export const reserveContentReportRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'content_report', identities: [`user:${userId}`],
+  limit: testSafeDefault(userSafetySetting('reportsPerDayPerUser', 20)), windowMs: 24 * 60 * 60_000,
+});
+
+export const reserveUserBlockRateLimit = (userId: string): Promise<void> => reserveRequestRateLimits({
+  name: 'user_block', identities: [`user:${userId}`],
+  limit: testSafeDefault(userSafetySetting('blocksPerHourPerUser', 60)), windowMs: 60 * 60_000,
+});

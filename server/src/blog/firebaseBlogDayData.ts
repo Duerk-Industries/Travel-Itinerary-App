@@ -153,14 +153,15 @@ export const getGroupMemberUserIdsForTrip = async (tripId: string): Promise<stri
     .map((data) => String(data.userId));
 };
 
-export type FirebaseEngagementTargetRow = { id: string; tripId: string; blogDayId: string; audience: BlogAudience };
+// authorUserId: who wrote the item, or uploaded the photo (used by blocking and reporting).
+export type FirebaseEngagementTargetRow = { id: string; tripId: string; blogDayId: string; audience: BlogAudience; authorUserId: string | null };
 
 export const getBlogItemTarget = async (itemId: string): Promise<FirebaseEngagementTargetRow | null> => {
   const doc = await getDb().collection('blog_items').doc(itemId).get();
   if (!doc.exists) return null;
   const data = doc.data() as any;
   if (data.deletedAt != null) return null;
-  return { id: doc.id, tripId: String(data.tripId), blogDayId: String(data.blogDayId), audience: (data.audience ?? 'public') as BlogAudience };
+  return { id: doc.id, tripId: String(data.tripId), blogDayId: String(data.blogDayId), audience: (data.audience ?? 'public') as BlogAudience, authorUserId: data.authorUserId ? String(data.authorUserId) : null };
 };
 
 // Mirrors resolveAssetTarget's Postgres join (blog_media_assets -> blog_item_assets -> blog_items):
@@ -176,5 +177,5 @@ export const getBlogAssetTarget = async (assetId: string): Promise<FirebaseEngag
   if (!itemDoc.exists) return null;
   const itemData = itemDoc.data() as any;
   if (itemData.deletedAt != null) return null;
-  return { id: assetId, tripId: String(assetData.tripId), blogDayId: String(itemData.blogDayId), audience: (itemData.audience ?? 'public') as BlogAudience };
+  return { id: assetId, tripId: String(assetData.tripId), blogDayId: String(itemData.blogDayId), audience: (itemData.audience ?? 'public') as BlogAudience, authorUserId: assetData.uploaderUserId ? String(assetData.uploaderUserId) : null };
 };

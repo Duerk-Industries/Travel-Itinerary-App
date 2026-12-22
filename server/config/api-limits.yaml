@@ -734,3 +734,9 @@ caching:
     offlineQueueMaxEntries: 25
     offlineQueueRetentionDays: 7
     audioMaxBytes: 26214400
+  # docs/social-feed-and-stories-plan.md step 1 — blocking and reporting. Read by
+  # server/src/services/userSafetyService.ts.
+  userSafety:
+    reportsPerDayPerUser: 20
+    blocksPerHourPerUser: 60
+    reportQueuePageSize: 200

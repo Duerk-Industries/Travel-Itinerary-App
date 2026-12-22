@@ -313,10 +313,10 @@ Apple's current [App Review Guideline 1.2](https://developer.apple.com/app-store
 | Requirement | Current status | Work needed |
 |---|---|---|
 | Published contact | Present | Keep `support@wander-bunnies.com` visible in the app and Support URL. |
-| Reporting | Partial | The published policy accepts reports by email, but the submitted app needs a direct in-app report action. |
-| Blocking | Missing | Add account-level block/unblock controls and enforce them on the server. |
+| Reporting | Partial | In-app **Report** on trip blog comments, posts, photos and videos, with five reasons (`POST /api/safety/reports`, December 2026). Still needed: chat messages, a Report user action, the longer reason list below, a report reference number, and emergency guidance. |
+| Blocking | Partial | Server-enforced block from the comment menu, and unblock in Account → Privacy → Blocked people (December 2026). It hides content both ways on the trip blog and stops reactions, comments, mentions, notifications and follows. Still needed: chat, public blog pages, the recap, search, and a Block action outside comments. |
 | Pre-post filtering | Not demonstrated | Add enforceable text and media filtering before user content becomes visible. |
-| Moderation operations | Partial | Add a durable report queue, review workflow, response target, enforcement actions, and audit history. |
+| Moderation operations | Partial | Built: a durable queue (`content_reports`), an admin Reports section with hide, restore, remove, dismiss and suspend posting, and audit history for every action. Still needed: a written response target. |
 
 ### Minimum in-app user experience
 

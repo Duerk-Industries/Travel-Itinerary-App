@@ -273,6 +273,15 @@ flags:
   trip_blog_public_engagement:
     enabled: true
     description: "Phase 4 unauthenticated public engagement endpoint (counts + public comments) on the public blog page"
+  # docs/social-feed-and-stories-plan.md step 1. Both ship on: App Store guideline 1.2 requires a way
+  # to block people and to report content in any app where people post. Turning either off is for
+  # emergencies only.
+  user_blocking:
+    enabled: true
+    description: "People can block others; blocked people stop seeing each other's posts, photos, comments and reactions, and can't follow each other's trips"
+  content_reports:
+    enabled: true
+    description: "People can report comments, posts, photos and people; reports go to the admin review queue"
   # Phase 5 of docs/trip-blog-social-implementation-plan.md — "what actually happened" (C1, C2, C3,
   # C5, C10, C11, A1, A2). trip_blog_authoring_assist is the parent surface for the Day Starter and
   # photo-first composer, per architecture §9.1's flag table; the two children below still apply.

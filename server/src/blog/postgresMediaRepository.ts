@@ -373,3 +373,29 @@ export const listStorageAccountUserIds = async (): Promise<string[]> => {
   const rows = await queryBlog<{ user_id: string }>('SELECT user_id FROM blog_storage_accounts');
   return rows.rows.map((r) => String(r.user_id));
 };
+
+/** For the admin report queue. Includes hidden and deleted photos. */
+export const getAssetForModeration = async (assetId: string): Promise<{ id: string; tripId: string; uploaderUserId: string; mediaKind: string; state: string; moderationState: string } | null> => {
+  const result = await queryBlog<{ id: string; trip_id: string; uploader_user_id: string; media_kind_key: string; state: string; moderation_state: string }>(
+    'SELECT id, trip_id, uploader_user_id, media_kind_key, state, moderation_state FROM blog_media_assets WHERE id = $1',
+    [assetId]
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return { id: String(row.id), tripId: String(row.trip_id), uploaderUserId: String(row.uploader_user_id), mediaKind: String(row.media_kind_key), state: String(row.state), moderationState: String(row.moderation_state ?? 'pending') };
+};
+
+/**
+ * Hides ('blocked') or restores ('pending') a photo or video after review. Hidden media is left out
+ * for followers and public readers wherever moderation_state is already checked. Returns the trip
+ * id, or null when the asset doesn't exist.
+ */
+export const setAssetModerationState = async (assetId: string, state: 'blocked' | 'pending'): Promise<string | null> => {
+  const updated = await queryBlog<{ trip_id: string }>(
+    'UPDATE blog_media_assets SET moderation_state = $2, updated_at = NOW() WHERE id = $1 RETURNING trip_id',
+    [assetId, state]
+  );
+  const tripId = updated.rows[0]?.trip_id ? String(updated.rows[0].trip_id) : null;
+  if (tripId) await queryBlog('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+  return tripId;
+};

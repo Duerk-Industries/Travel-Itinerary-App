@@ -1,4 +1,6 @@
 import { disconnectUser } from '../socket';
+import { allowedReportActions, listReportQueue, resolveReportedTarget, setPostingSuspension } from '../services/contentReportService';
+import { UserSafetyError } from '../services/userBlockService';
 import { COHORT_FEATURES, cohortSchema, cohortSettingKey, clearCohortCache } from '../services/featureCohorts';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
@@ -2530,6 +2532,74 @@ router.get('/data-deletion-jobs', async (req, res) => {
   } catch (err) {
     logError('[admin] failed to list data deletion jobs', err);
     res.status(500).json({ error: 'Failed to list data deletion jobs' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Report queue (docs/social-feed-and-stories-plan.md, step 1)
+// ---------------------------------------------------------------------------
+
+const REPORT_STATES = ['open', 'actioned', 'dismissed'] as const;
+
+const sendSafetyError = (res: any, err: any, context: string) => {
+  if (err instanceof UserSafetyError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  logError(`[admin] ${context} failed`, err);
+  res.status(500).json({ error: `Failed to ${context}` });
+};
+
+router.get('/reports', async (req, res) => {
+  const state = String(req.query.state ?? 'open');
+  if (!(REPORT_STATES as readonly string[]).includes(state)) {
+    res.status(400).json({ error: `state must be one of ${REPORT_STATES.join(', ')}` });
+    return;
+  }
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const entries = await listReportQueue(state as typeof REPORT_STATES[number]);
+    res.json({ entries: entries.map((entry) => ({ ...entry, actions: allowedReportActions(entry.targetKind) })) });
+  } catch (err) {
+    sendSafetyError(res, err, 'list reports');
+  }
+});
+
+router.post('/reports/resolve', async (req, res) => {
+  const reasonStr = requireReason(req.body?.reason);
+  if (!reasonStr) {
+    res.status(400).json({ error: 'reason (min 3 chars) is required' });
+    return;
+  }
+  try {
+    const result = await resolveReportedTarget(
+      { userId: getActorId(req), ipAddress: req.ip, userAgent: req.headers['user-agent'] ?? null },
+      { targetKind: req.body?.targetKind, targetId: String(req.body?.targetId ?? ''), action: req.body?.action, reason: reasonStr }
+    );
+    res.json(result);
+  } catch (err) {
+    sendSafetyError(res, err, 'resolve report');
+  }
+});
+
+router.put('/users/:id/posting-suspension', async (req, res) => {
+  const reasonStr = requireReason(req.body?.reason);
+  if (!reasonStr) {
+    res.status(400).json({ error: 'reason (min 3 chars) is required' });
+    return;
+  }
+  if (typeof req.body?.suspended !== 'boolean') {
+    res.status(400).json({ error: 'suspended (true or false) is required' });
+    return;
+  }
+  try {
+    const result = await setPostingSuspension(
+      { userId: getActorId(req), ipAddress: req.ip, userAgent: req.headers['user-agent'] ?? null },
+      req.params.id, req.body.suspended, reasonStr
+    );
+    res.json(result);
+  } catch (err) {
+    sendSafetyError(res, err, 'change posting suspension');
   }
 });
 

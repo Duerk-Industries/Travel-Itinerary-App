@@ -28,6 +28,7 @@ import { BlogEngagementUnauthorizedError, BlogTargetNotFoundError } from './blog
 import { getIo } from '../socket';
 import { logError } from '../logger';
 import { isFeatureEnabled } from './entitlementService';
+import { assertCanPost, filterOutBlocked, getBlockedUserIds, isBlockedBetween } from './userBlockService';
 
 export { BlogEngagementUnauthorizedError, BlogTargetNotFoundError };
 
@@ -39,43 +40,43 @@ export const resolveActorMembership = async (tripId: string, userId: string): Pr
   throw new BlogEngagementUnauthorizedError();
 };
 
-type TargetRow = { dayId: string; tripId: string; audience: BlogAudience | null; ready: boolean };
+type TargetRow = { dayId: string; tripId: string; audience: BlogAudience | null; ready: boolean; authorUserId: string | null };
 
 const resolveDayTarget = async (tripId: string, dayId: string): Promise<TargetRow | null> => {
   if (getCurrentDbProvider() === 'firebase') {
     const row = await getBlogDayById(dayId);
     if (!row || row.tripId !== tripId) return null;
-    return { dayId: row.id, tripId, audience: null, ready: true };
+    return { dayId: row.id, tripId, audience: null, ready: true, authorUserId: null };
   }
   const result = await queryBlog<{ id: string; trip_id: string }>('SELECT id, trip_id FROM blog_days WHERE id = $1', [dayId]);
   const row = result.rows[0];
   if (!row || String(row.trip_id) !== tripId) return null;
-  return { dayId: String(row.id), tripId, audience: null, ready: true };
+  return { dayId: String(row.id), tripId, audience: null, ready: true, authorUserId: null };
 };
 
 const resolveItemTarget = async (tripId: string, itemId: string): Promise<TargetRow | null> => {
   if (getCurrentDbProvider() === 'firebase') {
     const row = await getBlogItemTarget(itemId);
     if (!row || row.tripId !== tripId) return null;
-    return { dayId: row.blogDayId, tripId, audience: row.audience, ready: true };
+    return { dayId: row.blogDayId, tripId, audience: row.audience, ready: true, authorUserId: row.authorUserId };
   }
-  const result = await queryBlog<{ id: string; trip_id: string; blog_day_id: string; audience: BlogAudience }>(
-    'SELECT id, trip_id, blog_day_id, audience FROM blog_items WHERE id = $1 AND deleted_at IS NULL',
+  const result = await queryBlog<{ id: string; trip_id: string; blog_day_id: string; audience: BlogAudience; author_user_id: string | null }>(
+    'SELECT id, trip_id, blog_day_id, audience, author_user_id FROM blog_items WHERE id = $1 AND deleted_at IS NULL',
     [itemId]
   );
   const row = result.rows[0];
   if (!row || String(row.trip_id) !== tripId) return null;
-  return { dayId: String(row.blog_day_id), tripId, audience: row.audience, ready: true };
+  return { dayId: String(row.blog_day_id), tripId, audience: row.audience, ready: true, authorUserId: row.author_user_id ? String(row.author_user_id) : null };
 };
 
 const resolveAssetTarget = async (tripId: string, assetId: string): Promise<TargetRow | null> => {
   if (getCurrentDbProvider() === 'firebase') {
     const row = await getBlogAssetTarget(assetId);
     if (!row || row.tripId !== tripId) return null;
-    return { dayId: row.blogDayId, tripId, audience: row.audience, ready: true };
+    return { dayId: row.blogDayId, tripId, audience: row.audience, ready: true, authorUserId: row.authorUserId };
   }
-  const result = await queryBlog<{ id: string; trip_id: string; blog_day_id: string; audience: BlogAudience }>(
-    `SELECT a.id, a.trip_id, i.blog_day_id, i.audience
+  const result = await queryBlog<{ id: string; trip_id: string; blog_day_id: string; audience: BlogAudience; uploader_user_id: string | null }>(
+    `SELECT a.id, a.trip_id, i.blog_day_id, i.audience, a.uploader_user_id
      FROM blog_media_assets a
      JOIN blog_item_assets ia ON ia.asset_id = a.id
      JOIN blog_items i ON i.id = ia.item_id AND i.deleted_at IS NULL
@@ -84,7 +85,7 @@ const resolveAssetTarget = async (tripId: string, assetId: string): Promise<Targ
   );
   const row = result.rows[0];
   if (!row || String(row.trip_id) !== tripId) return null;
-  return { dayId: String(row.blog_day_id), tripId, audience: row.audience, ready: true };
+  return { dayId: String(row.blog_day_id), tripId, audience: row.audience, ready: true, authorUserId: row.uploader_user_id ? String(row.uploader_user_id) : null };
 };
 
 export const resolveEngagementTarget = async (
@@ -108,7 +109,7 @@ export const resolveEngagementTarget = async (
     if (membership === 'follower' && effectiveAudience === 'travelers') return null;
   }
 
-  return { tripId, targetKind, targetId, dayId: row.dayId, effectiveAudience };
+  return { tripId, targetKind, targetId, dayId: row.dayId, effectiveAudience, authorUserId: row.authorUserId };
 };
 
 export const resolveComment = async (
@@ -192,7 +193,8 @@ export const reactToTarget = async (
 ): Promise<{ target: ResolvedEngagementTarget; summary: BlogEngagementSummary }> => {
   const membership = await resolveActorMembership(tripId, actorUserId);
   const target = await resolveEngagementTarget(tripId, actorUserId, membership, targetKind, targetId);
-  if (!target) throw new BlogTargetNotFoundError();
+  // Blocked people can't see each other's posts, so to them the post doesn't exist.
+  if (!target || await isBlockedBetween(actorUserId, target.authorUserId)) throw new BlogTargetNotFoundError();
   await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_REACTION_WRITE', requireConfiguredLimit: true });
   await blogEngagementRepository().upsertReaction(tripId, actorUserId, targetKind, targetId, emoji, target.effectiveAudience);
   const summaries = await blogEngagementRepository().getEngagementSummaries(actorUserId, [{ targetKind, targetId }], visibleAudiencesForMembership(membership));
@@ -233,8 +235,9 @@ export const listReactorsForTarget = async (
 ) => {
   const membership = await resolveActorMembership(tripId, actorUserId);
   const target = await resolveEngagementTarget(tripId, actorUserId, membership, targetKind, targetId);
-  if (!target) throw new BlogTargetNotFoundError();
-  return blogEngagementRepository().listReactors(targetKind, targetId, options);
+  if (!target || await isBlockedBetween(actorUserId, target.authorUserId)) throw new BlogTargetNotFoundError();
+  const reactors = await blogEngagementRepository().listReactors(targetKind, targetId, options);
+  return filterOutBlocked(actorUserId, reactors, (reactor) => reactor.userId);
 };
 
 export const postComment = async (
@@ -249,7 +252,12 @@ export const postComment = async (
 ): Promise<BlogComment> => {
   const membership = await resolveActorMembership(tripId, actorUserId);
   const target = await resolveEngagementTarget(tripId, actorUserId, membership, targetKind, targetId);
-  if (!target) throw new BlogTargetNotFoundError();
+  if (!target || await isBlockedBetween(actorUserId, target.authorUserId)) throw new BlogTargetNotFoundError();
+  if (parentCommentId) {
+    const parent = await blogEngagementRepository().getCommentById(parentCommentId);
+    if (parent && await isBlockedBetween(actorUserId, parent.authorUserId)) throw new BlogTargetNotFoundError('Comment not found');
+  }
+  await assertCanPost(actorUserId);
   if (membership === 'follower' && !(await isFollowerCommentingEnabled(tripId))) {
     throw new BlogEngagementUnauthorizedError('Follower comments are disabled on this trip');
   }
@@ -267,10 +275,30 @@ export const postComment = async (
 
   if (comment && !spamResult.isSpam) {
     broadcastEngagement(tripId, target.effectiveAudience, 'BLOG_COMMENT_NEW', { comment });
-    void dispatchCommentNotifications(comment, mentions ?? []);
+    void mentionableRecipients(tripId, actorUserId, mentions ?? [])
+      .then((recipients) => dispatchCommentNotifications(comment, recipients))
+      .catch((err) => logError('[blog-engagement] failed to resolve mentions', err));
   }
 
   return comment;
+};
+
+// Mentions come from the client, so only people on the trip (travelers or followers) can be
+// notified, never the author, and never someone with a block either way.
+const mentionableRecipients = async (tripId: string, actorUserId: string, mentions: string[]): Promise<string[]> => {
+  const candidates = Array.from(new Set(mentions.map((id) => String(id ?? '').trim()).filter((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id) && id !== actorUserId))).slice(0, 10);
+  if (!candidates.length) return [];
+  const blocked = await getBlockedUserIds(actorUserId);
+  const allowed: string[] = [];
+  for (const userId of candidates) {
+    if (blocked.has(userId)) continue;
+    try {
+      if (await ensureUserInTrip(tripId, userId) || await ensureUserFollowsTrip(tripId, userId)) allowed.push(userId);
+    } catch {
+      // An id the database can't parse is simply not a member.
+    }
+  }
+  return allowed;
 };
 
 const dispatchCommentNotifications = async (comment: BlogComment, mentions: string[]): Promise<void> => {
@@ -340,12 +368,15 @@ export const deleteComment = async (tripId: string, actorUserId: string, comment
   }
 };
 
+// Writes to content_reports (contentReportService), the one queue admins review. Loaded lazily:
+// contentReportService itself imports this module.
 export const reportComment = async (tripId: string, actorUserId: string, commentId: string, reason: string, detail?: string | null): Promise<void> => {
   const membership = await resolveActorMembership(tripId, actorUserId);
   const resolved = await resolveComment(tripId, actorUserId, membership, commentId);
   if (!resolved) throw new BlogTargetNotFoundError('Comment not found');
   if (resolved.comment.authorUserId === actorUserId) throw new BlogEngagementUnauthorizedError('Cannot report your own comment');
-  await blogEngagementRepository().reportComment(commentId, actorUserId, reason as any, detail);
+  const { reportContent } = await import('./contentReportService');
+  await reportContent(actorUserId, { targetKind: 'comment', targetId: commentId, tripId, reason: reason as any, detail: detail ?? null });
 };
 
 export const starTarget = async (tripId: string, actorUserId: string, targetKind: 'item' | 'asset', targetId: string): Promise<void> => {
@@ -379,18 +410,23 @@ export const listCommentsForDay = async (tripId: string, actorUserId: string, da
     dayId = dayRow.rows[0].id;
   }
   const visibleAudiences = visibleAudiencesForMembership(membership);
-  const comments = await blogEngagementRepository().listTopLevelCommentsForDay(tripId, dayId, visibleAudiences, options);
+  const comments = await filterOutBlocked(
+    actorUserId,
+    await blogEngagementRepository().listTopLevelCommentsForDay(tripId, dayId, visibleAudiences, options),
+    (comment) => comment.authorUserId
+  );
   return Promise.all(comments.map(async (c) => ({
     ...c,
-    replies: await blogEngagementRepository().listReplies(c.id, visibleAudiences, { limit: 3 })
+    replies: await filterOutBlocked(actorUserId, await blogEngagementRepository().listReplies(c.id, visibleAudiences, { limit: 3 }), (reply) => reply.authorUserId),
   })));
 };
 
 export const listRepliesForComment = async (tripId: string, actorUserId: string, commentId: string, options: { cursor?: string; limit?: number } = {}) => {
   const membership = await resolveActorMembership(tripId, actorUserId);
   const resolved = await resolveComment(tripId, actorUserId, membership, commentId);
-  if (!resolved) throw new BlogTargetNotFoundError();
-  return blogEngagementRepository().listReplies(commentId, visibleAudiencesForMembership(membership), options);
+  if (!resolved || await isBlockedBetween(actorUserId, resolved.comment.authorUserId)) throw new BlogTargetNotFoundError();
+  const replies = await blogEngagementRepository().listReplies(commentId, visibleAudiencesForMembership(membership), options);
+  return filterOutBlocked(actorUserId, replies, (reply) => reply.authorUserId);
 };
 
 export const editComment = updateCommentBody;

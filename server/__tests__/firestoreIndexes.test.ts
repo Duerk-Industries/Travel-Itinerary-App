@@ -29,6 +29,7 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   // indexes; Firestore rejects a composite for them (HTTP 400 "this index is not necessary"), so none is declared.
   { collection: 'blog_media_assets', fields: ['state', 'createdAt'], query: 'day photo job: state == ready, orderBy createdAt desc' },
   { collection: 'blog_items', fields: ['tripId', 'createdAt'], query: 'day photo reminder: tripId == x, createdAt > cutoff' },
+  { collection: 'content_reports', fields: ['state', 'createdAt'], query: 'listContentReports: admin report queue, state == x, orderBy createdAt desc' },
 ];
 
 describe('firestore.indexes.json', () => {

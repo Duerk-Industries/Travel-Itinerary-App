@@ -88,7 +88,7 @@ Today reports exist only for comments (`blog_comment_reports`), no screen lists 
   - **Dismiss**
   - **Suspend user:** stops them posting.
 - Every admin action writes to `audit_log`.
-- Content that three different people report is hidden automatically until an admin reviews it. Make that number a setting.
+- Reports never hide anything by themselves. The existing threat model (FR-B11.2, threat S8) makes hiding a human decision, because automatic hiding lets a few people silence someone. Instead the queue lists the most-reported content first.
 
 ### Data
 
@@ -106,6 +106,30 @@ Today reports exist only for comments (`blog_comment_reports`), no screen lists 
 
 - Very low: one cached lookup per request.
 - The ongoing cost is a person reviewing reports.
+
+### As built (December 2026)
+
+**Server**
+
+- Tables: migration `server/migrations/20261223_user_safety.sql` adds `user_blocks`, `content_reports` and `users.posting_suspended_at`. Firestore uses `user_blocks/{blocker}_{blocked}`, `content_reports` and `users/{id}.postingSuspendedAt`, plus the index `content_reports (state, createdAt desc)`.
+- Services: `userBlockService.ts` (blocks, a 30-second cache of blocked ids, the posting check) and `contentReportService.ts` (reports, the admin queue, admin actions).
+- People routes under `/api/safety`: `GET /capabilities`, `GET` and `POST /blocks`, `DELETE /blocks/:userId`, `POST /reports`. The old comment report route still works and now files into `content_reports`.
+- Admin routes: `GET /api/admin/reports?state=open|resolved`, `POST /api/admin/reports/resolve` (a reason is required) and `PUT /api/admin/users/:id/posting-suspension`.
+- Old comment reports are copied into `content_reports` at startup. Copying twice is harmless.
+- Limits, in `api-limits.yaml` under `caching.userSafety`: 20 reports a day, 60 blocks an hour, and 200 entries per queue page.
+
+**What blocking does now**
+
+- Removes follows in both directions on trips the other person's group owns.
+- Hides the other person's blog items, photos, comments and replies on the trip blog, in both directions. The blocked ids are part of the blog's ETag, so a cached page refreshes.
+- Refuses reactions, comments and replies on the other person's content, with "not found".
+- Removes them from @mentions and from notifications they cause. Mentions now go only to the trip's travellers and followers, up to 10 per comment.
+
+**Admin actions:** comments can be hidden, restored or dismissed; photos and videos can be hidden, restored or dismissed; text posts can be removed or dismissed (they have no hidden state); reports about a person can be dismissed. The author's posting can be suspended or restored from any entry. Every action is in `audit_log`.
+
+**App:** Block in the comment menu, Report on other people's posts, photos and videos, Blocked people in Account → Privacy, and a Reports section in the admin tab.
+
+**Not done yet, waiting for step 4's shared visibility check:** the recap, exports, search, public blog pages and AI highlights do not apply blocks yet. Stories, profiles and the feed get Block and Report when they are built.
 
 ---
 

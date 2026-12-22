@@ -66,6 +66,8 @@ import PhotoFirstComposer from '../components/PhotoFirstComposer';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import { isTripActiveToday, localDateString } from '../utils/offlineTripCache';
 import { trimBlogNoteEnd } from '../utils/trimBlogNoteEnd';
+import ReportContentButton from '../components/ReportContentButton';
+import { blockPerson, reportContent } from './safety';
 import { formatClockTime, formatTimeOfDay } from '../utils/timeFormat';
 import { scrollClearanceStyle, usePageScrollClearance } from '../contexts/PageScrollClearanceContext';
 
@@ -209,6 +211,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const connection = useConnectionState();
   const handleCommentError = (message) => alertMessage('Trip blog', message || 'Something went wrong');
   const loadedCommentDays = useRef(new Set());
+  // Blocking and reporting (docs/social-feed-and-stories-plan.md, step 1). After a block, reload
+  // the page and every comment thread already open, so the blocked person's posts disappear.
+  const blockCommentAuthor = async (userId, displayName) => {
+    await blockPerson(backendUrl, headers, userId);
+    await Promise.all(Array.from(loadedCommentDays.current).map((dayDate) => comments.loadDay(dayDate)));
+    await load(null, true);
+    alertMessage('Blocked', `You blocked ${displayName}. You can unblock them in Account, under Privacy.`);
+  };
+  const reportBlogTarget = (targetKind, targetId, reason) => reportContent(backendUrl, headers, { targetKind, targetId, tripId: activeTripId, reason });
 
   const textColor = theme?.colors?.text ?? styles.sectionTitle?.color ?? themeStyle('tabs_tripBlog_189', {  }, (theme ?? _styleTheme));
   const mutedColor = theme?.colors?.textMuted ?? themeStyle('tabs_tripBlog_190', {  }, (theme ?? _styleTheme));
@@ -1884,6 +1895,16 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     />
                   </View>
                 ) : null}
+                {!editMode && !publicPreview && currentUserId && item.authorUserId && item.authorUserId !== currentUserId ? (
+                  <ReportContentButton
+                    testID={`blog-item-report-${item.id}`}
+                    onReport={(reason) => reportBlogTarget('item', item.id, reason)}
+                    textColor={textColor}
+                    mutedColor={mutedColor}
+                    borderColor={borderColor}
+                    theme={theme}
+                  />
+                ) : null}
                 {canEdit ? (
                   <>
                     <View style={themeStyle('tabs_tripBlog_90', {  }, (theme ?? _styleTheme))}>
@@ -2036,6 +2057,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     onEditComment={(commentId, body) => comments.editComment(day.localDate, commentId, body)}
                     onDeleteComment={(commentId) => comments.deleteComment(day.localDate, commentId)}
                     onReportComment={(commentId, reason) => comments.reportComment(commentId, reason)}
+                    onBlockCommentAuthor={blockCommentAuthor}
+                    onReportAsset={(assetId, reason) => reportBlogTarget('asset', assetId, reason)}
                     onHideComment={(commentId) => comments.hideComment(day.localDate, commentId)}
                     onUnhideComment={(commentId) => comments.unhideComment(day.localDate, commentId)}
                     onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
@@ -2071,6 +2094,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   onEdit={(commentId, body) => comments.editComment(day.localDate, commentId, body)}
                   onDelete={(commentId) => comments.deleteComment(day.localDate, commentId)}
                   onReport={(commentId, reason) => comments.reportComment(commentId, reason)}
+                  onBlock={blockCommentAuthor}
                   onHide={(commentId) => comments.hideComment(day.localDate, commentId)}
                   onUnhide={(commentId) => comments.unhideComment(day.localDate, commentId)}
                   onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}

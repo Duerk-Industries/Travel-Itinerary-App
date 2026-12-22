@@ -482,11 +482,13 @@ export const updateBlogTextItem = async (userId: string, itemId: string, patch: 
   return mapItem(result.rows[0]);
 };
 
-export const deleteBlogItem = async (userId: string, itemId: string, version?: number): Promise<boolean> => {
+// `asModerator`: an admin removing reported content from the review queue, who is not on the trip.
+// The admin route checks the role; this only skips the trip-membership check.
+export const deleteBlogItem = async (userId: string, itemId: string, version?: number, options: { asModerator?: boolean } = {}): Promise<boolean> => {
   return withBlogTransaction(async (client) => {
     const current = await client.query<{ trip_id: string }>('SELECT trip_id FROM blog_items WHERE id = $1 AND deleted_at IS NULL', [itemId]);
     if (!current.rows[0]) return false;
-    if (!(await ensureUserInTrip(String(current.rows[0].trip_id), userId))) throw new Error('Not authorized to edit this trip');
+    if (!options.asModerator && !(await ensureUserInTrip(String(current.rows[0].trip_id), userId))) throw new Error('Not authorized to edit this trip');
     const updated = await client.query(
       "UPDATE blog_items SET deleted_at = NOW(), tags = '[]'::jsonb, version = version + 1, last_editor_user_id = $2, updated_at = NOW() WHERE id = $1 AND ($3::int IS NULL OR version = $3) AND deleted_at IS NULL",
       [itemId, userId, version ?? null]
@@ -514,6 +516,19 @@ export const deleteBlogItem = async (userId: string, itemId: string, version?: n
     await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [current.rows[0].trip_id]);
     return true;
   });
+};
+
+/** For the admin report queue: who wrote an item and what it says. Includes deleted items. */
+export const getItemForModeration = async (itemId: string): Promise<{ id: string; tripId: string; authorUserId: string | null; kindKey: string; body: string | null; deleted: boolean } | null> => {
+  const result = await queryBlog<{ id: string; trip_id: string; author_user_id: string | null; kind_key: string; deleted_at: Date | null; body: string | null }>(
+    `SELECT i.id, i.trip_id, i.author_user_id, i.kind_key, i.deleted_at, t.body
+     FROM blog_items i LEFT JOIN blog_text_contents t ON t.item_id = i.id
+     WHERE i.id = $1`,
+    [itemId]
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return { id: String(row.id), tripId: String(row.trip_id), authorUserId: row.author_user_id ? String(row.author_user_id) : null, kindKey: String(row.kind_key), body: row.body ?? null, deleted: row.deleted_at != null };
 };
 
 export const setDayCover = async (userId: string, tripId: string, dayDate: string, assetId: string | null): Promise<void> => {

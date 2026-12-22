@@ -54,6 +54,7 @@ Some rarely-changing Firestore reads are cached in process: the packing preset c
 | `/api/places`, `/api/maps`, `/api/affiliate` | Place lookup, maps and affiliate descriptors |
 | `/api/trip-templates`, `/api/template-images`, `/api/traits` | Templates, images and travel preferences |
 | `/api/notifications`, `/api/analytics` | Notifications and analytics intake |
+| `/api/safety` | Blocking people and reporting content (flags `user_blocking`, `content_reports`); the admin review queue is under `/api/admin/reports` |
 | `/api/admin` | Server-authorized administration, including billing/ingestion sections |
 | `/api/internal/*` | Worker, billing, deploy and blog callbacks with their own authentication |
 | `/public/blog`, sitemap routes | Published blog output |
@@ -80,6 +81,7 @@ Many subsystems ship switched off behind flags. The [feature activation guide](o
 | Trip blog | `server/src/routes/blog*.ts`, `publicBlogRoutes.ts` | `trip_blog_*` | [Blog architecture](trip-blog-social-architecture.md) |
 | AI | `server/src/ai/`, itinerary services | `ai_*`, `itinerary_*` | [AI chapters](implementation_plans/Chapter_02_Core_AI_Platform_Architecture.md) |
 | Billing and bank import | `server/src/billing/`, `packages/plaid-transactions/` | `premium`, `expense_import_plaid*` | [Tiers](tiers.md), [subscriptions](stripe-premium-subscriptions-checklist.md) |
+| Blocking and reporting | `userBlockService.ts`, `contentReportService.ts`, `safetyRoutes.ts`; client `app/tabs/safety.ts`, `BlockedPeopleSection.tsx`, `ReportContentButton.tsx`, `admin/ReportsSection.tsx` | `user_blocking`, `content_reports` | [Social plan, step 1](social-feed-and-stories-plan.md#step-1-blocking-and-reporting), [Admin](admin.md#content-reports-and-posting-suspension) |
 | Chat and presence | `server/src/socket/`, `packages/messaging/` | — | [WebSockets and chat](websockets-and-chat.md) |
 | Outside agents (A2A) | `server/src/agents/a2a/` (Agent Card, JSON-RPC server, task store, executor, skills); shares `server/src/agents/core/agentOperations.ts` with the MCP tools | `agent_a2a_server` (fail-closed) | [Outside assistants](agents.md#a2a-phase-5) |
 | Itinerary drafts | `server/src/agents/core/` (service, diff, outbox, retention), `server/src/agents/store/` (one store per adapter), `itineraryDraftRoutes.ts`; client `ItineraryDraftsPanel.tsx`, `ItineraryDraftReview.tsx` | `itinerary_drafts` (fail-closed) | [Draft format](itinerary-import-export-schema.md#13-format-e--wb-itineraryv1-drafts), [plan](implementation_plans/mcp-a2a-implementation-plan-for-llm-coding.md) |

@@ -2,7 +2,7 @@
 import './instrument';
 import { Server } from 'http';
 import { app, envLoadedFrom } from './app';
-import { initDb, refreshAirportsDaily } from './db';
+import { importLegacyCommentReports, initDb, refreshAirportsDaily } from './db';
 import { getEnvFlag, getEnvValue } from './env';
 import { logError, logInfo } from './logger';
 import { doesApiLimitsConfigExist, getResolvedApiLimitsConfigPath } from './config/apiLimits';
@@ -119,6 +119,12 @@ export const startServer = async (portOverride?: number): Promise<Server> => {
     setTimeout(() => process.exit(1), 1000).unref();
     throw err;
   }
+
+  // Older comment reports were kept in their own table; copy any still open into the one queue
+  // admins review (docs/social-feed-and-stories-plan.md, step 1). Safe to repeat on every start.
+  importLegacyCommentReports()
+    .then((count) => { if (count) logInfo(`[safety] copied ${count} open comment reports into the review queue`); })
+    .catch((err: any) => logError('[safety] copying older comment reports failed (background)', err));
 
   const runAttractionsStartupSync = getEnvFlag('ATTRACTIONS_STARTUP_SYNC', { defaultValue: !isCloudRunRuntime });
   if (runAttractionsStartupSync) {

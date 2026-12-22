@@ -960,6 +960,42 @@ const styleFactories = {
   // components/admin/PrivacyRequestsSection.tsx
   components_admin_PrivacyRequestsSection_47: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ color: c.textMuted }),
   // components/admin/PrivacyRequestsSection.tsx
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ gap: 10 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_2: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 20, fontWeight: '700', color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_3: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 12, lineHeight: 18, color: c.textMuted }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_5: (_theme: AppTheme, { c, selected }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, borderColor: selected ? c.primary : c.border, backgroundColor: selected ? c.primary : _theme.colors.transparent }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_6: (_theme: AppTheme, { c, selected }: ThemeStyleValues): any => ({ color: selected ? c.onPrimary : c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_7: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, borderColor: c.border, color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_8: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 8, padding: 12, gap: 6, borderColor: c.border }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_9: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 15, fontWeight: '700', color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_10: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 12, lineHeight: 18, color: c.textMuted }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_11: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 14, lineHeight: 20, color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_12: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ width: 160, height: 120, borderRadius: 6, backgroundColor: c.surfaceMuted }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_13: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_14: (_theme: AppTheme, { c, danger, disabled }: ThemeStyleValues): any => ({ borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, borderColor: danger ? c.dangerAction : c.primary, opacity: disabled ? 0.5 : 1 }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_15: (_theme: AppTheme, { c, danger }: ThemeStyleValues): any => ({ color: danger ? c.dangerText : c.text, fontWeight: '600' }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_16: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 13, color: c.text }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_17: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 13, color: c.dangerText }),
+  // components/admin/ReportsSection.tsx
+  components_admin_ReportsSection_18: (_theme: AppTheme, { c }: ThemeStyleValues): any => ({ fontSize: 11, fontWeight: '700', color: c.warningText }),
   components_admin_PrivacyRequestsSection_48: (_theme: AppTheme, { StyleSheet }: ThemeStyleValues): any => (StyleSheet.create({
   section: { gap: 8 },
   title: { fontSize: 20, fontWeight: '700' },
@@ -1497,13 +1533,41 @@ const styleFactories = {
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_29: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6 }),
   // components/BlogCommentThread.tsx
-  components_BlogCommentThread_30: (_theme: AppTheme, { currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }: ThemeStyleValues): any => ({ currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }),
+  components_BlogCommentThread_30: (_theme: AppTheme, { currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }: ThemeStyleValues): any => ({ currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError, textColor, mutedColor, borderColor, backgroundColor, styles, theme }),
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_31: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginLeft: 20, marginTop: 2 }),
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_32: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontWeight: '600', fontSize: 12 }),
   // components/BlogCommentThread.tsx
   components_BlogCommentThread_33: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 12 }),
+  // components/BlogCommentThread.tsx — block confirmation
+  components_BlogCommentThread_34: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6, gap: 6 }),
+  // components/BlogCommentThread.tsx
+  components_BlogCommentThread_35: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 12, lineHeight: 17 }),
+  // components/BlogCommentThread.tsx
+  components_BlogCommentThread_36: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', gap: 16 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_2: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontWeight: '600', fontSize: 12 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_4: (_theme: AppTheme, { borderColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_5: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontSize: 11 }),
+  // components/ReportContentButton.tsx
+  components_ReportContentButton_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 12, marginTop: 4 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 8 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: _theme.colors.border }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.text, fontSize: 14, flex: 1 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.linkText, fontWeight: '600', fontSize: 13 }),
+  // components/BlockedPeopleSection.tsx
+  components_BlockedPeopleSection_5: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, fontSize: 13, marginTop: 4 }),
   // components/BlogConflictBanner.tsx
   components_BlogConflictBanner_1: (_theme: AppTheme, { borderColor, backgroundColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, backgroundColor, borderRadius: 8, padding: 10, marginTop: 6, marginBottom: 6 }),
   // components/BlogConflictBanner.tsx

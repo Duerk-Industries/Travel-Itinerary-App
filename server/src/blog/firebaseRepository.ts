@@ -333,13 +333,15 @@ export const updateBlogTextItem = async (userId: string, itemId: string, patch: 
   return mapItem({ id: itemId, data: () => ({ ...row, ...update }) });
 };
 
-export const deleteBlogItem = async (userId: string, itemId: string, version?: number): Promise<boolean> => {
+// `asModerator`: an admin removing reported content from the review queue, who is not on the trip.
+// The admin route checks the role; this only skips the trip-membership check.
+export const deleteBlogItem = async (userId: string, itemId: string, version?: number, options: { asModerator?: boolean } = {}): Promise<boolean> => {
   const db = getDb();
   const ref = db.collection('blog_items').doc(itemId);
   const snapshot = await ref.get();
   if (!snapshot.exists) return false;
   const row = snapshot.data() as any;
-  const access = await ensureUserInTrip(String(row.tripId), userId);
+  const access = options.asModerator ? true : await ensureUserInTrip(String(row.tripId), userId);
   if (!access) throw new Error('Not authorized to edit this trip');
   const alreadyDeleted = row.deletedAt != null;
   if (!alreadyDeleted && version !== undefined && Number(row.version ?? 1) !== version) return false;
@@ -688,4 +690,16 @@ export const setMainPicture = async (userId: string, tripId: string, assetId: st
 export const getFollowerUserIds = async (tripId: string): Promise<string[]> => {
   const snapshot = await getDb().collection('trip_followers').where('tripId', '==', tripId).get();
   return snapshot.docs.map(doc => String(doc.data().followerUserId));
+};
+
+/** For the admin report queue: who wrote an item and what it says. Includes deleted items. */
+export const getItemForModeration = async (itemId: string): Promise<{ id: string; tripId: string; authorUserId: string | null; kindKey: string; body: string | null; deleted: boolean } | null> => {
+  const snap = await getDb().collection('blog_items').doc(itemId).get();
+  if (!snap.exists) return null;
+  const data = snap.data() as any;
+  return {
+    id: snap.id, tripId: String(data.tripId), authorUserId: data.authorUserId ? String(data.authorUserId) : null,
+    kindKey: String(data.kindKey ?? 'core.text'), body: typeof data.body === 'string' ? data.body : (typeof data.caption === 'string' ? data.caption : null),
+    deleted: data.deletedAt != null,
+  };
 };

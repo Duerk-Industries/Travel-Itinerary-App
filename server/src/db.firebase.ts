@@ -75,6 +75,10 @@ import {
 import type { AccountEmail, AppleProfile } from './db.postgres';
 import type {
   AnalyticsEventRecord,
+  ContentReport,
+  ContentReportState,
+  ContentReportTargetKind,
+  UserBlock,
   ErasureScope,
   ErasureTombstone,
   JobLease,
@@ -1845,6 +1849,14 @@ export const deleteUserRecord = async (userId: string): Promise<void> => {
   ]);
   const userEmails = await db.collection('user_emails').where('userId', '==', userId).get();
   await deleteDocRefsInBatches([...userEmails.docs.map((doc) => doc.ref), db.collection('password_resets').doc(userId)]);
+  // Same as the ON DELETE CASCADE in migration 20261223_user_safety.sql: the person's blocks in both
+  // directions and the reports they filed go with the account.
+  const [blocksBy, blocksOf, reportsBy] = await Promise.all([
+    db.collection('user_blocks').where('blockerUserId', '==', userId).get(),
+    db.collection('user_blocks').where('blockedUserId', '==', userId).get(),
+    db.collection('content_reports').where('reporterUserId', '==', userId).get(),
+  ]);
+  await deleteDocRefsInBatches([...blocksBy.docs, ...blocksOf.docs, ...reportsBy.docs].map((doc) => doc.ref));
   await db.collection('web_users').doc(userId).delete();
   await db.collection('users').doc(userId).delete();
 };
@@ -5976,6 +5988,174 @@ export const removeTripFollower = async (userId: string, tripId: string, followe
   await Promise.all(snapshot.docs.map((doc) => doc.ref.delete()));
   await rebuildTripAccessForTrip(tripId);
   await writeActivity(tripId, userId, 'FOLLOW_REMOVED', 'Follower removed', 'A trip owner removed a follower.', { followerUserId });
+};
+
+// ---- User safety: blocks, reports and posting suspension (docs/social-feed-and-stories-plan.md, step 1).
+// Document ids are deterministic, so a repeated block or report is one direct read, not a query.
+
+const userBlockDocId = (blockerUserId: string, blockedUserId: string) => `${blockerUserId}_${blockedUserId}`;
+
+export const createUserBlock = async (blockerUserId: string, blockedUserId: string): Promise<boolean> => {
+  const db = getDb();
+  const ref = db.collection('user_blocks').doc(userBlockDocId(blockerUserId, blockedUserId));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists) return false;
+    tx.set(ref, { blockerUserId, blockedUserId, createdAt: nowIso() });
+    return true;
+  });
+};
+
+export const deleteUserBlock = async (blockerUserId: string, blockedUserId: string): Promise<boolean> => {
+  const ref = getDb().collection('user_blocks').doc(userBlockDocId(blockerUserId, blockedUserId));
+  const snap = await ref.get();
+  if (!snap.exists) return false;
+  await ref.delete();
+  return true;
+};
+
+export const listUserBlocksBy = async (blockerUserId: string): Promise<UserBlock[]> => {
+  const snap = await getDb().collection('user_blocks').where('blockerUserId', '==', blockerUserId).get();
+  return snap.docs
+    .map((doc) => doc.data() as any)
+    .map((data) => ({ blockerUserId: String(data.blockerUserId), blockedUserId: String(data.blockedUserId), createdAt: String(data.createdAt ?? '') }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+};
+
+/** Both directions: people this user blocked, and people who blocked this user. */
+export const listBlockRelations = async (userId: string): Promise<{ blocked: string[]; blockedBy: string[] }> => {
+  const db = getDb();
+  const [blocked, blockedBy] = await Promise.all([
+    db.collection('user_blocks').where('blockerUserId', '==', userId).get(),
+    db.collection('user_blocks').where('blockedUserId', '==', userId).get(),
+  ]);
+  return {
+    blocked: blocked.docs.map((doc) => String((doc.data() as any).blockedUserId)),
+    blockedBy: blockedBy.docs.map((doc) => String((doc.data() as any).blockerUserId)),
+  };
+};
+
+/**
+ * Removes `followerUserId` from every trip owned by `ownerUserId`. Used when one of them blocks the
+ * other. `actorUserId` is whoever blocked, so the trip activity says who acted.
+ */
+export const removeTripFollowsForBlock = async (ownerUserId: string, followerUserId: string, actorUserId: string): Promise<string[]> => {
+  const db = getDb();
+  const follows = await db.collection('trip_followers').where('followerUserId', '==', followerUserId).get();
+  const removed: string[] = [];
+  for (const followDoc of follows.docs) {
+    const tripId = String((followDoc.data() as any).tripId ?? '');
+    if (!tripId) continue;
+    const context = await getTripOwnerContextFirebase(tripId, ownerUserId);
+    if (!context) continue;
+    await followDoc.ref.delete();
+    if (!removed.includes(tripId)) removed.push(tripId);
+  }
+  for (const tripId of removed) {
+    await rebuildTripAccessForTrip(tripId);
+    if (actorUserId === followerUserId) {
+      await writeActivity(tripId, actorUserId, 'FOLLOW_REMOVED', 'Follower left', 'A user unfollowed this trip.', { followerUserId });
+    } else {
+      await writeActivity(tripId, actorUserId, 'FOLLOW_REMOVED', 'Follower removed', 'A trip owner removed a follower.', { followerUserId });
+    }
+  }
+  return removed;
+};
+
+const mapContentReportDoc = (id: string, data: any): ContentReport => ({
+  id,
+  targetKind: data.targetKind as ContentReportTargetKind,
+  targetId: String(data.targetId),
+  tripId: data.tripId == null ? null : String(data.tripId),
+  targetUserId: data.targetUserId == null ? null : String(data.targetUserId),
+  reporterUserId: String(data.reporterUserId),
+  reason: data.reason as ContentReport['reason'],
+  detail: data.detail ?? null,
+  state: data.state as ContentReportState,
+  createdAt: String(data.createdAt ?? ''),
+  resolvedAt: data.resolvedAt ?? null,
+  resolvedByUserId: data.resolvedByUserId ?? null,
+  resolution: data.resolution ?? null,
+});
+
+type NewContentReport = Pick<ContentReport, 'targetKind' | 'targetId' | 'tripId' | 'targetUserId' | 'reporterUserId' | 'reason' | 'detail'>;
+
+/** Returns false when this person already reported this target. */
+export const createContentReport = async (report: NewContentReport): Promise<boolean> => {
+  const db = getDb();
+  const targetKey = `${report.targetKind}:${report.targetId}`;
+  const ref = db.collection('content_reports').doc(`${targetKey}:${report.reporterUserId}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists) return false;
+    tx.set(ref, {
+      ...report, targetKey, state: 'open', createdAt: nowIso(),
+      resolvedAt: null, resolvedByUserId: null, resolution: null,
+    });
+    return true;
+  });
+};
+
+export const listContentReports = async (options: { state: ContentReportState; limit: number }): Promise<ContentReport[]> => {
+  const snap = await getDb().collection('content_reports')
+    .where('state', '==', options.state)
+    .orderBy('createdAt', 'desc')
+    .limit(options.limit)
+    .get();
+  return snap.docs.map((doc) => mapContentReportDoc(doc.id, doc.data()));
+};
+
+export const listContentReportsForTarget = async (targetKind: ContentReportTargetKind, targetId: string): Promise<ContentReport[]> => {
+  const snap = await getDb().collection('content_reports').where('targetKey', '==', `${targetKind}:${targetId}`).get();
+  return snap.docs.map((doc) => mapContentReportDoc(doc.id, doc.data()))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+};
+
+/** Closes every open report on one target. Returns how many were closed. */
+export const resolveContentReports = async (
+  targetKind: ContentReportTargetKind,
+  targetId: string,
+  update: { state: Exclude<ContentReportState, 'open'>; resolvedByUserId: string; resolution: string }
+): Promise<number> => {
+  const snap = await getDb().collection('content_reports').where('targetKey', '==', `${targetKind}:${targetId}`).get();
+  const open = snap.docs.filter((doc) => (doc.data() as any).state === 'open');
+  const resolvedAt = nowIso();
+  await Promise.all(open.map((doc) => doc.ref.set({ state: update.state, resolvedAt, resolvedByUserId: update.resolvedByUserId, resolution: update.resolution }, { merge: true })));
+  return open.length;
+};
+
+/** Copies open reports from the older comment-only collection, so the admin queue sees them. Safe to repeat. */
+export const importLegacyCommentReports = async (): Promise<number> => {
+  const db = getDb();
+  const legacy = await db.collection('blog_comment_reports').where('state', '==', 'open').get();
+  let imported = 0;
+  for (const doc of legacy.docs) {
+    const data = doc.data() as any;
+    const commentSnap = await db.collection('blog_comments').doc(String(data.commentId)).get();
+    if (!commentSnap.exists) continue;
+    const comment = commentSnap.data() as any;
+    const created = await createContentReport({
+      targetKind: 'comment', targetId: String(data.commentId), tripId: comment.tripId == null ? null : String(comment.tripId),
+      targetUserId: comment.authorUserId == null ? null : String(comment.authorUserId),
+      reporterUserId: String(data.reporterUserId), reason: data.reason, detail: data.detail ?? null,
+    });
+    if (created) imported += 1;
+  }
+  return imported;
+};
+
+export const setUserPostingSuspended = async (userId: string, suspended: boolean): Promise<boolean> => {
+  const ref = getDb().collection('users').doc(userId);
+  const snap = await ref.get();
+  if (!snap.exists) return false;
+  const current = (snap.data() as any)?.postingSuspendedAt ?? null;
+  await ref.set({ postingSuspendedAt: suspended ? (current ?? nowIso()) : null }, { merge: true });
+  return true;
+};
+
+export const getUserPostingSuspendedAt = async (userId: string): Promise<string | null> => {
+  const snap = await getDb().collection('users').doc(userId).get();
+  return snap.exists ? ((snap.data() as any)?.postingSuspendedAt ?? null) : null;
 };
 
 export const insertTripPayment = async (payment: {

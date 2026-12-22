@@ -293,7 +293,41 @@ export type AuditAction =
   | 'AGENT_DIRECT_APPLY_CHANGED'
   | 'AGENT_SHARE_REQUESTED'
   | 'AGENT_SHARE_DECIDED'
-  | 'MARKETING_SIGNUP_DELETED';
+  | 'MARKETING_SIGNUP_DELETED'
+  | 'CONTENT_REPORT_RESOLVED'
+  | 'BLOG_ASSET_HIDDEN'
+  | 'BLOG_ASSET_UNHIDDEN'
+  | 'BLOG_ITEM_REMOVED_BY_ADMIN'
+  | 'USER_POSTING_SUSPENDED'
+  | 'USER_POSTING_RESTORED';
+
+/** What a person can report. Stories and profiles join this list in later steps of docs/social-feed-and-stories-plan.md. */
+export type ContentReportTargetKind = 'comment' | 'item' | 'asset' | 'user';
+export type ContentReportReason = 'spam' | 'harassment' | 'inappropriate' | 'private_info' | 'other';
+export type ContentReportState = 'open' | 'actioned' | 'dismissed';
+
+export interface ContentReport {
+  id: string;
+  targetKind: ContentReportTargetKind;
+  targetId: string;
+  tripId: string | null;
+  /** The person whose content (or account) was reported. */
+  targetUserId: string | null;
+  reporterUserId: string;
+  reason: ContentReportReason;
+  detail: string | null;
+  state: ContentReportState;
+  createdAt: string;
+  resolvedAt: string | null;
+  resolvedByUserId: string | null;
+  resolution: string | null;
+}
+
+export interface UserBlock {
+  blockerUserId: string;
+  blockedUserId: string;
+  createdAt: string;
+}
 
 export interface AuditLogEntry {
   id: string;

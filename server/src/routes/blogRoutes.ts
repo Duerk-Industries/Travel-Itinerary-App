@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { resolveBlogMainPicture } from '../services/blogMainPictureService';
 import { notifyBlogPhotoFollowers } from '../services/blogPhotoNotificationService';
 import { HttpRateLimitExceededError } from '../services/httpRateLimitService';
+import { assertCanPost, getBlockedUserIds, UserSafetyError } from '../services/userBlockService';
 
 const router = Router();
 router.use(authenticate);
@@ -95,6 +96,7 @@ const attachMediaUrls = async (assets: any[]): Promise<any[]> => Promise.all(ass
 }));
 
 const errorResponse = (res: any, err: any): void => {
+  if (err instanceof UserSafetyError) { res.status(err.status).json({ error: err.message }); return; }
   if (err instanceof HttpRateLimitExceededError) { res.status(429).json({ error: 'Please wait before notifying followers again.' }); return; }
   const message = String(err?.message ?? 'Unable to process blog request');
   if (err instanceof ApiLimitExceededError) { res.status(429).json({ error: 'Trip blog is at capacity right now — please try again shortly' }); return; }
@@ -138,12 +140,20 @@ router.get('/:tripId/blog', async (req, res) => {
       limit: req.query.limit ? Number(req.query.limit) : undefined,
     };
     // These lookups don't depend on each other, so run them together instead of one round trip after another.
-    const [blog, visibility, context, allMedia] = await Promise.all([
+    const [blog, visibility, context, loadedMedia, blockedIds] = await Promise.all([
       blogRepository().getBlog(userIdOf(req), req.params.tripId, options),
       evaluateBlogVisibility(req.params.tripId),
       loadBlogVisibilityContext(req.params.tripId),
       blogMediaRepository().listMedia(userIdOf(req), req.params.tripId),
+      getBlockedUserIds(userIdOf(req)),
     ]);
+    // Posts, photos and contributors from someone the reader has a block with (either way) are left
+    // out. The trip's plans are not part of this page and stay shared.
+    const isBlockedAuthor = (userId: unknown) => blockedIds.size > 0 && userId != null && blockedIds.has(String(userId));
+    const allMedia = blockedIds.size ? loadedMedia.filter((asset: any) => !isBlockedAuthor(asset.uploaderUserId)) : loadedMedia;
+    if (blockedIds.size) {
+      for (const day of blog.days) (day as any).items = (day.items as any[]).filter((item) => !isBlockedAuthor(item.authorUserId));
+    }
     blog.visibilityState = visibility.isPublic ? 'public' : 'private';
     blog.publicOptOut = context?.members.find(m => m.userId === userIdOf(req))?.optOut === true;
     // Only media for the days in this page (plus undated trip photos) is ever returned, so don't sign URLs for the rest.
@@ -177,6 +187,7 @@ router.get('/:tripId/blog', async (req, res) => {
       for (const [itemId, assets] of galleryAssetsByItem) {
         const meta = (galleryMeta as any)[itemId];
         if (!meta) continue; // defensive: gallery item itself was deleted/missing between queries
+        if (isBlockedAuthor(meta.authorUserId)) continue;
         const sortedAssets = [...assets].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
           .map((a) => ({ ...a, assetId: a.id, kindKey: `media.${a.mediaKind}` }));
         mediaItems.push({
@@ -247,7 +258,7 @@ router.get('/:tripId/blog', async (req, res) => {
 
       for (const day of blog.days) {
         (day as any).engagement = summaries[`day:${(day as any).id}`] ?? zeroSummary;
-        (day as any).contributors = contributorsByDay[(day as any).id] ?? [];
+        (day as any).contributors = ((contributorsByDay[(day as any).id] ?? []) as any[]).filter((contributor) => !isBlockedAuthor(contributor.userId));
         for (const item of (day.items as any[])) {
           if (item.kindKey === 'core.text') item.engagement = summaries[`item:${item.id}`] ?? zeroSummary;
         }
@@ -264,10 +275,12 @@ router.get('/:tripId/blog', async (req, res) => {
       : null;
     // Reactions change independently of contentRevision. Include their summaries so a
     // conditional GET cannot return 304 with a pre-reaction body from the browser cache.
-    const engagementDigest = createHash('sha256').update(JSON.stringify(blog.days.map((day: any) => [
+    // The block list is part of the digest too: blocking someone changes this page without
+    // changing the blog's content revision.
+    const engagementDigest = createHash('sha256').update(JSON.stringify([blog.days.map((day: any) => [
       day.engagement,
       day.items?.map((item: any) => [item.engagement, item.assets?.map((asset: any) => asset.engagement)]),
-    ]))).digest('hex').slice(0, 16);
+    ]), Array.from(blockedIds).sort()])).digest('hex').slice(0, 16);
     const etag = `W/"blog-${blog.contentRevision}-${blog.visibilityEpoch}-${engagementDigest}"`;
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -299,6 +312,7 @@ router.post('/:tripId/blog/items', async (req, res) => {
       res.status(404).json({ error: 'Blog item type is not enabled' });
       return;
     }
+    await assertCanPost(userIdOf(req));
     if (kind === 'core.gallery') {
       const dayDate = String(req.body?.dayDate ?? '').trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dayDate)) {
@@ -349,6 +363,7 @@ router.patch('/:tripId/blog/items/:itemId', async (req, res) => {
       res.status(404).json({ error: 'Trip blog is not enabled' });
       return;
     }
+    await assertCanPost(userIdOf(req));
     const version = Number(req.body?.version ?? req.header('If-Match')?.replace(/\D/g, ''));
     if (!Number.isInteger(version) || version < 1) {
       res.status(428).json({ error: 'version or If-Match is required' });
@@ -441,6 +456,7 @@ router.post('/:tripId/blog/items/reorder', async (req, res) => {
 
 router.post('/:tripId/blog/media/upload-init', async (req, res) => {
   try {
+    await assertCanPost(userIdOf(req));
     const requestedKind = String(req.body?.mediaKind ?? 'photo');
     const mediaKind = requestedKind === 'video' ? 'video' : requestedKind === 'audio' ? 'audio' : 'photo';
     if (mediaKind === 'photo' && !(await isFeatureEnabled('trip_blog_photo_uploads'))) {
@@ -608,7 +624,11 @@ router.post('/:tripId/blog/media/:assetId/transcribe-caption', voiceCaptionUploa
 
 router.get('/:tripId/blog/media', async (req, res) => {
   try {
-    const media = await blogMediaRepository().listMedia(userIdOf(req), req.params.tripId);
+    const [loaded, blockedIds] = await Promise.all([
+      blogMediaRepository().listMedia(userIdOf(req), req.params.tripId),
+      getBlockedUserIds(userIdOf(req)),
+    ]);
+    const media = blockedIds.size ? loaded.filter((asset: any) => !blockedIds.has(String(asset.uploaderUserId))) : loaded;
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ media: await attachMediaUrls(media) });
   } catch (err) { errorResponse(res, err); }

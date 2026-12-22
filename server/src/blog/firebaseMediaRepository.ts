@@ -324,3 +324,32 @@ export const setIncludedStorage = async (userId: string, includedBytes: number):
     updatedAt: nowIso()
   }, { merge: true });
 };
+
+/** For the admin report queue. Includes hidden and deleted photos. */
+export const getAssetForModeration = async (assetId: string): Promise<{ id: string; tripId: string; uploaderUserId: string; mediaKind: string; state: string; moderationState: string } | null> => {
+  const snap = await getDb().collection('blog_media_assets').doc(assetId).get();
+  if (!snap.exists) return null;
+  const data = snap.data() as any;
+  return { id: snap.id, tripId: String(data.tripId), uploaderUserId: String(data.uploaderUserId), mediaKind: String(data.mediaKind), state: String(data.state), moderationState: String(data.moderationState ?? 'pending') };
+};
+
+/**
+ * Hides ('blocked') or restores ('pending') a photo or video after review. Hidden media is left out
+ * for followers and public readers wherever moderationState is already checked. Returns the trip
+ * id, or null when the asset doesn't exist.
+ */
+export const setAssetModerationState = async (assetId: string, state: 'blocked' | 'pending'): Promise<string | null> => {
+  const db = getDb();
+  const ref = db.collection('blog_media_assets').doc(assetId);
+  const snap = await ref.get();
+  if (!snap.exists) return null;
+  const tripId = String((snap.data() as any).tripId);
+  await ref.set({ moderationState: state, updatedAt: new Date().toISOString() }, { merge: true });
+  const blogRef = db.collection('trip_blogs').doc(tripId);
+  await db.runTransaction(async (tx) => {
+    const blog = await tx.get(blogRef);
+    if (!blog.exists) return;
+    tx.set(blogRef, { contentRevision: Number((blog.data() as any)?.contentRevision ?? 0) + 1, updatedAt: new Date().toISOString() }, { merge: true });
+  });
+  return tripId;
+};

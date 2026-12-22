@@ -361,6 +361,31 @@ export const listChatMentionableUsers = async (...args: Parameters<ReturnType<ty
   adapter().listChatMentionableUsers(...args);
 export const removeTripFollower = async (...args: Parameters<ReturnType<typeof adapter>['removeTripFollower']>) =>
   adapter().removeTripFollower(...args);
+// User safety (docs/social-feed-and-stories-plan.md, step 1)
+export const createUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['createUserBlock']>) =>
+  adapter().createUserBlock(...args);
+export const deleteUserBlock = async (...args: Parameters<ReturnType<typeof adapter>['deleteUserBlock']>) =>
+  adapter().deleteUserBlock(...args);
+export const listUserBlocksBy = async (...args: Parameters<ReturnType<typeof adapter>['listUserBlocksBy']>) =>
+  adapter().listUserBlocksBy(...args);
+export const listBlockRelations = async (...args: Parameters<ReturnType<typeof adapter>['listBlockRelations']>) =>
+  adapter().listBlockRelations(...args);
+export const removeTripFollowsForBlock = async (...args: Parameters<ReturnType<typeof adapter>['removeTripFollowsForBlock']>) =>
+  adapter().removeTripFollowsForBlock(...args);
+export const createContentReport = async (...args: Parameters<ReturnType<typeof adapter>['createContentReport']>) =>
+  adapter().createContentReport(...args);
+export const listContentReports = async (...args: Parameters<ReturnType<typeof adapter>['listContentReports']>) =>
+  adapter().listContentReports(...args);
+export const listContentReportsForTarget = async (...args: Parameters<ReturnType<typeof adapter>['listContentReportsForTarget']>) =>
+  adapter().listContentReportsForTarget(...args);
+export const resolveContentReports = async (...args: Parameters<ReturnType<typeof adapter>['resolveContentReports']>) =>
+  adapter().resolveContentReports(...args);
+export const importLegacyCommentReports = async (...args: Parameters<ReturnType<typeof adapter>['importLegacyCommentReports']>) =>
+  adapter().importLegacyCommentReports(...args);
+export const setUserPostingSuspended = async (...args: Parameters<ReturnType<typeof adapter>['setUserPostingSuspended']>) =>
+  adapter().setUserPostingSuspended(...args);
+export const getUserPostingSuspendedAt = async (...args: Parameters<ReturnType<typeof adapter>['getUserPostingSuspendedAt']>) =>
+  adapter().getUserPostingSuspendedAt(...args);
 export const createTripShareInvite = async (...args: Parameters<ReturnType<typeof adapter>['createTripShareInvite']>) =>
   adapter().createTripShareInvite(...args);
 export const listPendingTripShareInvitesForUser = async (

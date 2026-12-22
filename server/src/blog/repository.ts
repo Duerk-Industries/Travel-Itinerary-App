@@ -15,6 +15,7 @@ export interface BlogRepository {
   getGalleryItemsMeta: typeof postgres.getGalleryItemsMeta;
   updateBlogTextItem: typeof postgres.updateBlogTextItem;
   deleteBlogItem: typeof postgres.deleteBlogItem;
+  getItemForModeration: typeof postgres.getItemForModeration;
   setDayCover: typeof postgres.setDayCover;
   setDayCoverIfUnset: typeof postgres.setDayCoverIfUnset;
   updateBlogDayMeta: typeof postgres.updateBlogDayMeta;
