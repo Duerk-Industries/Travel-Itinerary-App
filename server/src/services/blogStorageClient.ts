@@ -47,8 +47,12 @@ export const clearBlogReadUrlCacheForTesting = (): void => { readUrlCache.clear(
  * default) if the object doesn't exist yet. Callers that already know the asset is ready pass verifyExists: false to
  * skip a storage round trip per rendition.
  */
-export const createBlogReadUrl = async (objectKey: string, options: { verifyExists?: boolean } = {}): Promise<string | null> => {
-  const cached = readUrlCache.get(objectKey);
+export const createBlogReadUrl = async (objectKey: string, options: { verifyExists?: boolean; expiresAt?: number } = {}): Promise<string | null> => {
+  // A Story and its permanent blog copy can share a rendition but have different deadlines.
+  const cacheKey = options.expiresAt ? objectKey + ':' + options.expiresAt : objectKey;
+  const expires = Math.min(Date.now() + READ_URL_TTL_MS, options.expiresAt ?? Infinity);
+  if (expires <= Date.now()) return null;
+  const cached = readUrlCache.get(cacheKey);
   if (cached && cached.reuseUntil > Date.now()) return cached.url;
   try {
     const file = getStorage().bucket(BUCKET_NAME).file(objectKey);
@@ -56,9 +60,9 @@ export const createBlogReadUrl = async (objectKey: string, options: { verifyExis
       const [exists] = await file.exists();
       if (!exists) return null;
     }
-    const [url] = await file.getSignedUrl({ version: 'v4', action: 'read', expires: Date.now() + READ_URL_TTL_MS });
+    const [url] = await file.getSignedUrl({ version: 'v4', action: 'read', expires });
     if (readUrlCache.size > 5000) readUrlCache.clear();
-    readUrlCache.set(objectKey, { url, reuseUntil: Date.now() + READ_URL_REUSE_MS });
+    readUrlCache.set(cacheKey, { url, reuseUntil: Math.min(expires, Date.now() + READ_URL_REUSE_MS) });
     return url;
   } catch (err) {
     logError('[blog-storage] failed to create read signed URL', err);

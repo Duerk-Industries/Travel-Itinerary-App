@@ -51,7 +51,7 @@ describe('blog follows and public profiles', () => {
   beforeAll(async () => {
     await db.initDb();
     await seedTiersForTest();
-    for (const flag of ['trip_blog', 'trip_blog_public_sharing', 'user_blocking']) await db.setFeatureFlag(flag, true, null);
+    for (const flag of ['trip_blog', 'trip_blog_public_sharing', 'user_blocking', 'content_reports']) await db.setFeatureFlag(flag, true, null);
     await setFlag(true);
     owner = await person('Alex', '1990-01-01');
     blair = await person('Blair', '1991-02-02');
@@ -108,6 +108,16 @@ describe('blog follows and public profiles', () => {
     expect((await profile(blair.handle).expect(200)).body.trips.map((trip: any) => trip.path)).toEqual([`/${alias!.usernameSlug}/${alias!.tripSlug}`]);
   });
 
+  it('removes a trip from a cached profile as soon as a traveler opts out', async () => {
+    expect((await profile(owner.handle).expect(200)).body.trips).toHaveLength(1);
+    await db.writeBlogPrivacyChoice(publicTripId, owner.userId, { optOut: true });
+    try {
+      expect((await profile(owner.handle).expect(200)).body.trips).toEqual([]);
+    } finally {
+      await db.writeBlogPrivacyChoice(publicTripId, owner.userId, { optOut: false });
+    }
+  });
+
   it('has no profile for people under 16 or of unknown age, and never looks people up by email', async () => {
     await profile(kid.handle).expect(404);
     await profile(unknownAge.handle).expect(404);
@@ -153,6 +163,16 @@ describe('blog follows and public profiles', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('reports and blocks a public profile by handle without disclosing the account id', async () => {
+    const report = () => request(app).post('/api/safety/reports').set(auth(viewer))
+      .send({ targetKind: 'profile', targetId: owner.handle, reason: 'spam' });
+    await report().expect(201, { reported: true });
+    await report().expect(200, { reported: true });
+    await request(app).post('/api/safety/blocks').set(auth(viewer)).send({ handle: kid.handle }).expect(404);
+    await request(app).post('/api/safety/blocks').set(auth(viewer)).send({ handle: owner.handle }).expect(201, { blocked: true });
+    await profile(owner.handle, viewer).expect(404);
   });
 
   it('removes follows on a block, and blocked people cannot follow or see each other\'s profile', async () => {

@@ -89,6 +89,26 @@ describe('PublicProfilePage', () => {
     expect((global as any).fetch).toHaveBeenCalledWith('http://api.test/api/people/alex', expect.anything());
   });
 
+  it('reports and confirms a block using only the public handle', async () => {
+    const session = jest.spyOn(require('../utils/session'), 'loadSession').mockReturnValue({ token: 't' });
+    const send = jest.fn(async (_url: string, _init?: RequestInit) => json({
+      handle: 'alex', displayName: 'Alex R.', trips: [], viewer: { signedIn: true, isSelf: false, following: false },
+    }));
+    global.fetch = send as typeof fetch;
+    try {
+      const view = render(<PublicProfilePage handle="alex" backendUrlOverride="http://api.test" />);
+      fireEvent.press(await view.findByTestId('profile-report-open'));
+      await act(async () => { fireEvent.press(view.getByTestId('profile-report-spam')); });
+      expect(send).toHaveBeenCalledWith('http://api.test/api/safety/reports', expect.objectContaining({
+        body: JSON.stringify({ targetKind: 'profile', targetId: 'alex', reason: 'spam' }),
+      }));
+      fireEvent.press(view.getByText('Block this person'));
+      fireEvent.press(view.getByText('Confirm block'));
+      expect(await view.findByTestId('public-profile-missing')).toBeTruthy();
+      expect(send).toHaveBeenCalledWith('http://api.test/api/safety/blocks', expect.objectContaining({ body: JSON.stringify({ handle: 'alex' }) }));
+    } finally { session.mockRestore(); }
+  });
+
   it('says when a profile is not available', async () => {
     (global as any).fetch = jest.fn(() => json({ error: 'Profile not found' }, 404));
     const view = render(<PublicProfilePage handle="nobody" backendUrlOverride="http://api.test" />);

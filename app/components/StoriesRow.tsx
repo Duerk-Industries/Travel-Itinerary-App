@@ -18,6 +18,7 @@ type Props = {
   /** Changes when the feed is refreshed. */
   refreshKey?: number;
   readOnly?: boolean;
+  onAuthorBlocked?: () => void;
   onOpenDay: (story: StoryCard) => void;
 };
 
@@ -35,7 +36,7 @@ const PersonCircle: React.FC<{ testID: string; name: string; label: string; phot
   );
 };
 
-const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, readOnly = false, onOpenDay }) => {
+const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, readOnly = false, onOpenDay, onAuthorBlocked }) => {
   const theme = useStyleTheme();
   const [data, setData] = useState<StoriesRowData | null>(null);
   const [seen, setSeen] = useState<Record<string, string>>({});
@@ -46,6 +47,13 @@ const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, read
   // The order people were in when the viewer opened, so nobody moves while it is open.
   const [viewing, setViewing] = useState<{ keys: string[]; start: { person: number; story: number } } | null>(null);
   const seenRef = useRef(seen);
+
+  useEffect(() => {
+    setViewing(null);
+    setComposing(false);
+    setLists([]);
+    setData(null);
+  }, [backendUrl, headers.Authorization]);
 
   useEffect(() => {
     let current = true;
@@ -62,6 +70,24 @@ const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, read
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendUrl, headers.Authorization, refreshKey, reload]);
+  // A paused viewer or an idle feed may stay mounted beyond the server deadline.
+  useEffect(() => {
+    if (!data) return;
+    const all = [...data.mine, ...data.people.flatMap((person) => person.stories)];
+    if (!all.length) return;
+    const deadline = Math.min(...all.map((story) => Date.parse(story.expiresAt)));
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      const live = (story: StoryCard) => Date.parse(story.expiresAt) > now;
+      setData((current) => current && ({
+        mine: current.mine.filter(live),
+        people: current.people.map((person) => ({ ...person, stories: person.stories.filter(live) }))
+          .filter((person) => person.stories.length),
+      }));
+    }, Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [data]);
+
   const enabled = Boolean(data);
   useEffect(() => {
     if (!enabled) return undefined;
@@ -122,7 +148,7 @@ const StoriesRow: React.FC<Props> = ({ backendUrl, headers, refreshKey = 0, read
         <StoryViewer backendUrl={backendUrl} headers={headers} people={viewed} startAt={viewing.start} lists={lists} readOnly={readOnly}
           onClose={() => setViewing(null)} onSeen={markSeen} onChanged={change}
           onOpenDay={(story) => { setViewing(null); onOpenDay(story); }}
-          onBlocked={() => { setViewing(null); setReload((count) => count + 1); }} />
+          onBlocked={() => { setViewing(null); setData(null); onAuthorBlocked?.(); setReload((count) => count + 1); }} />
       ) : null}
       {composing ? <StoryComposer backendUrl={backendUrl} headers={headers} lists={lists} onClose={() => setComposing(false)} onPosted={() => { setComposing(false); setReload((count) => count + 1); }} /> : null}
     </View>

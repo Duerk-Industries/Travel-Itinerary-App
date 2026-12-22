@@ -183,12 +183,27 @@ describe('home feed', () => {
     await request(app).get('/api/feed').query({ cursor: 'nonsense' }).set(auth(owner)).expect(400);
   });
 
-  it('keeps the first page briefly, but a block applies at once', async () => {
+  it('continues through days with identical activity times', async () => {
+    const at = new Date().toISOString();
+    if (isFirebase()) {
+      for (const row of await docs('blog_days', [['tripId', tripId]])) await firestore().collection('blog_days').doc(row._id).update({ feedActivityAt: at });
+    } else await sql('UPDATE blog_days SET feed_activity_at = $1 WHERE trip_id = $2', [at, tripId]);
+    try {
+      const repo = homeFeedRepository();
+      const first = await repo.listFeedDays([tripId], 'feed', { activityAt: new Date(Date.now() + 1000).toISOString() }, 1);
+      const rest = await repo.listFeedDays([tripId], 'feed', first[0], 3);
+      expect([...first, ...rest].map(day => day.localDate).sort()).toEqual([DAY1, DAY2, DAY3]);
+    } finally {
+      for (const date of await homeFeedRepository().listDayDates(tripId)) await recomputeDayActivity(tripId, date);
+    }
+  });
+
+  it('checks visibility again even with a warm first page', async () => {
     await feed(follower, {});
     const id = await post(owner, DAY3, 'Fresh news');
-    expect((await feed(follower, {})).days.map((card) => card.localDate)).toEqual([DAY2, DAY1]);
-    expect((await feed(follower)).days.map((card) => card.localDate)).toEqual([DAY3, DAY2, DAY1]);
+    expect((await feed(follower, {})).days.map((card) => card.localDate)).toEqual([DAY3, DAY2, DAY1]);
     await remove(owner, id);
+    expect((await feed(follower, {})).days.map((card) => card.localDate)).toEqual([DAY2, DAY1]);
 
     await feed(mate, {});
     await db.createUserBlock(owner.userId, mate.userId);
@@ -199,10 +214,10 @@ describe('home feed', () => {
   });
 
   it('drops blog cards when the blog stops being public, the person is unfollowed, or following is off', async () => {
+    expect(await dates(blogFollower)).toEqual([DAY1]);
     await request(app).put(`/api/trips/${tripId}/blog/visibility`).set(auth(owner)).send({ optOut: true });
     await db.writeBlogPrivacyChoice(tripId, owner.userId, { optOut: true });
-    // The stored copy still says public; the feed must check for itself.
-    expect(await dates(blogFollower)).toEqual([]);
+    expect((await feed(blogFollower, {})).days).toEqual([]);
     await db.writeBlogPrivacyChoice(tripId, owner.userId, { optOut: false });
     await synchronizeBlogVisibility(tripId);
     expect(await dates(blogFollower)).toEqual([DAY1]);

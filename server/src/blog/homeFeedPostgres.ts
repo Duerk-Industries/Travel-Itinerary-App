@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { queryBlog } from '../db.postgres';
 import { listIdsOf } from './viewerAccess';
 import { blogDateOnly } from './visibilityTypes';
-import type { ActivityScope, DayActivity, DayEntry, FeedDay, FeedTrip } from './homeFeedTypes';
+import type { ActivityScope, DayActivity, DayEntry, FeedDay, FeedPosition, FeedTrip } from './homeFeedTypes';
 
 const activityColumn = (scope: ActivityScope) => (scope === 'public' ? 'public_activity_at' : 'feed_activity_at');
 const iso = (value: unknown): string | null => (value ? new Date(value as string).toISOString() : null);
@@ -52,12 +52,14 @@ export const listDayDates = async (tripId: string): Promise<string[]> =>
   (await queryBlog<any>('SELECT local_date FROM blog_days WHERE trip_id = $1', [tripId])).rows.map((row) => blogDateOnly(row.local_date)!);
 
 /** Newest first. */
-export const listFeedDays = async (tripIds: string[], scope: ActivityScope, before: string, limit: number): Promise<FeedDay[]> => {
+export const listFeedDays = async (tripIds: string[], scope: ActivityScope, before: FeedPosition, limit: number): Promise<FeedDay[]> => {
   if (!tripIds.length) return [];
   const column = activityColumn(scope);
   const { rows } = await queryBlog<any>(
     `SELECT id, trip_id, local_date, headline, cover_asset_id, ${column} AS activity_at FROM blog_days
-     WHERE ${column} < $1 AND trip_id IN (${marks(tripIds.length, 3)}) ORDER BY ${column} DESC LIMIT $2`, [before, limit, ...tripIds]);
+     WHERE (${column} < $1${before.id ? ` OR (${column} = $1 AND id < $3)` : ''})
+       AND trip_id IN (${marks(tripIds.length, before.id ? 4 : 3)}) ORDER BY ${column} DESC, id DESC LIMIT $2`,
+    [before.activityAt, limit, ...(before.id ? [before.id] : []), ...tripIds]);
   return rows.map((row) => ({ id: String(row.id), tripId: String(row.trip_id), localDate: blogDateOnly(row.local_date)!, headline: row.headline ?? null, coverAssetId: row.cover_asset_id ? String(row.cover_asset_id) : null, activityAt: iso(row.activity_at)! }));
 };
 

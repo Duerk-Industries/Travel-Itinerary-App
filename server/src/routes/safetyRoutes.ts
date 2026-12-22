@@ -6,6 +6,7 @@ import { logError } from '../logger';
 import { isFeatureEnabled } from '../services/entitlementService';
 import { HttpRateLimitExceededError } from '../services/httpRateLimitService';
 import { blockUser, listBlockedPeople, unblockUser, UserSafetyError } from '../services/userBlockService';
+import { profileTargetId } from '../services/blogFollowService';
 import { reportContent } from '../services/contentReportService';
 
 const router = Router();
@@ -45,9 +46,15 @@ router.get('/blocks', async (req, res) => {
   }
 });
 
+const resolveProfile = async (viewerId: string, handle: unknown): Promise<string> => {
+  const id = typeof handle === 'string' && await profileTargetId(viewerId, handle);
+  if (!id) throw new UserSafetyError('Profile not found', 404);
+  return id;
+};
+
 router.post('/blocks', async (req, res) => {
   try {
-    const blockedUserId = String(req.body?.userId ?? '').trim();
+    const blockedUserId = req.body?.handle != null ? await resolveProfile(userIdOf(req), req.body.handle) : String(req.body?.userId ?? '').trim();
     if (!blockedUserId) {
       res.status(400).json({ error: 'userId is required' });
       return;
@@ -70,9 +77,10 @@ router.delete('/blocks/:userId', async (req, res) => {
 
 router.post('/reports', async (req, res) => {
   try {
+    const profile = req.body?.targetKind === 'profile';
     const { created } = await reportContent(userIdOf(req), {
-      targetKind: req.body?.targetKind,
-      targetId: String(req.body?.targetId ?? ''),
+      targetKind: profile ? 'user' : req.body?.targetKind,
+      targetId: profile ? await resolveProfile(userIdOf(req), req.body.targetId) : String(req.body?.targetId ?? ''),
       tripId: req.body?.tripId == null ? null : String(req.body.tripId),
       reason: req.body?.reason,
       detail: req.body?.detail == null ? null : String(req.body.detail),

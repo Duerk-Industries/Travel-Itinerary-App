@@ -4,7 +4,7 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
 
 export type ReportReason = 'spam' | 'harassment' | 'inappropriate' | 'private_info' | 'other';
-export type ReportTargetKind = 'comment' | 'item' | 'asset' | 'story' | 'user';
+export type ReportTargetKind = 'comment' | 'item' | 'asset' | 'story' | 'user' | 'profile';
 
 export const REPORT_REASONS: Array<{ value: ReportReason; label: string }> = [
   { value: 'spam', label: 'Spam' },
@@ -28,9 +28,9 @@ export const fetchBlockedPeople = async (backendUrl: string, headers: Headers): 
   return Array.isArray(data.people) ? data.people : [];
 };
 
-export const blockPerson = async (backendUrl: string, headers: Headers, userId: string): Promise<void> => {
+export const blockPerson = async (backendUrl: string, headers: Headers, person: string | { handle: string }): Promise<void> => {
   const response = await fetch(`${backendUrl}/api/safety/blocks`, {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ userId }),
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(typeof person === 'string' ? { userId: person } : person),
   });
   if (!response.ok) throw await errorFrom(response, 'Unable to block this person');
 };

@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
+import { blockPerson, reportContent } from '../tabs/safety';
+import ReportContentButton from './ReportContentButton';
 import FollowButton from './FollowButton';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
@@ -17,6 +19,39 @@ import { fetchPublicProfile, type PublicProfile } from '../tabs/blogFollows';
 type Props = { handle: string; backendUrlOverride?: string };
 
 const initialsOf = (name: string): string => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || '?';
+
+const ProfileSafety = ({ backendUrl, token, handle, onBlocked }: Props & { backendUrl: string; token: string; onBlocked: () => void }) => {
+  const theme = useStyleTheme();
+  const headers = { Authorization: 'Bearer ' + token };
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const block = async () => {
+    setBusy(true);
+    try {
+      await blockPerson(backendUrl, headers, { handle });
+      onBlocked();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to block this person');
+      setBusy(false);
+    }
+  };
+  const text = themeStyle('components_PublicProfilePage_8', {}, theme);
+  return (
+    <View>
+      <ReportContentButton testID="profile-report" label="Report this profile"
+        onReport={(reason) => reportContent(backendUrl, headers, { targetKind: 'profile', targetId: handle, reason })} />
+      {confirm ? (
+        <>
+          <Text style={text}>Blocking hides your posts from each other and removes follows. Shared trip plans stay visible. Anyone can still read public blogs while signed out.</Text>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={block}><Text style={text}>Confirm block</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={() => setConfirm(false)}><Text style={text}>Cancel</Text></Pressable>
+        </>
+      ) : <Pressable accessibilityRole="button" onPress={() => setConfirm(true)}><Text style={text}>Block this person</Text></Pressable>}
+      {error ? <Text accessibilityRole="alert" style={text}>{error}</Text> : null}
+    </View>
+  );
+};
 
 const PublicProfilePage: React.FC<Props> = ({ handle, backendUrlOverride }) => {
   const theme = useStyleTheme();
@@ -65,6 +100,9 @@ const PublicProfilePage: React.FC<Props> = ({ handle, backendUrlOverride }) => {
         <Text style={themeStyle('components_PublicProfilePage_8', {}, theme)}>
           Following shows you {profile.displayName}'s public trip blogs. It doesn't give access to their trips.
         </Text>
+        {token && profile.viewer.signedIn && !profile.viewer.isSelf ? (
+          <ProfileSafety key={profile.handle} handle={profile.handle} backendUrl={backendUrl} token={token} onBlocked={() => setState({ status: 'missing' })} />
+        ) : null}
         {profile.trips.length ? (
           <View testID="public-profile-trips" style={themeStyle('components_PublicProfilePage_9', {}, theme)}>
             {profile.trips.map((trip) => (

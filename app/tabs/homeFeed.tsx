@@ -158,10 +158,16 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendUrl, headers.Authorization]);
 
-  useEffect(() => {
+  const resetFeed = useCallback(() => {
+    setCards([]);
+    setCursor(null);
     void load(null);
-    return () => { request.current += 1; };
   }, [load]);
+
+  useEffect(() => {
+    resetFeed();
+    return () => { request.current += 1; };
+  }, [resetFeed]);
 
   const open = (card: Pick<FeedCard, 'tripId' | 'publicPath' | 'localDate'>) => {
     if (card.tripId) onOpenTripDay(card.tripId, card.localDate);
@@ -181,7 +187,7 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
           <Text style={themeStyle('tabs_homeFeed_link', {}, theme)}>Refresh</Text>
         </Pressable>
       </View>
-      <StoriesRow backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} />
+      <StoriesRow backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={resetFeed} />
       {cards.map((card) => (
         <FeedDayCard key={card.id} card={card} onOpen={open} onReact={react}
           canReact={!readOnly && (card.publicPath ? Boolean(publicVisitorId(card.publicPath)) : true)} />

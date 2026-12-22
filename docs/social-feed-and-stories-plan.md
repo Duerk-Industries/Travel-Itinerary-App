@@ -1,6 +1,15 @@
 # Social feed and Stories: implementation plan
 
-Status: proposed, December 21, 2026. Nothing here is built yet unless it says so.
+Reviewed December 22, 2026. All seven steps have implementations. The “As built” sections describe current behavior where it differs from the original proposal. Deployment and feature activation are tracked in [Feature activation](operations/feature-activation.md).
+
+## Review findings and release checks
+
+- **Revoked access.** Test with a warm cache after a traveler opts out, a post is removed, an audience changes, a follow ends or either person blocks the other. Recheck visibility before returning profile tiles or feed cards. The block service can take up to 30 seconds to reflect changes from another server instance.
+- **Pagination.** Use the activity time and day ID together, including when merging trips with public blogs. Return an opaque cursor bound to the viewer. Check equal timestamps, mixed sources, and sparse pages. A page can be empty with a continuation cursor. Keep “Show earlier days” available in that case.
+- **Stories.** Reject malformed audiences and invalid dates. Check the uploaded size against the reservation before rendering. Only local development allows simulated uploads. Test expiry during an open or paused viewer, expiry before moderation, and signed photo links shared with a kept blog copy. Storage is reclaimed by cleanup, so the quota can lag expiry.
+- **Safety controls.** Signed-in visitors can report or block a profile by handle. Profile reports use the existing user queue and deduplication rules. Feed cards can represent several authors. The current card opens the day and does not have an author picker for direct reports or blocks.
+- **Read costs.** Measure actual Firestore reads with full pages and many hidden days. The original estimates below omit per-day item and media queries, fresh visibility checks and profile projection reads. Cache hits still incur these reads.
+- **Verification.** The visibility matrix below is a coverage target. Tests are distributed across the suites in [TEST_PLAN.md](../TEST_PLAN.md). A passing suite does not establish every combination, particularly cross-page ordering with hidden activity, exports, or notification delivery. Run the browser scenarios with the relevant flags enabled before rollout.
 
 This plan makes WanderBunnies feel like WeChat Moments for travel: the people you follow, a feed of their trip days, control over who sees what, and short-lived photo Stories. It keeps running costs low by reusing photos the app already stores and services it already has.
 
@@ -129,7 +138,7 @@ Today reports exist only for comments (`blog_comment_reports`), no screen lists 
 
 **App:** Block in the comment menu, Report on other people's posts, photos and videos, Blocked people in Account → Privacy, and a Reports section in the admin tab.
 
-**Added in step 4 with the shared visibility check:** search, day facts, maps, live updates and the recap also apply blocks. The keepsake export is made in the app from the reader's own filtered blog page, and nothing reads AI highlights back yet. Public blog pages stay the same for everyone, because a signed-out visitor could see them anyway. Stories and the feed get Block and Report when they are built.
+**Added in step 4 with the shared visibility check:** search, day facts, maps, live updates and the recap also apply blocks. The keepsake export is made in the app from the reader's own filtered blog page, and nothing reads AI highlights back yet. Public blog pages stay the same for everyone, because a signed-out visitor could see them anyway. Stories and profiles offer Block and Report. Feed cards link to the day.
 
 ---
 
@@ -210,13 +219,13 @@ People under 16 can't have a profile page or be blog-followed, and their content
 ### As built (December 2026)
 
 - **Data:** migration `20261224_blog_follows.sql` adds `blog_follows`. On Firestore the document id is `${follower}_${followed}`, with indexes `blog_follows (followerUserId, createdAt desc)` and `(followedUserId, createdAt desc)`. Deleting an account deletes its follows both ways, and so does a block.
-- **Profile:** `GET /api/people/:handle`, where the handle is the person's username, shown at `/people/{username}` in the web app (`people` is now a reserved username). It shows the first name and last initial, and a tile for each trip the person travels on whose blog is public now and has at least one public post. Each tile uses the same public projection as the public page (`loadPublicBlogDocument`), so a profile can never show more than the page itself. It looks at the person's 48 most recent trips, shows up to 24, and keeps the result for 60 seconds. People under 16 or of unknown age get 404, and so does a signed-in person with a block either way, while signed-out visitors still see it. No email, account id or trip id is in the response, and the server never looks a handle up as an email.
+- **Profile:** `GET /api/people/:handle`, where the handle is the person's username, shown at `/people/{username}` in the web app (`people` is now a reserved username). It shows the first name and last initial, and a tile for each trip the person travels on whose blog is public now and has at least one public post. Each tile uses the same public projection as the public page (`loadPublicBlogDocument`), so a profile can never show more than the page itself. It looks at the person's 48 most recent trips, shows up to 24, and caches only candidate trip IDs for 60 seconds. People under 16 or of unknown age get 404, and so does a signed-in person with a block either way, while signed-out visitors still see it. No email, account id or trip id is in the response, and the server never looks a handle up as an email.
 - **Following:** `POST /api/account/blog-follows { handle }`, `DELETE /api/account/blog-follows/:handle`, `GET /api/account/blog-follows` and `/blog-followers`, and `DELETE /api/account/blog-followers/:handle`. Following is immediate, refused (404) across a block, limited to 300 people and to 60 follows and unfollows an hour (`api-limits.yaml` `caching.blogFollowing`), and never creates trip access.
 - **Public trip page:** `GET /public/blog/:username/:tripSlug/travelers` lists the trip's travellers with Follow buttons (decisions 1 and 2), and is empty while the flag is off. Signed-out visitors see **Sign in to follow**, which brings them back to the page after signing in.
 - **App:** `PublicProfilePage.tsx`, `FollowButton.tsx`, the travellers row on `PublicTripBlogPage.tsx`, and **Blog followers and following** in Account → Privacy (`BlogFollowsSection.tsx`), which is hidden while the flag is off.
 - **Changed from the plan:**
   - The profile shows initials, not a photo. The only photo on file is a Google account picture, which we don't publish.
-  - `trip_blogs.publicTravelerIds` and `lastPublicPostAt` move to step 5: the profile reads a bounded number of the person's own trips instead, which is always up to date. The feed, which reads many people's trips, needs the stored fields.
+  - `trip_blogs.publicTravelerIds` and `lastPublicPostAt` move to step 5: the profile reads a bounded number of the person's own trips instead, and rechecks each candidate before showing it. The feed, which reads many people's trips, needs the stored fields.
 - **Flag:** `blog_following` is fail-closed and ships off. See [feature activation](operations/feature-activation.md).
 
 ---
@@ -314,7 +323,7 @@ Feed entries are worked out when the feed is read, not copied to each follower w
    - For blog-follow trips, run the same query on `publicActivityAt`.
    - Merge the results.
 5. **Filter:** remove days with nothing the viewer may see, using the step 4 helper. For blog-follow trips the helper allows public items only.
-6. **Cache** each viewer's first page for 60 seconds.
+6. **Cache** each viewer's first page of candidate days for 60 seconds. Rebuild cards from current entries and access on each request.
 
 ### Why this way
 
@@ -341,7 +350,7 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 - Flag: `home_feed`, off.
 - Cost to serve: moderate and bounded.
   - At most 2 queries of 20 documents per page for days, plus one batched read of the matching items.
-  - Up to 10 small `trip_blogs` queries for blog follows, cached with the page.
+  - Up to 10 `trip_blogs` queries for blog follows on each request.
   - If people come to follow thousands of accounts, switch blog follows to copying each new public day to followers when it is posted.
   - Images are the existing thumbnails.
   - Watch Firestore read counts in the first weeks after launch. If they rise, lower the active-trip window or the cap.
@@ -352,7 +361,7 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 - **Data:** `blog_days.feedActivityAt` and `publicActivityAt`, and `trip_blogs.lastActivityAt`, `lastPublicPostAt` and `publicTravelerIds` (Firestore only; Postgres joins memberships). `dayActivity.ts` updates them when something is posted, deleted, hidden by a moderator or shown to different people. Migration `20261226_home_feed.sql`; three Firestore indexes.
 - **Backfill:** `server/scripts/backfill-feed-activity.ts`, a dry run unless given `--apply`, and safe to run again.
 - **Blog-follow cards:** before each page, the server checks again that the blog is public and that a followed person is still on the trip. The card has no trip id or day id, only the public path.
-- **Times:** a card's time is the newest post this viewer can see, so a hidden post never moves a card.
+- **Times:** a card's time is the newest post this viewer can see. Pages sort by that time within each page. Hidden activity can still affect which page a day lands on.
 - **App:** a **Feed** button on Home. Tapping a trip card opens that day in the trip blog; a blog card opens the public page at that day in a new tab.
 - **Reactions:** on trips they belong to the account. On public blogs they belong to the browser, as on the public page, so a reaction made in one shows in the other.
 - **Digest:** notification category `feed_digest`, off by default. It counts only trips and blogs the person follows, not their own trips.
@@ -554,14 +563,14 @@ Confirmed on December 21, 2026:
 
 | Limit | Starting value | Why |
 |---|---|---|
-| Story photos posted | 20 per person per 24 hours | Photo processing and bandwidth |
+| Story photos posted | 20 per person per UTC day, reserved at draft creation | Photo processing and bandwidth |
 | Story photo size | Same as blog photos (20 MB), counted against storage while live | Storage |
 | Audience lists | 10 per person, 200 people each | Visibility check size |
 | People a person can blog-follow | 300 | Keeps every followed person inside the feed's query cap |
 | Follows and unfollows | 60 per hour | Spam |
 | Saved places | 500 per person, saves at 60 per hour | Abuse |
 | Reports filed | 20 per person per day | Abuse of the review queue |
-| Home feed | 60 active trips, 20 days a page, first page cached 60 seconds | Firestore reads |
+| Home feed | 60 active trips, 20 days a page, first-page candidates cached 60 seconds | Firestore reads |
 | Storage | The existing storage tiers (`server/config/blog-storage-tiers.json`) | Unchanged |
 
 ## Open decisions

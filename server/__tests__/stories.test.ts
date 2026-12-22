@@ -189,7 +189,7 @@ describe('stories', () => {
 
   it('checks what is posted, and by whom', async () => {
     for (const [body, status] of [
-      [{ audience: undefined }, 400], [{ localDate: day(5) }, 400], [{ localDate: 'soon' }, 400], [{ caption: 'x'.repeat(201) }, 400], [{ photos: [] }, 400],
+      [{ audience: ['travelers'] }, 400], [{ audience: undefined }, 400], [{ localDate: day(5) }, 400], [{ localDate: 'soon' }, 400], [{ caption: 'x'.repeat(201) }, 400], [{ photos: [] }, 400],
       [{ photos: [{ mimeType: 'video/mp4', byteSize: 10 }] }, 400], [{ photos: [{ mimeType: 'image/jpeg', byteSize: 21 * 1024 * 1024 }] }, 400], [{ audience: 'followers', audienceListIds: [randomUUID()] }, 400],
     ] as Array<[Record<string, unknown>, number]>) await draft(owner, body).expect(status);
     await draft(listed).expect(403);
@@ -200,6 +200,8 @@ describe('stories', () => {
     await request(app).post(`/api/stories/${id}/publish`).set(auth(mate)).expect(404);
     files.set(uploads[0].uploadUrl.split('/put/')[1], Buffer.from('not a picture'));
     await request(app).post(`/api/stories/${id}/publish`).set(auth(owner)).expect(422);
+    files.set(uploads[0].uploadUrl.split('/put/')[1], Buffer.concat([jpeg, Buffer.alloc(50_001)]));
+    await request(app).post(`/api/stories/${id}/publish`).set(auth(owner)).expect(413);
     put(uploads);
     const first = await request(app).post(`/api/stories/${id}/publish`).set(auth(owner)).expect(200);
     expect(Date.parse(first.body.expiresAt) - Date.now()).toBeGreaterThan(23.9 * HOUR);
@@ -344,13 +346,18 @@ describe('stories', () => {
   });
 
   it('works without a storage service, for local development', async () => {
+    const local = jest.spyOn(require('../src/env'), 'isLocalEnv').mockReturnValue(false);
     signUploads = false;
-    await clearLimits();
-    const { id, uploads } = (await draft(owner).expect(201)).body;
-    expect(uploads[0].uploadUrl).toBeNull();
-    await request(app).post(`/api/stories/${id}/publish`).set(auth(owner)).expect(200);
-    expect((await row(owner)).mine[0].photos[0].url).toBeNull();
-    await remove(owner, id);
+    try {
+      await draft(owner).expect(503);
+      local.mockReturnValue(true);
+      await clearLimits();
+      const { id, uploads } = (await draft(owner).expect(201)).body;
+      expect(uploads[0].uploadUrl).toBeNull();
+      await request(app).post(`/api/stories/${id}/publish`).set(auth(owner)).expect(200);
+      expect((await row(owner)).mine[0].photos[0].url).toBeNull();
+      await remove(owner, id);
+    } finally { local.mockRestore(); }
   });
 
   it('is off unless switched on, and still cleans up while off', async () => {

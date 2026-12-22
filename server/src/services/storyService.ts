@@ -19,7 +19,8 @@ import { storyBytes, type Story, type StoryPhoto, type StoryTrip } from '../blog
 import { canViewItem, isAudienceListsEnabled, presentAudience, PUBLIC_VIEWER, viewerWithMembership, type BlogViewer } from '../blog/viewerAccess';
 import { getApiCacheSetting } from '../config/apiLimits';
 import { logError, logInfo } from '../logger';
-import { resolveRequestedAudience } from './audienceListService';
+import { isLocalEnv } from '../env';
+import { isChoosableAudience, resolveRequestedAudience } from './audienceListService';
 import { isBlogFollowingEnabled, publicNameFor } from './blogFollowService';
 import { renderPhoto } from './blogMediaProcessingService';
 import { blogRenditionKey, createBlogReadUrl, createBlogUploadUrl, downloadBlogObject, objectExists, removeBlogObject } from './blogStorageClient';
@@ -124,7 +125,7 @@ export type StoryPerson = { key: string; name: string; stories: StoryCard[] };
 export type StoriesRow = { mine: StoryCard[]; people: StoryPerson[] };
 
 const photoCards = (story: Story) => Promise.all(story.photos.map(async (photo) => {
-  const url = (rendition: 'primary.jpg' | 'thumb.jpg') => (photo.stored ? createBlogReadUrl(blogRenditionKey(story.authorUserId, photo.id, rendition), { verifyExists: false }) : null);
+  const url = (rendition: 'primary.jpg' | 'thumb.jpg') => (photo.stored ? createBlogReadUrl(blogRenditionKey(story.authorUserId, photo.id, rendition), { verifyExists: false, expiresAt: Date.parse(story.expiresAt) }) : null);
   const [primary, thumbnail] = await Promise.all([url('primary.jpg'), url('thumb.jpg')]);
   return { id: photo.id, url: primary, thumbnailUrl: thumbnail, altText: photo.altText };
 }));
@@ -206,7 +207,7 @@ const cleanText = (value: unknown, max: number, name: string): string | null => 
 const assertDayInTrip = async (tripId: string, localDate: string): Promise<void> => {
   const [trip] = await repository().listStoryTrips([tripId]);
   if (!trip) throw new StoryError('Trip not found', 404);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate) || Number.isNaN(Date.parse(localDate))) throw new StoryError('Choose a day of the trip', 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate) || Number.isNaN(Date.parse(localDate)) || new Date(localDate).toISOString().slice(0, 10) !== localDate) throw new StoryError('Choose a day of the trip', 400);
   if (trip.startDate && (localDate < trip.startDate || localDate > (trip.endDate ?? trip.startDate))) throw new StoryError('Choose a day within the trip\'s dates', 400);
 };
 
@@ -222,7 +223,7 @@ export const createStory = async (userId: string, input: NewStory): Promise<{ id
   await assertDayInTrip(tripId, localDate);
   const caption = cleanText(input.caption, MAX_CAPTION, 'A caption');
   // Never assumed: a Story sent without an audience must not turn out public.
-  if (!['public', 'followers', 'travelers'].includes(String(input.audience))) throw new StoryError('Choose who can see this Story', 400);
+  if (!isChoosableAudience(input.audience)) throw new StoryError('Choose who can see this Story', 400);
   const chosen = await resolveRequestedAudience(userId, input);
   const maxPhotos = setting('maxPhotosPerStory', 10), maxBytes = setting('maxPhotoBytes', 20 * 1024 * 1024);
   const files = Array.isArray(input.photos) ? input.photos as Array<Record<string, unknown> | null> : [];
@@ -245,6 +246,7 @@ export const createStory = async (userId: string, input: NewStory): Promise<{ id
   await reserveApiUsageOrThrow({ provider: 'GCS', caller: 'BLOG_UPLOAD_INIT', units: photos.length });
   const uploads = await Promise.all(photos.map(async (photo) => {
     const uploadUrl = await createBlogUploadUrl(sourceKey({ authorUserId: userId }, photo), photo.mimeType);
+    if (!uploadUrl && !isLocalEnv()) throw new StoryError('Photo uploads are temporarily unavailable', 503);
     photo.stored = Boolean(uploadUrl);
     return { photoId: photo.id, uploadUrl };
   }));
@@ -263,6 +265,7 @@ const preparePhoto = async (story: Story, photo: StoryPhoto): Promise<StoryPhoto
   try {
     const original = path.join(dir, 'original');
     await downloadBlogObject(sourceKey(story, photo), original);
+    if (fs.statSync(original).size > photo.bytes) throw new StoryError('This photo exceeds its reserved size', 413);
     return { ...photo, bytes: await renderPhoto(story.authorUserId, photo.id, original, dir) };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -275,6 +278,8 @@ export const publishStory = async (userId: string, storyId: string): Promise<{ i
   if (story.state === 'live') return { id: story.id, expiresAt: story.expiresAt };
   await assertCanPost(userId);
   if (!(await ensureUserInTrip(story.tripId, userId))) throw new StoryError('Only travelers on the trip can post a Story', 403);
+  if (!(await isFeatureEnabled('trip_blog_photo_uploads'))) throw new StoryError('Photo uploads are not available', 404, 'FEATURE_DISABLED');
+  await assertDayInTrip(story.tripId, story.localDate);
   const uploaded = await Promise.all(story.photos.map((photo) => (photo.stored ? objectExists(sourceKey(story, photo)) : true)));
   if (uploaded.includes(false)) throw new StoryError('A photo did not finish uploading. Please try again.', 409, 'UPLOAD_INCOMPLETE');
   await reserveApiUsageOrThrow({ provider: 'GCS', caller: 'BLOG_OBJECT_FINALIZE', units: story.photos.length });
@@ -287,6 +292,7 @@ export const publishStory = async (userId: string, storyId: string): Promise<{ i
   } catch (err) {
     logError(`[stories] could not prepare photos for ${story.id}`, err);
     await repository().cancelPublishing(story.id);
+    if (err instanceof StoryError) throw err;
     throw new StoryError('We could not read one of those photos. Please choose another.', 422);
   }
   const now = new Date().toISOString(), expiresAt = later(now, setting('lifetimeHours', 24) * 60 * MINUTE_MS);
@@ -380,7 +386,7 @@ export const runStoryExpiryJob = async (now = new Date()): Promise<number> => {
 /** For the admin report queue. A Story can expire before it is reviewed; the report itself stays. */
 export const getStoryForModeration = async (storyId: string): Promise<{ story: Story; imageUrls: string[] } | null> => {
   const story = UUID.test(storyId) ? await repository().getStory(storyId) : null;
-  if (!story || story.state !== 'live') return null;
+  if (!story || story.state !== 'live' || story.expiresAt <= new Date().toISOString()) return null;
   return { story, imageUrls: (await photoCards(story)).map((photo) => photo.url).filter((url): url is string => Boolean(url)) };
 };
 

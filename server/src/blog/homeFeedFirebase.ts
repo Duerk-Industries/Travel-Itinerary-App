@@ -1,8 +1,9 @@
+import { compareFeedDays } from './homeFeedTypes';
 import { FieldPath } from 'firebase-admin/firestore';
 import { getDb } from '../db.firebase';
 import { listIdsOf } from './viewerAccess';
 import { blogDateOnly } from './visibilityTypes';
-import type { ActivityScope, DayActivity, DayEntry, FeedDay, FeedTrip } from './homeFeedTypes';
+import type { ActivityScope, DayActivity, DayEntry, FeedDay, FeedPosition, FeedTrip } from './homeFeedTypes';
 
 const IN_LIMIT = 30;
 const chunk = <T>(items: T[], size = IN_LIMIT): T[][] =>
@@ -63,15 +64,16 @@ export const listDayDates = async (tripId: string): Promise<string[]> =>
   (await getDb().collection('blog_days').where('tripId', '==', tripId).get()).docs.map((doc) => String(doc.data().localDate));
 
 /** Newest first. Index: blog_days (tripId, feedActivityAt desc) or (tripId, publicActivityAt desc). */
-export const listFeedDays = async (tripIds: string[], scope: ActivityScope, before: string, limit: number): Promise<FeedDay[]> => {
+export const listFeedDays = async (tripIds: string[], scope: ActivityScope, before: FeedPosition, limit: number): Promise<FeedDay[]> => {
   const field = activityField(scope);
   const pages = await Promise.all(chunk(tripIds).map((ids) => getDb().collection('blog_days')
-    .where('tripId', 'in', ids).where(field, '<', before).orderBy(field, 'desc').limit(limit).get()));
+    .where('tripId', 'in', ids).where(field, '>', '').orderBy(field, 'desc').orderBy(FieldPath.documentId(), 'desc')
+    .startAfter(before.activityAt, ...(before.id ? [before.id] : [])).limit(limit).get()));
   return pages.flatMap((page) => page.docs).map((doc) => {
     const data = doc.data();
     return { id: doc.id, tripId: String(data.tripId), localDate: String(data.localDate), headline: data.headline ?? null, coverAssetId: data.coverAssetId ?? null, activityAt: String(data[field]) };
   }).filter((day) => day.activityAt && day.activityAt !== 'null')
-    .sort((a, b) => b.activityAt.localeCompare(a.activityAt)).slice(0, limit);
+    .sort(compareFeedDays).slice(0, limit);
 };
 
 /** Everything posted to one day, before anyone's access is checked. Media only once it is ready. */

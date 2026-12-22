@@ -104,9 +104,17 @@ const findPerson = async (rawHandle: string, { requireAge = true } = {}): Promis
   return { userId: String(user.id), handle };
 };
 
+/** Resolve a public handle for a safety action without exposing account ids to clients. */
+export const profileTargetId = async (viewerId: string, handle: string): Promise<string | null> => {
+  if (!(await isBlogFollowingEnabled())) return null;
+  const person = await findPerson(handle);
+  if (!person || await isBlockedBetween(viewerId, person.userId)) return null;
+  return person.userId;
+};
+
 // ---- Profile -------------------------------------------------------------------------------
 
-const profileCache = new Map<string, { expiresAt: number; profile: PublicProfile | null }>();
+const profileCache = new Map<string, { expiresAt: number; tripIds: string[] }>();
 export const clearBlogProfileCacheForTesting = (): void => profileCache.clear();
 
 const tripDate = (trip: { startDate?: string | null }): string => String(trip.startDate ?? '');
@@ -130,16 +138,26 @@ const profileTripFor = async (tripId: string, userId: string): Promise<ProfileTr
 
 const buildProfile = async (userId: string, handle: string): Promise<PublicProfile> => {
   const maxTrips = setting('profileMaxTrips', 24);
-  const trips = (await listTrips(userId)).sort((a, b) => tripDate(b).localeCompare(tripDate(a)));
+  // Cache only candidate ids. Opt-outs, removals and moderation must affect the next response.
+  let cached = profileCache.get(userId);
+  if (!cached || cached.expiresAt <= Date.now()) {
+    const trips = (await listTrips(userId)).sort((a, b) => tripDate(b).localeCompare(tripDate(a)));
+    cached = {
+      expiresAt: Date.now() + setting('profileCacheSeconds', 60) * 1000,
+      tripIds: trips.slice(0, maxTrips * 2).map(trip => String(trip.id)),
+    };
+    if (profileCache.size >= 1000) profileCache.clear();
+    profileCache.set(userId, cached);
+  }
   const tiles: ProfileTrip[] = [];
   // Look at a bounded number of the person's most recent trips; each check reads the trip's blog.
-  for (const trip of trips.slice(0, maxTrips * 2)) {
+  for (const tripId of cached.tripIds) {
     if (tiles.length >= maxTrips) break;
     try {
-      const tile = await profileTripFor(String(trip.id), userId);
+      const tile = await profileTripFor(tripId, userId);
       if (tile) tiles.push(tile);
     } catch (err) {
-      logError(`[blog-follow] could not check trip ${trip.id} for a profile`, err);
+      logError(`[blog-follow] could not check trip ${tripId} for a profile`, err);
     }
   }
   return { handle, displayName: await publicNameFor(userId, handle), trips: tiles };
@@ -155,13 +173,7 @@ export const getPublicProfile = async (rawHandle: string, viewerUserId: string |
   if (viewerUserId && viewerUserId !== person.userId && await isBlockedBetween(viewerUserId, person.userId)) {
     throw new BlogFollowError('Profile not found', 404);
   }
-  const ttlMs = setting('profileCacheSeconds', 60) * 1000;
-  let cached = profileCache.get(person.userId);
-  if (!cached || cached.expiresAt <= Date.now()) {
-    cached = { expiresAt: Date.now() + ttlMs, profile: await buildProfile(person.userId, person.handle) };
-    profileCache.set(person.userId, cached);
-  }
-  const profile = cached.profile!;
+  const profile = await buildProfile(person.userId, person.handle);
   const isSelf = viewerUserId === person.userId;
   const following = Boolean(viewerUserId && !isSelf && await isBlogFollowing(viewerUserId, person.userId));
   return { ...profile, viewer: { signedIn: Boolean(viewerUserId), isSelf, following } };

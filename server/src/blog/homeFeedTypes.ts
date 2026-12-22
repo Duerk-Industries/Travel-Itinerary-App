@@ -22,6 +22,12 @@ export interface DayEntry extends AudienceItem {
 /** Which of a day's two activity dates to read: 'feed' for people with trip access, 'public' for blog followers. */
 export type ActivityScope = 'feed' | 'public';
 
+export type FeedPosition = { activityAt: string; id?: string };
+
+// Match Firestore's descending document id order even for mixed-case auto ids.
+export const compareFeedDays = (a: FeedDay, b: FeedDay): number =>
+  b.activityAt.localeCompare(a.activityAt) || (a.id === b.id ? 0 : a.id < b.id ? 1 : -1);
+
 export interface FeedDay {
   id: string;
   tripId: string;

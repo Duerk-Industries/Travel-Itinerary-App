@@ -48,6 +48,30 @@ describe('Stories', () => {
     expect(view.toJSON()).toBeNull();
   });
 
+  it('removes expired circles and closes an open Story without a refresh', async () => {
+    jest.useFakeTimers();
+    const expiresAt = new Date(Date.now() + 1000).toISOString();
+    serve({ '/api/stories': () => json({ mine: [], people: [{ ...people[0], stories: [story('o1', { expiresAt })] }, people[1]] }) });
+    const view = await show();
+    fireEvent.press(view.getByTestId('stories-person-olive'));
+    expect(view.getByText('Caption o1')).toBeTruthy();
+    act(() => { jest.advanceTimersByTime(1000); });
+    expect(view.queryByText('Caption o1')).toBeNull();
+    expect(view.queryByTestId('stories-person-olive')).toBeNull();
+    expect(view.getByTestId('stories-person-mats')).toBeTruthy();
+  });
+
+  it('keeps the current photo when an earlier Story expires', async () => {
+    jest.useFakeTimers();
+    const expiresAt = new Date(Date.now() + 1000).toISOString();
+    serve({ '/api/stories': () => json({ mine: [], people: [{ ...people[0], stories: [story('o1', { expiresAt }), story('o2')] }] }) });
+    const view = await show();
+    fireEvent.press(view.getByTestId('stories-person-olive'));
+    fireEvent.press(view.getByTestId('story-next'));
+    act(() => { jest.advanceTimersByTime(1000); });
+    expect(view.getByText('Caption o2')).toBeTruthy();
+  });
+
   it('moves on after five seconds, waits while held or paused, and remembers what was seen on this device', async () => {
     const view = await show();
     await waitFor(() => expect(view.getByTestId('stories-person-olive')).toBeTruthy());
@@ -87,7 +111,8 @@ describe('Stories', () => {
 
   it('reacts, reports and blocks without an account id, and opens the right page', async () => {
     const onOpenDay = jest.fn();
-    const view = await show({ onOpenDay });
+    const onAuthorBlocked = jest.fn();
+    const view = await show({ onOpenDay, onAuthorBlocked });
     fireEvent.press(await view.findByTestId('stories-person-mats'));
     await act(async () => { fireEvent.press(view.getByTestId('story-react-fire')); });
     expect(JSON.parse(sent('/api/stories/m1/reaction', 'PUT')![1].body)).toEqual({ emoji: 'fire' });
@@ -102,6 +127,7 @@ describe('Stories', () => {
     expect(sent('/api/stories/m1/block', 'POST')).toBeUndefined();
     await act(async () => { fireEvent.press(view.getByTestId('story-block-confirm')); });
     expect(sent('/api/stories/m1/block', 'POST')).toBeTruthy();
+    expect(onAuthorBlocked).toHaveBeenCalledTimes(1);
     expect(view.queryByTestId('story-viewer')).toBeNull();
     fireEvent.press(await view.findByTestId('stories-person-mats'));
     fireEvent.press(view.getByTestId('story-more'));

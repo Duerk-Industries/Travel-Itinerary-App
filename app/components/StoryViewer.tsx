@@ -42,7 +42,10 @@ const hoursLeft = (expiresAt: string): string => {
 
 const StoryViewer: React.FC<Props> = ({ backendUrl, headers, people, startAt, lists, readOnly = false, onClose, onSeen, onOpenDay, onChanged, onBlocked }) => {
   const theme = useStyleTheme();
-  const [at, setAt] = useState({ ...startAt, photo: 0 });
+  // Earlier Stories can expire while this viewer is open. Keep the current photo by identity.
+  const [position, setPosition] = useState(() => ({
+    id: people[startAt.person]?.stories[startAt.story]?.id, photo: 0,
+  }));
   const [loaded, setLoaded] = useState<string | null>(null);
   const [holding, setHolding] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -52,37 +55,35 @@ const StoryViewer: React.FC<Props> = ({ backendUrl, headers, people, startAt, li
   const [error, setError] = useState('');
   useEscapeToClose(true, onClose);
 
-  const person = people[at.person];
-  const story = person?.stories[at.story];
-  const photo = story?.photos[at.photo];
+  const person = people.find(entry => entry.stories.some(item => item.id === position.id));
+  const storyIndex = person?.stories.findIndex(item => item.id === position.id) ?? -1;
+  const story = person?.stories[storyIndex];
+  const photo = story?.photos[position.photo];
   const source = useImageSource(photo?.url);
 
   const move = useCallback((step: 1 | -1) => {
     setMenu(false);
     setConfirming(false);
     setError('');
-    const photoAt = (personAt: number, storyAt: number) => (people[personAt]?.stories[storyAt]?.photos.length ?? 1) - 1;
-    if (step === 1) {
-      if (story && at.photo < story.photos.length - 1) setAt({ ...at, photo: at.photo + 1 });
-      else if (person && at.story < person.stories.length - 1) setAt({ ...at, story: at.story + 1, photo: 0 });
-      else if (at.person < people.length - 1) setAt({ person: at.person + 1, story: 0, photo: 0 });
-      else onClose();
-    } else if (at.photo > 0) setAt({ ...at, photo: at.photo - 1 });
-    else if (at.story > 0) setAt({ ...at, story: at.story - 1, photo: photoAt(at.person, at.story - 1) });
-    else if (at.person > 0) { const last = people[at.person - 1].stories.length - 1; setAt({ person: at.person - 1, story: last, photo: photoAt(at.person - 1, last) }); }
-  }, [at, people, person, story, onClose]);
+    const nextPhoto = position.photo + step;
+    if (story?.photos[nextPhoto]) {
+      setPosition({ id: story.id, photo: nextPhoto });
+      return;
+    }
+    const stories = people.flatMap(entry => entry.stories);
+    const next = stories[stories.findIndex(item => item.id === position.id) + step];
+    if (next) setPosition({ id: next.id, photo: step === 1 ? 0 : next.photos.length - 1 });
+    else if (step === 1) onClose();
+  }, [position, people, story, onClose]);
 
   const storyId = story?.id;
   useEffect(() => {
     if (story) onSeen(story);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storyId]);
-  // A Story removed here leaves this place empty: carry on with the next person, or close.
   useEffect(() => {
-    if (photo) return;
-    if (at.person < people.length - 1) setAt({ person: at.person + 1, story: 0, photo: 0 });
-    else onClose();
-  }, [photo, at.person, people.length, onClose]);
+    if (!photo) onClose();
+  }, [photo, onClose]);
 
   // The five seconds start once the photo is on screen, so a slow connection doesn't skip it.
   const ready = Boolean(photo) && (!photo?.url || loaded === photo.id);
@@ -119,7 +120,7 @@ const StoryViewer: React.FC<Props> = ({ backendUrl, headers, people, startAt, li
       <SafeAreaView testID="story-viewer" accessibilityViewIsModal style={themeStyle('components_StoryViewer_root', {}, theme)}>
         <View style={themeStyle('components_StoryViewer_bars', {}, theme)} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           {person.stories.flatMap((entry, storyAt) => entry.photos.map((item, photoAt) => (
-            <View key={item.id} style={themeStyle('components_StoryViewer_bar', { done: storyAt < at.story || (storyAt === at.story && photoAt <= at.photo) }, theme)} />
+            <View key={item.id} style={themeStyle('components_StoryViewer_bar', { done: storyAt < storyIndex || (storyAt === storyIndex && photoAt <= position.photo) }, theme)} />
           )))}
         </View>
         <View style={themeStyle('components_StoryViewer_header', {}, theme)}>
@@ -132,7 +133,7 @@ const StoryViewer: React.FC<Props> = ({ backendUrl, headers, people, startAt, li
         </View>
         <View style={themeStyle('components_StoryViewer_stage', {}, theme)}>
           {source
-            ? <Image testID="story-photo" source={source} resizeMode="contain" accessibilityLabel={photo.altText || `Photo ${at.photo + 1} of ${total}`} onLoad={() => setLoaded(photo.id)} onError={() => setLoaded(photo.id)} style={themeStyle('components_StoryViewer_photo', {}, theme)} />
+            ? <Image testID="story-photo" source={source} resizeMode="contain" accessibilityLabel={photo.altText || `Photo ${position.photo + 1} of ${total}`} onLoad={() => setLoaded(photo.id)} onError={() => setLoaded(photo.id)} style={themeStyle('components_StoryViewer_photo', {}, theme)} />
             : <Text style={themeStyle('components_StoryViewer_meta', {}, theme)}>This photo can't be shown.</Text>}
           <View style={themeStyle('components_StoryViewer_taps', {}, theme)}>
             {([['previous', 'Previous photo', -1, 1], ['next', 'Next photo', 1, 2]] as const).map(([id, label, step, flex]) => (
@@ -157,7 +158,7 @@ const StoryViewer: React.FC<Props> = ({ backendUrl, headers, people, startAt, li
                     : own.hidden ? null : link('keep', 'Add to the day', () => { void run(async () => { await keepStory(backendUrl, headers, story.id); onChanged(story.id, { ...story, own: { ...own, kept: true } }); }); }, 'Add to the day, to keep these photos in the trip blog')}
                   {confirming ? (
                     <>
-                      {link('delete-confirm', 'Delete now', () => { void run(async () => { await deleteStory(backendUrl, headers, story.id); setConfirming(false); setAt({ ...at, story: 0, photo: 0 }); onChanged(story.id, null); }); })}
+                      {link('delete-confirm', 'Delete now', () => { void run(async () => { await deleteStory(backendUrl, headers, story.id); setConfirming(false); const next = person.stories.find(item => item.id !== story.id); if (next) setPosition({ id: next.id, photo: 0 }); onChanged(story.id, null); }); })}
                       {link('delete-cancel', 'Keep it', () => setConfirming(false))}
                     </>
                   ) : link('delete', 'Delete', () => setConfirming(true), 'Delete this Story')}
