@@ -52,9 +52,9 @@ describe('BlogDiscoveryPanel', () => {
       const rating = calls.find((c) => c.url.endsWith('/blog/places/rating'));
       expect(JSON.parse(rating.init.body)).toEqual({ place: 'Pike Place Market', stars: 4 });
       const entry = JSON.parse(calls.find((c) => c.url.endsWith('/blog/items')).init.body);
-      expect(entry).toMatchObject({ kindKey: 'core.text', dayDate: '2027-04-02', tags: ['Place rating'] });
+      expect(entry).toMatchObject({ kindKey: 'core.text', dayDate: '2027-04-02', tags: ['Place rating'], audience: 'travelers' });
       expect(entry.body).toBe('<p><strong>★★★★☆ Pike Place Market</strong></p><p>Best &lt;chowder&gt; ever &amp; cheap</p>');
-      expect(view.getByText(/Your rating is saved\. Your note is on 2027-04-02\./)).toBeTruthy();
+      expect(view.getByText(/Your rating is saved\. Your note is on 2027-04-02, for travelers only\./)).toBeTruthy();
       expect(view.queryByTestId('blog-rate-form')).toBeNull();
     });
 

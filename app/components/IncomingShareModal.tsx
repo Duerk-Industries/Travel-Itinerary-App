@@ -16,6 +16,8 @@ import { ActivityIndicator, Alert, Image, Platform, Text, TextInput, TouchableOp
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
 import DateField from './DateField';
+import BlogAudiencePicker from './BlogAudiencePicker';
+import { PRIVATE_BLOG_AUDIENCE } from '../tabs/audienceLists';
 import { useShareIntent, planShareUpload, normalizeShareIntentFiles } from '../utils/incomingShare';
 import { uploadOneBlogFile, uploadBlogFiles, createDayTextItem, isVideoMimeType } from '../utils/blogUpload';
 
@@ -50,6 +52,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
   const [selectedTripId, setSelectedTripId] = useState(activeTripId ?? null);
   const [dayDate, setDayDate] = useState(todayDate());
   const [message, setMessage] = useState('');
+  const [audience, setAudience] = useState(PRIVATE_BLOG_AUDIENCE);
   const [submitting, setSubmitting] = useState(false);
 
   const textColor = theme?.colors?.text ?? themeStyle('components_IncomingShareModal_22', {  }, (theme ?? _styleTheme));
@@ -69,6 +72,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
     const trip = trips.find((candidate) => candidate.id === fallbackTripId);
     setDayDate(defaultDayDateFor(trip));
     setMessage(shareIntent?.text ?? '');
+    setAudience(PRIVATE_BLOG_AUDIENCE);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasShareIntent]);
 
@@ -124,19 +128,19 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
       let quotaBlocked = false;
 
       if (normalized.length === 1) {
-        const result = await uploadOneBlogFile(context, dayDate, normalized[0], plan.captionForSingleItem);
+        const result = await uploadOneBlogFile(context, dayDate, normalized[0], plan.captionForSingleItem, undefined, false, audience);
         if (result.outcome === 'ok') succeeded = 1;
         else if (result.outcome === 'quota_exceeded') quotaBlocked = true;
         else if (result.outcome === 'entitlement_required') entitlementSkipped = 1;
         else failed = 1;
       } else {
-        const batch = await uploadBlogFiles(context, dayDate, normalized);
+        const batch = await uploadBlogFiles(context, dayDate, normalized, { audience });
         succeeded = batch.succeeded;
         failed = batch.failed;
         entitlementSkipped = batch.entitlementSkipped;
         quotaBlocked = batch.quotaBlocked;
         if (plan.dayMessage && succeeded > 0) {
-          try { await createDayTextItem(context, dayDate, plan.dayMessage); } catch { /* the photos/videos still uploaded; the message is best-effort */ }
+          try { await createDayTextItem(context, dayDate, plan.dayMessage, [], audience); } catch { /* the photos/videos still uploaded; the message is best-effort */ }
         }
       }
 
@@ -219,6 +223,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
         <Text style={themeStyle('components_IncomingShareModal_17', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
           {files.length > 1 ? 'With multiple items, this becomes a general message for the day.' : 'With a single item, this becomes its caption.'}
         </Text>
+        <BlogAudiencePicker testID="share-audience" value={audience} onChange={setAudience} lists={null} disabled={submitting} theme={theme} />
       </ScrollView>
 
       <View style={themeStyle('components_IncomingShareModal_18', {  }, (theme ?? _styleTheme))}>

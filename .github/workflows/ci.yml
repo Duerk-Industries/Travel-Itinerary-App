@@ -245,7 +245,7 @@ jobs:
       - name: Test isolated emulator projects
         run: >-
           firebase emulators:exec --project demo-server-tests --only auth,firestore
-          "npm --prefix server run test:firestore -- __tests__/visibility-matrix.test.ts __tests__/home-feed.test.ts __tests__/stories.test.ts __tests__/userSafety.test.ts __tests__/blog-audience-lists.test.ts __tests__/blog-follows.test.ts __tests__/saved-places.test.ts __tests__/notification-outbox-delivery.test.ts __tests__/blog-photo-engagement.test.ts __tests__/firestoreIndexes.test.ts __tests__/blog-storage-read-url.test.ts
+          "npm --prefix server run test:firestore -- __tests__/visibility-matrix.test.ts __tests__/home-feed.test.ts __tests__/stories.test.ts __tests__/userSafety.test.ts __tests__/blog-audience-lists.test.ts __tests__/blog-follows.test.ts __tests__/saved-places.test.ts __tests__/blog-journal-facts.test.ts __tests__/agents/mcpPhotos.test.ts __tests__/notification-outbox-delivery.test.ts __tests__/blog-photo-engagement.test.ts __tests__/firestoreIndexes.test.ts __tests__/blog-storage-read-url.test.ts
           && npm --prefix server run test:firestore-rules
           && cd server && npx tsx scripts/measure-feed-reads.ts"
 

@@ -128,7 +128,7 @@ describe('Trip blog cleanup', () => {
     await view.findByTestId('blog-day-empty-2026-09-02');
     fireEvent.press(view.getAllByText(/Add note/)[1]);
     fireEvent.press(await view.findByTestId('blog-draft-from-itinerary-2026-09-02'));
-    expect(await view.findByText('Nothing in the itinerary to draft from for this day.')).toBeTruthy();
+    expect(await view.findByText('Nothing on this day is marked Completed yet, so there is nothing to draft from.')).toBeTruthy();
   });
 
   it('marks a day that has posts but falls outside the trip dates', async () => {

@@ -2210,7 +2210,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       const escaped = note.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
         method: 'POST', headers: { ...jsonHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate: activity.date, body: `<p>${escaped}</p>`, tags }),
+        body: JSON.stringify({ kindKey: 'core.text', dayDate: activity.date, body: `<p>${escaped}</p>`, tags, audience: 'travelers' }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to add the blog note.');
     }

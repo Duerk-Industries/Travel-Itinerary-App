@@ -101,6 +101,7 @@ describe('Firestore trip deletion cascade (emulator)', () => {
     await db.collection('trip_share_invites').doc(shareInviteId).set({ id: shareInviteId, tripId });
     const paymentId = randomUUID();
     await db.collection('trip_payments').doc(paymentId).set({ id: paymentId, tripId });
+    await db.collection('agent_photo_suggestions').doc(randomUUID()).set({ tripId, userId: ownerId, resolved: false });
     await db.collection('trip_removals').doc(randomUUID()).set({ tripId, userId: randomUUID() });
 
     const itineraryId = randomUUID();
@@ -165,6 +166,7 @@ describe('Firestore trip deletion cascade (emulator)', () => {
       ['trip_share_invites', 'tripId', tripId],
       ['trip_payments', 'tripId', tripId],
       ['trip_removals', 'tripId', tripId],
+      ['agent_photo_suggestions', 'tripId', tripId],
       ['itineraries', 'tripId', tripId],
       ['itinerary_detail_reactions', 'tripId', tripId],
       ['trip_messages', 'tripId', tripId],

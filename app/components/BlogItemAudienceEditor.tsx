@@ -9,7 +9,7 @@ import { audienceOf, describeAudience, type AudienceList, type BlogAudienceChoic
 
 type Props = {
   item: { audience?: string | null; audienceListIds?: string[] };
-  lists: AudienceList[];
+  lists: AudienceList[] | null;
   onSave: (next: BlogAudienceChoice) => Promise<void>;
   theme?: AppTheme;
   testID?: string;
@@ -54,7 +54,7 @@ const BlogItemAudienceEditor: React.FC<Props> = ({ item, lists, onSave, theme: _
           </>
         ) : (
           <>
-            <Text testID={`${testID}-summary`} style={themeStyle('components_BlogItemAudienceEditor_4', {}, theme)}>Visible to: {describeAudience(current, lists)}</Text>
+            <Text testID={`${testID}-summary`} style={themeStyle('components_BlogItemAudienceEditor_4', {}, theme)}>Visible to: {describeAudience(current, lists ?? [])}</Text>
             {link('change', 'Change', () => setDraft(current))}
           </>
         )}

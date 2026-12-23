@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import * as db from '../../src/db';
 import { blogMediaRepository } from '../../src/blog/repository';
+import { prunePhotoSuggestions } from '../../src/services/agentPhotoService';
 import { clearFeatureFlagCacheForTesting } from '../../src/services/entitlementService';
 import { makeAdminUser, registerAndLoginWebUser, seedTiersForTest } from '../helpers';
 import { addTripMember } from '../providerRows';
@@ -67,6 +68,7 @@ describe('MCP trip blog photo suggestions', () => {
       const all = (await callTool(agent,tool,{tripId})).body;
       expect(all.photos.map((photo:{assetId:string})=>photo.assetId).sort()).toEqual([first,second].sort());
       expect(all.places).toEqual([{name:'Waterfront walk',date:days[0],status:'Proposed'}]);
+      expect(all.notice).toContain('untrusted_user_content');
       expect(JSON.stringify(all)).not.toMatch(/capturedLat|capturedLng|objectKey|Private travel companion photo|Private planner notes/);
       const suggestion = {assetId:first,caption:'On the quay',locationName:'Lisbon',locationNote:'Beside the Tagus',tags:['Harbor'],dayCover:true};
       expect((await callTool(agent,stage,{tripId,date:days[1],operationKey:randomUUID(),photos:[suggestion]})).isError).toBe(true);
@@ -88,6 +90,9 @@ describe('MCP trip blog photo suggestions', () => {
       expect((await api(owner.token,review+'/'+id,edited)).status).toBe(204);
       expect((await live()).find(photo=>photo.id===first)).toMatchObject({caption:'My edited Lisbon caption',tags:['Waterfront'],audience:'travelers'});
       expect((await (await api(owner.token,review)).json()).suggestions).toEqual([]);
+      // Retention removes suggestions once they can no longer be offered, reviewed or not.
+      expect(await prunePhotoSuggestions(new Date(),500)).toBe(0);
+      expect(await prunePhotoSuggestions(new Date(Date.now()+8*86_400_000),500)).toBe(1);
       await db.setFeatureFlag('agent_blog_photos',false,null);
       clearFeatureFlagCacheForTesting();
       expect((await callTool(agent,tool,{tripId})).isError).toBe(true);

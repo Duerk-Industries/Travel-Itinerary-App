@@ -192,7 +192,7 @@ export const resolveAudienceEdit = async (
 
 /** Changes who sees a post, photo, video or voice note. Only its author can. */
 export const changeItemAudience = async (tripId: string, userId: string, itemId: string, input: { audience?: unknown; audienceListIds?: unknown }): Promise<StoredAudience> => {
-  await assertEnabled();
+  // Everyone, followers or travelers can always be chosen; resolveRequestedAudience refuses lists while they are off.
   if (!isChoosableAudience(input.audience)) throw new AudienceListError('audience must be travelers, followers or public', 400);
   const item = LIST_ID.test(itemId) ? await blogRepository().getItemAccess(itemId) : null;
   if (!item || item.tripId !== tripId) throw new AudienceListError('That post was not found', 404);

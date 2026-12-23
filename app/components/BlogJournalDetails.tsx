@@ -7,6 +7,14 @@ import { useAppTheme } from '../theme/ThemeContext';
 
 export type JournalChoice = Pick<JournalFact, 'kind' | 'sourceId' | 'label'> & { description?: string };
 export const emptyJournalDetails = (): JournalDetails => ({ facts: [], recap: false });
+/** What the server accepts: whole minutes and meters, and nothing below zero. A comma works as a decimal point. */
+export const parseFactNumber = (field: 'durationMinutes' | 'distanceKm' | 'elevationGainM', text: string): number | undefined => {
+  const value = Number(text.trim().replace(',', '.'));
+  if (!text.trim() || !Number.isFinite(value) || value < 0) return undefined;
+  if (field === 'elevationGainM') return Math.round(value);
+  if (value === 0) return undefined;
+  return field === 'distanceKm' ? value : Math.max(1, Math.round(value));
+};
 const factKey = (fact: JournalChoice) => fact.kind + ':' + fact.sourceId;
 
 export function BlogJournalDetailsEditor({ value, choices, onChange }: {
@@ -31,6 +39,8 @@ export function BlogJournalDetailsEditor({ value, choices, onChange }: {
       <Text>Review these fields before sharing them. Editing or removing a fact here leaves the itinerary unchanged.</Text>
       {value.facts.map((fact, index) => (
         <View key={factKey(fact)} style={themeStyle('blogJournalDetails', {}, theme)}>
+          {choices.length && !choices.some(choice => factKey(choice) === factKey(fact))
+            ? <Text accessibilityRole="alert">This item is no longer in the itinerary, or was cancelled. Remove it to save the note.</Text> : null}
           <TextInput value={fact.label} accessibilityLabel="Shared fact label" placeholder="Shared fact label"
             maxLength={120} onChangeText={label => updateFact(index, { label })} placeholderTextColor={placeholderTextColor} style={inputStyle} />
           <TextInput value={fact.tip ?? ''} accessibilityLabel="Tip" placeholder="Tip (optional)" maxLength={500}
@@ -42,7 +52,7 @@ export function BlogJournalDetailsEditor({ value, choices, onChange }: {
           ] as const).map(([field, label]) => (
             <TextInput key={field} defaultValue={fact[field] == null ? '' : String(fact[field])}
               accessibilityLabel={label} placeholder={label} keyboardType="decimal-pad"
-              onChangeText={text => updateFact(index, { [field]: text.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined })}
+              onChangeText={text => updateFact(index, { [field]: parseFactNumber(field, text) })}
               style={inputStyle} />
           ))}
           <TextInput value={fact.routeUrl ?? ''} accessibilityLabel="Public route link" placeholder="Public HTTPS route link (optional)"

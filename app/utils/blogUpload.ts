@@ -205,12 +205,13 @@ export const createDayTextItem = async (
   { backendUrl, headers, tripId }: BlogUploadContext,
   dayDate: string,
   body: string,
-  tags: string[] = []
+  tags: string[] = [],
+  audience?: BlogAudienceChoice
 ): Promise<any> => {
   const response = await fetch(`${backendUrl}/api/trips/${tripId}/blog/items`, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags }),
+    body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags, ...(audience ?? {}) }),
   });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to add blog item');
   return response.json();

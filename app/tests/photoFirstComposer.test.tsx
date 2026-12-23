@@ -129,6 +129,20 @@ describe('PhotoFirstComposer', () => {
     expect(uploadBlogFiles.mock.calls[0][1]).toBe('2026-09-05');
   });
 
+  it('still uploads when the batch is too large to keep for a retry, but a draft that cannot be saved says so', async () => {
+    mockFetch({ buckets: [{ dayDate: '2026-09-01', clientIds: ['f0'] }], unassigned: [], outOfRange: [] });
+    const onPersist = jest.fn().mockRejectedValue(new Error('Save a batch of up to 20 files and 100 MB for offline retry.'));
+    const onCommitted = jest.fn();
+    const screen = render(<PhotoFirstComposer {...baseProps} onPersist={onPersist} onCommitted={onCommitted} files={[file('a.jpg', '2026-09-01T10:00:00')]} />);
+    await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
+    await act(async () => { fireEvent.press(screen.getByText('Save photo draft')); });
+    expect(screen.getByTestId('pc-error').props.children).toMatch(/up to 20 files/);
+    expect(uploadBlogFiles).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(screen.getByTestId('pc-commit')); });
+    await waitFor(() => expect(onCommitted).toHaveBeenCalled());
+    expect(uploadBlogFiles).toHaveBeenCalledTimes(1);
+  });
+
   it('with defaultDayDate, an undated photo is pre-placed there and does not block commit', async () => {
     mockFetch({ buckets: [], unassigned: ['f0'], outOfRange: [] });
     const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate="2026-09-02" files={[file('b.jpg')]} />);

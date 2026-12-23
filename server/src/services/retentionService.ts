@@ -87,6 +87,9 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     await agentAuthStore().pruneShareRequests(new Date(now.getTime() - 30 * 86_400_000).toISOString(), 1000);
     // A2A tasks carry trip context and feedback an outside agent asked for: each expires 30 days after it last changed.
     await agentAuthStore().pruneA2aTasks(now.toISOString(), 1000);
+    const { prunePhotoSuggestions } = await import('./agentPhotoService');
+    // Bounded per run; later runs continue any backlog.
+    for (let batch = 0; batch < 10 && (await prunePhotoSuggestions(now, 500)) === 500; batch += 1);
   } catch (err) {
     failedSteps.push('assistant_records');
     logError('[retention] oauth record sweep failed', err);

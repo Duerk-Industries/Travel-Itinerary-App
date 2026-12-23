@@ -102,10 +102,10 @@ describe('TripBlogTab quick photo capture', () => {
       }
       if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
       if (method === 'POST' && url.includes('/blog/media/upload-init')) {
-        return jsonResponse({ asset: { id: 'quick-asset-1', caption: null, altText: null, tags: [] }, uploadUrl: null }, 201);
+        return jsonResponse({ asset: { id: 'quick-asset-1', blogItemId: 'quick-item-1', caption: null, altText: null, tags: [] }, uploadUrl: null }, 201);
       }
       if (method === 'POST' && url.includes('/blog/media/quick-asset-1/complete')) {
-        return jsonResponse({ id: 'quick-asset-1' }, 200);
+        return jsonResponse({ id: 'quick-asset-1', blogItemId: 'quick-item-1' }, 200);
       }
       if (method === 'GET' && url.includes(`/api/trips/${tripId}/blog?`)) return jsonResponse(blogBody);
       throw new Error(`Unhandled fetch: ${method} ${url}`);
@@ -127,6 +127,9 @@ describe('TripBlogTab quick photo capture', () => {
     // The caption modal opens automatically with the new asset, reusing the existing
     // dictate-a-caption editor — no need to enter edit mode or pick a day first.
     await findByTestId('blog-media-metadata-editor');
+    const init = fetchMock.mock.calls.find(([url]) => String(url).includes('/upload-init'));
+    expect(JSON.parse(String(init?.[1]?.body)).audience).toBe('travelers');
+    expect((await findByTestId('blog-quick-capture-audience-summary')).props.children.join('')).toBe('Visible to: Travelers only');
 
     fireEvent.press(await findByTestId('blog-quick-capture-done'));
     await waitFor(() => expect(queryByTestId('blog-media-metadata-editor')).not.toBeOnTheScreen());

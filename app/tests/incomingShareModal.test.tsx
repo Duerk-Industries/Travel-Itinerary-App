@@ -65,6 +65,15 @@ describe('IncomingShareModal', () => {
     expect(getByTestId('share-message-input').props.value).toBe('Look at this!');
   });
 
+  it('starts as travelers only', () => {
+    mockedUseShareIntent.mockReturnValue({ hasShareIntent: true, resetShareIntent: jest.fn(),
+      shareIntent: { files: [{ path: 'file:///a.jpg', mimeType: 'image/jpeg', fileName: 'a.jpg', size: 100 }], text: null } });
+    const { getByTestId } = render(
+      <IncomingShareModal backendUrl="https://api.example.com" headers={{}} trips={trips} activeTripId="trip-1" styles={styles} />
+    );
+    expect(getByTestId('share-audience-travelers').props.accessibilityState.checked).toBe(true);
+  });
+
   it('cancel resets the share intent without uploading', () => {
     const resetShareIntent = jest.fn();
     mockedUseShareIntent.mockReturnValue({
@@ -98,6 +107,7 @@ describe('IncomingShareModal', () => {
     const { getByTestId } = render(
       <IncomingShareModal backendUrl="https://api.example.com" headers={{}} trips={trips} activeTripId="trip-1" styles={styles} />
     );
+    fireEvent.press(getByTestId('share-audience-followers'));
     fireEvent.press(getByTestId('share-submit'));
 
     await waitFor(() => expect(resetShareIntent).toHaveBeenCalled());
@@ -107,5 +117,6 @@ describe('IncomingShareModal', () => {
     const body = JSON.parse(initCall.options.body);
     expect(body.caption).toBe('A caption');
     expect(body.mediaKind).toBe('photo');
+    expect(body.audience).toBe('followers');
   });
 });

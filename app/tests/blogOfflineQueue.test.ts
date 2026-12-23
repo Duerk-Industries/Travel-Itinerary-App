@@ -1,4 +1,4 @@
-import { enqueueOfflineBlogEntry, flushOfflineBlogEntries, listOfflineBlogEntries } from '../utils/blogOfflineQueue';
+import { OfflineEntryRefused, enqueueOfflineBlogEntry, flushOfflineBlogEntries, listOfflineBlogEntries } from '../utils/blogOfflineQueue';
 import { removeAsync } from '../utils/persistentStorage';
 
 describe('blogOfflineQueue', () => {
@@ -35,6 +35,16 @@ describe('blogOfflineQueue', () => {
     });
     expect(result.sent).toBe(1);
     expect(result.remaining).toMatchObject([{body:'Written during send'}]);
+  });
+
+  it('does not let one refused entry hold back the entries after it', async () => {
+    const draft = { accountId,tripId,dayDate:'2027-04-02',body:'Refused' };
+    await enqueueOfflineBlogEntry(draft);
+    await enqueueOfflineBlogEntry({...draft,body:'Fine'});
+    const result = await flushOfflineBlogEntries(accountId,tripId,async entry => {
+      if (entry.body === 'Refused') throw new OfflineEntryRefused();
+    });
+    expect(result).toMatchObject({sent:1,remaining:[{body:'Refused',attempts:1}]});
   });
 
   it('enforces its finite local queue cap', async () => {

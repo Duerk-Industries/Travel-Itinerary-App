@@ -313,6 +313,12 @@ describe('audience lists', () => {
     expect(await bodies(traveler)).toContain(SECRET);
     expect((await itemFor(owner, noteId)).audience).toBe('travelers');
     await post(owner, 'x', { audience: 'followers', audienceListIds: [listId] }).expect(409);
+    // The plain choices don't need lists, so an author can still open up or close a photo.
+    await setAudience(owner, photoItemId, { audience: 'travelers', audienceListIds: [] }).expect(200);
+    expect((await itemFor(owner, photoItemId)).audience).toBe('travelers');
+    await setAudience(owner, photoItemId, { audience: 'followers', audienceListIds: [listId] }).expect(409);
+    await flag(true);
+    await setAudience(owner, photoItemId, { audience: 'followers', audienceListIds: [listId] }).expect(200);
   });
 
   it('takes a blocked person off the list for good', async () => {

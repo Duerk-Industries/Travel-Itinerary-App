@@ -1,5 +1,6 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { createIdempotencyKey } from './idempotencyKey';
+import { PRIVATE_BLOG_AUDIENCE } from '../tabs/audienceLists';
 import { formatStarMarks } from './votes';
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -44,11 +45,11 @@ export const saveBlogPlaceRating = async (params: {
     const response = await fetch(`${backendUrl}/api/trips/${tripId}/blog/items`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': createIdempotencyKey('place-note'), ...headers },
-      body: JSON.stringify({ kindKey: 'core.text', dayDate: place.firstDate, body: `<p><strong>${mark}${escapeHtml(place.name)}</strong></p><p>${escapeHtml(note)}</p>`, tags: ['Place rating'] }),
+      body: JSON.stringify({ kindKey: 'core.text', dayDate: place.firstDate, body: `<p><strong>${mark}${escapeHtml(place.name)}</strong></p><p>${escapeHtml(note)}</p>`, tags: ['Place rating'], ...PRIVATE_BLOG_AUDIENCE }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`${parts.join(' ')} ${data.error || 'Your note could not be saved.'}`.trim());
-    parts.push(`Your note is on ${place.firstDate}.`);
+    parts.push(`Your note is on ${place.firstDate}, for travelers only. You can change who sees it in the blog.`);
   }
   return { ok: true, message: parts.join(' '), rated };
 };

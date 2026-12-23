@@ -174,9 +174,12 @@ const PhotoFirstComposer: React.FC<Props> = ({
       try {
         await onPersist(included.map(file => ({file,dayDate:assignment[file.clientId]!})),audience);
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : 'Could not save this batch for retry.');
-        setPhase('ready');
-        return;
+        // The retry copy is a safety net: a batch too large to keep on the phone can still upload now.
+        if (saveForLater) {
+          setMessage(error instanceof Error ? error.message : 'Could not save this batch for retry.');
+          setPhase('ready');
+          return;
+        }
       }
     }
     if (saveForLater) { onClose(); return; }
@@ -323,7 +326,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
                 ))}
               </ScrollView>
 
-              <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists ?? []} disabled={phase === 'committing' || attempted} theme={theme} />
+              <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists} disabled={phase === 'committing' || attempted} theme={theme} />
               {message ? (
                 <Text testID={`${testID}-error`} style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>{message}</Text>
               ) : null}

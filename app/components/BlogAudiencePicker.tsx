@@ -9,7 +9,8 @@ import { DEFAULT_BLOG_AUDIENCE, type AudienceList, type BlogAudienceChoice } fro
 type Props = {
   value: BlogAudienceChoice;
   onChange: (next: BlogAudienceChoice) => void;
-  lists: AudienceList[];
+  /** The author's lists; null while lists are switched off, so nothing suggests making one. */
+  lists: AudienceList[] | null;
   disabled?: boolean;
   theme?: AppTheme;
   testID?: string;
@@ -61,7 +62,7 @@ const BlogAudiencePicker: React.FC<Props> = ({ value: _value, onChange, lists: _
         {value.audience === 'followers' && chosen.length
           ? 'Travelers, and only the Trip Followers on these lists. Nobody is told that a list is used.'
           : hints?.[value.audience] ?? OPTIONS.find((option) => option.audience === value.audience)?.hint}
-        {value.audience === 'followers' && !lists.length ? ' To choose only some, make a list in Account → Privacy.' : ''}
+        {value.audience === 'followers' && _lists && !lists.length ? ' To choose only some, make a list in Account → Privacy.' : ''}
       </Text>
     </View>
   );

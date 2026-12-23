@@ -34,7 +34,7 @@ import { useAutosave } from '../utils/useAutosave';
 import { useBlogEngagement } from '../utils/useBlogEngagement';
 import { useBlogComments } from '../utils/useBlogComments';
 import { useConnectionState } from '../hooks/useConnectionState';
-import { enqueueOfflineBlogEntry, flushOfflineBlogEntries, listOfflineBlogEntries } from '../utils/blogOfflineQueue';
+import { OfflineEntryRefused, enqueueOfflineBlogEntry, flushOfflineBlogEntries, listOfflineBlogEntries } from '../utils/blogOfflineQueue';
 import { BlogMediaPreview, resolveMediaAspectRatio } from '../components/BlogMediaPreview';
 import BlogConflictBanner, { type BlogConflictLatest } from '../components/BlogConflictBanner';
 import BlogReactionBar from '../components/BlogReactionBar';
@@ -49,7 +49,7 @@ import DayMediaLightbox from '../components/DayMediaLightbox';
 import BlogAudiencePicker from '../components/BlogAudiencePicker';
 import BlogItemAudienceEditor from '../components/BlogItemAudienceEditor';
 import SaveToTripButton from '../components/SaveToTripButton';
-import { DEFAULT_BLOG_AUDIENCE, fetchAudienceLists, saveItemAudience } from './audienceLists';
+import { PRIVATE_BLOG_AUDIENCE, audienceOf, fetchAudienceLists, saveItemAudience } from './audienceLists';
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
@@ -68,7 +68,7 @@ import { defaultTemperatureUnitForRegion, formatWeatherFactValue, type Temperatu
 import { readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
 import { BlogJournalDetailsEditor, BlogJournalFacts, emptyJournalDetails, type JournalChoice } from '../components/BlogJournalDetails';
 import type { JournalDetails } from '../../server/src/blog/types';
-import { discardPendingBlogPhotos, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
+import { discardPendingBlogPhotos, isEmptyJournalDraft, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
 import AssistantPhotoReview from '../components/AssistantPhotoReview';
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
 import DropdownOptionButton from '../components/DropdownOptionButton';
@@ -94,7 +94,6 @@ const isRichTextEmpty = (html) => !String(html || '').replace(/<[^>]*>/g, '').re
 const isUnavailableVoiceNote = (item) =>
   (item?.mediaKind === 'audio' || item?.kindKey === 'media.audio') && (item.state !== 'ready' || !item.primaryUrl);
 
-const PRIVATE_JOURNAL_AUDIENCE = { audience: 'travelers' as const, audienceListIds: [] };
 
 const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
@@ -156,6 +155,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [quickCapturing, setQuickCapturing] = useState(false);
   const [composerDefaultDay, setComposerDefaultDay] = useState(null); // set when opened from a specific day's button
   const [composerDefaultTags, setComposerDefaultTags] = useState([]);
+  // Everything adds to the open trip, except the masthead button and the evening reminder, which use the trip in the dropdown.
+  const [composerTripId, setComposerTripId] = useState(null);
   // Destination trip for the "+ Add photos to this trip" flow — defaults to whichever trip is
   // active today, falling back to the app's currently-selected trip, but never overrides an
   // explicit choice the traveler already made from the dropdown this session.
@@ -187,9 +188,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const dayPositions = useRef({});
   const focusedDay = useRef<string | null>(null);
   const [capabilities, setCapabilities] = useState({});
-  // null: choosing an audience is switched off (or not for this reader), so no control is shown.
+  // null: audience lists are switched off, or not for this reader. The three plain choices still work.
   const [audienceLists, setAudienceLists] = useState(null);
-  const [newAudience, setNewAudience] = useState(PRIVATE_JOURNAL_AUDIENCE);
+  const [newAudience, setNewAudience] = useState(PRIVATE_BLOG_AUDIENCE);
   const [recap, setRecap] = useState(null);
   const [recapBusy, setRecapBusy] = useState(false);
   const [recapNotice, setRecapNotice] = useState(null);
@@ -385,12 +386,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter?completed=1`, { headers });
       const data = response.ok && response.status !== 204 ? await response.json().catch(() => null) : null;
       if (!data?.draft) {
-        setDayStarterNotice({ dayDate, message: 'Nothing in the itinerary to draft from for this day.' });
+        setDayStarterNotice({ dayDate, message: 'Nothing on this day is marked Completed yet, so there is nothing to draft from.' });
         return;
       }
       const paragraphs = String(data.draft).split(/\n+/).map((line) => line.trim()).filter(Boolean)
         .map((line) => `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`);
-      setNewAudience(PRIVATE_JOURNAL_AUDIENCE);
+      setNewAudience(PRIVATE_BLOG_AUDIENCE);
       fillComposer(paragraphs.join(''));
     } catch {
       setDayStarterNotice({ dayDate, message: 'Could not build a draft. Please try again.' });
@@ -399,16 +400,23 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     }
   };
 
+  // The server refuses a fact from a cancelled item.
+  const offered = (row) => row.status !== 'Cancelled';
   const choices = useMemo<JournalChoice[]>(() => [
-    ...tours.map(row => ({ sourceId:String(row.id), kind:'activity' as const, label:String(row.name || 'Activity').slice(0,120), description:row.date ? row.name + ' · ' + row.date : row.name })),
-    ...flights.map(row => ({ sourceId:String(row.id), kind:'transport' as const, label:String(row.transferType || 'Transfer'), description:'Transfer · ' + String(row.departureDate ?? '') })),
-    ...lodgings.map(row => ({ sourceId:String(row.id), kind:'stay' as const, label:'Overnight stay', description:String(row.name || 'Stay') + ' · ' + String(row.check_in_date ?? '').slice(0,10) })),
+    ...tours.filter(offered).map(row => ({ sourceId:String(row.id), kind:'activity' as const, label:String(row.name || 'Activity').slice(0,120), description:row.date ? row.name + ' · ' + row.date : row.name })),
+    ...flights.filter(offered).map(row => ({ sourceId:String(row.id), kind:'transport' as const, label:String(row.transferType || 'Transfer'), description:'Transfer · ' + String(row.departureDate ?? '') })),
+    ...lodgings.filter(offered).map(row => ({ sourceId:String(row.id), kind:'stay' as const, label:'Overnight stay', description:String(row.name || 'Stay') + ' · ' + String(row.check_in_date ?? '').slice(0,10) })),
   ], [tours, flights, lodgings]);
 
   const openNoteComposer = async (dayDate, recapNote = false) => {
     const scope = blogReadScopeRef.current;
-    if (addingDay) { scrollRef.current?.scrollTo({ y: dayPositions.current[addingDay] ?? 0, animated:true }); return; }
-    const draft = currentUserId && activeTripId ? await loadJournalDraft(currentUserId,activeTripId) : null;
+    if (addingDay) {
+      if (recapNote) { setNewJournal(current => ({...current,recap:true})); setShowNewJournal(true); }
+      scrollRef.current?.scrollTo({ y: dayPositions.current[addingDay] ?? 0, animated:true });
+      return;
+    }
+    const saved = currentUserId && activeTripId ? await loadJournalDraft(currentUserId,activeTripId) : null;
+    const draft = saved && !isEmptyJournalDraft(saved) ? saved : null;
     if (scope !== blogReadScopeRef.current) return;
     let draftDay = draft?.dayDate ?? dayDate;
     if (!blog?.days?.some(day => day.localDate === draftDay)) {
@@ -420,19 +428,21 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         setBlog(current => current && !current.days.some(day => day.localDate === selectedDay.localDate)
           ? { ...current, days:[...current.days, selectedDay].sort((a,b) => a.localDate.localeCompare(b.localDate)) }
           : current);
-      } else if (draft) {
+      } else if (draft && !result) {
         alertMessage('Trip blog','This draft’s day could not be opened. Try again when the trip is available.');
         return;
       } else {
-        draftDay = blog?.days?.[blog.days.length - 1]?.localDate;
+        // The day left the trip. Keep what was written and put it on the day that was asked for.
+        draftDay = blog?.days?.some(day => day.localDate === dayDate) ? dayDate : blog?.days?.[blog.days.length - 1]?.localDate;
         if (!draftDay) return;
+        if (draft) alertMessage('Trip blog',`Your draft was for ${formatDateLong(draft.dayDate)}, which is no longer in this trip. It is now on ${formatDateLong(draftDay)}.`);
       }
     }
     draftOwner.current = currentUserId + ':' + activeTripId;
     focusedDay.current = draftDay;
     setDraftId(draft?.idempotencyKey ?? createIdempotencyKey('journal'));
     setNewTags(draft?.tags ?? '');
-    setNewAudience(draft?.audience ?? PRIVATE_JOURNAL_AUDIENCE);
+    setNewAudience(draft?.audience ?? PRIVATE_BLOG_AUDIENCE);
     const journal = draft?.journalDetails ?? emptyJournalDetails();
     setNewJournal(recapNote ? {...journal,recap:true} : journal);
     setShowNewJournal(Boolean(recapNote || journal.facts.length || journal.recap));
@@ -444,7 +454,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   useEffect(() => {
     if (!addingDay || !draftId || !currentUserId || !activeTripId || !canEdit || creating || draftOwner.current !== currentUserId + ':' + activeTripId) return;
     const captured = { dayDate:addingDay, body:newBody, tags:newTags, audience:newAudience, journalDetails:newJournal, idempotencyKey:draftId };
-    void saveJournalDraft(currentUserId,activeTripId,captured).catch(() => undefined);
+    if (isEmptyJournalDraft(captured)) void removeJournalDraft(currentUserId,activeTripId).catch(() => undefined);
+    else void saveJournalDraft(currentUserId,activeTripId,captured).catch(() => undefined);
   }, [addingDay,draftId,currentUserId,activeTripId,canEdit,creating,newBody,newTags,newAudience,newJournal]);
 
   const saveExistingJournal = async (item) => {
@@ -951,11 +962,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   // Photo-first composer (A2): pick once, sort by day, commit as a batch. The per-day
   // "+ Photo/Video" button (handleUpload) stays for adding to one specific day.
-  const openPhotoComposer = async (defaultDayDate = null, defaultTags = []) => {
+  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId) => {
     // Guard: a bare onPress={openPhotoComposer} would hand us the press event here.
     const forDay = typeof defaultDayDate === 'string' ? defaultDayDate : null;
     if (!canEdit) return;
-    if (pendingPhotos) { alertMessage('Add photos','Resume or discard the saved upload first.'); return; }
+    if (pendingPhotos && targetTripId === activeTripId) { alertMessage('Add photos','Resume or discard the saved upload first.'); return; }
     const picked = await pickMediaFiles();
     if (!picked.length) return;
     const supported = picked.filter((file) => SUPPORTED_MIME_TYPES.includes(file.mimeType));
@@ -963,11 +974,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       alertMessage('Add photos', 'Only JPEG/PNG photos or MP4/MOV/WebM videos are supported.');
       return;
     }
+    setComposerTripId(targetTripId);
     setComposerDefaultDay(forDay);
     setComposerDefaultTags(Array.isArray(defaultTags) ? defaultTags.map((tag) => String(tag).trim()).filter(Boolean) : []);
     setComposerFiles(supported.map(file => ({...file,uploadKey:createIdempotencyKey('blog-photo')})));
   };
-  const closePhotoComposer = () => { setResumePhotos(null); setComposerFiles(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
+  const closePhotoComposer = () => { setResumePhotos(null); setComposerFiles(null); setComposerTripId(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
 
   useEffect(() => {
     let current = true;
@@ -1009,7 +1021,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (!autoOpenAddPhotos) return;
     if (!canEdit || !capabilities.trip_blog_photo_composer || visibleDays.length === 0 || composerFiles) return;
     onAutoOpenHandled();
-    openPhotoComposer(localDateString());
+    openPhotoComposer(localDateString(), [], uploadTripId || activeTripId);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpenAddPhotos, canEdit, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
 
@@ -1025,10 +1037,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   }, [autoOpenActivityCapture, canEdit, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
 
   const handleComposerCommitted = async ({ succeeded, failed, quotaBlocked, tripId, photoAssetIds }) => {
+    // The upload finished, so its saved copy goes, even if the traveler has since opened another trip.
+    // This runs in the render that started the upload, so it can't rely on `pendingPhotos`.
+    if (Platform.OS !== 'web' && currentUserId && activeTripId && (tripId ?? activeTripId) === activeTripId) {
+      await discardPendingBlogPhotos(currentUserId,activeTripId).catch(() => undefined);
+    }
     if (blogReadScopeRef.current !== blogReadScope) return;
-    if (photoAssetIds?.length) setPhotoUpdate({ tripId: tripId || uploadTripId || activeTripId, assetIds: photoAssetIds, scope: blogReadScope });
+    if ((tripId ?? activeTripId) === activeTripId) setPendingPhotos(false);
+    if (photoAssetIds?.length) setPhotoUpdate({ tripId: tripId || activeTripId, assetIds: photoAssetIds, scope: blogReadScope });
     closePhotoComposer();
-    if (pendingPhotos || resumePhotos) await discardPhotos();
     if (quotaBlocked) {
       const plans = await fetchBillingPlans(backendUrl, headers.Authorization?.replace('Bearer ', ''));
       setStoragePlans(plans.filter((p) => p.planKey.startsWith('storage_')));
@@ -1061,7 +1078,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         { backendUrl, headers, tripId: activeTripId },
         dayDate,
         supported,
-        { onProgress: (current, total) => setUploadProgress({ current, total }) }
+        { audience: PRIVATE_BLOG_AUDIENCE, onProgress: (current, total) => setUploadProgress({ current, total }) }
       );
       const photoIds = result.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
       if (photoIds.length && blogReadScopeRef.current === blogReadScope) setPhotoUpdate({ tripId: activeTripId, assetIds: photoIds, scope: blogReadScope });
@@ -1131,7 +1148,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const dayDate = (typeof capture.capturedAt === 'string' ? capture.capturedAt.slice(0, 10) : null) || localDateString();
 
       setUploading(true);
-      const uploadResult = await uploadBlogFiles({ backendUrl, headers, tripId: activeTripId }, dayDate, [pickedFile]);
+      const uploadResult = await uploadBlogFiles({ backendUrl, headers, tripId: activeTripId }, dayDate, [pickedFile], { audience: PRIVATE_BLOG_AUDIENCE });
       setUploading(false);
       const capturedPhotoIds = uploadResult.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
       if (capturedPhotoIds.length && blogReadScopeRef.current === blogReadScope) setPhotoUpdate({ tripId: activeTripId, assetIds: capturedPhotoIds, scope: blogReadScope });
@@ -1149,6 +1166,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const uploadedAsset = uploadResult.assets[0];
       setQuickCaptureAsset({
         assetId: uploadedAsset.id,
+        blogItemId: uploadedAsset.blogItemId,
+        audience: 'travelers',
         caption: uploadedAsset.caption ?? '',
         altText: uploadedAsset.altText ?? '',
         isDecorative: Boolean(uploadedAsset.isDecorative),
@@ -1187,7 +1206,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const uploaded = await uploadBlogFiles(
         { backendUrl, headers, tripId: activeTripId },
         dayDate,
-        [{ blob, mimeType, size: blob.size, name: recording.name }]
+        [{ blob, mimeType, size: blob.size, name: recording.name }],
+        { audience: PRIVATE_BLOG_AUDIENCE }
       );
       if (!uploaded.succeeded || !uploaded.assets[0]) {
         throw new Error(uploaded.quotaBlocked ? 'Your blog storage is full.' : uploaded.errors?.[0] || 'Unable to add the voice note.');
@@ -1329,6 +1349,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // from the local draft — it does not try to merge the two HTML bodies automatically.
   const showBothItem = async (item) => {
     const localBody = drafts[item.id] ?? '';
+    // The copy is shown to no more people than the original. Only its author is told when lists limit a post.
+    const copyAudience = item.authorUserId === currentUserId || item.audience === 'public' ? audienceOf(item) : PRIVATE_BLOG_AUDIENCE;
     setItemConflicts((current) => ({ ...current, [item.id]: null }));
     autosave.cancel(`item-${item.id}`);
     setDrafts((current) => {
@@ -1339,7 +1361,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     try {
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate: item.localDate, body: trimBlogNoteEnd(localBody) }),
+        body: JSON.stringify({ kindKey: 'core.text', dayDate: item.localDate, body: trimBlogNoteEnd(localBody), ...copyAudience }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to save your draft as a new note');
       await load();
@@ -1450,7 +1472,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         setOfflineQueueCount(queued.length);
         setNewBody('');
         setNewTags('');
-        setNewAudience(DEFAULT_BLOG_AUDIENCE);
+        setNewAudience(PRIVATE_BLOG_AUDIENCE);
         setAddingDay(null);
         return;
       }
@@ -1459,10 +1481,20 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags, journalDetails, ...newAudience }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to add blog item');
+      // An earlier try can have been saved although its answer was lost. The same key then returns that
+      // post as it was, so send what was changed since.
+      const saved = await response.json().catch(() => null);
+      if (saved?.id && saved.version && saved.body !== body) {
+        const update = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items/${saved.id}`, {
+          method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ version: saved.version, body, tags, journalDetails: journalDetails ?? null, ...newAudience }),
+        });
+        if (!update.ok) throw new Error((await update.json().catch(() => ({}))).error || 'Unable to save your latest changes');
+      }
       await clearDraft();
       setNewBody('');
       setNewTags('');
-      setNewAudience(DEFAULT_BLOG_AUDIENCE);
+      setNewAudience(PRIVATE_BLOG_AUDIENCE);
       setAddingDay(null);
       await load();
     } catch (error) { alertMessage('Trip blog', error.message || 'Unable to add blog item'); }
@@ -1477,22 +1509,31 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     const retentionDays = Number(capabilities?.limits?.offlineQueueRetentionDays ?? 7);
     void listOfflineBlogEntries(currentUserId, activeTripId, retentionDays).then((rows) => setOfflineQueueCount(rows.length));
     if (connection.status !== 'online') return;
+    let droppedFacts = false;
     void flushOfflineBlogEntries(currentUserId, activeTripId, async (entry) => {
-      const send = (audience) => fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
+      const send = (audience, journalDetails = entry.journalDetails) => fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': entry.id },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate: entry.dayDate, body: entry.body, tags:entry.tags, journalDetails:entry.journalDetails, ...(audience ?? {}) }),
+        body: JSON.stringify({ kindKey: 'core.text', dayDate: entry.dayDate, body: entry.body, tags:entry.tags, journalDetails, ...(audience ?? {}) }),
       });
       let response = await send(entry.audience);
       // The chosen list went away while this was waiting. As with any deleted list, fall back to
       // travelers only, never to more people.
       if (!response.ok && entry.audience?.audienceListIds?.length
         && ['LIST_NOT_FOUND', 'FEATURE_DISABLED'].includes((await response.json().catch(() => ({}))).code)) {
-        response = await send({ audience: 'travelers' });
+        entry = { ...entry, audience: { audience: 'travelers', audienceListIds: [] } };
+        response = await send(entry.audience);
       }
+      // An itinerary item was deleted or cancelled while this waited. The story matters more than its facts.
+      if ([400, 404].includes(response.status) && entry.journalDetails?.facts?.length) {
+        response = await send(entry.audience, entry.journalDetails.recap ? { recap: true, facts: [] } : null);
+        if (response.ok) droppedFacts = true;
+      }
+      if ([400, 404, 409, 413].includes(response.status)) throw new OfflineEntryRefused('Offline entry refused');
       if (!response.ok) throw new Error('Offline entry flush failed');
     }, retentionDays).then(({ remaining, sent }) => {
       setOfflineQueueCount(remaining.length);
+      if (droppedFacts) alertMessage('Trip blog', 'A saved note was posted without its planning facts, because an itinerary item it used was removed or cancelled.');
       if (sent > 0) void load();
     }).catch(() => undefined);
   }, [activeTripId, currentUserId, connection.status, capabilities.trip_blog_offline_queue]);
@@ -1795,7 +1836,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               testID="blog-add-photos"
               accessibilityRole="button"
               style={[styles.button, themeStyle('tabs_tripBlog_49', {  }, (theme ?? _styleTheme))]}
-              onPress={() => openPhotoComposer(localDateString())}
+              onPress={() => openPhotoComposer(localDateString(), [], uploadTripId || activeTripId)}
               disabled={uploading}
             >
               <IconText style={styles.buttonText}>＋ Add photos to this trip</IconText>
@@ -2098,7 +2139,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     theme={theme}
                   />
                 ) : null}
-                {canEdit && audienceLists && currentUserId && item.authorUserId === currentUserId ? (
+                {canEdit && currentUserId && item.authorUserId === currentUserId ? (
                   <BlogItemAudienceEditor testID={`blog-item-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
                 ) : null}
                 {canEdit ? (
@@ -2227,6 +2268,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                           {item.state === 'ready' ? 'Audio unavailable — please add this voice note again.' : 'Upload incomplete — please add this voice note again.'}
                         </Text>
                       )}
+                      {canEdit && currentUserId && (item.authorUserId ?? item.uploaderUserId) === currentUserId ? (
+                        <BlogItemAudienceEditor testID={`blog-voice-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
+                      ) : null}
                       {canEdit ? (
                         <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_108', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)}>
                           <Text style={styles.buttonText}>Remove</Text>
@@ -2268,7 +2312,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
                     onCommentError={handleCommentError}
                     audienceLists={audienceLists}
-                    onChangeAudience={changeItemAudience}
+                    onChangeAudience={readOnly || publicPreview ? undefined : changeItemAudience}
                   />
                 </>
               );
@@ -2353,7 +2397,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   placeholderTextColor={mutedColor}
                   style={themeStyle('tabs_tripBlog_119', { textColor: textColor, borderColor: borderColor }, (theme ?? _styleTheme))}
                 />
-                <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists ?? []} disabled={creating} theme={theme} />
+                <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists} disabled={creating} theme={theme} />
                 <TouchableOpacity style={styles.button} onPress={() => setShowNewJournal(!showNewJournal)}>
                   <Text style={styles.buttonText}>{showNewJournal ? 'Hide planning facts and recap' : 'Add planning facts or recap'}</Text>
                 </TouchableOpacity>
@@ -2570,11 +2614,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         audienceLists={audienceLists}
         resume={resumePhotos}
         offline={connection.status === 'offline'}
-        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId ? async (selections,audience) => {
+        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId && (composerTripId ?? activeTripId) === activeTripId ? async (selections,audience) => {
           await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags);
           setPendingPhotos(true);
         } : undefined}
-        context={{ backendUrl, headers, tripId: uploadTripId || activeTripId }}
+        context={{ backendUrl, headers, tripId: composerTripId ?? activeTripId }}
         onClose={closePhotoComposer}
         onCommitted={handleComposerCommitted}
         styles={styles}
@@ -2606,6 +2650,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   styles={styles}
                   theme={theme}
                 />
+              ) : null}
+              {quickCaptureAsset?.blogItemId ? (
+                <BlogItemAudienceEditor testID="blog-quick-capture-audience" item={quickCaptureAsset} lists={audienceLists} theme={theme}
+                  onSave={async (next) => {
+                    await changeItemAudience(quickCaptureAsset, next);
+                    setQuickCaptureAsset((current) => current && { ...current, ...next });
+                  }} />
               ) : null}
               <TouchableOpacity
                 testID="blog-quick-capture-done"

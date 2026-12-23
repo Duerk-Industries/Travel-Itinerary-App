@@ -3,6 +3,7 @@ import { ensureUserInTrip, getCurrentDbProvider } from '../db';
 import { getDb } from '../db.firebase';
 import { queryBlog } from '../db.postgres';
 import { logError } from '../logger';
+import { normalizeItineraryStatus } from '../utils/itineraryStatus';
 import { reserveApiUsageOrThrow } from '../apis/usageLimiter';
 import type { JournalDetails, JournalFact, JournalFactKind, PublishedJournalFact } from '../blog/types';
 
@@ -36,10 +37,10 @@ async function currentStatuses(tripId: string, facts: JournalFact[]) {
   if (!requested.length) return rows;
   await reserveApiUsageOrThrow({provider:'TRIP_BLOG_SOCIAL_STORAGE',caller:'DATABASE_READ_UNIT',
     units: requested.length, requireConfiguredLimit:true});
-  const set = (entry: JournalFact, status: unknown) => {
-    if (status === 'Completed') rows.set(key(entry), 'Completed');
-    else if (status === 'Proposed' || status === 'Needed' || status === 'Needs Booking' || status === 'Booked')
-      rows.set(key(entry), 'Planned');
+  // Only for a row that exists: older items have no status, and count as booked like everywhere else.
+  const set = (entry: JournalFact, value: unknown) => {
+    const status = normalizeItineraryStatus(value);
+    if (status !== 'Cancelled') rows.set(key(entry), status === 'Completed' ? 'Completed' : 'Planned');
   };
   if (getCurrentDbProvider() === 'firebase') {
     const db = getDb();
@@ -59,7 +60,7 @@ async function currentStatuses(tripId: string, facts: JournalFact[]) {
       const { rows: matches } = await queryBlog<{id:string;status:unknown}>(
         'SELECT id,status FROM ' + sources[kind] + ' WHERE trip_id=$1 AND id IN (' + placeholders + ')', [tripId,...ids]);
       const status = new Map(matches.map(row => [row.id,row.status]));
-      for (const entry of requested.filter(entry => entry.kind === kind)) set(entry,status.get(entry.sourceId));
+      for (const entry of requested.filter(entry => entry.kind === kind && status.has(entry.sourceId))) set(entry,status.get(entry.sourceId));
     }));
   }
   return rows;

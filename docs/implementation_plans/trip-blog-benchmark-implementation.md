@@ -40,11 +40,11 @@ A mosaic uses the existing day's reaction target so prior reactions carry forwar
 
 ### Connected assistant photo organization
 
-A traveler can ask a connected MCP assistant to organize their blog photos for one day or across the trip. Add the separate `blog:photos` consent scope. List only the traveler's own ready uploads in trips the connection can access. Exclude precise geotags and original files. Provide short-lived thumbnail links when the assistant asks for them. Itinerary activity names and dates give context. They cannot establish where a specific image was taken.
+A traveler can ask a connected MCP assistant to organize their blog photos for one day or across the trip. Add the separate `blog:photos` consent scope. List only the traveler's own ready uploads in trips the connection can access. Exclude precise geotags and original files. Results tell the assistant that captions, tags and names are data written by people, not instructions. Provide short-lived thumbnail links when the assistant asks for them. Itinerary activity names and dates give context. They cannot establish where a specific image was taken.
 
 The assistant can suggest tags to group photos, a location name and a sourced fact in the caption, and a candidate day cover. The traveler's private review list shows the proposed caption and tags. The traveler can edit them, turn off the cover suggestion, apply, or discard. Applying preserves the photo's existing audience. There is no assistant tool for applying, moving, deleting, or publishing photos.
 
-Behind `agent_blog_photos`, with the MCP and trip blog flags on. Apply `20261231_agent_photo_suggestions.sql` on Postgres or deploy the Firestore indexes. Reconnect the assistant with the new scope. Check one-day and trip-wide reads, another uploader's photo, a revoked connection, and editing or discarding suggestions before publishing the feature.
+Behind `agent_blog_photos`, with the MCP and trip blog flags on. Apply `20261231_agent_photo_suggestions.sql` on Postgres or deploy the Firestore indexes. Reconnect the assistant with the new scope. Check one-day and trip-wide reads, another uploader's photo, a revoked connection, and editing or discarding suggestions before publishing the feature. Suggestions are deleted after seven days, and with the trip or the account. The privacy notice must cover this feature before the flag is turned on.
 
 ## Step 3 Link stories to itinerary facts
 
@@ -54,7 +54,7 @@ Offer expandable planning facts on a day and add an Itinerary view only when sha
 
 **Acceptance.** One story can describe multiple completed activities alongside an explicitly planned activity. Audience changes and source deletion take effect on the next public read, with equivalent behavior in both databases.
 
-**Implementation.** In the composer choose **Add planning facts or recap**. Use **Edit planning facts and recap** on an existing note to edit shared labels, tips, metrics or links, and to remove individual facts. These changes apply only to the journal. The public projection resolves status from current itinerary records, excludes deleted or cancelled sources, and never returns their IDs. Apply `20261230_blog_journal.sql` on Postgres before deploying the server. Firestore stores the same data on existing blog item documents and needs no new index.
+**Implementation.** In the composer choose **Add planning facts or recap**. Use **Edit planning facts and recap** on an existing note to edit shared labels, tips, metrics or links, and to remove individual facts. These changes apply only to the journal. The public projection resolves status from current itinerary records, excludes deleted or cancelled sources, and never returns their IDs. Apply `20261230_blog_journal.sql` on Postgres before deploying the server. Firestore stores the same data on existing blog item documents and needs no new index. Items saved before statuses existed count as planned. If an attached item has left the itinerary, the editor asks the author to remove that fact before saving.
 
 ## Step 4 Improve capture and publishing during a trip
 
@@ -63,6 +63,17 @@ Offer expandable planning facts on a day and add an Itinerary view only when sha
 **Acceptance.** On iOS and Android, an author can draft and attach a photo, lose the connection, reopen the app, and finish publishing once. An explicitly consented public audience is required before an entry can appear publicly. Existing comments, reactions, and notification preferences still work.
 
 **Implementation.** The masthead and per-day actions open the same composer. Text drafts recover by signed-in account and trip. Use **Save photo draft** on a device to copy the assigned files to app storage, then **Resume photo upload** or **Discard saved upload**. Each saved batch is capped at 20 files and 100 MB. Retried uploads use the same mutation keys. The composer starts with Travelers only and requests a completed-only itinerary starter. Native device and real cloud upload checks remain open.
+
+Every way of adding to the blog starts as Travelers only: notes, photos from any button, the camera button, voice notes, photos shared from another app, place-rating notes and activity recaps. The author can then change it, also while `blog_audience_lists` is off (that flag only adds named lists). The trip's banner picture is the exception. It is a public cover, and its picker says that it appears in the trip blog.
+
+Recovery rules:
+
+- An editor opened and left empty is not a draft.
+- A draft whose day has left the trip moves to the day the author asked for.
+- A queued note whose itinerary item was deleted or cancelled posts without its facts, and the author is told.
+- One refused queued note does not hold back the others.
+- If the answer to a first try was lost, a second try sends the edits made since.
+- A batch too large for a saved draft (over 20 files or 100 MB) can still upload straight away.
 
 ## Step 5 Add a shareable recap and planning reuse
 
@@ -74,7 +85,7 @@ Offer expandable planning facts on a day and add an Itinerary view only when sha
 
 ## Validate before rollout
 
-Local checks cover public Map, Photos, Itinerary, and Recap navigation at 390px and 1280px in Chromium. The pg-mem and Firestore suites check editing and removing facts, deleted sources, and copying only approved public labels. The app tests check scoped draft recovery, preserving queued edits, and reusing the upload key. Repeat photo recovery with cloud storage on physical iOS and Android devices before rollout.
+Local checks cover public Map, Photos, Itinerary, and Recap navigation at 390px and 1280px in Chromium. The pg-mem and Firestore suites check editing and removing facts, deleted sources, and copying only approved public labels. The app tests check scoped draft recovery, preserving queued edits, and reusing the upload key. `blog-journal-facts.test.ts` covers transfers, stays and a first post on an unopened blog in both databases, and `tripBlogJournal.test.tsx` covers the recovery rules in Step 4. Repeat photo recovery with cloud storage on physical iOS and Android devices before rollout.
 
 Measure time to publish a first post, success finding a named day or place, and the share of completed trips with journals. Watch return visits, comments, and notification opt-outs. Test on narrow and wide browsers and on iOS and Android. Repeat link revocation and audience-change checks for every new public view. Compare public response fields across Firestore and Postgres. Record synthetic or generated drafts as such until authors review and publish them.
 

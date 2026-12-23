@@ -25,6 +25,10 @@ const read = async <T>(key: string): Promise<T | null> => {
   catch { return null; }
 };
 
+/** Opening the note editor is not writing: only a draft with something in it is worth coming back to. */
+export const isEmptyJournalDraft = ({ body, tags, journalDetails }: Pick<JournalDraft,'body'|'tags'|'journalDetails'>): boolean =>
+  !body.replace(/<[^>]*>/g,'').replace(/&nbsp;/g,' ').trim() && !tags.trim() && !journalDetails.recap && !journalDetails.facts.length;
+
 export const loadJournalDraft = (account: string, trip: string) => read<JournalDraft>(noteKey(account,trip));
 export const saveJournalDraft = (account: string, trip: string, draft: JournalDraft) =>
   writeAsyncOrThrow(noteKey(account,trip),JSON.stringify(draft));
@@ -52,7 +56,7 @@ export async function persistPendingBlogPhotos(account: string, trip: string, se
     const copy = new File(folder,uploadKey);
     if (!copy.exists) new File(file.previewUri).copy(copy);
     return { previewUri:copy.uri, uploadKey, dayDate, size:copy.size, mimeType:file.mimeType,
-      name:file.name, capturedAt:file.capturedAt };
+      name:file.name, capturedAt:file.capturedAt, capturedLat:file.capturedLat, capturedLng:file.capturedLng };
   });
   await writeAsyncOrThrow(photosKey(account,trip),JSON.stringify({photos,audience,tags} satisfies PendingPhotos));
 }
@@ -61,10 +65,13 @@ export async function reopenPendingBlogPhotos(account: string, trip: string) {
   const draft = await loadPendingBlogPhotos(account,trip);
   if (!draft) return null;
   const { File } = await import('expo-file-system');
+  // iOS moves the app's folder on every update, so the path saved with the draft can't be trusted.
+  const folder = await directory(account,trip);
   const files = await Promise.all(draft.photos.map(async photo => {
-    if (!new File(photo.previewUri).exists) throw new Error('A file is missing. Discard this upload and pick the files again.');
-    const blob = await (await fetch(photo.previewUri)).blob();
-    return { ...photo, blob };
+    const copy = new File(folder,photo.uploadKey);
+    if (!copy.exists) throw new Error('A file is missing. Discard this upload and pick the files again.');
+    const blob = await (await fetch(copy.uri)).blob();
+    return { ...photo, previewUri:copy.uri, blob };
   }));
   return { ...draft, files };
 }

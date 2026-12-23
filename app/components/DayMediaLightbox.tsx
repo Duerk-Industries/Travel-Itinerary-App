@@ -179,7 +179,7 @@ const DayMediaLightbox = ({
               </View>
             ) : null}
             {expandedItem.caption ? <Text style={themeStyle('components_DayMediaLightbox_8', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{expandedItem.caption}</Text> : null}
-            {audienceLists && onChangeAudience && currentUserId && expandedItem.authorUserId === currentUserId ? (
+            {onChangeAudience && currentUserId && expandedItem.authorUserId === currentUserId ? (
               <BlogItemAudienceEditor key={`audience-${expandedItem.id}`} testID={`lightbox-audience-${expandedItem.assetId}`} item={expandedItem} lists={audienceLists}
                 onSave={(next) => onChangeAudience(expandedItem, next)} theme={theme} />
             ) : null}

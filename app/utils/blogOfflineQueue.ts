@@ -11,7 +11,7 @@ export type OfflineBlogEntry = {
   tripId: string;
   dayDate: string;
   body: string;
-  /** Who the author chose to show it to; missing means the default (everyone). */
+  /** Who the author chose to show it to; missing (saved by an older version) means everyone. */
   audience?: BlogAudienceChoice;
   journalDetails?: JournalDetails;
   tags?: string[];
@@ -58,6 +58,9 @@ export const enqueueOfflineBlogEntry = async (input: Omit<OfflineBlogEntry, 'id'
   });
 };
 
+/** The server answered and refused this one entry. The others can still be sent. */
+export class OfflineEntryRefused extends Error {}
+
 export const flushOfflineBlogEntries = async (
   accountId: string,
   tripId: string,
@@ -79,8 +82,8 @@ export const flushOfflineBlogEntries = async (
         await send(row);
         sent += 1;
         sentIds.add(row.id);
-      } catch {
-        networkBlocked = true;
+      } catch (error) {
+        networkBlocked = !(error instanceof OfflineEntryRefused);
         failedIds.add(row.id);
       }
     }
@@ -116,8 +119,8 @@ export const clearOfflineBlogAccount = async (accountId: string): Promise<void> 
   try {
     const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(prefix));
     if (keys.length) await AsyncStorage.multiRemove(keys);
-    await clearBlogPhotoDraftAccount(accountId);
   } catch {
     // Logout must continue even if device storage is unavailable.
   }
+  await clearBlogPhotoDraftAccount(accountId).catch(() => undefined);
 };

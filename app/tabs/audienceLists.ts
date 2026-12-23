@@ -11,6 +11,9 @@ export type BlogAudienceChoice = { audience: 'public' | 'followers' | 'travelers
 
 export const DEFAULT_BLOG_AUDIENCE: BlogAudienceChoice = { audience: 'public', audienceListIds: [] };
 
+/** What anything new starts as: showing it to more people is always the author's own choice. */
+export const PRIVATE_BLOG_AUDIENCE: BlogAudienceChoice = { audience: 'travelers', audienceListIds: [] };
+
 export const audienceOf = (item: { audience?: string | null; audienceListIds?: string[] } | null | undefined): BlogAudienceChoice => ({
   audience: item?.audience === 'travelers' || item?.audience === 'followers' ? item.audience : 'public',
   audienceListIds: item?.audience === 'followers' ? item.audienceListIds ?? [] : [],
