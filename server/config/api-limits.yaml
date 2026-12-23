@@ -37,6 +37,7 @@ providers:
       PARSE_FLIGHT_TEXT: 200
       LEGACY_DOCUMENT_PARSE: 100
       BLOG_CAPTION_SUGGEST: 200
+      BLOG_AI_DRAFT: 400
       # A vision model approving a Commons picture for an imported template stop; one call per stop.
       TEMPLATE_PICTURE_REVIEW: 300
 
@@ -60,6 +61,7 @@ providers:
       INGESTION_LLM_EXTRACT: 100
       LLM_SHADOW_PARSE: 100
       BLOG_CAPTION_SUGGEST: 200
+      BLOG_AI_DRAFT: 400
 
   GEMINI:
     window: hour
@@ -81,6 +83,7 @@ providers:
       INGESTION_LLM_EXTRACT: 100
       LLM_SHADOW_PARSE: 100
       BLOG_CAPTION_SUGGEST: 200
+      BLOG_AI_DRAFT: 400
       PARSE_FLIGHT_TEXT: 200
 
   ZAI:
@@ -103,6 +106,7 @@ providers:
       INGESTION_LLM_EXTRACT: 100
       LLM_SHADOW_PARSE: 100
       BLOG_CAPTION_SUGGEST: 200
+      BLOG_AI_DRAFT: 400
 
   OPENAI_COMPATIBLE:
     window: hour
@@ -126,6 +130,7 @@ providers:
       PARSE_FLIGHT_TEXT: 200
       LEGACY_DOCUMENT_PARSE: 100
       BLOG_CAPTION_SUGGEST: 200
+      BLOG_AI_DRAFT: 400
 
   UNSPLASH:
     window: hour
@@ -192,6 +197,8 @@ providers:
       ATTRACTION_WIKIMEDIA_PAGEVIEWS: 500
       # Commons searches for template pictures; about five requests per stop.
       TEMPLATE_PICTURE_SEARCH: 1500
+      # AI Draft: articles near a day's photo stops, at most 6 per day drafted. Results are cached.
+      BLOG_AI_DRAFT_PLACES: 800
 
   SERPAPI:
     window: hour
@@ -473,6 +480,9 @@ providers:
       BLOG_SEARCH_READ: 10000
       BLOG_PLACES_READ: 5000
       BLOG_QUICK_CAPTURE_HANDOFF: 5000
+      # AI Draft. The page asks for progress every few seconds while a run is open.
+      BLOG_AI_DRAFT_READ: 20000
+      BLOG_AI_DRAFT_WRITE: 5000
 
   # Every new database operation has a finite, DB-atomic unit cap. These are operation units,
   # not retained bytes; retained recap payloads use the capacity gauge below.
@@ -510,6 +520,10 @@ budgeting:
       CLAUDE_SONNET_4_5:
         inputCostPer1MTokensUsd: 3.00
         outputCostPer1MTokensUsd: 15.00
+      # AI Draft. Price for requests under 100k input tokens, which a day with 10 pictures stays well below.
+      CLAUDE_HAIKU_5_5:
+        inputCostPer1MTokensUsd: 0.10
+        outputCostPer1MTokensUsd: 0.50
   GEMINI:
     alertThresholdPercent: 80
     models:
@@ -740,6 +754,17 @@ caching:
     reportsPerDayPerUser: 20
     blocksPerHourPerUser: 60
     reportQueuePageSize: 200
+  # AI Draft for the trip blog (docs/implementation_plans/ai-draft-trip-blog-plan.md, section 7.4).
+  # Read by server/src/services/blogAiDraftService.ts.
+  blogAiDraft:
+    draftsPerDayPerUser: 30
+    draftsPerMonthPerUser: 100
+    redraftsPerTripDay: 3
+    maxConcurrentDrafts: 4
+    # Everyone together, per calendar month (UTC). New drafts stop when the estimated spend reaches this.
+    monthlyBudgetUsd: 10
+    maxPhotosPerDraft: 10
+    draftRetentionDays: 90
   # Step 3 of docs/social-feed-and-stories-plan.md (decision 4).
   blogFollowing:
     maxFollowingPerUser: 300

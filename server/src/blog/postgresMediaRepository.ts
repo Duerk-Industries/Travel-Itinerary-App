@@ -330,6 +330,7 @@ export const deleteMediaAsset = async (userId: string, assetId: string): Promise
       await client.query("UPDATE blog_storage_reservations SET state = 'released' WHERE user_id = $1 AND idempotency_key = $2 AND state = 'reserved'", [asset.storage_account_user_id, asset.source_ref]);
     }
     await client.query("UPDATE blog_media_assets SET state = 'deleted', tags = '[]'::jsonb, updated_at = NOW() WHERE id = $1", [assetId]);
+    await client.query('DELETE FROM blog_photo_locations WHERE asset_id = $1', [assetId]);
     await clearPostgresDeletedTarget(client, 'asset', assetId);
     await client.query('DELETE FROM blog_item_assets WHERE asset_id = $1', [assetId]);
     const remaining = await client.query<{ count: string }>('SELECT COUNT(*)::int AS count FROM blog_item_assets WHERE item_id = $1', [asset.item_id]);

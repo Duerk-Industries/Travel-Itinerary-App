@@ -7,6 +7,7 @@ import { logError, logInfo } from '../logger';
 import { runBlogVisibilityJob } from '../services/blogBackgroundWorker';
 import { runStoryExpiryJob } from '../services/storyService';
 import { secretsEqual } from '../utils/secretCompare';
+import { continueLater, processAiDraftRun, processAiDraftRuns } from '../services/blogAiDraftWorker';
 
 const router = Router();
 router.use(bodyParser.json());
@@ -37,6 +38,19 @@ router.post('/blog-visibility', authenticateWorker, async (_req, res) => {
 router.post('/story-expiry', authenticateWorker, async (_req, res) => {
   try { res.setHeader('Cache-Control', 'no-store'); res.json({ removed: await runStoryExpiryJob() }); }
   catch { res.status(503).json({ error: 'Story clean-up unavailable' }); }
+});
+
+// AI Draft. With a trip id: the run someone just started. Without one, for Cloud Scheduler: every run that
+// still has work, such as one cut off by a deploy. The writing happens before the answer.
+router.post('/ai-drafts', authenticateWorker, async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const tripId = typeof req.body?.tripId === 'string' ? req.body.tripId : null;
+    if (!tripId) { res.json({ trips: await processAiDraftRuns() }); return; }
+    await processAiDraftRun(tripId);
+    await continueLater(tripId);
+    res.json({ trips: 1 });
+  } catch (error) { logError('[blog-ai-draft] worker failed', error); res.status(503).json({ error: 'AI Draft worker unavailable' }); }
 });
 
 router.get('/geocoding', authenticateWorker, async (_req, res) => {

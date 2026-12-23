@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (144 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (145 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -15,7 +15,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (144 in total), generate
 - [Planning, maps and discovery](#planning-maps-and-discovery) (15)
 - [Imports and ingestion](#imports-and-ingestion) (9)
 - [Notifications](#notifications) (5)
-- [Trip blog](#trip-blog) (39)
+- [Trip blog](#trip-blog) (40)
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
@@ -69,6 +69,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (144 in total), generate
 
 | Flag | Seed | Missing row | Cohort | Description |
 |---|---|---|---|---|
+| `trip_blog_ai_drafts` | off | **off** | yes | AI Draft: one press writes a private draft trip blog entry for each day from its photos and itinerary, for travelers to check and post |
 | `trip_blog_ai_highlights` | on | on |  | Phase 8 AI-proposed highlights |
 | `trip_blog_alt_text` | on | on |  | A8 — manual caption/alt-text editing and new-publication accessibility readiness |
 | `trip_blog_apple_photos_import` | on | on |  | Apple Photos import |

@@ -65,7 +65,7 @@ Production uses Firestore. Configure Postgres only for local work or tests. For 
 | Postgres | `DATABASE_URL`; [architecture](architecture.md) and migration tooling |
 | Firebase | Explicit project/database and storage configuration, emulator host only for local use; [deployment](../DEPLOYMENT-GCP-FIREBASE.md), [ACL backfill](security/firestore-acl-backfill-runbook.md) |
 | OAuth | Provider credentials plus `AUTH_REDIRECT_URI_ALLOWLIST`; native scheme `travelitineraryplanner://`; [auth docs](auth/README.md) |
-| AI | Provider keys, `AI_ITINERARY_PROVIDER`/`MODEL`, ingestion routing defaults; Admin → AI Operations; `AI_CAPTURE_BUCKET` for durable hosted capture |
+| AI | Provider keys, `AI_ITINERARY_PROVIDER`/`MODEL`, `AI_BLOG_DRAFT_PROVIDER`/`MODEL` (default Anthropic, `claude-haiku-5-5`; the model must read pictures), ingestion routing defaults; Admin → AI Operations; `AI_CAPTURE_BUCKET` for durable hosted capture |
 | Public auth abuse controls | `AUTH_REGISTER_RATE_LIMIT_MAX`/`WINDOW_MS`, `AUTH_CONFIRMATION_RATE_LIMIT_MAX`/`WINDOW_MS`, `AUTH_CONFIRMATION_COOLDOWN_MAX`/`MS`, `AUTH_PASSWORD_RESET_RATE_LIMIT_MAX`/`WINDOW_MS` (default 10 per 15 minutes, plus one email per account per minute); [defaults and deployment](implementation_plans/app-security-remediation.md#runtime-settings) |
 | Upload scanning | Production uploads require `INGESTION_VIRUS_SCAN_PROVIDER=clamav_http`, `INGESTION_VIRUS_SCAN_URL` and scanner authentication. Stub/legacy labels fail closed in production; [security remediation](implementation_plans/app-security-remediation.md#deployment-requirements) |
 | Mail/import | SMTP credentials, intake/worker configuration, intake flags; [mailbox deployment](ingestion-mailbox-deployment.md), [ingestion rollout](ingestion-rollout.md) |

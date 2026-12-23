@@ -5,6 +5,8 @@ import * as firebase from './firebaseRepository';
 import * as postgres from './postgresRepository';
 import * as postgresMedia from './postgresMediaRepository';
 import * as firebaseMedia from './firebaseMediaRepository';
+import { confirmDraftPhotoLocation, keepDraftPhotoLocation } from './aiDraftLocations';
+import { logError } from '../logger';
 
 export interface BlogRepository {
   getMainPicture: typeof postgres.getMainPicture;
@@ -62,8 +64,15 @@ const withActivity = (repository: BlogRepository): BlogRepository => ({
 
 const mediaWithActivity = (repository: typeof postgresMedia): typeof postgresMedia => ({
   ...repository,
+  initUpload: async (userId, input) => {
+    const result = await repository.initUpload(userId, input);
+    // AI Draft's own copy of the location, apart from the map's. A problem with it never stops the upload.
+    if (input.mediaKind === 'photo') await keepDraftPhotoLocation(userId, result.asset, input).catch((err) => logError('[blog-ai-draft] could not keep a photo location', err));
+    return result;
+  },
   completeUpload: async (...args) => {
     const asset = await repository.completeUpload(...args);
+    if (asset.mediaKind === 'photo') await confirmDraftPhotoLocation(asset.uploaderUserId, asset.id).catch((err) => logError('[blog-ai-draft] could not confirm a photo location', err));
     await noteMediaAdded(asset.blogItemId, asset.createdAt);
     return asset;
   },

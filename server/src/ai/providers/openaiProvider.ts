@@ -3,6 +3,7 @@ import { getEnvValue } from '../../env';
 import { getConfiguredProviderModels } from '../../services/aiProviderConfigService';
 import type { AiCallContext, AiChatRequest, AiChatResponse } from '../types/aiChat';
 import type { AiChatProvider } from './AiChatProvider';
+import { toOpenAiMessages } from './openaiContent';
 
 const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini';
 const OPENAI_SUPPORTED_MODELS = ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'gpt-5.6-luna'];
@@ -33,7 +34,7 @@ export const openaiProvider: AiChatProvider = {
       apiKey,
       payload: {
         model: req.model,
-        messages: req.messages,
+        messages: toOpenAiMessages(req.messages),
         response_format: req.response_format,
         ...(reasoningModel
           ? {
@@ -45,6 +46,7 @@ export const openaiProvider: AiChatProvider = {
             }),
       },
       skipApiUsageReservation: true,
+      timeoutMs: req.timeoutMs,
       spendReservation: ctx.spendReservation,
       attribution: { userId: ctx.userId, featureKey: ctx.featureKey, caller: ctx.callerId },
       usageContext: compatibilityContext.usageAccountingEnabled

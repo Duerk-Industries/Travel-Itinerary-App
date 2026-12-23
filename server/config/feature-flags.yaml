@@ -300,6 +300,9 @@ flags:
   save_to_trip:
     enabled: false
     description: "Save to my trip: copy a place from a trip blog into one of your trips or your Saved places list"
+  trip_blog_ai_drafts:
+    enabled: false
+    description: "AI Draft: one press writes a private draft trip blog entry for each day from its photos and itinerary, for travelers to check and post"
   trip_stories:
     enabled: false
     description: "Photo Stories at the top of the Home feed (needs home_feed), removed 24 hours after they are posted"

@@ -95,6 +95,14 @@ export const runRetentionTick = async (opts: { now?: Date; retentionDays?: numbe
     logError('[retention] oauth record sweep failed', err);
   }
 
+  try {
+    const { pruneAiDrafts } = await import('./blogAiDraftService');
+    await pruneAiDrafts(now.getTime());
+  } catch (err) {
+    failedSteps.push('blog_ai_drafts');
+    logError('[retention] AI Draft clean-up failed', err);
+  }
+
   let revokedAgentGrantsPruned = 0;
   let unusedOAuthClientsPruned = 0;
   try {

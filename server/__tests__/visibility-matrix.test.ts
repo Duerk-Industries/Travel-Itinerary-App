@@ -24,6 +24,8 @@ import { notificationRepository } from '../src/services/notificationRepository';
 import { deliverPush, deliverEmail, drainNotificationOutbox } from '../src/services/notificationOutboxWorker';
 import { clearUserBlockCacheForTesting, getBlockedUserIds } from '../src/services/userBlockService';
 import { blogMediaRepository } from '../src/blog/repository';
+import { changeDraft } from '../src/blog/aiDraftStore';
+import { EMPTY_DRAFT_CONTENTS } from '../src/blog/aiDraftTypes';
 import { blogRecapRepository } from '../src/blog/recapRepository';
 import { loadVisibleDayMedia } from '../src/blog/dayMedia';
 import { resolveBlogViewer } from '../src/blog/viewerAccess';
@@ -168,6 +170,22 @@ it.each(matrix)('%s sees exactly their markers',async(role,open,closed)=>{
   }
   const profile = await read(role,'/api/people/'+handle).expect(/^(blocked|blocker|mateBlocked|mateBlocker)$/.test(role)?404:200);
   if (profile.status===200) expect(profile.body.trips).toHaveLength(1);
+},90000);
+
+it('shows an unposted AI draft to travelers only, and nowhere but its own address',async()=>{
+  await db.setFeatureFlag('trip_blog_ai_drafts',true,null);
+  clearFeatureFlagCacheForTesting();
+  const now = new Date().toISOString();
+  await changeDraft(trips[0],date(-1),()=>({...EMPTY_DRAFT_CONTENTS,tripId:trips[0],localDate:date(-1),state:'draft',requestedBy:users.author.userId,editedBy:null,itemId:null,
+    version:1,leaseToken:null,leaseUntil:0,resumeState:'draft',errorCode:null,redrafts:0,purgeAt:null,createdAt:now,updatedAt:now,headline:'Marker0draft',body:'<p>Marker0draft</p>'}));
+  const base = '/api/trips/'+trips[0]+'/blog';
+  for (const role of roles) {
+    const traveler = ['author','mate','leaver','mateBlocked','mateBlocker'].includes(role);
+    const own = await read(role,base+'/ai-drafts');
+    expect([role,own.status,own.text.includes('Marker0draft')]).toEqual([role,traveler?200:403,traveler]);
+  }
+  // The blog and its search answer from posted entries only, even for the traveler who drafted it.
+  for (const url of ['/api/feed',base,base+'/media',base+'/search?q=Marker0draft']) expect([url,(await read('author',url).expect(200)).text.includes('Marker0draft<')]).toEqual([url,false]);
 },90000);
 
 it('keeps anonymous public pages separate from authenticated feed and Story requests',async()=>{

@@ -42,6 +42,8 @@ import { readPublicSelections, savePublicSelections, sendPublicReaction } from '
 type PublicBlogItem = {
   id: string;
   kindKey: string;
+  /** Only ever 'ai_draft': the entry started as an AI draft a traveler posted. */
+  sourceType?: string | null;
   assetId?: string | null;
   body?: string | null;
   mediaKind?: string | null;
@@ -784,6 +786,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
             return (
               <View key={item.id} testID={`public-blog-note-${item.id}`} style={themeStyle('components_PublicTripBlogPage_33', {  }, _styleTheme)}>
                 <BlogRichTextView html={item.body || ''} />
+                {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, _styleTheme)}>Written with AI help</Text> : null}
                 <BlogJournalFacts facts={item.journalFacts} />
                 {renderPostReactions(item)}
                 {item.placeName && viewer?.canSavePlaces && sessionToken ? (
@@ -967,6 +970,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                   <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text>
                 </Pressable>
                 <BlogRichTextView html={item.body || ''} />
+                {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, _styleTheme)}>Written with AI help</Text> : null}
                 <BlogJournalFacts facts={item.journalFacts} expandedInitially />
                 {viewer?.canSavePlaces && sessionToken && item.journalFacts?.some(fact => fact.copyable) ? (
                   <SaveToTripButton testID={`copy-recap-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }}

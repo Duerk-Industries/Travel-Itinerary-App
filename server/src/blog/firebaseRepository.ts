@@ -4,7 +4,7 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getDb, ensureUserCanReadTrip, ensureUserInTrip } from '../db.firebase';
-import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextInput, BlogTextItem, BlogTextPatch, BlogActivity, BlogGalleryCaptionResult, BlogGalleryItem } from './types';
+import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextCreateHooks, BlogTextInput, BlogTextItem, BlogTextPatch, BlogActivity, BlogGalleryCaptionResult, BlogGalleryItem } from './types';
 import { getCanonicalPublicPathFirebase } from './firebasePublicationRepository';
 import { buildNarrativeBlogBody } from './narrative';
 import { logError } from '../logger';
@@ -269,7 +269,7 @@ const getDay = async (tripId: string, dayDate: string): Promise<{ id: string; lo
   return { id: snap.docs[0].id, localDate: dayDate };
 };
 
-export const createBlogTextItem = async (userId: string, tripId: string, input: BlogTextInput): Promise<BlogTextItem> => {
+export const createBlogTextItem = async (userId: string, tripId: string, input: BlogTextInput, hooks?: BlogTextCreateHooks): Promise<BlogTextItem> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
   if (String(input.body ?? '').length > 100_000) throw new Error('Text block is too large');
@@ -277,7 +277,7 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   // would leave a blog document with no title or visibility.
   await ensureBlog(tripId);
   const day = await getDay(tripId, input.dayDate);
-  const id = idForMutation(userId, input.idempotencyKey);
+  const id = hooks?.itemId ?? idForMutation(userId, input.idempotencyKey);
   const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, journalDetails: input.journalDetails ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
   const db = getDb();
   const ref = db.collection('blog_items').doc(id);
@@ -285,9 +285,10 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
     const existing = await tx.get(ref);
     if (existing.exists) {
       const previous = existing.data()!;
-      if (previous.tripId !== tripId || previous.authorUserId !== userId) throw new Error('Idempotency key conflict');
+      if (previous.tripId !== tripId || (!hooks && previous.authorUserId !== userId)) throw new Error('Idempotency key conflict');
       return mapItem(existing);
     }
+    await hooks?.before(tx);
     tx.create(ref,data);
     tx.set(db.collection('trip_blogs').doc(tripId),{contentRevision:FieldValue.increment(1),updatedAt:nowIso()},{merge:true});
     return mapItem({id,data:()=>data});
@@ -413,6 +414,7 @@ export const deleteBlogItem = async (userId: string, itemId: string, version?: n
         const account = (await tx.get(accountRef)).data() as any;
         tx.set(accountRef, { [bytesField]: Math.max(0, Number(account?.[bytesField] ?? 0) - Number(asset.billableBytes ?? 0)), updatedAt: nowIso() }, { merge: true });
         tx.set(doc.ref, { state: 'deleted', tags: [], updatedAt: nowIso() }, { merge: true });
+        tx.delete(db.collection('blog_photo_locations').doc(doc.id));
       });
     } else if (Array.isArray(asset.tags) && asset.tags.length) {
       await doc.ref.set({ tags: [] }, { merge: true });

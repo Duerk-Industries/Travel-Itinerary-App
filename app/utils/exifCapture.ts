@@ -4,7 +4,7 @@
 // without this every asset's captured_at is NULL and every photo lands in "Unassigned".
 //
 // Native goes through expo-image-picker's own `exif: true` output (see readNativeExifCapture).
-// Web has no picker EXIF, so this is a deliberately small JPEG APP1/Exif reader — enough for
+// Web has no picker EXIF, so this is a deliberately small JPEG and PNG Exif reader — enough for
 // DateTimeOriginal and the GPS IFD, nothing more. Any parse failure returns {} and the upload
 // proceeds exactly as it does today.
 
@@ -101,25 +101,38 @@ const readGps = (view: DataView, r: Reader, tiffStart: number, gpsIfdOffset: num
   return result;
 };
 
+const PNG_SIGNATURE = [0x89504e47, 0x0d0a1a0a];
+
+/** Where the TIFF block starts, or -1. A PNG keeps the same block in an eXIf chunk, without the prefix. */
+const findExif = (view: DataView): number => {
+  if (view.byteLength >= 16 && view.getUint32(0) === PNG_SIGNATURE[0] && view.getUint32(4) === PNG_SIGNATURE[1]) {
+    let offset = 8;
+    while (offset + 8 <= view.byteLength) {
+      const type = readAscii(view, offset + 4, 4);
+      if (type === 'eXIf') return offset + 8;
+      if (type === 'IDAT' || type === 'IEND') return -1; // the picture itself; cameras and phones write eXIf before it
+      offset += 12 + view.getUint32(offset);
+    }
+    return -1;
+  }
+  if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return -1; // not a JPEG
+  let offset = 2;
+  while (offset + 4 <= view.byteLength) {
+    if (view.getUint8(offset) !== 0xff) break;
+    const marker = view.getUint8(offset + 1);
+    // The segment can start inside what was read and its marker text just past it.
+    if (marker === 0xe1 && offset + 8 <= view.byteLength && readAscii(view, offset + 4, 4) === 'Exif') return offset + 4 + 6; // skip "Exif\0\0"
+    if (marker === 0xda) break; // start of scan — no more metadata
+    offset += 2 + view.getUint16(offset + 2);
+  }
+  return -1;
+};
+
 export const readImageCaptureMetadataFromBuffer = (buffer: ArrayBuffer): CaptureMetadata => {
+  const out: CaptureMetadata = {};
   try {
     const view = new DataView(buffer);
-    if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return {}; // not a JPEG
-
-    // Find the APP1 (Exif) segment.
-    let offset = 2;
-    let app1Start = -1;
-    while (offset + 4 <= view.byteLength) {
-      if (view.getUint8(offset) !== 0xff) break;
-      const marker = view.getUint8(offset + 1);
-      const size = view.getUint16(offset + 2);
-      if (marker === 0xe1 && readAscii(view, offset + 4, 4) === 'Exif') {
-        app1Start = offset + 4 + 6; // skip "Exif\0\0"
-        break;
-      }
-      if (marker === 0xda) break; // start of scan — no more metadata
-      offset += 2 + size;
-    }
+    const app1Start = findExif(view);
     if (app1Start < 0) return {};
 
     const byteOrder = view.getUint16(app1Start);
@@ -134,8 +147,7 @@ export const readImageCaptureMetadataFromBuffer = (buffer: ArrayBuffer): Capture
     const ifd0Offset = r.u32(tiffStart + 4);
     const ifd0 = parseIfd(view, r, tiffStart, ifd0Offset);
 
-    const out: CaptureMetadata = {};
-
+    // Filled in as it goes, so a damaged location never loses the capture time.
     const exifPointer = ifd0.get(TAG_EXIF_IFD_POINTER);
     if (exifPointer) {
       const exifIfd = parseIfd(view, r, tiffStart, r.u32(exifPointer.valueOffset));
@@ -149,22 +161,25 @@ export const readImageCaptureMetadataFromBuffer = (buffer: ArrayBuffer): Capture
     const gpsPointer = ifd0.get(TAG_GPS_IFD_POINTER);
     if (gpsPointer) {
       const { lat, lng } = readGps(view, r, tiffStart, r.u32(gpsPointer.valueOffset));
-      if (lat != null && lng != null) { out.capturedLat = lat; out.capturedLng = lng; }
+      // Phones without a fix write zeros. Nobody's photo is from 0, 0.
+      if (lat != null && lng != null && (lat !== 0 || lng !== 0)) { out.capturedLat = lat; out.capturedLng = lng; }
     }
 
     return out;
   } catch {
-    return {};
+    return out;
   }
 };
 
 export const readImageCaptureMetadata = async (blob: Blob): Promise<CaptureMetadata> => {
   try {
-    if (!blob || !/^image\/jpe?g$/i.test(blob.type || '')) return {};
-    // Only the first 128 KiB is ever needed — Exif lives in the first APP segment.
-    const slice = blob.slice(0, 128 * 1024);
-    const buffer = await slice.arrayBuffer();
-    return readImageCaptureMetadataFromBuffer(buffer);
+    if (!blob || !/^image\/(jpe?g|png)$/i.test(blob.type || '')) return {};
+    // Exif is nearly always in the first 128 KiB. Some phones put a color profile or a preview picture
+    // first, so when anything is missing look once more, further in.
+    const read = async (bytes: number) => readImageCaptureMetadataFromBuffer(await blob.slice(0, bytes).arrayBuffer());
+    const near = await read(128 * 1024);
+    if ((near.capturedAt && near.capturedLat != null) || blob.size <= 128 * 1024) return near;
+    return { ...near, ...(await read(1024 * 1024)) };
   } catch {
     return {};
   }

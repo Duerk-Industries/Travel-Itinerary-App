@@ -1,4 +1,4 @@
-import { readImageCaptureMetadataFromBuffer, readNativeExifCapture } from '../utils/exifCapture';
+import { readImageCaptureMetadata, readImageCaptureMetadataFromBuffer, readNativeExifCapture } from '../utils/exifCapture';
 
 // Builds a minimal little-endian JPEG/Exif buffer: SOI + APP1("Exif\0\0" + TIFF) with an IFD0
 // that points to an Exif sub-IFD carrying one DateTimeOriginal (0x9003) ASCII value, and
@@ -88,6 +88,32 @@ describe('exifCapture — web JPEG reader', () => {
     }));
     expect(meta.capturedLat).toBeLessThan(0);
     expect(meta.capturedLng).toBeGreaterThan(0);
+  });
+
+  const place = { latDms: [48, 51, 30] as [number, number, number], latRef: 'N', lngDms: [2, 21, 0] as [number, number, number], lngRef: 'E' };
+  const asBlob = (bytes: Buffer, type: string) => ({ type, size: bytes.length, slice: (from: number, to: number) => ({ arrayBuffer: async () => new Uint8Array(bytes.subarray(from, to)).buffer }) }) as unknown as Blob;
+
+  it('reads the same details from a PNG', async () => {
+    // The TIFF block sits after SOI + APP1 header (6 bytes) + "Exif" and two zeros, and before EOI.
+    const tiff = Buffer.from(buildJpegExif({ gps: place })).subarray(12, -2);
+    const chunk = (type: string, data: Buffer) => { const size = Buffer.alloc(4); size.writeUInt32BE(data.length); return Buffer.concat([size, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]); };
+    const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const png = (...chunks: Buffer[]) => Buffer.concat([signature, chunk('IHDR', Buffer.alloc(13)), ...chunks, chunk('IEND', Buffer.alloc(0))]);
+    const meta = await readImageCaptureMetadata(asBlob(png(chunk('eXIf', tiff), chunk('IDAT', Buffer.alloc(9))), 'image/png'));
+    expect(meta).toMatchObject({ capturedAt: '2026-09-01T14:30:00', capturedLat: expect.closeTo(48.8583, 3) });
+    expect(await readImageCaptureMetadata(asBlob(png(chunk('IDAT', Buffer.alloc(9))), 'image/png'))).toEqual({});
+  });
+
+  it('looks further in when other data comes before the details', async () => {
+    const jpeg = Buffer.from(buildJpegExif({ gps: place }));
+    const filler = () => Buffer.concat([Buffer.from([0xff, 0xe2, 0xff, 0xff]), Buffer.alloc(0xffff - 2)]);
+    const late = Buffer.concat([jpeg.subarray(0, 2), filler(), filler(), filler(), jpeg.subarray(2)]);
+    expect((await readImageCaptureMetadata(asBlob(late, 'image/jpeg'))).capturedLat).toBeCloseTo(48.8583, 3);
+  });
+
+  it('ignores a location of zeros but keeps the time', () => {
+    const meta = readImageCaptureMetadataFromBuffer(buildJpegExif({ gps: { latDms: [0, 0, 0], latRef: 'N', lngDms: [0, 0, 0], lngRef: 'E' } }));
+    expect(meta).toEqual({ capturedAt: '2026-09-01T14:30:00' });
   });
 
   it('returns {} for a non-JPEG buffer', () => {

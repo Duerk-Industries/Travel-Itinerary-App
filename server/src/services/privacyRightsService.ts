@@ -149,6 +149,15 @@ registerErasureStep({
   },
 });
 registerErasureStep({
+  // Before the account goes: Firestore doesn't cascade, and drafts written from their photos belong to the trip.
+  name: 'blog_ai_drafts',
+  scopes: ['account'],
+  run: async (userId) => {
+    const { eraseAiDraftPerson } = await import('./blogAiDraftService');
+    return { affected: await eraseAiDraftPerson(userId), note: 'Photo locations kept for AI Draft deleted, and unposted drafts written from their photos cleared.' };
+  },
+});
+registerErasureStep({
   name: 'ai_captures',
   scopes: ['analytics', 'account'],
   run: async () => ({

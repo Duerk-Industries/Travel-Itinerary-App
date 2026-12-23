@@ -1,6 +1,12 @@
 # AI Draft for the trip blog: implementation plan
 
-**Status — implementation plan.** The trip blog has a separate itinerary starter and an MCP photo suggestion workflow. The **AI Draft** button and per-day drafting job are still planned.
+**Status — built, switched off (December 23, 2026).** Everything below is in the code behind `trip_blog_ai_drafts` except the parts that need real phones, photos or accounts. Still open before release:
+
+- **Phase 0:** check photo locations from a real iPhone and Android phone, in the app and in the browser. Android may give none (section 4.2, item 4); the app doesn't request `ACCESS_MEDIA_LOCATION`.
+- **Phase 1:** instead of a separate script, limit the flag to yourself with a cohort and draft real trips whose travelers agree, check every claim, and measure the cost per day. The monthly budget is set to a cautious $10 until then.
+- **Phase 4:** confirm the provider's terms, publish privacy notice 3.8, create the scheduler job, then turn the flag on for a small group. See the [activation guide](../operations/feature-activation.md).
+
+Built differently from the text below: posting is one transaction, so there is no `posting` state; the overview doesn't list the days a press would draft, which would need many reads each time the blog opens; on a public blog travelers still see the button and drafts in their everyday view, because blogs are public by default, and only the separate public preview leaves them out; and home addresses are text only, so only places near a stay can be excluded by distance.
 
 ## 1. What the traveler gets
 

@@ -399,13 +399,41 @@ export const reserveProviderSpendBatch = async (quotes: Array<{provider:string; 
   return reservations;
 };
 
-/** UTF-8 bytes plus framing is a deliberately conservative text-input token allowance. */
-export const quoteAiSpend = (provider: string, request: {model:string; messages: Array<{role:string;content:string}>; max_tokens?:number;max_completion_tokens?:number}): number | null => {
+type QuotedPart = { type: string; width?: number; height?: number; [key: string]: unknown };
+type QuotedContent = string | QuotedPart[];
+
+// Providers charge for a picture by its size, not by the length of its encoded data. These are upper
+// estimates of each provider's published rule; gpt-4o-mini charges far more per picture than the others.
+const imageTokenAllowance = (provider: string, width: number, height: number): number => {
+  const tiles = (size: number) => Math.ceil(Math.max(1, width) / size) * Math.ceil(Math.max(1, height) / size);
+  if (normalizeApiLimitKeyPart(provider) === 'ANTHROPIC') return Math.max(Math.ceil(width * height / 750), tiles(28)) + 64;
+  if (normalizeApiLimitKeyPart(provider) === 'GEMINI') return Math.max(1, tiles(768)) * 258 + 1024;
+  return 2833 + 5667 * Math.max(4, tiles(512));
+};
+
+/** The same messages with every picture's data left out, and the tokens those pictures may cost. */
+const splitImages = (provider: string, messages: Array<{role:string;content:QuotedContent}>): { text: unknown[]; imageTokens: number } => {
+  let imageTokens = 0;
+  const text = messages.map((message) => typeof message.content === 'string' ? message : {
+    ...message,
+    content: message.content.map((part) => {
+      if (part.type !== 'image' && part.type !== 'image_url') return part;
+      // A picture already in OpenAI's form no longer carries its size; 1024 px a side covers what this app sends.
+      imageTokens += imageTokenAllowance(provider, Number(part.width) || 1024, Number(part.height) || 1024);
+      return { type: 'image' };
+    }),
+  });
+  return { text, imageTokens };
+};
+
+/** UTF-8 bytes plus framing is a deliberately conservative text-input token allowance; pictures are counted by size. */
+export const quoteAiSpend = (provider: string, request: {model:string; messages: Array<{role:string;content:QuotedContent}>; max_tokens?:number;max_completion_tokens?:number}): number | null => {
   for (const cap of [request.max_tokens,request.max_completion_tokens]) if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1 || cap > 1_000_000)) throw new Error('Invalid bounded AI output token count');
   const output = Math.max(request.max_completion_tokens ?? 0, request.max_tokens ?? 0) || 2048;
   if (!Number.isSafeInteger(output) || output < 1 || output > 1_000_000) throw new Error('Invalid bounded AI output token count');
   const pricing = getApiBudgetProviderConfig(provider)?.models?.[normalizeApiLimitKeyPart(request.model)];
-  return pricing ? Math.ceil((Buffer.byteLength(JSON.stringify(request.messages),'utf8')+1024+request.messages.length*32)*pricing.inputCostPer1MTokensUsd+output*pricing.outputCostPer1MTokensUsd) : null;
+  const { text, imageTokens } = splitImages(provider, request.messages);
+  return pricing ? Math.ceil((Buffer.byteLength(JSON.stringify(text),'utf8')+imageTokens+1024+request.messages.length*32)*pricing.inputCostPer1MTokensUsd+output*pricing.outputCostPer1MTokensUsd) : null;
 };
 export const reserveAiSpend = async (provider:string, request: Parameters<typeof quoteAiSpend>[1]) =>
   (await reserveProviderSpendBatch([{provider,amountMicros:quoteAiSpend(provider,request)}]))[0];

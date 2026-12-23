@@ -21,14 +21,14 @@ export const MIN_PUBLIC_DISTINCT_CELLS = 2;
 
 const EARTH_RADIUS_KM = 6371;
 const toRad = (deg: number): number => (deg * Math.PI) / 180;
-const distanceKm = (a: BlogMapPoint, b: BlogMapPoint): number => {
+export const distanceKm = (a: BlogMapPoint, b: BlogMapPoint): number => {
   const dLat = toRad(b.lat - a.lat);
   const dLng = toRad(b.lng - a.lng);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 };
 
-const valid = (p: BlogMapPoint): boolean =>
+export const isRealMapPoint = (p: BlogMapPoint): boolean =>
   Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
   // (0,0) is what a missing GPS fix commonly decodes to, never a real photo location.
   && !(p.lat === 0 && p.lng === 0);
@@ -44,13 +44,13 @@ export const projectBlogDayMapPoints = (input: {
   sharedMapEnabled: boolean;
   privateAnchors: BlogMapPoint[];
 }): BlogDayMapPoints | null => {
-  const ordered = input.sources.filter(valid).sort((a, b) => a.time - b.time);
+  const ordered = input.sources.filter(isRealMapPoint).sort((a, b) => a.time - b.time);
   if (input.membership === 'traveler') {
     const points = ordered.slice(0, MAX_BLOG_MAP_POINTS).map(p => ({ lat: Number(p.lat.toFixed(5)), lng: Number(p.lng.toFixed(5)) }));
     return points.length >= 2 ? { precision: 'exact', points } : null;
   }
   if (!input.sharedMapEnabled) return null;
-  const anchors = input.privateAnchors.filter(valid);
+  const anchors = input.privateAnchors.filter(isRealMapPoint);
   const seen = new Set<string>();
   const points: BlogMapPoint[] = [];
   for (const source of ordered) {

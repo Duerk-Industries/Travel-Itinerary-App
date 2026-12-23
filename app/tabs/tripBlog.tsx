@@ -53,6 +53,9 @@ import { PRIVATE_BLOG_AUDIENCE, audienceOf, fetchAudienceLists, saveItemAudience
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
+import BlogAiDraftCard, { hasAiDraftToShow } from '../components/BlogAiDraftCard';
+import { BlogAiDraftButtons, BlogAiDraftNotice } from '../components/BlogAiDraftControls';
+import { isReadyDraft, useAiDrafts } from '../utils/useAiDrafts';
 import BlogKeepsakeButton from '../components/BlogKeepsakeButton';
 import {
   SUPPORTED_MIME_TYPES,
@@ -236,6 +239,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // (architecture §5.1: "one request per day, not one per target").
   const comments = useBlogComments(backendUrl, headers, activeTripId);
   const connection = useConnectionState();
+  const ai = useAiDrafts({ backendUrl, headers, tripId: activeTripId, enabled: Boolean(!readOnly && capabilities.trip_blog_ai_drafts), offline: connection.status === 'offline', onPosted: () => load(),
+    publicView: () => !editMode && blog?.visibilityState === 'public' });
   const handleCommentError = (message) => alertMessage('Trip blog', message || 'Something went wrong');
   const loadedCommentDays = useRef(new Set());
   // Blocking and reporting (docs/social-feed-and-stories-plan.md, step 1). After a block, reload
@@ -284,7 +289,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const nextFutureDay = useMemo(() => (blog?.days || []).map((day) => day.localDate)
     .filter((date) => date > currentDay).sort()[0] ?? null, [blog?.days, currentDay]);
   const visibleDays = useMemo(() => (blog?.days || []).filter((day) =>
-    day.localDate <= currentDay || day.localDate === nextFutureDay || day.localDate === addingDay || (day.items || []).length > 0,
+    day.localDate <= currentDay || day.localDate === nextFutureDay || day.localDate === addingDay || (day.items || []).length > 0 || hasAiDraftToShow(ai, day.localDate),
   ).map((day) => {
     if (editMode) return day;
     const readableItems = (day.items || []).filter((item) => {
@@ -296,7 +301,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       ? { ...item, assets: (item.assets || []).filter((asset) => !isUnavailableVoiceNote(asset)) }
       : item);
     return { ...day, items: readableItems, activities: publicPreview ? [] : day.activities };
-  }).filter((day) => editMode || (day.items || []).length > 0), [blog?.days, publicPreview, editMode, currentDay, nextFutureDay, addingDay]);
+  }).filter((day) => editMode || (day.items || []).length > 0 || hasAiDraftToShow(ai, day.localDate)),
+  [blog?.days, publicPreview, editMode, currentDay, nextFutureDay, addingDay, ai.available, ai.drafts, ai.runDays]);
 
   useEffect(() => { setVoiceUploadFailures({}); }, [activeTripId]);
   const mediaForDay = (day) => (day.items || []).flatMap((item) => {
@@ -881,6 +887,19 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     }
   };
 
+  // Offered when a day couldn't be drafted: the same note composer, filled from its Completed items.
+  const writeFromItinerary = async (dayDate) => {
+    setEditMode(true);
+    await openNoteComposer(dayDate);
+    await draftFromItinerary(dayDate);
+  };
+  // Only for someone who asked us to keep locations, so its absence is news to them.
+  const noPhotoLocations = (files) => {
+    const photos = files.filter((file) => !isVideoMimeType(file.mimeType));
+    return Boolean(ai.available && ai.consent?.allowed && ai.consent.keepLocations && photos.length && photos.every((file) => file.capturedLat == null));
+  };
+  const NO_LOCATION_NOTICE = 'These photos have no location. AI Draft will use your itinerary instead.';
+
   const toggleEditMode = () => {
     setEditMode((current) => {
       if (current) {
@@ -1086,6 +1105,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         supported,
         { audience: PRIVATE_BLOG_AUDIENCE, onProgress: (current, total) => setUploadProgress({ current, total }) }
       );
+      if (result.succeeded > 0 && noPhotoLocations(supported)) ai.setNotice(NO_LOCATION_NOTICE);
       const photoIds = result.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
       if (photoIds.length && blogReadScopeRef.current === blogReadScope) setPhotoUpdate({ tripId: activeTripId, assetIds: photoIds, scope: blogReadScope });
       if (result.quotaBlocked) {
@@ -1721,6 +1741,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>New post</Text>
               </TouchableOpacity>
             ) : null}
+            {ai.available ? (
+              <BlogAiDraftButtons ai={ai} lists={audienceLists} styles={styles} />
+            ) : null}
             {!readOnly && capabilities.agent_blog_photos && activeTripId ? (
               <AssistantPhotoReview key={activeTripId + ':' + currentUserId} tripId={activeTripId} backendUrl={backendUrl} headers={headers} onApplied={() => void load()} />
             ) : null}
@@ -1758,6 +1781,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             {capabilities.trip_blog_keepsake_export ? <BlogKeepsakeButton nativeEnabled={capabilities.planning_native_map === true} backendUrl={backendUrl} headers={headers} tripId={activeTripId} /> : null}
           </View>
         </View>
+        {ai.available ? <BlogAiDraftNotice ai={ai} /> : null}
         {/* Phase 1 masthead stat row (redesign proposal §1) — the "trip at a glance" strip. */}
         <View testID="blog-trip-stats" style={themeStyle('tabs_tripBlog_27', {  }, (theme ?? _styleTheme))}>
           <Text style={themeStyle('tabs_tripBlog_28', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
@@ -1811,7 +1835,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           {editMode
             ? 'Editing mode — changes are saved to the trip blog.'
             : publicPreview
-              ? 'Public preview — only content intended for public sharing is shown.'
+              ? `Public preview — only content intended for public sharing is shown${visibleDays.some((day) => hasAiDraftToShow(ai, day.localDate)) ? ', plus your trip’s AI drafts, which only travelers see' : ''}.`
               : 'Traveler/follower view — all shared trip blog content is shown.'}
         </Text>
         {capabilities.trip_blog_offline_queue && offlineQueueCount > 0 ? (
@@ -2010,6 +2034,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_75', {  }, (theme ?? _styleTheme))]}>{uploading ? (uploadProgress ? `${uploadProgress.current}/${uploadProgress.total}…` : '…') : '+ Photo/Video'}</Text>
                   </TouchableOpacity>
                 )}
+                {canEdit && ai.available && day.localDate <= currentDay && !ai.runDays.has(day.localDate) && !isReadyDraft(ai.drafts.get(day.localDate)) && !['posted', 'failed', 'writing'].includes(ai.drafts.get(day.localDate)?.state) ? (
+                  <TouchableOpacity testID={`blog-ai-draft-day-${day.localDate}`} accessibilityRole="button" disabled={ai.offline}
+                    style={[styles.button, themeStyle('tabs_tripBlog_74', {  }, (theme ?? _styleTheme))]} onPress={() => { void ai.draftDay(day.localDate); }}>
+                    <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_75', {  }, (theme ?? _styleTheme))]}>AI draft this day</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </View>
             {canEdit && voiceUploadFailures[day.localDate] ? (
@@ -2081,6 +2111,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 ) : null}
               </View>
             ) : null}
+            {/* Shown in the everyday view of a public blog too: the server sends drafts to travelers only, and BlogPublicPreview never has them. */}
+            <BlogAiDraftCard ai={ai} date={day.localDate} lists={audienceLists} styles={styles} onWriteFromItinerary={capabilities.trip_blog_day_starter ? writeFromItinerary : undefined} />
             {(day.items || []).filter((item) => item.kindKey !== 'core.gallery' && !(item.kindKey && item.kindKey.startsWith('media.'))).map((item) => (
               <View
                 key={item.id}
@@ -2124,6 +2156,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     textColor={textColor}
                   />
                 )}
+                {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, theme)}>Written with AI help</Text> : null}
                 <BlogJournalFacts facts={item.journalFacts} />
                 {canEdit ? (
                   <TouchableOpacity style={styles.button} onPress={() => setEditJournal({id:item.id,details:item.journalDetails ?? emptyJournalDetails()})}>
@@ -2687,6 +2720,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         existingMosaic={composerMosaic}
         maxPerMosaic={capabilities.limits?.maxAssetsPerGallery ?? 30}
         offline={connection.status === 'offline'}
+        notice={noPhotoLocations(composerFiles || []) ? NO_LOCATION_NOTICE : null}
         onPersist={Platform.OS !== 'web' && currentUserId && activeTripId && (composerTripId ?? activeTripId) === activeTripId ? async (selections,audience,mosaics) => {
           await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags,mosaics);
           setPendingPhotos(true);

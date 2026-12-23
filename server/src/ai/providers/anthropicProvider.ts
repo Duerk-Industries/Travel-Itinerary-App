@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { getEnvValue } from '../../env';
 import { getConfiguredProviderModels } from '../../services/aiProviderConfigService';
-import type { AiCallContext, AiChatMessage, AiChatRequest, AiChatResponse } from '../types/aiChat';
+import { aiMessageText, type AiCallContext, type AiChatMessage, type AiChatRequest, type AiChatResponse } from '../types/aiChat';
 import type { AiChatProvider } from './AiChatProvider';
 import { normalizeProviderError } from './providerErrors';
 
@@ -10,16 +10,20 @@ const ANTHROPIC_SUPPORTED_MODELS = [
   'claude-sonnet-4-5',
   'claude-3-7-sonnet-latest',
   'claude-3-5-haiku-latest',
+  'claude-haiku-5-5',
 ];
 const ANTHROPIC_API_VERSION = '2023-06-01';
 
 type AnthropicMessage = {
   role: 'user' | 'assistant';
-  content: string;
+  content: string | Array<{ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }>;
 };
 
+// Haiku 5.5 can spend the output allowance thinking; short structured answers don't need it.
+const skipsThinking = (model: string): boolean => /^claude-haiku-5/i.test(model);
+
 const combineSystemMessages = (messages: AiChatMessage[], jsonMode: boolean): string | undefined => {
-  const parts = messages.filter((message) => message.role === 'system').map((message) => message.content.trim()).filter(Boolean);
+  const parts = messages.filter((message) => message.role === 'system').map((message) => aiMessageText(message.content).trim()).filter(Boolean);
   if (jsonMode) parts.push('Return only a valid JSON object. Do not wrap it in Markdown.');
   return parts.length ? parts.join('\n\n') : undefined;
 };
@@ -29,7 +33,9 @@ const toAnthropicMessages = (messages: AiChatMessage[]): AnthropicMessage[] =>
     .filter((message) => message.role !== 'system')
     .map((message) => ({
       role: message.role === 'assistant' ? 'assistant' : 'user',
-      content: message.content,
+      content: typeof message.content === 'string' ? message.content : message.content.map((part) => (part.type === 'text'
+        ? { type: 'text' as const, text: part.text }
+        : { type: 'image' as const, source: { type: 'base64' as const, media_type: part.mediaType, data: part.data } })),
     }));
 
 const contentText = (content: unknown): string => {
@@ -61,8 +67,10 @@ export const anthropicProvider: AiChatProvider = {
           // that support it, but do not forward it to Anthropic.
           system: combineSystemMessages(req.messages, jsonMode),
           messages: toAnthropicMessages(req.messages),
+          ...(skipsThinking(req.model) ? { thinking: { type: 'disabled' } } : {}),
         },
         {
+          ...(req.timeoutMs ? { timeout: req.timeoutMs } : {}),
           headers: {
             'x-api-key': apiKey,
             'anthropic-version': ANTHROPIC_API_VERSION,

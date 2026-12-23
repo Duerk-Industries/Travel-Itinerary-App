@@ -4,10 +4,7 @@ import { reserveApiUsageOrThrow } from './usageLimiter';
 import { recordUsage } from '../services/entitlementService';
 import { AdvanceSpendError, claimProviderSpend, getApiBudgetWindowKey, hasMeteredTokenUsage, quoteAiSpend, reserveAiSpend, reserveProviderSpendBatch, settleProviderAttempt, type ProviderAttemptAttribution } from './providerBudgeting';
 
-type OpenAiMessage = {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
-};
+import type { OpenAiMessage } from '../ai/providers/openaiContent';
 
 export type OpenAiChatCompletionRequest = {
   model: string;
@@ -112,6 +109,7 @@ export const postOpenAiChatCompletion = async (params: {
   /** Cost-ledger attribution; always passed by the provider registry, even when usage accounting is off. */
   attribution?: ProviderAttemptAttribution;
   spendReservation?: import('../types').ApiSpendReservation | null;
+  timeoutMs?: number;
 }): Promise<OpenAiChatCompletionResponse> => {
   if (!params.skipApiUsageReservation) {
     await reserveApiUsageOrThrow({ provider: 'OPENAI', caller: params.caller, spendAlreadyReserved: Boolean(params.spendReservation) });
@@ -137,6 +135,7 @@ export const postOpenAiChatCompletion = async (params: {
       'https://api.openai.com/v1/chat/completions',
       payload,
       {
+        ...(params.timeoutMs ? { timeout: params.timeoutMs } : {}),
         headers: {
           Authorization: `Bearer ${params.apiKey}`,
           'Content-Type': 'application/json',

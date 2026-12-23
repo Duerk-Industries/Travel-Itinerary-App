@@ -62,7 +62,7 @@ export interface BlogTextItem {
   languageTag: string | null;
   createdAt: string;
   updatedAt: string;
-  sourceType?: 'itinerary_detail' | 'day_starter' | null;
+  sourceType?: 'itinerary_detail' | 'day_starter' | 'ai_draft' | null;
   sourceId?: string | null;
   sourceDetached?: boolean;
   /** The itinerary stop named in this note, which a reader can save to a trip (placeName.ts). */
@@ -180,6 +180,16 @@ export interface BlogTextInput {
   // depends on this existing). Unset for every other authoring path.
   sourceType?: string | null;
   idempotencyKey?: string | null;
+}
+
+/**
+ * For server code that turns another record into an entry (AI Draft). The entry gets this exact id, so two
+ * travelers posting the same record make one entry, and `before` runs in the transaction that creates it.
+ */
+export interface BlogTextCreateHooks {
+  itemId: string;
+  /** Receives the database's own transaction. Throw to create nothing. Not called when the entry already exists. */
+  before: (transaction: unknown) => Promise<void>;
 }
 
 export interface BlogTextPatch {

@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { getEnvValue } from '../../env';
 import { getConfiguredProviderModels } from '../../services/aiProviderConfigService';
-import type { AiCallContext, AiChatMessage, AiChatRequest, AiChatResponse } from '../types/aiChat';
+import { aiMessageText, type AiCallContext, type AiChatMessage, type AiChatRequest, type AiChatResponse } from '../types/aiChat';
 import type { AiChatProvider } from './AiChatProvider';
 import { normalizeProviderError } from './providerErrors';
 
@@ -16,11 +16,13 @@ const toContents = (messages: AiChatMessage[]) =>
     .filter((message) => message.role !== 'system')
     .map((message) => ({
       role: roleForGemini(message.role),
-      parts: [{ text: message.content }],
+      parts: typeof message.content === 'string' ? [{ text: message.content }] : message.content.map((part) => (part.type === 'text'
+        ? { text: part.text }
+        : { inlineData: { mimeType: part.mediaType, data: part.data } })),
     }));
 
 const systemInstruction = (messages: AiChatMessage[], jsonMode: boolean) => {
-  const parts = messages.filter((message) => message.role === 'system').map((message) => message.content.trim()).filter(Boolean);
+  const parts = messages.filter((message) => message.role === 'system').map((message) => aiMessageText(message.content).trim()).filter(Boolean);
   if (jsonMode) parts.push('Return only a valid JSON object.');
   return parts.length ? { parts: parts.map((text) => ({ text })) } : undefined;
 };
@@ -53,6 +55,7 @@ export const geminiProvider: AiChatProvider = {
           },
         },
         {
+          ...(req.timeoutMs ? { timeout: req.timeoutMs } : {}),
           params: { key: apiKey },
           headers: { 'Content-Type': 'application/json' },
         }

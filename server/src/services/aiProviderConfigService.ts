@@ -22,12 +22,20 @@ const FEATURE_PROVIDER_ENV_KEYS: Record<string, string> = {
   itinerary_generation: 'AI_ITINERARY_PROVIDER',
   ingestion_llm_extract: 'AI_INGESTION_LLM_PROVIDER',
   itinerary_document_import: 'AI_INGESTION_LLM_PROVIDER',
+  blog_ai_draft: 'AI_BLOG_DRAFT_PROVIDER',
 };
 
 const FEATURE_MODEL_ENV_KEYS: Record<string, string> = {
   itinerary_generation: 'AI_ITINERARY_MODEL',
   ingestion_llm_extract: 'AI_INGESTION_LLM_MODEL',
   itinerary_document_import: 'AI_INGESTION_LLM_MODEL',
+  blog_ai_draft: 'AI_BLOG_DRAFT_MODEL',
+};
+
+// Features that don't follow the app-wide provider choice. AI Draft sends pictures, and the privacy
+// notice describes where they go, so it must not move to whichever provider happens to have a key.
+const FEATURE_DEFAULTS: Record<string, { provider: string; model: string }> = {
+  blog_ai_draft: { provider: 'anthropic', model: 'claude-haiku-5-5' },
 };
 
 const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
@@ -95,13 +103,15 @@ const getEnvDefaultConfig = (featureKey: string): ActiveAiProviderConfig => {
   const configuredProvider = getFirstConfiguredProvider();
   const selectedProviderRaw = getEnvValue(FEATURE_PROVIDER_ENV_KEYS[featureKey] ?? '');
   const selectedProvider = selectedProviderRaw ? normalizeProviderId(selectedProviderRaw) : null;
-  const provider = selectedProvider || configuredProvider || DEFAULT_PROVIDER;
+  const featureDefault = FEATURE_DEFAULTS[featureKey];
+  const provider = selectedProvider || featureDefault?.provider || configuredProvider || DEFAULT_PROVIDER;
   const supportedModels = getConfiguredProviderModels(
     provider,
     PROVIDER_DEFAULT_MODELS[provider] ? [PROVIDER_DEFAULT_MODELS[provider]] : [DEFAULT_MODEL],
   );
   const model =
     getEnvValue(FEATURE_MODEL_ENV_KEYS[featureKey] ?? '') ??
+    (featureDefault?.provider === provider ? featureDefault.model : undefined) ??
     supportedModels[0] ??
     PROVIDER_DEFAULT_MODELS[provider] ??
     DEFAULT_MODEL;

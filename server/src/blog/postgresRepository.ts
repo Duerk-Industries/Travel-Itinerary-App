@@ -4,7 +4,7 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
 import { ensureUserCanReadTrip, ensureUserInTrip } from '../db';
 import { queryBlog, withBlogTransaction } from '../db.postgres';
-import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextInput, BlogTextItem, BlogTextPatch, BlogTextUpdateResult, BlogActivity, BlogGalleryCaptionResult, BlogGalleryItem, BlogDayMetaPatch, BlogDayMetaUpdateResult, BlogMastheadPatch } from './types';
+import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextCreateHooks, BlogTextInput, BlogTextItem, BlogTextPatch, BlogTextUpdateResult, BlogActivity, BlogGalleryCaptionResult, BlogGalleryItem, BlogDayMetaPatch, BlogDayMetaUpdateResult, BlogMastheadPatch } from './types';
 import { BlogContributor } from './engagementTypes';
 import { displayNameFromRow } from './postgresEngagementRepository';
 import { buildNarrativeBlogBody } from './narrative';
@@ -131,7 +131,7 @@ const mapItem = (row: any): BlogTextItem => ({
   languageTag: row.language_tag == null ? null : String(row.language_tag),
   createdAt: new Date(row.created_at).toISOString(),
   updatedAt: new Date(row.updated_at).toISOString(),
-  sourceType: row.source_type == null ? null : String(row.source_type) as 'itinerary_detail' | 'day_starter',
+  sourceType: row.source_type == null ? null : String(row.source_type) as BlogTextItem['sourceType'],
   sourceId: row.source_id == null ? null : String(row.source_id),
   sourceDetached: Boolean(row.source_detached),
   placeName: placeNameOf({ sourceType: row.source_type, placeName: row.source_place_name, body: row.body }),
@@ -282,7 +282,7 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
   const placeholders = dayIds.map((_, i) => `$${i + 2}`).join(',');
   const itemsResult = dayIds.length ? await queryBlog<any>(
     `SELECT i.*, t.body, t.language_tag, d.local_date,
-            sl.source_type, sl.source_id, sl.detached AS source_detached, sl.source_snapshot
+            COALESCE(sl.source_type, i.origin_source_type) AS source_type, sl.source_id, sl.detached AS source_detached, sl.source_snapshot
      FROM blog_items i
      JOIN blog_days d ON d.id = i.blog_day_id
      LEFT JOIN blog_text_contents t ON t.item_id = i.id
@@ -360,21 +360,21 @@ const getDayId = async (tripId: string, dayDate: string): Promise<string> => {
   return day.rows[0].id;
 };
 
-export const createBlogTextItem = async (userId: string, tripId: string, input: BlogTextInput): Promise<BlogTextItem> => {
+export const createBlogTextItem = async (userId: string, tripId: string, input: BlogTextInput, hooks?: BlogTextCreateHooks): Promise<BlogTextItem> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
   const body = String(input.body ?? '');
   if (body.length > 100_000) throw new Error('Text block is too large');
   const dayId = await getDayId(tripId, input.dayDate);
-  const id = idForMutation(userId, input.idempotencyKey);
+  const id = hooks?.itemId ?? idForMutation(userId, input.idempotencyKey);
   return withBlogTransaction(async client => {
     const readExisting = async () => (await client.query(
       `SELECT i.*, i.origin_source_type AS source_type, t.body, t.language_tag, d.local_date FROM blog_items i
        JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id
-       WHERE i.id = $1 AND i.trip_id = $2 AND i.author_user_id = $3`,
-      [id, tripId, userId]
+       WHERE i.id = $1 AND i.trip_id = $2${hooks ? '' : ' AND i.author_user_id = $3'}`,
+      hooks ? [id, tripId] : [id, tripId, userId]
     )).rows[0];
-    if (input.idempotencyKey) {
+    if (hooks || input.idempotencyKey) {
       const existing = await readExisting();
       if (existing) return mapItem(existing);
     }
@@ -389,6 +389,7 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
       if (existing) return mapItem(existing);
       throw new Error('Idempotency key conflict');
     }
+    await hooks?.before(client);
     await client.query(
       `INSERT INTO blog_text_contents (item_id, body, language_tag) VALUES ($1, $2, $3)`,
       [id, body, input.languageTag ?? null]
@@ -557,6 +558,7 @@ export const deleteBlogItem = async (userId: string, itemId: string, version?: n
         }
       }
       await client.query("UPDATE blog_media_assets SET state = 'deleted', tags = '[]'::jsonb, updated_at = NOW() WHERE id = $1", [asset.id]);
+      await client.query('DELETE FROM blog_photo_locations WHERE asset_id = $1', [asset.id]);
       await clearPostgresDeletedTarget(client, 'asset', asset.id);
     }
     await clearPostgresDeletedTarget(client, 'item', itemId);

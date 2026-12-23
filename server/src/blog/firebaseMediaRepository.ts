@@ -252,6 +252,7 @@ export const deleteMediaAsset = async (userId: string, assetId: string): Promise
     const account = accountSnap.data() as any;
     tx.set(accountRef, { [bytesField]: Math.max(0, Number(account?.[bytesField] ?? 0) - Number(asset.billableBytes ?? 0)), updatedAt: nowIso() }, { merge: true });
     tx.set(assetRef, { state: 'deleted', tags: [], updatedAt: nowIso() }, { merge: true });
+    tx.delete(db.collection('blog_photo_locations').doc(assetId));
   });
 
   await clearFirebaseDeletedTarget(db, 'asset', assetId);

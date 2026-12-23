@@ -6,6 +6,7 @@ import { themeStyle, getAppTheme } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { isCalendarApp } from '../utils/calendarEvents';
 import React, { useEffect, useState } from 'react';
+import BlogAiDraftSection from '../components/BlogAiDraftSection';
 import { AccountPrivacySettings } from '../components/PrivacySettings';
 import type { PrivacyController } from '../hooks/usePrivacyConsent';
 import { Platform, Pressable, StyleSheet, Text, TouchableOpacity, View, useColorScheme, Linking } from 'react-native';
@@ -437,6 +438,7 @@ const AccountTab: React.FC<AccountTabProps> = ({
       {page === 'account-privacy' ? <View style={styles.card}><BlockedPeopleSection key={blockedVersion} backendUrl={backendUrl} headers={headers} styles={styles} theme={theme} /></View> : null}
       {page === 'account-preferences' ? <AssistantSetupSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-preferences' ? <ConnectedAppsSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
+      {page === 'account-privacy' ? <BlogAiDraftSection backendUrl={backendUrl} headers={headers} styles={styles} /> : null}
       {page === 'account-privacy' && privacy ? <AccountPrivacySettings privacy={privacy} backendUrl={backendUrl} token={userToken} theme={theme} /> : null}
       {!isSubPage && premiumEnabled ? <PremiumSubscriptionPanel
         backendUrl={backendUrl}

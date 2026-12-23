@@ -4651,6 +4651,16 @@ const styleFactories = {
   // Every button in the trip blog header, so they share one size and look.
   blogHeaderButton: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ ...ctaGradientStyle(_theme), minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center', opacity: dimmed ? 0.6 : 1 }),
   blogHeaderButtonText: (_theme: AppTheme): any => ({ color: _theme.colors.onCta, fontSize: 14, fontWeight: '700' }),
+  // AI Draft on the trip blog. A dashed edge marks a draft apart from posted entries.
+  blogAiDraftCard: (_theme: AppTheme): any => ({ borderWidth: 1, borderStyle: 'dashed', borderColor: _theme.colors.border, borderRadius: 8, padding: 12, gap: 8, marginVertical: 8 }),
+  blogAiDraftHeading: (_theme: AppTheme): any => ({ color: _theme.colors.text, fontSize: 16, fontWeight: '700', marginTop: 4 }),
+  blogAiDraftCheck: (_theme: AppTheme): any => ({ color: _theme.colors.warningText, backgroundColor: _theme.colors.warningSurface, borderRadius: 6, padding: 8, marginVertical: 4 }),
+  blogAiDraftNotice: (_theme: AppTheme): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 8 }),
+  blogAiDraftSecondary: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor: _theme.colors.border, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8, minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: dimmed ? 0.6 : 1 }),
+  blogAiDraftChoice: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 44, paddingVertical: 6, opacity: dimmed ? 0.6 : 1 }),
+  blogAiDraftChoiceText: (_theme: AppTheme): any => ({ flex: 1, gap: 2 }),
+  blogAiDraftCheckbox: (_theme: AppTheme): any => ({ color: _theme.colors.text, fontSize: 18 }),
+  blogAiDraftLabel: (_theme: AppTheme): any => ({ color: _theme.colors.textMuted, fontSize: 12, marginTop: 6 }),
   blogMosaic: (_theme: AppTheme): any => ({ marginBottom: 20, gap: 4 }),
   blogJournalInput: (_theme: AppTheme): any => ({ color: _theme.colors.text, borderColor: _theme.colors.border, borderWidth: 1, borderRadius: 8, padding: 10 }),
   publicBlogDayIndexTitle: (_theme: AppTheme): any => ({ fontSize: 16, fontWeight: '600', color: _theme.colors.text }),

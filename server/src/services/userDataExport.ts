@@ -9,6 +9,7 @@
  * created by a co-traveler in a shared trip). The export is scoped to
  * rows whose ownership/author column equals the exporting user.
  */
+import { getConsents, listDraftsWithPhotosOf, listPhotoLocationsOf } from '../blog/aiDraftStore';
 import {
   getWebUserProfile,
   listUserEmails,
@@ -101,6 +102,8 @@ export interface UserDataExport {
     itineraryGenerations: Awaited<ReturnType<typeof listItineraryGenerationMetricsForUser>>;
   };
   /** Drafts the user created (latest revision's content) and the user's own draft feedback. */
+  /** Permission for AI Draft, photo locations kept for it, and unposted drafts written with this person's photos. */
+  blogAiDraft: { permission: unknown; photoLocations: Array<{ tripId: string; assetId: string; lat: number; lng: number }>; drafts: Array<{ tripId: string; localDate: string; headline: string | null; body: string | null }> };
   itineraryDrafts: {
     drafts: Array<{ id: string; tripId: string; title: string; visibility: string; status: string; createdAt: string; latestRevision: number; content: unknown }>;
     feedback: Array<{ draftId: string; revision: number; kind: string; itemRef: string | null; questionId: string | null; value: string; createdAt: string }>;
@@ -189,6 +192,12 @@ const exportAgentA2aTasks = async (userId: string): Promise<UserDataExport['agen
     updatedAt: t.updatedAt,
     expiresAt: t.expiresAt,
   }));
+};
+
+const exportAiDraftData = async (userId: string): Promise<UserDataExport['blogAiDraft']> => {
+  const [consents, locations, drafts] = await Promise.all([getConsents([userId]), listPhotoLocationsOf(userId), listDraftsWithPhotosOf(userId)]);
+  return { permission: consents.get(userId) ?? null, photoLocations: locations.map(({ tripId, assetId, lat, lng }) => ({ tripId, assetId, lat, lng })),
+    drafts: drafts.map(({ tripId, localDate, headline, body }) => ({ tripId, localDate, headline, body })) };
 };
 
 const exportItineraryDrafts = async (userId: string): Promise<UserDataExport['itineraryDrafts']> => {
@@ -332,6 +341,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
       estimatedCostUsd: entry.estimatedCostMicros == null ? null : entry.estimatedCostMicros / 1_000_000,
     })),
     diagnostics: { itineraryGenerations },
+    blogAiDraft: await exportAiDraftData(userId).catch(() => ({ permission: null, photoLocations: [], drafts: [] })),
     itineraryDrafts,
     connectedAssistants,
     agentShareRequests,

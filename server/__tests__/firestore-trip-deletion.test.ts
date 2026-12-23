@@ -103,6 +103,9 @@ describe('Firestore trip deletion cascade (emulator)', () => {
     await db.collection('trip_payments').doc(paymentId).set({ id: paymentId, tripId });
     await db.collection('agent_photo_suggestions').doc(randomUUID()).set({ tripId, userId: ownerId, resolved: false });
     await db.collection('trip_removals').doc(randomUUID()).set({ tripId, userId: randomUUID() });
+    await db.collection('blog_ai_day_drafts').doc(`${tripId}_2026-01-01`).set({ tripId, localDate: '2026-01-01', body: '<p>Draft</p>' });
+    await db.collection('blog_ai_draft_runs').doc(tripId).set({ tripId, days: {} });
+    await db.collection('blog_photo_locations').doc(randomUUID()).set({ tripId, uploaderId: ownerId, lat: 1, lng: 1 });
 
     const itineraryId = randomUUID();
     await db.collection('itineraries').doc(itineraryId).set({
@@ -167,6 +170,9 @@ describe('Firestore trip deletion cascade (emulator)', () => {
       ['trip_payments', 'tripId', tripId],
       ['trip_removals', 'tripId', tripId],
       ['agent_photo_suggestions', 'tripId', tripId],
+      ['blog_ai_day_drafts', 'tripId', tripId],
+      ['blog_ai_draft_runs', 'tripId', tripId],
+      ['blog_photo_locations', 'tripId', tripId],
       ['itineraries', 'tripId', tripId],
       ['itinerary_detail_reactions', 'tripId', tripId],
       ['trip_messages', 'tripId', tripId],

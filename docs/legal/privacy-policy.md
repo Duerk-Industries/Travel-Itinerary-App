@@ -1,15 +1,15 @@
 ---
 title: Privacy Notice
-version: 3.7
+version: 3.8
 effective: December 23, 2026
-changes: Blog follow alerts. We explain that people are told when someone starts following their public trip blogs, that you can ask to be told when a person you follow posts, and what is stored for it.
+changes: AI Draft for trip blogs. We explain what is sent to our AI provider if you allow it, the separate choices about photo locations, the approximate locations sent to Wikipedia, and how long drafts are kept.
 ---
 
 # Privacy Notice
 
-**WanderBunnies** — Version 3.7, effective December 23, 2026.
+**WanderBunnies** — Version 3.8, effective December 23, 2026.
 
-> **What changed in this version:** once we turn blog follows on, we tell a person when someone starts following their public trip blogs, showing the follower's first name and last initial. You can also ask to be told when a person you follow posts publicly. This is off until you turn it on for that person, we store your choice with the follow, and the person you follow is not told about it. Sections 2 and 5 changed. Version 3.6 (December 23, 2026) covered connected assistants reading trip blog photos.
+> **What changed in this version:** once we turn AI Draft on, a traveler can ask our AI provider to draft trip blog entries. Your photos are used only if you allow it. Using, keeping and looking up photo locations are three further choices, each off until you turn it on. The AI provider never receives coordinates; Wikipedia receives approximate ones only if you allow the lookup. Drafts are seen by the trip's travelers only until someone posts them. Sections 2, 3, 5, 7, 8, 10, 11 and 13 changed. Version 3.7 (December 23, 2026) covered alerts for blog follows.
 
 This Privacy Notice explains how **Tristan Duerk**, an individual trading as WanderBunnies ("WanderBunnies," "we," "us," or "our"), processes personal data when you use our web, mobile, and related services (the "Service").
 
@@ -37,6 +37,7 @@ For privacy requests, please identify yourself, describe the request, and provid
 | Daily trip reviews (only if you turn them on) | For each trip: the time and time zone you chose, when the last and next reviews run, the latest review, and any error. | When you turn on daily reviews for a trip. |
 | Connected assistants | Which assistant you connected (its name, whether we could verify it, and the website it returns to), the scopes and trips you allowed, the trips it created for you, when you connected it and when it last read your data, and security records of its sign-ins (the grant and client identifiers, never its tokens). Which assistant you chose in the setup guide. We email you when an assistant is connected. | When you approve an assistant's request or choose one in WanderBunnies. |
 | Assistant suggestions for your blog photos (only when we turn this feature on, and only if you allow it) | The caption, tags, place name, note and day cover an assistant suggested for a photo, which assistant suggested them, the photo's date, caption and tags at that time, and when. | When an assistant you gave the blog photos permission sends suggestions. Only you can see them. Nothing on the blog changes until you accept one. |
+| AI drafts of trip blog entries (only when we turn this feature on, and only if you allow it) | Your permission, when you gave it and for which wording, and your three choices about photo locations. The draft for each trip day: its text, who asked for it and who edited it, which photos it used, and the sources it links to. If you choose to keep locations: where each photo you add was taken, kept apart from the blog and never shown to anyone. How many drafts you asked for, to apply limits. | When you allow it, press **AI Draft**, or add a photo after choosing to keep locations. Change or withdraw it in **Account → Privacy**. |
 | Blog follows and your public profile (only when we turn this feature on) | Who you follow and who follows you, when, and whether you asked to be told about a person's new public posts. When you follow someone, we tell them, showing your first name and last initial. If you are 16 or older and on a trip whose blog is public, a public profile page at your username shows your first name and last initial and the public trip blogs you are on, and those blogs show the same name with a link to that page. It shows nothing that isn't already on those public pages. | When you follow someone, and while a trip blog you are on is public. Following someone never gives them or you access to a trip. You can unfollow, turn post alerts on or off, or remove or block a follower, in **Account → Privacy**. |
 | Audience lists (only when we turn this feature on) | The lists you make of people who follow your trips: each list's name and who is on it, and which of your blog posts and photos are limited to which lists. | When you make or change a list in **Account → Privacy**, or choose a list for a post. Only you can see your lists. We do not tell people that they are on one. |
 | Saved places (only when we turn this feature on) | The places you save from trip blogs: name, address, category, place identifier and when you saved it. We do not store which blog or trip a place came from. | When you choose **Save to my trip** on a place in a trip blog. Only you can see your list. We do not tell the author. A place you add to a trip becomes part of that trip. |
@@ -69,6 +70,7 @@ Do not upload passports, government identification, payment-card numbers, health
 | Send service, security, billing, and account notices. | Performance of a contract or legitimate interests. Marketing messages require consent where required. |
 | Send trip-planning tips and launch news to people who asked for them. | Consent, given when you sign up. You can withdraw it at any time with the unsubscribe link in every email. |
 | Generate AI-assisted itineraries, extraction results, summaries, and recommendations. | Performance of a contract or your request for the feature; consent where a separate optional processing activity requires it. |
+| Draft trip blog entries with AI from your photos, and use, keep or look up photo locations for that. | Consent, asked before anything is sent. Each location use is a separate choice. You can withdraw at any time. |
 | Optional product analytics: understand which features are valuable and improve them. | Consent. Off unless you opt in; you can withdraw at any time. |
 | Optional detailed diagnostics: find and fix crashes and slow screens in the app. | Consent. Off unless you opt in; you can withdraw at any time. |
 
@@ -95,6 +97,8 @@ Where itinerary drafts are available, a generated itinerary is saved as a privat
 
 If you turn on daily reviews for a trip, we send our AI provider once a day, at the time you chose, what it needs to suggest activities: the trip's dates and destinations, the number of travelers, interests your group shares (without saying who holds them), fixed bookings (without confirmation codes, passenger names or booking notes), the itinerary including its item notes, and the names of suggestions you dismissed. It does not include travelers' names, costs or anything from your mailbox beyond what is already in the trip. The result is a private draft that you can accept or ignore. Reviews stop when the trip ends, when you leave it, or when you turn them off.
 
+If you allow **AI Draft** for trip blogs, pressing it sends our AI provider, for each past day of the trip that has no written entry yet: small copies of up to ten photos, with location and camera details removed, and their captions and tags; the trip's destinations; that day's activities with their status; and the names and short descriptions of places the photos may show. Only photos added by travelers who have allowed it are used. We leave out travelers' names, lodging names and addresses, confirmation codes, costs, notes, chat and coordinates. We remove the ones we recognize from captions too, but a photo can itself show people, signs or other personal details. The AI is told not to describe or identify anyone. These requests are not kept in the AI quality records described above. A draft is seen only by the trip's travelers, any of whom can edit, post or delete it. Nothing is posted until a traveler posts it, and a posted entry is marked **Written with AI help**.
+
 AI-generated content is labelled where required. You remain responsible for reviewing output before relying on it or sharing it with others.
 
 ## 6. Google API and Gmail disclosures
@@ -107,7 +111,7 @@ Our use and transfer of information received from Google APIs will adhere to the
 
 - We do not sell personal data or share it for cross-context behavioral advertising.
 - We do not use advertising identifiers (such as IDFA or the Android advertising ID), device fingerprinting, or session replay.
-- We do not collect your precise location or GPS.
+- We do not track your location or read it from your device. A photo you add can carry the place where it was taken; we keep that only for your trip blog's map, if the trip has photo locations turned on, or for AI Draft, if you chose to keep it (section 2).
 - We do not use Gmail, imported email, or connected bank-account content for analytics, advertising, or profiling.
 - We do not track you across other companies' apps or websites.
 
@@ -133,6 +137,7 @@ We may disclose data to service providers acting under contract, including:
 - email and messaging providers such as Mailgun, SMTP, or equivalent providers, and Expo for mobile push notifications;
 - Sentry for server error monitoring and, only if you opt in, detailed app diagnostics;
 - Unsplash for destination photography;
+- the Wikimedia Foundation (Wikipedia), only if you allow place lookups for AI Draft: an approximate location, rounded to about 100 meters, with nothing that identifies you or your trip, and never a place near where you stayed;
 - SerpAPI for search and discovery data used in attraction and cost-estimate features;
 - Plaid, only if you connect a financial account (section 16);
 - affiliate partners such as GetYourGuide when you request an eligible referral link; and
@@ -153,6 +158,8 @@ We keep information only as long as necessary for the purposes above, to provide
 | Account and profile data | While the account is active and until deletion is completed, except for information required for legal, security, fraud-prevention, or dispute purposes. |
 | Password reset links | We keep only a hash of the latest link. It is deleted when you use it, replaced when you ask for another, and removed when your account is deleted. Links stop working after one hour. |
 | Trip and shared content | Until you or an authorized group member deletes it, the account is deleted, or retention is necessary for a legal or shared-collaboration purpose. Shared content may be retained in de-identified or group-scoped form where needed to preserve another member's trip. |
+| AI drafts of trip blog entries | A draft nobody posts is erased after 90 days. When a draft is posted, deleted or erased we keep only a record that the day was drafted, so that it is not drafted again, until the trip is deleted. |
+| Photo locations kept for AI drafts | Until you withdraw that choice, or the photo, the trip or your account is deleted. Withdrawing also clears unposted drafts made from your photos. |
 | Blog follows, and your alert choice for each | Until you unfollow, the other person removes you as a follower, either of you blocks the other, or either account is deleted. Your public profile page shows only trip blogs that are public at the time it is opened. |
 | Audience lists | Until you delete the list or your account. A person comes off a list when you remove them, when either of you blocks the other, or when their account is deleted. Posts that were limited to a deleted list become visible to the trip's travelers only. |
 | Saved places | Until you remove the place or delete your account. |
@@ -179,14 +186,14 @@ We keep information only as long as necessary for the purposes above, to provide
 
 Depending on where you live and subject to legal exceptions, you have the following rights regarding your personal data:
 
-- **Access:** Request a copy of the data we hold about you. **Export account data** in Account → Privacy gives you a machine-readable copy, including your privacy choices, analytics-related records, cost metering, your daily review schedules, and the itinerary drafts and draft feedback you created.
+- **Access:** Request a copy of the data we hold about you. **Export account data** in Account → Privacy gives you a machine-readable copy, including your privacy choices, analytics-related records, cost metering, your daily review schedules, the itinerary drafts and draft feedback you created, and your AI Draft choices, saved photo locations and AI-written blog drafts.
 - **Rectification:** Request correction of inaccurate or incomplete data.
 - **Erasure ("Right to be Forgotten"):** Delete your account in Account settings, or delete only your analytics and diagnostics data with **Delete analytics data** in Account → Privacy. You can see the progress of a deletion request in the app.
 - **Restriction:** Request that we limit how we process your data.
 - **Data Portability:** Receive your data in a structured, machine-readable format to transfer to another service.
 - **Object:** Object to processing based on legitimate interests (including cost metering and security logs) or to direct marketing.
 - **Automated Decision-Making:** Request human intervention if a decision with legal effects was made solely by automated processing. We do not make such decisions.
-- **Withdraw Consent:** Withdraw any consent at any time, including product analytics and detailed diagnostics.
+- **Withdraw Consent:** Withdraw any consent at any time, including product analytics, detailed diagnostics and AI Draft.
 
 Deletion may not remove information that another user lawfully contributed to a shared trip or information we must retain by law; when you delete your account we tell you what is retained and why.
 
@@ -204,7 +211,7 @@ We use administrative, technical, and organizational safeguards appropriate to t
 
 Accounts require age 16 or older everywhere; we confirm this when an account is created or first used. A person under 16 may not create or hold an account, and we do not knowingly collect children's personal data through account creation.
 
-An adult account holder may enter travel information for a minor dependent or family member as part of planning a shared trip, such as adding them as a traveler or including their travel documents. The adult submitting that information is responsible for having the authority to provide it and for its accuracy. Minors and other travelers without an account are never subjects of product analytics or diagnostics. If you believe a child has created an account or otherwise provided personal data directly and improperly, contact us so we can investigate and delete it where appropriate.
+An adult account holder may enter travel information for a minor dependent or family member as part of planning a shared trip, such as adding them as a traveler or including their travel documents. The adult submitting that information is responsible for having the authority to provide it and for its accuracy. Minors and other travelers without an account are never subjects of product analytics or diagnostics. Trip photos may show children. If a photo's uploader allows AI Draft, a small copy of it may be sent to our AI provider, which is told not to describe or identify anyone; don't allow it if you don't want photos of children processed this way. If you believe a child has created an account or otherwise provided personal data directly and improperly, contact us so we can investigate and delete it where appropriate.
 
 ## 14. US state privacy rights
 

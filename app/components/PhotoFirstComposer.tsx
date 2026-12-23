@@ -42,6 +42,8 @@ type Props = {
   existingMosaic?: MosaicChoice['existing'];
   maxPerMosaic?: number;
   offline?: boolean;
+  /** Something to know about these files that doesn't stop them being added. */
+  notice?: string | null;
   visible: boolean;
   files: PickedMediaFile[];
   dayDates: string[];
@@ -67,7 +69,7 @@ const MB = 1024 * 1024;
 const mb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 
 const PhotoFirstComposer: React.FC<Props> = ({
-  mosaicsEnabled = false, existingMosaic = null, maxPerMosaic = 30, visible, files, dayDates, context, resume, onPersist, offline, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
+  mosaicsEnabled = false, existingMosaic = null, maxPerMosaic = 30, visible, files, dayDates, context, resume, onPersist, offline, notice, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
   styles, theme: _providedTheme, textColor: _textColorOverride, mutedColor: _mutedColorOverride, borderColor: _borderColorOverride,
   backgroundColor: _backgroundColorOverride, testID = 'photo-composer',
 }) => {
@@ -386,6 +388,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
               {overfullMosaic ? (
                 <Text testID={`${testID}-mosaic-full`} accessibilityRole="alert" style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>A mosaic holds up to {maxPerMosaic} photos.</Text>
               ) : null}
+              {notice ? <Text testID={`${testID}-notice`} style={themeStyle('components_BlogAudiencePicker_6', {}, theme)}>{notice}</Text> : null}
               {message ? (
                 <Text testID={`${testID}-error`} style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>{message}</Text>
               ) : null}

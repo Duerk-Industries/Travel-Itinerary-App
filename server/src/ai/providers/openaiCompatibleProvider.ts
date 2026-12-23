@@ -3,6 +3,7 @@ import { getEnvValue } from '../../env';
 import { getConfiguredProviderModels } from '../../services/aiProviderConfigService';
 import type { AiCallContext, AiChatRequest, AiChatResponse } from '../types/aiChat';
 import type { AiChatProvider } from './AiChatProvider';
+import { toOpenAiMessages } from './openaiContent';
 import { normalizeProviderError } from './providerErrors';
 
 const OPENAI_COMPATIBLE_DEFAULT_MODEL = 'gpt-4o-mini';
@@ -26,12 +27,13 @@ export const openaiCompatibleProvider: AiChatProvider = {
         `${baseUrl()}/chat/completions`,
         {
           model: req.model,
-          messages: req.messages,
+          messages: toOpenAiMessages(req.messages),
           response_format: req.response_format,
           temperature: req.temperature,
           max_tokens: req.max_tokens,
         },
         {
+          ...(req.timeoutMs ? { timeout: req.timeoutMs } : {}),
           headers: {
             Authorization: `Bearer ${apiKey}`,
             'Content-Type': 'application/json',

@@ -36,6 +36,9 @@ export const Linking = {
   addEventListener: jest.fn(() => ({ remove: jest.fn() })),
   openURL: jest.fn(async () => undefined),
 };
+export const AccessibilityInfo = {
+  announceForAccessibility: jest.fn(),
+};
 export const Alert = {
   alert: jest.fn(),
 };
@@ -72,6 +75,7 @@ export default {
   AsyncStorage,
   AppState,
   Linking,
+  AccessibilityInfo,
   Alert,
   StyleSheet,
   useWindowDimensions,
