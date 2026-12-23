@@ -23,6 +23,8 @@ import BlogMediaMetadataEditor, { type BlogMediaMetadataPatch } from './BlogMedi
 type DayMediaGalleryProps = {
   items: any[];
   dayDate?: string;
+  /** One named mosaic: every photo is part of it, captioned or not. Its photos' own captions show in the viewer. */
+  mosaicId?: string;
   coverItemId?: string | null;
   canSetCover?: boolean;
   settingCover?: boolean;
@@ -58,6 +60,7 @@ const isAudioItem = (item: any) => item.mediaKind === 'audio' || item.kindKey ==
 const DayMediaGallery = ({
   items,
   dayDate,
+  mosaicId,
   coverItemId = null,
   canSetCover = false,
   settingCover = false,
@@ -90,7 +93,7 @@ const DayMediaGallery = ({
   if (!items.length) return null;
 
   const isCaptioned = (item: any) => typeof item.caption === 'string' && Boolean(item.caption.trim());
-  const mosaicItems = items.filter(item => (item.mediaKind === 'photo' || item.kindKey === 'media.photo') && !isCaptioned(item));
+  const mosaicItems = items.filter(item => (item.mediaKind === 'photo' || item.kindKey === 'media.photo') && (mosaicId || !isCaptioned(item)));
   const standalone = items.filter(item => !mosaicItems.includes(item));
   const visible = mosaicItems.slice(0, MAX_TILES);
   const overflowCount = mosaicItems.length - visible.length;
@@ -205,7 +208,7 @@ const DayMediaGallery = ({
 
   return (
     <View style={themeStyle('components_DayMediaGallery_23', {  }, (theme ?? _styleTheme))}>
-      {mosaic ? <View testID={`day-photo-mosaic-${dayDate ?? 'trip'}`}>{mosaic}{mosaicFooter}</View> : null}
+      {mosaic ? <View testID={`day-photo-mosaic-${mosaicId ?? dayDate ?? 'trip'}`}>{mosaic}{mosaicFooter}</View> : null}
       {standalone.map(item => (
         <View key={item.id} style={themeStyle('components_DayMediaGallery_24', {  }, (theme ?? _styleTheme))}>
           {tile(item, MOSAIC_HEIGHT, false)}

@@ -76,7 +76,8 @@ export const uploadOneBlogFile = async (
   caption?: string | null,
   tags?: string[],
   tripCover = false,
-  audience?: BlogAudienceChoice
+  audience?: BlogAudienceChoice,
+  galleryItemId?: string | null
 ): Promise<UploadOneFileResult> => {
   const mediaKind = isAudioMimeType(pickedFile.mimeType) ? 'audio' : isVideoMimeType(pickedFile.mimeType) ? 'video' : 'photo';
   const idempotencyKey = pickedFile.uploadKey ?? createIdempotencyKey('up');
@@ -98,6 +99,7 @@ export const uploadOneBlogFile = async (
         byteSize: Number.isFinite(Number(pickedFile.size)) ? Number(pickedFile.size) : 0,
         caption: caption == null ? null : String(caption),
         tags: Array.isArray(tags) ? tags : [],
+        ...(galleryItemId ? { galleryItemId } : {}),
         ...(audience ? { audience: audience.audience, audienceListIds: audience.audienceListIds } : {}),
         capturedAt: typeof pickedFile.capturedAt === 'string' ? pickedFile.capturedAt : null,
         capturedLat: num(pickedFile.capturedLat),
@@ -168,7 +170,7 @@ export const uploadBlogFiles = async (
   context: BlogUploadContext,
   dayDate: string,
   files: PickedMediaFile[],
-  options: { caption?: string | null; tags?: string[]; audience?: BlogAudienceChoice; onProgress?: (current: number, total: number) => void } = {}
+  options: { caption?: string | null; tags?: string[]; audience?: BlogAudienceChoice; galleryItemId?: string | null; onProgress?: (current: number, total: number) => void } = {}
 ): Promise<UploadBatchResult> => {
   let succeeded = 0;
   let failed = 0;
@@ -183,7 +185,7 @@ export const uploadBlogFiles = async (
     try {
       // A caption only ever applies to a lone shared item (see planShareUpload in
       // incomingShare.ts) — a multi-file batch never sets one here.
-      const result = await uploadOneBlogFile(context, dayDate, files[index], files.length === 1 ? options.caption ?? null : null, options.tags, false, options.audience);
+      const result = await uploadOneBlogFile(context, dayDate, files[index], files.length === 1 ? options.caption ?? null : null, options.tags, false, options.audience, options.galleryItemId);
       if (result.outcome === 'quota_exceeded') { quotaBlocked = true; break; }
       if (result.outcome === 'entitlement_required') { entitlementSkipped += 1; continue; }
       if (result.outcome === 'error') { failed += 1; if (result.error) errors.push(result.error); continue; }
@@ -196,6 +198,23 @@ export const uploadBlogFiles = async (
   }
 
   return { succeeded, failed, entitlementSkipped, quotaBlocked, assets, errors };
+};
+
+// A mosaic is made first and its photos are uploaded into it. The same `key` always gives the same
+// mosaic, so retrying a batch adds to the one already started.
+export const createBlogMosaic = async (
+  { backendUrl, headers, tripId }: BlogUploadContext,
+  dayDate: string,
+  { caption, audience, key }: { caption?: string | null; audience?: BlogAudienceChoice; key: string }
+): Promise<string> => {
+  const response = await fetch(`${backendUrl}/api/trips/${tripId}/blog/items`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ kindKey: 'core.gallery', dayDate, caption: caption?.trim() || null, ...(audience ?? {}) }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || !body.id) throw new Error(body.error || 'Unable to create the mosaic');
+  return body.id;
 };
 
 // The existing "+ Add note" mechanism (POST core.text) reused as-is for a share's "general message

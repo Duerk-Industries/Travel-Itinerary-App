@@ -47,12 +47,12 @@ describe('journal drafts', () => {
     Object.defineProperty(Platform,'OS',{value:'ios',configurable:true});
     mockFiles.set('file://picker/photo',5);
     const file = {blob:new Blob(['photo']),capturedLat:44.1,capturedLng:-68.2,previewUri:'file://picker/photo',uploadKey:'stable-photo-key',size:5,mimeType:'image/jpeg'};
-    await persistPendingBlogPhotos(...scope,[{file,dayDate:'2026-12-23'}],audience,['coast']);
+    await persistPendingBlogPhotos(...scope,[{file,dayDate:'2026-12-23'}],audience,['coast'],{newByDay:{'2026-12-23':'By the sea'}});
     mockFiles.delete('file://picker/photo');
     global.fetch = jest.fn(async () => ({blob:async () => new Blob(['photo'])} as Response));
     expect(await loadPendingBlogPhotos('another','trip')).toBeNull();
     const recovered = await reopenPendingBlogPhotos(...scope);
-    expect(recovered).toMatchObject({audience,tags:['coast'],files:[{uploadKey:'stable-photo-key',dayDate:'2026-12-23',size:5,capturedLat:44.1,capturedLng:-68.2}]});
+    expect(recovered).toMatchObject({audience,tags:['coast'],mosaics:{newByDay:{'2026-12-23':'By the sea'}},files:[{uploadKey:'stable-photo-key',dayDate:'2026-12-23',size:5,capturedLat:44.1,capturedLng:-68.2}]});
     expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe('documents/blog-upload-drafts/traveler/trip/stable-photo-key');
     // iOS gives the app a new folder on every update, so the saved path is out of date but the file is there.
     const stored = await loadPendingBlogPhotos(...scope);

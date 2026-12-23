@@ -61,6 +61,7 @@ import {
   isVideoMimeType,
   guessMimeTypeFromName,
   uploadBlogFiles,
+  createBlogMosaic,
 } from '../utils/blogUpload';
 import { convertImageToJpeg, isHeicMimeType, toJpegName } from '../utils/heicToJpeg';
 import { actualAudioType, readLocalBlob } from '../utils/localBlob';
@@ -71,6 +72,8 @@ import type { JournalDetails } from '../../server/src/blog/types';
 import { discardPendingBlogPhotos, isEmptyJournalDraft, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
 import AssistantPhotoReview from '../components/AssistantPhotoReview';
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
+import BlogMosaicDetails from '../components/BlogMosaicDetails';
+import BlogMosaicMover from '../components/BlogMosaicMover';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import { isTripActiveToday, localDateString } from '../utils/offlineTripCache';
 import { trimBlogNoteEnd } from '../utils/trimBlogNoteEnd';
@@ -156,6 +159,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [composerDefaultDay, setComposerDefaultDay] = useState(null); // set when opened from a specific day's button
   const [composerDefaultTags, setComposerDefaultTags] = useState([]);
   // Everything adds to the open trip, except the masthead button and the evening reminder, which use the trip in the dropdown.
+  const [composerMosaic, setComposerMosaic] = useState(null); // set when adding photos to one mosaic
   const [composerTripId, setComposerTripId] = useState(null);
   // Destination trip for the "+ Add photos to this trip" flow — defaults to whichever trip is
   // active today, falling back to the app's currently-selected trip, but never overrides an
@@ -296,7 +300,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   useEffect(() => { setVoiceUploadFailures({}); }, [activeTripId]);
   const mediaForDay = (day) => (day.items || []).flatMap((item) => {
-    if (item.kindKey === 'core.gallery') return (item.assets || []).map((asset) => ({ ...asset, audience: asset.audience ?? item.audience, isGalleryMember: true }));
+    if (item.kindKey === 'core.gallery') return (item.assets || []).map((asset) => ({ ...asset, audience: asset.audience ?? item.audience, isGalleryMember: true, mosaicId: item.id }));
     return item.kindKey && item.kindKey.startsWith('media.') ? [item] : [];
   });
 
@@ -962,7 +966,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   // Photo-first composer (A2): pick once, sort by day, commit as a batch. The per-day
   // "+ Photo/Video" button (handleUpload) stays for adding to one specific day.
-  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId) => {
+  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId, mosaic = null) => {
     // Guard: a bare onPress={openPhotoComposer} would hand us the press event here.
     const forDay = typeof defaultDayDate === 'string' ? defaultDayDate : null;
     if (!canEdit) return;
@@ -975,11 +979,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       return;
     }
     setComposerTripId(targetTripId);
+    setComposerMosaic(mosaic);
     setComposerDefaultDay(forDay);
     setComposerDefaultTags(Array.isArray(defaultTags) ? defaultTags.map((tag) => String(tag).trim()).filter(Boolean) : []);
     setComposerFiles(supported.map(file => ({...file,uploadKey:createIdempotencyKey('blog-photo')})));
   };
-  const closePhotoComposer = () => { setResumePhotos(null); setComposerFiles(null); setComposerTripId(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
+  const closePhotoComposer = () => { setResumePhotos(null); setComposerMosaic(null); setComposerFiles(null); setComposerTripId(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
 
   useEffect(() => {
     let current = true;
@@ -997,7 +1002,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const draft = await reopenPendingBlogPhotos(currentUserId,activeTripId);
       if (!draft || scope !== blogReadScopeRef.current) return;
       setComposerDefaultTags(draft.tags);
-      setResumePhotos({ days:draft.photos.map(photo => photo.dayDate), audience:draft.audience });
+      setResumePhotos({ days:draft.photos.map(photo => photo.dayDate), audience:draft.audience, mosaics:draft.mosaics });
+      setComposerMosaic(draft.mosaics?.existing ?? null);
       setComposerFiles(draft.files);
     } catch (error) { alertMessage('Add photos',error.message); }
   };
@@ -1583,6 +1589,28 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     } catch (error) { setRemovalError(error.message || 'Unable to remove photo'); return false; }
     finally { setDeleting(false); }
   };
+  const saveMosaicCaption = async (mosaic, caption) => {
+    const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items/${mosaic.id}/caption`, {
+      method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: mosaic.version, caption }),
+    });
+    const data = await response.json().catch(() => ({}));
+    await load(null, true);
+    if (response.status === 409) throw new Error(`Someone else changed this caption to “${data.latest?.caption ?? ''}”. Save again to use yours.`);
+    if (!response.ok) throw new Error(data.error || 'Unable to save the caption');
+  };
+  const movePhotoToMosaic = async (item, dayDate, mosaicId) => {
+    const target = mosaicId ?? await createBlogMosaic({ backendUrl, headers, tripId: activeTripId }, dayDate,
+      { audience: audienceOf(item), key: createIdempotencyKey('mosaic') });
+    const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/media/${item.assetId}/gallery`, {
+      method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ galleryItemId: target }),
+    });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to move this photo');
+    await load(null, true);
+  };
+  const sameViewers = (a, b) => {
+    const [first, second] = [audienceOf(a), audienceOf(b)];
+    return first.audience === second.audience && [...first.audienceListIds].sort().join() === [...second.audienceListIds].sort().join();
+  };
   const removeMediaItem = (item) => (item.isGalleryMember ? removeGalleryAsset(item.assetId) : deleteItem(item));
   const requestRemoval = (item) => { setRemovalError(null); setPendingRemoval(item); };
   const confirmRemoval = async () => {
@@ -1591,6 +1619,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   };
   const removalKind = (item) => {
     if (!item) return 'post';
+    if (item.kindKey === 'core.gallery') return 'mosaic';
     if (item.mediaKind === 'audio' || item.kindKey === 'media.audio') return 'voice note';
     if (item.mediaKind === 'video' || item.kindKey === 'media.video') return 'video';
     if (item.mediaKind === 'photo' || item.kindKey === 'media.photo' || item.isGalleryMember) return 'photo';
@@ -2176,18 +2205,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               </View>
             ))}
             {(() => {
-              // core.gallery items group a batch of assets under one blog_item (see blogRoutes.ts);
-              // flatten those `assets` back out alongside standalone media.* items so every
-              // traveler's photos/videos for the day become one combined, browsable set regardless
-              // of which upload flow produced them. Gallery members are tagged so Remove routes to
-              // the per-asset delete endpoint (removeGalleryAsset) instead of the whole-item delete
-              // standalone items use (deleteItem) — see removeMediaItem above.
-              const allMedia = (day.items || []).flatMap((item) => {
-                if (item.kindKey === 'core.gallery') {
-                  return (item.assets || []).map((asset) => ({ ...asset, audience: asset.audience ?? item.audience, isGalleryMember: true }));
-                }
-                return item.kindKey && item.kindKey.startsWith('media.') ? [item] : [];
-              });
+              // Each core.gallery item is its own mosaic, with its own caption, audience and reactions.
+              // Everything else (standalone media.* items) shares the day's mosaic after them. The viewer
+              // steps through all of it in that order. Gallery members are tagged so Remove uses the
+              // per-asset delete endpoint (removeGalleryAsset), not the whole-item delete (deleteItem).
+              const mosaics = (day.items || []).filter((item) => item.kindKey === 'core.gallery');
+              const allMedia = mediaForDay({ items: [...mosaics, ...(day.items || []).filter((item) => item.kindKey !== 'core.gallery')] });
               // Voice notes are pulled out of the photo/video set entirely, not just filtered by
               // readiness -- DayMediaGallery's mosaic forces every tile into a fixed-height cropped
               // frame built for images, which mangles an <audio> player (or squishes the native
@@ -2198,6 +2221,30 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               const audioItems = allMedia.filter(isAudioMediaItem);
               const visualMedia = allMedia.filter((item) => !isAudioMediaItem(item));
               const readyMedia = visualMedia.filter((item) => item.thumbnailUrl || item.primaryUrl);
+              const looseMedia = readyMedia.filter((item) => !item.isGalleryMember);
+              const galleryProps = {
+                dayDate: day.localDate,
+                coverItemId: day.coverItemId,
+                canSetCover: !readOnly,
+                settingCover: settingCoverForDay === day.localDate,
+                onSetCover: (item) => setDayCover(day.localDate, item),
+                onOpenLightbox: (item) => { setLightboxAsset(item.assetId ?? item.id); setLightboxDay(day.localDate); },
+                canRemove: canEdit,
+                removing: deleting,
+                onRemove: (item) => requestRemoval(item),
+                textColor,
+                mutedColor,
+                styles,
+                theme,
+                canEditMetadata: canEdit && capabilities.trip_blog_alt_text,
+                canSuggestMetadata: canEdit && capabilities.trip_blog_caption_ai,
+                canRecordCaption: canEdit && capabilities.trip_blog_audio_transcription,
+                metadataBusy: Boolean(metadataBusyAssetId),
+                onSaveMetadata: saveMediaMetadata,
+                onSuggestMetadata: suggestMediaMetadata,
+                onTranscribeMetadata: transcribeMediaCaption,
+                proposedCoverAssetId: coverProposals[day.localDate]?.assetId,
+              };
               const processingMedia = visualMedia.filter((item) => !(item.thumbnailUrl || item.primaryUrl));
               return (
                 <>
@@ -2208,14 +2255,44 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                           <IconText style={themeStyle('tabs_tripBlog_98', { theme: theme }, (theme ?? _styleTheme))}>{coverProposals[day.localDate] ? '♥ Most-loved photo selected below' : 'Find the most-loved photo'}</IconText>
                         </TouchableOpacity>
                       ) : null}
-                      <DayMediaGallery
-                        items={readyMedia}
-                        dayDate={day.localDate}
-                        coverItemId={day.coverItemId}
-                        canSetCover={!readOnly}
-                        settingCover={settingCoverForDay === day.localDate}
-                        onSetCover={(item) => setDayCover(day.localDate, item)}
-                        onOpenLightbox={(item) => { setLightboxAsset(item.assetId ?? item.id); setLightboxDay(day.localDate); }}
+                      {mosaics.map((mosaic) => {
+                        const photos = readyMedia.filter((item) => item.mosaicId === mosaic.id);
+                        if (!photos.length) return null;
+                        const mine = Boolean(currentUserId) && mosaic.authorUserId === currentUserId;
+                        return (
+                          <View key={mosaic.id} testID={`blog-mosaic-${mosaic.id}`} style={themeStyle('blogMosaic', {}, theme)}>
+                            <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={photos} mosaicId={mosaic.id} />
+                            <BlogMosaicDetails mosaic={mosaic} canEdit={canEdit} onSaveCaption={(caption) => saveMosaicCaption(mosaic, caption)} theme={theme} />
+                            {capabilities.trip_blog_reactions && mosaic.engagement ? (
+                              <BlogReactionBar targetKind="item" targetId={mosaic.id} testID={`blog-mosaic-reactions-${mosaic.id}`}
+                                summary={engagement.getSummary('item', mosaic.id)} canEngage={canReact}
+                                onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
+                            ) : null}
+                            {canEdit && mine ? (
+                              <BlogItemAudienceEditor testID={`blog-mosaic-audience-${mosaic.id}`} item={mosaic} lists={audienceLists} onSave={(next) => changeItemAudience(mosaic, next)} theme={theme} />
+                            ) : null}
+                            {canEdit ? <View style={styles.rowWrap}>
+                              {canEdit && mine && capabilities.trip_blog_photo_composer && !pendingPhotos ? (
+                                <TouchableOpacity testID={`blog-mosaic-add-${mosaic.id}`} accessibilityRole="button" style={styles.button}
+                                  onPress={() => void openPhotoComposer(day.localDate, [], activeTripId, { id: mosaic.id, dayDate: day.localDate, caption: mosaic.caption, photoCount: (mosaic.assets || []).length })}>
+                                  <Text style={styles.buttonText}>Add photos to this mosaic</Text>
+                                </TouchableOpacity>
+                              ) : null}
+                              {canEdit ? (
+                                <TouchableOpacity testID={`blog-mosaic-delete-${mosaic.id}`} accessibilityRole="button" disabled={deleting} onPress={() => requestRemoval(mosaic)}
+                                  style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]}>
+                                  <Text style={styles.buttonText}>Delete mosaic</Text>
+                                </TouchableOpacity>
+                              ) : null}
+                            </View> : null}
+                            {!editMode && !publicPreview && currentUserId && mosaic.authorUserId && !mine ? (
+                              <ReportContentButton testID={`blog-mosaic-report-${mosaic.id}`} label="Report mosaic" onReport={(reason) => reportBlogTarget('item', mosaic.id, reason)}
+                                textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} theme={theme} />
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                      {looseMedia.length ? <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={looseMedia}
                         mosaicFooter={canReact && capabilities.trip_blog_reactions && day.engagement ? (
                           <View>
                             <Text style={themeStyle('publicBlogDayChipText', {}, theme)}>React to photo mosaic</Text>
@@ -2223,25 +2300,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                               summary={engagement.getSummary('day', day.id)} canEngage={canReact}
                               onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
                           </View>
-                        ) : null}
-                        canRemove={canEdit}
-                        removing={deleting}
-                        onRemove={(item) => requestRemoval(item)}
-                        textColor={textColor}
-                        mutedColor={mutedColor}
-                        borderColor={borderColor}
-                        backgroundColor={inputColor}
-                        styles={styles}
-                        theme={theme}
-                        canEditMetadata={canEdit && capabilities.trip_blog_alt_text}
-                        canSuggestMetadata={canEdit && capabilities.trip_blog_caption_ai}
-                        canRecordCaption={canEdit && capabilities.trip_blog_audio_transcription}
-                        metadataBusy={Boolean(metadataBusyAssetId)}
-                        onSaveMetadata={saveMediaMetadata}
-                        onSuggestMetadata={suggestMediaMetadata}
-                        onTranscribeMetadata={transcribeMediaCaption}
-                        proposedCoverAssetId={coverProposals[day.localDate]?.assetId}
-                      />
+                        ) : null} /> : null}
                     </>
                   ) : null}
                   {processingMedia.map((item) => (
@@ -2313,6 +2372,20 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     onCommentError={handleCommentError}
                     audienceLists={audienceLists}
                     onChangeAudience={readOnly || publicPreview ? undefined : changeItemAudience}
+                    renderEditor={canEdit ? (item) => (
+                      <>
+                        {capabilities.trip_blog_alt_text ? (
+                          <BlogMediaMetadataEditor item={item} canSuggest={Boolean(capabilities.trip_blog_caption_ai)} canRecord={Boolean(capabilities.trip_blog_audio_transcription)}
+                            busy={Boolean(metadataBusyAssetId)} onSave={(patch) => saveMediaMetadata(item, patch)} onSuggest={() => suggestMediaMetadata(item)}
+                            onTranscribe={(recording) => transcribeMediaCaption(item, recording)} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor}
+                            backgroundColor={inputColor} styles={styles} theme={theme} />
+                        ) : null}
+                        {capabilities.trip_blog_galleries && currentUserId && item.uploaderUserId === currentUserId ? (
+                          <BlogMosaicMover theme={theme} onMove={(id) => movePhotoToMosaic(item, day.localDate, id)}
+                            mosaics={mosaics.filter((mosaic) => mosaic.id !== item.mosaicId && mosaic.authorUserId === currentUserId && sameViewers(mosaic, item))} />
+                        ) : null}
+                      </>
+                    ) : undefined}
                   />
                 </>
               );
@@ -2613,9 +2686,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         defaultTags={composerDefaultTags}
         audienceLists={audienceLists}
         resume={resumePhotos}
+        mosaicsEnabled={Boolean(capabilities.trip_blog_galleries)}
+        existingMosaic={composerMosaic}
+        maxPerMosaic={capabilities.limits?.maxAssetsPerGallery ?? 30}
         offline={connection.status === 'offline'}
-        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId && (composerTripId ?? activeTripId) === activeTripId ? async (selections,audience) => {
-          await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags);
+        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId && (composerTripId ?? activeTripId) === activeTripId ? async (selections,audience,mosaics) => {
+          await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags,mosaics);
           setPendingPhotos(true);
         } : undefined}
         context={{ backendUrl, headers, tripId: composerTripId ?? activeTripId }}
@@ -2695,7 +2771,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       <ConfirmDialog
         visible={Boolean(pendingRemoval)}
         title={`Delete this ${removalKind(pendingRemoval)}?`}
-        message={removalKind(pendingRemoval) === 'post' ? 'The post is removed from the trip blog for everyone.' : `The ${removalKind(pendingRemoval)} is removed from the trip blog for everyone.`}
+        message={removalKind(pendingRemoval) === 'post' ? 'The post is removed from the trip blog for everyone.' : removalKind(pendingRemoval) === 'mosaic' ? 'The mosaic and every photo in it are removed from the trip blog for everyone.' : `The ${removalKind(pendingRemoval)} is removed from the trip blog for everyone.`}
         confirmLabel="Delete"
         busy={deleting}
         busyLabel="Deleting…"

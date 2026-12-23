@@ -192,6 +192,36 @@ describe('public blog engagement endpoint', () => {
     await request(app).post(url).type('form').send({ visitorId, action: 'set', emoji: 'clap' }).expect(404);
   });
 
+  it('lets a public reader react to a public mosaic and its photos, but not to a private or emptied one', async () => {
+    const visitorId = randomUUID();
+    const base = `/public/blog/${usernameSlug}/${tripSlug}`;
+    const react = (kind: string, id: string, action = 'set') => request(app).post(`${base}/engagement/${kind}/${id}/reaction`).type('form').send({ visitorId, action, emoji: 'heart' });
+    const mosaic = async (audience: string) => {
+      const { body } = await request(app).post(`/api/trips/${tripId}/blog/items`).set('Authorization', `Bearer ${ownerToken}`)
+        .send({ kindKey: 'core.gallery', dayDate, caption: `${audience} mosaic`, audience }).expect(201);
+      const init = await request(app).post(`/api/trips/${tripId}/blog/media/upload-init`).set('Authorization', `Bearer ${ownerToken}`).set('Idempotency-Key', randomUUID())
+        .send({ dayDate, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024, galleryItemId: body.id }).expect(201);
+      await request(app).post(`/api/trips/${tripId}/blog/media/${init.body.asset.id}/complete`).set('Authorization', `Bearer ${ownerToken}`).send({ physicalBytes: 1024 }).expect(200);
+      return { id: body.id as string, assetId: init.body.asset.id as string };
+    };
+    const [open, closed] = [await mosaic('public'), await mosaic('travelers')];
+
+    await react('item', open.id).expect(200);
+    await react('asset', open.assetId).expect(200);
+    await react('item', closed.id).expect(404);
+    await react('asset', closed.assetId).expect(404);
+    const { posts } = (await request(app).get(`${base}/engagement`).expect(200)).body;
+    const totals = (id: string) => posts.filter((post: any) => post.targetId === id).map((post: any) => post.reactionTotal);
+    expect([totals(open.id), totals(open.assetId), totals(closed.id)]).toEqual([[1], [1], []]);
+
+    const page = JSON.stringify((await request(app).get(base).set('Accept', 'application/json').expect(200)).body);
+    expect(page).toContain('public mosaic');
+    expect(page).not.toContain('travelers mosaic');
+
+    await request(app).delete(`/api/trips/${tripId}/blog/media/${open.assetId}`).set('Authorization', `Bearer ${ownerToken}`).expect(204);
+    await react('item', open.id).expect(404);
+  });
+
   it('returns paginated public comments for a specific day, with no author identity', async () => {
     const publicComment = await request(app)
       .post(`/api/trips/${tripId}/blog/item/${publicItemId}/comments`)

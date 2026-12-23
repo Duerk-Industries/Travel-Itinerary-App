@@ -93,6 +93,30 @@ Do these on one build, with `user_blocking`, `content_reports`, `blog_following`
 
 During the limited rollout, watch these log lines: `[home-feed] held day overflow` (a day may be out of order), `[home-feed] empty page with continuation`, `[home-feed] repaired activity drift` (a missed update; should be rare), `[home-feed] could not read day`, and `[notification-outbox] delivery suppressed`.
 
+### Trip blog photos
+
+Automated tests use stand-in photos and a fake file system, so these need a person, an installed build, and a deployment with real cloud storage. Use one iPhone and one Android phone, a trip with two travelers and a Trip Follower, and a published blog. Write the date, build and phone in the result.
+
+| Check | iPhone | Android |
+|---|---|---|
+| **Upload.** Add one HEIC, one JPEG and one PNG from the library. Each appears on the day it was taken, the right way up | **Not done** | **Not done** |
+| **Camera.** Take a picture with the blog camera button, and one with **Change picture**. Both upload, and both start as Travelers only | **Not done** | **Not done** |
+| **Mosaics.** On one day make two mosaics with captions. Add a photo to the first. Move a loose photo into the second. React to a mosaic and to one of its photos: the counts stay separate, also on the public blog | **Not done** | **Not done** |
+| **Swipe.** Open a photo from a mosaic of five or more. Swipe left and right through all of them; a slow diagonal drag and a vertical scroll don't change the photo; the first and last photo stay put; the caption always matches | **Not done** | **Not done** |
+| **Save, close, resume.** Pick five photos, make a mosaic, choose **Save photo draft**, force-close the app, reopen it and choose **Resume photo upload**. All five arrive once, in one mosaic with its caption | **Not done** | **Not done** |
+| **Lost connection.** Start a ten-photo upload and turn on airplane mode part-way. An error is shown. Turn it off and press **Add to blog** again: no photo is missing or doubled, and there is still one mosaic | **Not done** | **Not done** |
+| **After an app update.** Save a photo draft, install a newer build over the old one, and resume | **Not done** | **Not done** |
+| **Discard.** Save a draft and choose **Discard saved upload**. The app's storage goes back down, and nothing is posted | **Not done** | **Not done** |
+| **Banner.** Set the trip picture as Travelers only. The traveler sees it; the Trip Follower and the public blog don't. Set another as Everyone: all three see it | **Not done** | **Not done** |
+
+On the storage side, once per deployment:
+
+| Check | Result |
+|---|---|
+| The bucket's CORS rules allow uploads from the web address (upload a photo in a browser) | **Not done** |
+| A photo's link stops working after it expires, and the open page fetches a new one | **Not done** |
+| After deleting a mosaic, its photos are gone from every page and the owner's storage use goes down. Their files stay in the bucket: nothing removes deleted blog photos from cloud storage yet (Stories do remove theirs) | **Not done** |
+
 ### Outside assistants (MCP) in test
 
 With `agent_mcp_server` on in the test environment, run the [client matrix](../agents.md#compatibility-results) **through the public Hosting URL**, not the Cloud Run URL: (1) MCP Inspector, (2) Claude (Desktop and claude.ai), (3) ChatGPT, (4) Gemini. For each: connect, approve one trip, call `list_trips` and `get_trip_context`, confirm an unselected trip is refused, disconnect from Account → Preferences and confirm the next call fails. Then confirm `curl -i https://<site>/mcp` answers `401` with a `WWW-Authenticate` header and `https://<site>/.well-known/oauth-protected-resource/mcp` returns JSON, and that none of `/mcp`, `/a2a`, `/.well-known/*` returns HTML. Record the results in the compatibility table.

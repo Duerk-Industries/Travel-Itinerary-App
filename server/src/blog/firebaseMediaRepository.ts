@@ -7,7 +7,7 @@ import { ensureUserInTrip } from '../db.firebase';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
 import { getDb } from '../db.firebase';
@@ -106,14 +106,18 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   // mismatched client-supplied dayDate must not be able to desync an asset from its gallery.
   let galleryDayDate: string | null = null;
   let galleryAssetCount = 0;
+  let nextPosition = 0;
   if (input.galleryItemId) {
     const gallerySnap = await db.collection('blog_items').doc(input.galleryItemId).get();
     const galleryData = gallerySnap.exists ? (gallerySnap.data() as any) : null;
     if (!galleryData || String(galleryData.tripId) !== input.tripId || galleryData.deletedAt != null || galleryData.kindKey !== 'core.gallery') {
       throw new Error('A valid galleryItemId is required to add photos to a gallery');
     }
+    if (String(galleryData.authorUserId) !== userId) throw new Error('Not authorized: only the person who made this mosaic can add to it');
     const memberSnap = await db.collection('blog_media_assets').where('blogItemId', '==', input.galleryItemId).get();
-    galleryAssetCount = memberSnap.docs.filter((doc) => String((doc.data() as any).state) !== 'deleted').length;
+    const members = memberSnap.docs.map((doc) => doc.data()).filter((member) => member.state !== 'deleted');
+    galleryAssetCount = members.length;
+    nextPosition = Math.max(-1, ...members.map((member) => Number(member.position ?? 0))) + 1;
     const maxAssets = getApiCacheSetting('tripBlog', 'maxAssetsPerGallery') ?? 30;
     if (galleryAssetCount >= maxAssets) throw new Error('Gallery exceeds the maximum number of photos allowed');
     galleryDayDate = String(galleryData.localDate);
@@ -138,7 +142,7 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const audioUploadUrl = input.mediaKind === 'audio' ? await createBlogUploadUrl(objectKey, input.mimeType.toLowerCase()) : null;
   if (input.mediaKind === 'audio' && !audioUploadUrl) throw new Error('VOICE_STORAGE_UNAVAILABLE');
   const parentKindKey = input.galleryItemId ? 'core.gallery' : `media.${input.mediaKind}`;
-  const position = input.galleryItemId ? galleryAssetCount : 0;
+  const position = nextPosition;
   const blogDoc = await db.collection('trip_blogs').doc(input.tripId).get();
   const locationEnabled = blogDoc.exists && (blogDoc.data() as any)?.photoLocationEnabled === true;
   const capturedLat = locationEnabled && isFiniteLat(input.capturedLat) ? input.capturedLat : null;
@@ -260,6 +264,47 @@ export const deleteMediaAsset = async (userId: string, assetId: string): Promise
   }
   await db.collection('trip_blogs').doc(String(asset.tripId)).set({ contentRevision: FieldValue.increment(1), updatedAt: nowIso() }, { merge: true });
   return { deleted: true };
+};
+
+/**
+ * Puts a photo or video that is already on the blog into one of its uploader's mosaics for the same day.
+ * It must already be shared with the same people, so moving it never changes who can see it.
+ */
+export const moveMediaToGallery = async (userId: string, tripId: string, assetId: string, galleryId: string): Promise<MoveToGalleryResult> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
+  const db = getDb();
+  const assets = db.collection('blog_media_assets'), items = db.collection('blog_items');
+  const maxAssets = Number(getApiCacheSetting('tripBlog', 'maxAssetsPerGallery') ?? 30);
+  let emptied: string | null = null;
+  const result = await db.runTransaction<MoveToGalleryResult>(async (tx) => {
+    emptied = null;
+    const [assetSnap, gallerySnap] = await Promise.all([tx.get(assets.doc(assetId)), tx.get(items.doc(galleryId))]);
+    const asset = assetSnap.data(), gallery = gallerySnap.data();
+    if (!asset || asset.tripId !== tripId || asset.state !== 'ready' || !['photo', 'video'].includes(asset.mediaKind)) return 'photo_not_found';
+    if (!gallery || gallery.tripId !== tripId || gallery.kindKey !== 'core.gallery' || gallery.deletedAt != null) return 'gallery_not_found';
+    const sourceRef = items.doc(String(asset.blogItemId));
+    const [sourceSnap, members, siblings] = await Promise.all([
+      tx.get(sourceRef), tx.get(assets.where('blogItemId', '==', galleryId)), tx.get(assets.where('blogItemId', '==', sourceRef.id)),
+    ]);
+    const source = sourceSnap.data();
+    if (!source || source.deletedAt != null) return 'photo_not_found';
+    if (asset.uploaderUserId !== userId || gallery.authorUserId !== userId) return 'not_yours';
+    if (sourceRef.id === galleryId) return 'moved';
+    if (String(asset.dayDate) !== String(gallery.localDate)) return 'other_day';
+    if (!sameAudience({ audience: source.audience ?? 'public', lists: listIdsOf(source) }, { audience: gallery.audience ?? 'public', lists: listIdsOf(gallery) })) return 'other_audience';
+    const present = members.docs.map((doc) => doc.data()).filter((member) => member.state !== 'deleted');
+    if (present.length >= maxAssets) return 'full';
+    const now = nowIso();
+    tx.set(assetSnap.ref, { blogItemId: galleryId, parentKindKey: 'core.gallery', position: Math.max(-1, ...present.map((member) => Number(member.position ?? 0))) + 1, updatedAt: now }, { merge: true });
+    if (!siblings.docs.some((doc) => doc.id !== assetId && doc.data().state !== 'deleted')) {
+      tx.set(sourceRef, { deletedAt: now, tags: [], version: Number(source.version ?? 1) + 1, lastEditorUserId: userId, updatedAt: now }, { merge: true });
+      emptied = sourceRef.id;
+    }
+    tx.set(db.collection('trip_blogs').doc(tripId), { contentRevision: FieldValue.increment(1), updatedAt: now }, { merge: true });
+    return 'moved';
+  });
+  if (emptied) await clearFirebaseDeletedTarget(db, 'item', emptied);
+  return result;
 };
 
 export const setHighlight = async (userId: string, itemId: string, highlighted: boolean): Promise<void> => { const snap = await getDb().collection('blog_items').doc(itemId).get(); if (!snap.exists) throw new Error('Blog item not found'); const row = snap.data() as any; if (!(await ensureUserInTrip(String(row.tripId), userId))) throw new Error('Not authorized'); const assets = await getDb().collection('blog_media_assets').where('blogItemId', '==', itemId).get(); await Promise.all(assets.docs.map((doc) => doc.ref.set({ isHighlight: highlighted, updatedAt: nowIso() }, { merge: true }))); };

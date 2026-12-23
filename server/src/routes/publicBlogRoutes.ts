@@ -93,7 +93,8 @@ const publicPostTargets = async (tripId: string, username: string, tripSlug: str
     const blog = await getPublicBlogFirebase(username, tripSlug);
     return (blog?.days ?? []).flatMap((day: any) => day.items ?? []).flatMap((item: any) =>
       item.kindKey === 'core.text' ? [{ targetKind: 'item' as const, targetId: String(item.id) }]
-        : item.kindKey === 'core.gallery' ? (item.assets ?? []).map((asset: any) => ({ targetKind: 'asset' as const, targetId: String(asset.assetId) }))
+        : item.kindKey === 'core.gallery' ? [{ targetKind: 'item' as const, targetId: String(item.id) },
+          ...(item.assets ?? []).map((asset: any) => ({ targetKind: 'asset' as const, targetId: String(asset.assetId) }))]
         : item.assetId && (item.mediaKind === 'photo' || item.mediaKind === 'video')
           ? [{ targetKind: 'asset' as const, targetId: String(item.assetId) }] : []);
   }
@@ -103,10 +104,12 @@ const publicPostTargets = async (tripId: string, username: string, tripSlug: str
      LEFT JOIN blog_media_assets a ON a.id = ia.asset_id AND a.state = 'ready' AND a.moderation_state <> 'blocked'
      WHERE i.trip_id = $1 AND i.deleted_at IS NULL AND i.audience = 'public'`, [tripId]
   );
-  return rows.rows.flatMap<{ targetKind: 'item' | 'asset'; targetId: string }>((row) => row.kind_key === 'core.text'
+  // A mosaic is one post and several photos: itself once, and each photo it still shows.
+  const mosaics = new Set(rows.rows.filter((row) => row.kind_key === 'core.gallery' && row.asset_id).map((row) => String(row.id)));
+  return [...mosaics].map((targetId): { targetKind: 'item' | 'asset'; targetId: string } => ({ targetKind: 'item', targetId })).concat(rows.rows.flatMap<{ targetKind: 'item' | 'asset'; targetId: string }>((row) => row.kind_key === 'core.text'
     ? [{ targetKind: 'item' as const, targetId: String(row.id) }]
-    : row.asset_id && (row.kind_key === 'media.photo' || row.kind_key === 'media.video')
-      ? [{ targetKind: 'asset' as const, targetId: String(row.asset_id) }] : []);
+    : row.asset_id && ['media.photo', 'media.video', 'core.gallery'].includes(row.kind_key)
+      ? [{ targetKind: 'asset' as const, targetId: String(row.asset_id) }] : []));
 };
 
 const publicReactionRequest = async (req: any, res: any, clear: boolean, targetKind: BlogEngagementTargetKind): Promise<void> => {

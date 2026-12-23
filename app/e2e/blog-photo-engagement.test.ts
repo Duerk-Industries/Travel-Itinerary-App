@@ -123,3 +123,75 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
     await ownerContext.close();
   }
 });
+
+test('two mosaics on one day keep their own captions and reactions, also on the public blog', async ({ page, request, browser }) => {
+  test.setTimeout(90_000);
+  const owner = await registerUser(request, { firstName: 'Mosaic', lastName: `Owner_${Date.now()}` });
+  const headers = await tokenFor(request, owner);
+  const day = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+  const created = await (await request.post(`${API_BASE}/api/trips/wizard`, { headers, data: { name: `Mosaics ${Date.now()}`, startDate: day, endDate: day, participants: [] } })).json();
+  const base = `${API_BASE}/api/trips/${created.trip?.id ?? created.id}/blog`;
+  expect((await request.get(base, { headers })).ok()).toBeTruthy();
+
+  await showStandInPhotos(page, /\/api\/trips\/[^/]+\/blog(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
+  await loginAsUser(page, owner);
+  await openTab(page, 'blog');
+  await page.getByText('Edit blog', { exact: true }).click();
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const files = (count: number) => Array.from({ length: count }, (_, index) => ({ name: `photo-${index}.png`, mimeType: 'image/png', buffer: image }));
+  const addMosaic = async (caption: string, count: number) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByText('+ Photo/Video', { exact: true }).click();
+    await (await chooser).setFiles(files(count));
+    await page.getByTestId(`photo-composer-day-${day}-mosaic`).click();
+    await page.getByTestId(`photo-composer-day-${day}-mosaic-caption`).fill(caption);
+    await page.getByTestId('photo-composer-audience-public').click();
+    page.once('dialog', (dialog) => { void dialog.accept(); });
+    await page.getByTestId('photo-composer-commit').click();
+    // The caption box still holds the text while uploading, so wait for the composer to close.
+    await expect(page.getByTestId('photo-composer-commit')).toHaveCount(0);
+    await expect(page.getByText(caption, { exact: true })).toBeVisible();
+  };
+  await addMosaic('Morning at the harbour', 5);
+  await addMosaic('Dinner with friends', 2);
+
+  const read = async () => (await (await request.get(base, { headers })).json()).days[0].items.filter((item: any) => item.kindKey === 'core.gallery');
+  const [morning, dinner] = await read();
+  if (process.env.MOSAIC_SCREENSHOTS) await page.screenshot({ path: `${process.env.MOSAIC_SCREENSHOTS}/edit.png` });
+  expect([morning.assets.length, dinner.assets.length]).toEqual([5, 2]);
+
+  // Editing one caption leaves the other alone.
+  await page.getByTestId(`blog-mosaic-caption-${dinner.id}-edit`).click();
+  await page.getByTestId(`blog-mosaic-caption-${dinner.id}-input`).fill('Dinner in the old town');
+  await page.getByTestId(`blog-mosaic-caption-${dinner.id}-save`).click();
+  await expect(page.getByTestId(`blog-mosaic-caption-${dinner.id}`)).toHaveText('Dinner in the old town');
+
+  await page.getByText('Done editing', { exact: true }).click();
+  await page.getByTestId(`blog-mosaic-reactions-${morning.id}-add`).click();
+  await page.getByTestId(`blog-mosaic-reactions-${morning.id}-pick-heart`).click();
+  await expect(page.getByTestId(`blog-mosaic-reactions-${morning.id}-chip-heart`)).toBeVisible();
+  await expect(page.getByTestId(`blog-mosaic-reactions-${dinner.id}-chip-heart`)).toHaveCount(0);
+
+  // The public page shows both, and a signed-out reader can react to one of them.
+  expect((await request.patch(`${base}/publication/privacy`, { headers, data: { optIn: true } })).ok()).toBeTruthy();
+  expect((await request.post(`${base}/publication/request`, { headers })).ok()).toBeTruthy();
+  const { publicPath } = await (await request.get(base, { headers })).json();
+  const readerContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const reader = await readerContext.newPage();
+    await showStandInPhotos(reader, /\/public\/blog\/[^/]+\/[^/?]+(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
+    await reader.goto(publicPath, { waitUntil: 'domcontentloaded' });
+    await expect(reader.getByTestId(`day-photo-mosaic-${morning.id}`)).toBeVisible();
+    await expect(reader.getByText('Dinner in the old town', { exact: true })).toBeVisible();
+    const like = reader.getByLabel('React with heart on the mosaic “Dinner in the old town”');
+    await like.click();
+    await expect(reader.getByLabel('Remove heart on the mosaic “Dinner in the old town”')).toBeVisible();
+    if (process.env.MOSAIC_SCREENSHOTS) {
+      await reader.getByTestId(`day-photo-mosaic-${morning.id}`).scrollIntoViewIfNeeded();
+      await reader.screenshot({ path: `${process.env.MOSAIC_SCREENSHOTS}/public.png` });
+      await page.getByTestId(`blog-mosaic-${morning.id}`).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.MOSAIC_SCREENSHOTS}/read.png` });
+    }
+    expect((await read()).map((mosaic: any) => mosaic.engagement.reactionTotal)).toEqual([1, 1]);
+  } finally { await readerContext.close(); }
+});

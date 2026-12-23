@@ -223,7 +223,7 @@ flags:
     description: "Phase 8 allowlisted itinerary structured cards"
   trip_blog_galleries:
     enabled: true
-    description: "Phase 8 gallery parent items"
+    description: "Photo mosaics: several per blog day, each with its own caption, audience and reactions"
   trip_blog_panorama_media:
     enabled: true
     description: "Phase 8 panorama and 360 degree media"

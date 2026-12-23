@@ -22,9 +22,9 @@ describe('blog main picture and photo updates', () => {
     else await sql("UPDATE blog_items SET audience = 'travelers' WHERE id = $1", [itemId]);
   };
   const auth = (index = 0) => `Bearer ${tokens[index]}`;
-  const upload = async (tripCover = false) => {
+  const upload = async (tripCover = false, choice?: string) => {
     const init = await request(app).post(`/api/trips/${tripId}/blog/media/upload-init`).set('Authorization', auth()).set('Idempotency-Key', randomUUID())
-      .send({ dayDate: tripCover ? null : day, tripCover, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 512 }).expect(201);
+      .send({ dayDate: tripCover ? null : day, tripCover, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 512, ...(choice ? { audience: choice } : {}) }).expect(201);
     await request(app).post(`/api/trips/${tripId}/blog/media/${init.body.asset.id}/complete`).set('Authorization', auth()).send({ physicalBytes: 512 }).expect(200);
     return init.body.asset.id as string;
   };
@@ -60,6 +60,18 @@ describe('blog main picture and photo updates', () => {
     expect((await resolveBlogMainPicture(tripId, [], [{ id: itineraryPhoto, primaryUrl: 'https://cdn.test/itinerary.jpg' }], privatePhoto)).cover).toMatchObject({ assetId: itineraryPhoto, source: 'itinerary' });
     await request(app).put(`/api/trips/${tripId}/blog/main-picture`).set('Authorization', auth()).send({ assetId: null }).expect(204);
     expect((await read()).body.cover.assetId).toBe(itineraryPhoto);
+  });
+
+  it('shows a trip picture only to the people it is shared with', async () => {
+    const everyone = await upload(true, 'public');
+    const followers = await upload(true, 'followers');
+    const travelers = await upload(true, 'travelers');
+    const coverFor = async (index: number) => (await request(app).get(`/api/trips/${tripId}/blog`).set('Authorization', auth(index)).expect(200)).body.cover.assetId;
+    expect(await coverFor(0)).toBe(travelers);
+    expect(await coverFor(1)).toBe(followers);
+    const publicPage = await loadPublicBlogDocument(tripId);
+    expect(publicPage.cover.assetId).toBe(everyone);
+    for (const hidden of [followers, travelers]) expect(JSON.stringify(publicPage)).not.toContain(hidden);
   });
 
   it('rejects foreign photos and changes by followers', async () => {

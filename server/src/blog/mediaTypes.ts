@@ -105,3 +105,10 @@ export interface BlogUploadInitResult {
   expiresAt: string;
   storageMode: 'gcs' | 'managed';
 }
+
+/** Why a photo could not join a mosaic, or 'moved'. */
+export type MoveToGalleryResult = 'moved' | 'photo_not_found' | 'gallery_not_found' | 'not_yours' | 'other_day' | 'other_audience' | 'full';
+
+/** The same people, whatever order their lists were chosen in. */
+export const sameAudience = (a: { audience: string; lists: string[] }, b: { audience: string; lists: string[] }): boolean =>
+  a.audience === b.audience && [...a.lists].sort().join() === [...b.lists].sort().join();

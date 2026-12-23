@@ -20,7 +20,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Text, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
-import { uploadBlogFiles, type PickedMediaFile } from '../utils/blogUpload';
+import { createBlogMosaic, uploadBlogFiles, type PickedMediaFile } from '../utils/blogUpload';
+import { createIdempotencyKey } from '../utils/idempotencyKey';
+import type { MosaicChoice } from '../utils/blogJournalDraft';
+import AutoGrowTextInput from './AutoGrowTextInput';
+import { MOSAIC_CAPTION_MAX } from './BlogMosaicDetails';
 import { formatDateLong } from '../utils/formatDateLong';
 import BlogAudiencePicker from './BlogAudiencePicker';
 import { type AudienceList, type BlogAudienceChoice } from '../tabs/audienceLists';
@@ -30,8 +34,13 @@ type Ctx = { backendUrl: string; headers: Record<string, string>; tripId: string
 const PRIVATE_AUDIENCE: BlogAudienceChoice = { audience: 'travelers', audienceListIds: [] };
 type Selection = { file: PickedMediaFile; dayDate: string };
 type Props = {
-  resume?: { days: string[]; audience: BlogAudienceChoice } | null;
-  onPersist?: (selections: Selection[], audience: BlogAudienceChoice) => Promise<void>;
+  resume?: { days: string[]; audience: BlogAudienceChoice; mosaics?: MosaicChoice } | null;
+  onPersist?: (selections: Selection[], audience: BlogAudienceChoice, mosaics: MosaicChoice) => Promise<void>;
+  /** Lets each day's photos become their own captioned mosaic. */
+  mosaicsEnabled?: boolean;
+  /** Adds every picked file to this mosaic, on its day and shared with the same people. */
+  existingMosaic?: MosaicChoice['existing'];
+  maxPerMosaic?: number;
   offline?: boolean;
   visible: boolean;
   files: PickedMediaFile[];
@@ -58,7 +67,7 @@ const MB = 1024 * 1024;
 const mb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 
 const PhotoFirstComposer: React.FC<Props> = ({
-  visible, files, dayDates, context, resume, onPersist, offline, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
+  mosaicsEnabled = false, existingMosaic = null, maxPerMosaic = 30, visible, files, dayDates, context, resume, onPersist, offline, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
   styles, theme: _providedTheme, textColor: _textColorOverride, mutedColor: _mutedColorOverride, borderColor: _borderColorOverride,
   backgroundColor: _backgroundColorOverride, testID = 'photo-composer',
 }) => {
@@ -81,6 +90,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const [headroom, setHeadroom] = useState<{ availableBytes: number; entitlementActive: boolean } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [audience, setAudience] = useState(PRIVATE_AUDIENCE);
+  const [mosaics, setMosaics] = useState<Record<string, string>>({}); // day -> caption of the mosaic to make
   const [attempted, setAttempted] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   // The full trip day list from the grouping response — so a photo can be placed on ANY trip
@@ -94,6 +104,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setMessage(null);
     setRemoved(new Set());
     setAudience(resume?.audience ?? PRIVATE_AUDIENCE);
+    setMosaics(resume?.mosaics?.newByDay ?? {});
     setAttempted(Boolean(resume));
     setHeadroom(null);
     setOutOfRange({});
@@ -131,8 +142,9 @@ const PhotoFirstComposer: React.FC<Props> = ({
         for (const clientId of grouped.unassigned ?? []) next[clientId] = fallbackDay;
         const oor: Record<string, string> = {};
         for (const item of grouped.outOfRange ?? []) { next[item.clientId] = fallbackDay; oor[item.clientId] = item.capturedAt; }
-        setAssignment(next);
-        setOutOfRange(oor);
+        // The mosaic decides the day, whenever the photos were taken.
+        setAssignment(existingMosaic ? Object.fromEntries(clientFiles.map((file) => [file.clientId, existingMosaic.dayDate])) : next);
+        setOutOfRange(existingMosaic ? {} : oor);
 
         if (storageRes.ok) {
           const s = await storageRes.json();
@@ -160,7 +172,11 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const neededBytes = included.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
   const unplaced = included.filter((f) => !assignment[f.clientId]);
   const overQuota = !!headroom && (!headroom.entitlementActive || neededBytes > headroom.availableBytes);
-  const canCommit = phase === 'ready' && included.length > 0 && unplaced.length === 0 && !overQuota;
+  const countOn = (day: string) => included.filter((file) => assignment[file.clientId] === day).length;
+  const overfullMosaic = existingMosaic
+    ? existingMosaic.photoCount + included.length > maxPerMosaic
+    : Object.keys(mosaics).some((day) => countOn(day) > maxPerMosaic);
+  const canCommit = phase === 'ready' && included.length > 0 && unplaced.length === 0 && !overQuota && !overfullMosaic;
 
   const setDay = (clientId: string, dayDate: string) =>
     setAssignment((current) => ({ ...current, [clientId]: dayDate }));
@@ -172,7 +188,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setMessage(null);
     if (onPersist && !resume && !attempted) {
       try {
-        await onPersist(included.map(file => ({file,dayDate:assignment[file.clientId]!})),audience);
+        await onPersist(included.map(file => ({file,dayDate:assignment[file.clientId]!})),audience,{newByDay:mosaics,existing:existingMosaic});
       } catch (error) {
         // The retry copy is a safety net: a batch too large to keep on the phone can still upload now.
         if (saveForLater) {
@@ -197,8 +213,21 @@ const PhotoFirstComposer: React.FC<Props> = ({
     let done = 0;
     const errors: string[] = [];
     for (const [dayDate, group] of byDay) {
+      let galleryItemId = existingMosaic?.id ?? null;
+      if (!galleryItemId && mosaics[dayDate] !== undefined) {
+        try {
+          // Named after its first file, so trying again (or resuming a saved draft) finds the same mosaic.
+          galleryItemId = await createBlogMosaic(context, dayDate, { caption: mosaics[dayDate], audience, key: `mosaic-${group[0].uploadKey ?? createIdempotencyKey('new')}` });
+        } catch (error) {
+          failed += group.length;
+          done += group.length;
+          errors.push(error instanceof Error ? error.message : 'Unable to create the mosaic');
+          continue;
+        }
+      }
       const result = await uploadBlogFiles(context, dayDate, group, {
         tags: defaultTags,
+        galleryItemId,
         audience,
         onProgress: (current) => setProgress({ current: done + current, total: included.length }),
       });
@@ -265,13 +294,35 @@ const PhotoFirstComposer: React.FC<Props> = ({
         ) : (
           <Text style={themeStyle('components_PhotoFirstComposer_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No capture date — choose a day.</Text>
         )}
-        {!attempted ? dayChips(file.clientId) : null}
+        {!attempted && !existingMosaic ? dayChips(file.clientId) : null}
         </View>
       </View>
     );
   };
 
-  const placedByDay = pickableDays
+  const mosaicOption = (dayDate: string) => {
+    const on = mosaics[dayDate] !== undefined;
+    const locked = phase === 'committing' || attempted;
+    return (
+      <View style={themeStyle('components_BlogAudiencePicker_1', {}, theme)}>
+        <View style={themeStyle('components_BlogAudiencePicker_2', {}, theme)}>
+          <TouchableOpacity testID={`${testID}-day-${dayDate}-mosaic`} accessibilityRole="checkbox" accessibilityLabel={`Make these photos their own mosaic, ${formatDateLong(dayDate)}`}
+            accessibilityState={{ checked: on, disabled: locked }} disabled={locked}
+            onPress={() => setMosaics(({ [dayDate]: caption, ...rest }) => caption === undefined ? { ...rest, [dayDate]: '' } : rest)}
+            style={themeStyle('components_BlogAudiencePicker_3', { selected: on }, theme)}>
+            <Text style={themeStyle('components_BlogAudiencePicker_4', { selected: on }, theme)}>Make a mosaic</Text>
+          </TouchableOpacity>
+        </View>
+        {on ? (
+          <AutoGrowTextInput testID={`${testID}-day-${dayDate}-mosaic-caption`} accessibilityLabel="Mosaic caption" value={mosaics[dayDate]} editable={!locked}
+            maxLength={MOSAIC_CAPTION_MAX} onChangeText={(caption) => setMosaics((current) => ({ ...current, [dayDate]: caption }))}
+            placeholder="Caption for the whole mosaic (optional)" placeholderTextColor={theme.colors.textMuted} style={themeStyle('blogJournalInput', {}, theme)} />
+        ) : null}
+      </View>
+    );
+  };
+
+  const placedByDay = (existingMosaic ? [existingMosaic.dayDate] : pickableDays)
     .map((dayDate) => ({ dayDate, items: included.filter((f) => assignment[f.clientId] === dayDate) }))
     .filter((group) => group.items.length > 0);
 
@@ -321,12 +372,20 @@ const PhotoFirstComposer: React.FC<Props> = ({
                     <Text testID={`${testID}-day-${group.dayDate}-count`} style={themeStyle('components_PhotoFirstComposer_30', { textColor: textColor }, (theme ?? _styleTheme))}>
                       {`${formatDateLong(group.dayDate)} · ${group.items.length} photo${group.items.length === 1 ? '' : 's'}`}
                     </Text>
+                    {mosaicsEnabled && !existingMosaic ? mosaicOption(group.dayDate) : null}
                     {group.items.map(fileRow)}
                   </View>
                 ))}
               </ScrollView>
 
-              <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists} disabled={phase === 'committing' || attempted} theme={theme} />
+              {existingMosaic ? (
+                <Text testID={`${testID}-existing-mosaic`} style={themeStyle('components_BlogAudiencePicker_6', {}, theme)}>
+                  {`Adding to ${existingMosaic.caption ? `“${existingMosaic.caption}”` : 'your mosaic'}. The same people will see these photos.`}
+                </Text>
+              ) : <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists} disabled={phase === 'committing' || attempted} theme={theme} />}
+              {overfullMosaic ? (
+                <Text testID={`${testID}-mosaic-full`} accessibilityRole="alert" style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>A mosaic holds up to {maxPerMosaic} photos.</Text>
+              ) : null}
               {message ? (
                 <Text testID={`${testID}-error`} style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>{message}</Text>
               ) : null}

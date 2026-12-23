@@ -7,7 +7,7 @@ import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
 
@@ -152,9 +152,10 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   // mismatched client-supplied dayDate must not be able to desync an asset from its gallery.
   let galleryDay: { id: string; localDate: string } | null = null;
   let galleryAssetCount = 0;
+  let nextPosition = 0;
   if (input.galleryItemId) {
     const gallery = await queryBlog<any>(
-      `SELECT i.blog_day_id, i.deleted_at, i.kind_key, d.local_date
+      `SELECT i.blog_day_id, i.deleted_at, i.kind_key, i.author_user_id, d.local_date
        FROM blog_items i LEFT JOIN blog_days d ON d.id = i.blog_day_id
        WHERE i.id = $1 AND i.trip_id = $2`,
       [input.galleryItemId, input.tripId]
@@ -163,8 +164,10 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
     if (!galleryRow || galleryRow.deleted_at != null || galleryRow.kind_key !== 'core.gallery') {
       throw new Error('A valid galleryItemId is required to add photos to a gallery');
     }
-    const countRow = await queryBlog<{ count: string }>('SELECT COUNT(*)::int AS count FROM blog_item_assets WHERE item_id = $1', [input.galleryItemId]);
-    galleryAssetCount = Number(countRow.rows[0].count);
+    if (String(galleryRow.author_user_id) !== userId) throw new Error('Not authorized: only the person who made this mosaic can add to it');
+    const members = await queryBlog<{ position: number }>('SELECT position FROM blog_item_assets WHERE item_id = $1', [input.galleryItemId]);
+    galleryAssetCount = members.rows.length;
+    nextPosition = Math.max(-1, ...members.rows.map((member) => Number(member.position))) + 1;
     const maxAssets = getApiCacheSetting('tripBlog', 'maxAssetsPerGallery') ?? 30;
     if (galleryAssetCount >= maxAssets) throw new Error('Gallery exceeds the maximum number of photos allowed');
     galleryDay = { id: String(galleryRow.blog_day_id), localDate: dateString(galleryRow.local_date) };
@@ -214,7 +217,7 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
      VALUES ($1, $2, $3, $3, $4, 'uploading', $5, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, NOW(), NOW())`,
     [assetId, input.tripId, userId, input.mediaKind, input.byteSize, input.mimeType.toLowerCase(), input.capturedAt ?? null, capturedLat, capturedLng, input.caption ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), input.altText ?? null, input.idempotencyKey, objectKey]
   );
-  const position = input.galleryItemId ? galleryAssetCount : 0;
+  const position = nextPosition;
   const role = input.galleryItemId ? 'gallery_member' : 'primary';
   await queryBlog('INSERT INTO blog_item_assets (item_id, asset_id, position, role) VALUES ($1, $2, $3, $4)', [blogItemId, assetId, position, role]);
   const row = await queryBlog<any>(
@@ -336,6 +339,40 @@ export const deleteMediaAsset = async (userId: string, assetId: string): Promise
     }
     await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [asset.trip_id]);
     return { deleted: true };
+  });
+};
+
+/**
+ * Puts a photo or video that is already on the blog into one of its uploader's mosaics for the same day.
+ * It must already be shared with the same people, so moving it never changes who can see it.
+ */
+export const moveMediaToGallery = async (userId: string, tripId: string, assetId: string, galleryId: string): Promise<MoveToGalleryResult> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
+  return withBlogTransaction<MoveToGalleryResult>(async (client) => {
+    const gallery = (await client.query<any>(
+      "SELECT id, blog_day_id, audience, audience_list_ids, author_user_id FROM blog_items WHERE id = $1 AND trip_id = $2 AND kind_key = 'core.gallery' AND deleted_at IS NULL FOR UPDATE", [galleryId, tripId])).rows[0];
+    const asset = (await client.query<any>(
+      `SELECT a.id, a.uploader_user_id, ia.item_id, i.blog_day_id, i.audience, i.audience_list_ids
+       FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id
+       WHERE a.id = $1 AND a.trip_id = $2 AND a.state = 'ready' AND a.media_kind_key IN ('photo', 'video') AND i.deleted_at IS NULL`, [assetId, tripId])).rows[0];
+    if (!asset) return 'photo_not_found';
+    if (!gallery) return 'gallery_not_found';
+    if (String(asset.uploader_user_id) !== userId || String(gallery.author_user_id) !== userId) return 'not_yours';
+    if (String(asset.item_id) === galleryId) return 'moved';
+    if (String(asset.blog_day_id) !== String(gallery.blog_day_id)) return 'other_day';
+    const audienceOf = (row: any) => ({ audience: String(row.audience), lists: listIdsOf({ audienceListIds: row.audience_list_ids }) });
+    if (!sameAudience(audienceOf(asset), audienceOf(gallery))) return 'other_audience';
+    const members = (await client.query<{ position: number }>('SELECT position FROM blog_item_assets WHERE item_id = $1', [galleryId])).rows;
+    if (members.length >= Number(getApiCacheSetting('tripBlog', 'maxAssetsPerGallery') ?? 30)) return 'full';
+    await client.query("UPDATE blog_item_assets SET item_id = $2, position = $3, role = 'gallery_member' WHERE asset_id = $1",
+      [assetId, galleryId, Math.max(-1, ...members.map((member) => Number(member.position))) + 1]);
+    const left = await client.query('SELECT asset_id FROM blog_item_assets WHERE item_id = $1', [asset.item_id]);
+    if (!left.rows.length) {
+      await client.query("UPDATE blog_items SET deleted_at = NOW(), tags = '[]'::jsonb, version = version + 1, last_editor_user_id = $2, updated_at = NOW() WHERE id = $1", [asset.item_id, userId]);
+      await clearPostgresDeletedTarget(client, 'item', asset.item_id);
+    }
+    await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+    return 'moved';
   });
 };
 

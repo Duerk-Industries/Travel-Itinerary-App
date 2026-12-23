@@ -69,6 +69,10 @@ export interface BlogTextItem {
   placeName?: string | null;
 }
 
+/** What a mosaic caption edit returns: the new state, or the latest one when somebody else saved first. */
+export type BlogGalleryCaption = { id: string; version: number; caption: string | null; updatedAt: string; lastEditorUserId: string };
+export type BlogGalleryCaptionResult = BlogGalleryCaption | { conflict: true; latest: BlogGalleryCaption } | null;
+
 export interface BlogGalleryItem {
   id: string;
   tripId: string;

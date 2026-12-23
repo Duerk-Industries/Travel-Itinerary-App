@@ -1,10 +1,12 @@
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Text, TouchableOpacity, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import Modal from './KeyboardAwareModal';
+import BlogAudiencePicker from './BlogAudiencePicker';
+import { PRIVATE_BLOG_AUDIENCE } from '../tabs/audienceLists';
 import { uploadOneBlogFile } from '../utils/blogUpload';
 import { convertImageToJpeg, isHeicMimeType } from '../utils/heicToJpeg';
 
@@ -19,10 +21,20 @@ type Props = {
   onSaved: (url: string) => void;
 };
 
+// The picture is a blog photo too, so whoever can see it there is spelled out here.
+const AUDIENCE_HINTS = {
+  public: 'Anyone on the internet can see this picture while the trip blog is public.',
+  followers: 'Travelers and Trip Followers see this picture. The public blog does not show it.',
+  travelers: 'Only people on this trip see this picture. Everyone else sees the usual one.',
+};
+
 export default function BannerPicturePicker({ visible, backendUrl, headers, tripId, dayDate, styles, onClose, onSaved }: Props) {
   const _styleTheme = useStyleTheme();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [audience, setAudience] = useState(PRIVATE_BLOG_AUDIENCE);
+  // Each picture starts private, whatever the last one was.
+  useEffect(() => { if (visible) { setAudience(PRIVATE_BLOG_AUDIENCE); setError(''); } }, [visible]);
   const pick = async (camera: boolean) => {
     if (busy) return;
     setBusy(true);
@@ -45,7 +57,7 @@ export default function BannerPicturePicker({ visible, backendUrl, headers, trip
         mimeType = 'image/jpeg';
       }
       const blob = await (await fetch(uri)).blob();
-      const uploaded = await uploadOneBlogFile({ backendUrl, headers, tripId }, dayDate ?? '', { blob, mimeType, size: blob.size, name: asset.fileName ?? 'picture.jpg' }, null, [], !dayDate);
+      const uploaded = await uploadOneBlogFile({ backendUrl, headers, tripId }, dayDate ?? '', { blob, mimeType, size: blob.size, name: asset.fileName ?? 'picture.jpg' }, null, [], !dayDate, audience);
       if (uploaded.outcome !== 'ok' || !uploaded.asset) throw new Error(uploaded.error || (uploaded.outcome === 'quota_exceeded' ? 'Your blog storage is full.' : 'Picture uploads are unavailable.'));
       if (dayDate) {
         const response = await fetch(`${backendUrl}/api/trips/${tripId}/blog/days/${dayDate}/cover`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ assetId: uploaded.asset.id }) });
@@ -64,6 +76,7 @@ export default function BannerPicturePicker({ visible, backendUrl, headers, trip
       <View style={[styles.card, themeStyle('components_BannerPicturePicker_layout1', {  }, _styleTheme)]}>
         <Text style={styles.sectionTitle}>Change picture</Text>
         <Text style={styles.helperText}>This picture will also appear in the trip blog.</Text>
+        <BlogAudiencePicker testID="banner-audience" value={audience} onChange={setAudience} lists={null} hints={AUDIENCE_HINTS} disabled={busy} />
         {error ? <Text accessibilityRole="alert" style={styles.helperText}>{error}</Text> : null}
         {busy ? <ActivityIndicator color={_styleTheme.colors.textMuted} /> : null}
         <TouchableOpacity accessibilityRole="button" testID="banner-upload-picture" disabled={busy} style={styles.button} onPress={() => pick(false)}><Text style={styles.buttonText}>Upload picture</Text></TouchableOpacity>

@@ -656,7 +656,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   };
 
   const renderPostReactions = (item: PublicBlogItem) => {
-    const kind = item.kindKey === 'core.text' ? 'item' : item.assetId ? 'asset' : null;
+    const kind = item.kindKey === 'core.text' || item.kindKey === 'core.gallery' ? 'item' : item.assetId ? 'asset' : null;
     const targetId = kind === 'item' ? item.id : item.assetId;
     if (!kind || !targetId || !engagementAvailable || !reactionsEnabled) return null;
     const key = `${kind}:${targetId}`;
@@ -666,7 +666,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       <View style={themeStyle('components_PublicTripBlogPage_27', {  }, _styleTheme)}>
         <PublicReactionChoices data={summary} selectedReaction={selectedReactions[key] ?? null}
           onReact={(emoji) => reactToTarget(kind, targetId, key, emoji)} reacting={reactingTarget === key}
-          bodyFont={bodyDisplayFont} targetLabel={kind === 'item' ? 'note' : 'photo or video'} />
+          bodyFont={bodyDisplayFont} targetLabel={item.kindKey === 'core.gallery' ? `the mosaic${item.caption ? ` “${item.caption}”` : ''}` : kind === 'item' ? 'note' : 'photo or video'} />
         {reactionError[key] ? <Text style={themeStyle('components_PublicTripBlogPage_28', {  }, _styleTheme)}>{reactionError[key]}</Text> : null}
       </View>
     );
@@ -682,14 +682,18 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const fullTile = themeStyle('publicBlogPhotoFull', {}, _styleTheme);
   const halfTile = themeStyle('publicBlogPhotoHalf', {}, _styleTheme);
 
-  // The day mosaic renders the photos. Keep any gallery-level caption and other media here.
-  const renderGallery = (item: PublicBlogItem) => {
+  // Each gallery is its own mosaic, with one caption and one set of reactions.
+  const renderGallery = (day: PublicBlogDay, item: PublicBlogItem) => {
+    const photos = photosOf([item]);
     const others = (item.assets ?? []).filter(asset => asset.mediaKind !== 'photo');
-    if (!others.length && !item.caption) return null;
+    if (!others.length && !photos.length) return null;
     return (
       <View key={item.id} testID={`public-blog-gallery-${item.id}`} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
+        <DayMediaGallery items={photos} mosaicId={item.id} theme={_styleTheme} tileTestId={(photo) => `public-blog-photo-${photo.id}`}
+          onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })} />
         {others.map((asset) => renderMedia({ ...asset, id: asset.assetId ?? item.id, kindKey: `media.${asset.mediaKind}` } as PublicBlogItem))}
         {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text> : null}
+        {renderPostReactions(item)}
       </View>
     );
   };
@@ -720,14 +724,17 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{label}</Text>
     </Pressable>
   );
-  const viewablePhotos = (day: PublicBlogDay) => day.items.flatMap(mediaOf)
+  const photosOf = (items: PublicBlogItem[]) => items.flatMap(mediaOf)
     .filter(photo => photo.mediaKind === 'photo' && (photo.primaryUrl || photo.thumbnailUrl))
     .map(photo => ({ ...photo, id: photo.assetId ?? photo.id, kindKey: 'media.photo' }));
+  // Photos outside a gallery share the day's own mosaic, which comes after the galleries.
+  const loosePhotos = (day: PublicBlogDay) => photosOf(day.items.filter(item => item.kindKey !== 'core.gallery'));
+  const viewablePhotos = (day: PublicBlogDay) => [...photosOf(day.items.filter(item => item.kindKey === 'core.gallery')), ...loosePhotos(day)];
   const selectedDay = photoSelection?.dayDate ? blog.days.find(day => day.localDate === photoSelection.dayDate) : null;
   const selectedPhotos = selectedDay ? viewablePhotos(selectedDay) : tripPhotos;
 
   const renderDay = (day: PublicBlogDay) => {
-    const photos = viewablePhotos(day);
+    const photos = loosePhotos(day);
     const mosaic = photos.some(photo => !photo.caption?.trim());
     const daySummary = engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 };
     const index = daysWithContent.indexOf(day);
@@ -767,7 +774,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
               </View>
             );
           }
-          if (item.kindKey === 'core.gallery') return renderGallery(item);
+          if (item.kindKey === 'core.gallery') return renderGallery(day, item);
           return item.mediaKind === 'photo' ? null : renderMedia(item);
         })}
         {photos.length ? (

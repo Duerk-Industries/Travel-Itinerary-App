@@ -8,7 +8,11 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const uploadBlogFiles = jest.fn();
-jest.mock('../utils/blogUpload', () => ({ uploadBlogFiles: (...args: any[]) => uploadBlogFiles(...args) }));
+const createBlogMosaic = jest.fn();
+jest.mock('../utils/blogUpload', () => ({
+  uploadBlogFiles: (...args: any[]) => uploadBlogFiles(...args),
+  createBlogMosaic: (...args: any[]) => createBlogMosaic(...args),
+}));
 
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
 
@@ -149,5 +153,71 @@ describe('PhotoFirstComposer', () => {
     await waitFor(() => expect(screen.getByTestId('pc-day-2026-09-02-count')).toBeTruthy());
     expect(screen.queryByTestId('pc-unplaced-count')).toBeNull();
     expect(screen.getByTestId('pc-commit').props.disabled).toBe(false);
+  });
+
+  describe('mosaics', () => {
+    const twoDays = { buckets: [{ dayDate: '2026-09-01', clientIds: ['f0', 'f1'] }, { dayDate: '2026-09-02', clientIds: ['f2'] }], unassigned: [], outOfRange: [] };
+    const files = ['a', 'b', 'c'].map((name) => ({ ...file(`${name}.jpg`, '2026-09-01T10:00:00'), uploadKey: `key-${name}` }));
+    beforeEach(() => { createBlogMosaic.mockReset(); createBlogMosaic.mockResolvedValue('mosaic-1'); });
+    const press = async (screen: any, id: string) => { await act(async () => { fireEvent.press(screen.getByTestId(id)); }); };
+
+    it('makes one captioned mosaic for the chosen day, and a retry fills the same one', async () => {
+      mockFetch(twoDays);
+      const onPersist = jest.fn().mockResolvedValue(undefined);
+      const onCommitted = jest.fn();
+      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled onPersist={onPersist} onCommitted={onCommitted} files={files} />);
+      await screen.findByTestId('pc-day-2026-09-01-mosaic');
+      await press(screen, 'pc-day-2026-09-01-mosaic');
+      fireEvent.changeText(screen.getByTestId('pc-day-2026-09-01-mosaic-caption'), 'At the beach');
+
+      uploadBlogFiles.mockResolvedValueOnce({ succeeded: 1, failed: 1, entitlementSkipped: 0, quotaBlocked: false, assets: [], errors: ['Lost connection'] });
+      await press(screen, 'pc-commit');
+      await screen.findByText('Lost connection');
+      expect(onPersist).toHaveBeenCalledWith(expect.anything(), expect.anything(), { newByDay: { '2026-09-01': 'At the beach' }, existing: null });
+      await press(screen, 'pc-commit');
+      await waitFor(() => expect(onCommitted).toHaveBeenCalled());
+
+      expect(createBlogMosaic.mock.calls.map((call) => [call[1], call[2].caption, call[2].audience.audience, call[2].key]))
+        .toEqual([['2026-09-01', 'At the beach', 'travelers', 'mosaic-key-a'], ['2026-09-01', 'At the beach', 'travelers', 'mosaic-key-a']]);
+      expect(uploadBlogFiles.mock.calls.map((call) => [call[1], call[3].galleryItemId])).toEqual([
+        ['2026-09-01', 'mosaic-1'], ['2026-09-02', null], ['2026-09-01', 'mosaic-1'], ['2026-09-02', null]]);
+    });
+
+    it('uploads nothing for a day whose mosaic could not be made', async () => {
+      mockFetch({ ...twoDays, buckets: [{ dayDate: '2026-09-01', clientIds: ['f0', 'f1', 'f2'] }] });
+      createBlogMosaic.mockRejectedValue(new Error('Trip blog is at capacity right now'));
+      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled files={files} />);
+      await screen.findByTestId('pc-day-2026-09-01-mosaic');
+      await press(screen, 'pc-day-2026-09-01-mosaic');
+      await press(screen, 'pc-commit');
+      expect(await screen.findByText('Trip blog is at capacity right now')).toBeTruthy();
+      expect(uploadBlogFiles).not.toHaveBeenCalled();
+    });
+
+    it('resumes a saved draft with its mosaic and caption', async () => {
+      const resume = { days: ['2026-09-01', '2026-09-01', '2026-09-02'], audience: { audience: 'public' as const, audienceListIds: [] }, mosaics: { newByDay: { '2026-09-02': 'Later' } } };
+      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled resume={resume} files={files} />);
+      expect((await screen.findByTestId('pc-day-2026-09-02-mosaic-caption')).props.value).toBe('Later');
+      await press(screen, 'pc-commit');
+      expect(createBlogMosaic).toHaveBeenCalledWith(context, '2026-09-02', { caption: 'Later', audience: resume.audience, key: 'mosaic-key-c' });
+    });
+
+    it('adds every photo to an existing mosaic on its day, up to its limit', async () => {
+      mockFetch(twoDays);
+      const existing = { id: 'm9', dayDate: '2026-09-02', caption: 'Market', photoCount: 26 };
+      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existing} files={files} />);
+      expect(await screen.findByTestId('pc-existing-mosaic')).toBeTruthy();
+      expect(screen.queryByTestId('pc-audience')).toBeNull();
+      await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
+      screen.rerender(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={{ ...existing, photoCount: 28 }} files={files} />);
+      expect(screen.getByTestId('pc-mosaic-full')).toBeTruthy();
+      expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
+      screen.rerender(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existing} files={files} />);
+      await press(screen, 'pc-commit');
+      expect(createBlogMosaic).not.toHaveBeenCalled();
+      expect(uploadBlogFiles).toHaveBeenCalledTimes(1);
+      expect(uploadBlogFiles.mock.calls[0].slice(1, 2)).toEqual(['2026-09-02']);
+      expect(uploadBlogFiles.mock.calls[0][3].galleryItemId).toBe('m9');
+    });
   });
 });

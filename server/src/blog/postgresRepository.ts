@@ -4,7 +4,7 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
 import { ensureUserCanReadTrip, ensureUserInTrip } from '../db';
 import { queryBlog, withBlogTransaction } from '../db.postgres';
-import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextInput, BlogTextItem, BlogTextPatch, BlogTextUpdateResult, BlogActivity, BlogGalleryItem, BlogDayMetaPatch, BlogDayMetaUpdateResult, BlogMastheadPatch } from './types';
+import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextInput, BlogTextItem, BlogTextPatch, BlogTextUpdateResult, BlogActivity, BlogGalleryCaptionResult, BlogGalleryItem, BlogDayMetaPatch, BlogDayMetaUpdateResult, BlogMastheadPatch } from './types';
 import { BlogContributor } from './engagementTypes';
 import { displayNameFromRow } from './postgresEngagementRepository';
 import { buildNarrativeBlogBody } from './narrative';
@@ -29,9 +29,9 @@ type BlogRow = {
 };
 
 const formatDate = (value: unknown): string => new Date(String(value)).toISOString().slice(0, 10);
-const idForMutation = (userId: string, key?: string | null): string => {
+const idForMutation = (userId: string, key?: string | null, kind: 'blog-text' | 'blog-gallery' = 'blog-text'): string => {
   if (!key) return randomUUID();
-  const hex = createHash('sha256').update(`blog-text:${userId}:${key}`).digest('hex').slice(0, 32);
+  const hex = createHash('sha256').update(`${kind}:${userId}:${key}`).digest('hex').slice(0, 32);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
@@ -403,28 +403,58 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   });
 };
 
-export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[] }): Promise<BlogGalleryItem> => {
+export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[]; idempotencyKey?: string | null }): Promise<BlogGalleryItem> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
   const dayId = await getDayId(tripId, input.dayDate);
-  const id = randomUUID();
-  const sortKey = `${Date.now().toString().padStart(16, '0')}-${id}`;
-  await queryBlog(
-    `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, audience_list_ids)
-     VALUES ($1, $2, $3, 'core.gallery', 1, $4, $5, $6, $6, $7::jsonb)`,
-    [id, tripId, dayId, input.audience ?? 'public', sortKey, userId, JSON.stringify(input.audienceListIds ?? [])]
-  );
-  if (input.caption) {
-    await queryBlog('INSERT INTO blog_item_payloads (item_id, payload) VALUES ($1, $2::jsonb)', [id, JSON.stringify({ caption: input.caption })]);
-  }
-  await queryBlog('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
-  const row = await queryBlog<any>('SELECT i.*, d.local_date FROM blog_items i JOIN blog_days d ON d.id = i.blog_day_id WHERE i.id = $1', [id]);
-  const item = row.rows[0];
-  return {
-    id, tripId, blogDayId: dayId, localDate: formatDate(item.local_date), kindKey: 'core.gallery', schemaVersion: 1,
-    audience: item.audience as BlogAudience, audienceListIds: input.audienceListIds ?? [], sortKey, authorUserId: userId, lastEditorUserId: userId, version: 1,
-    caption: input.caption ?? null, createdAt: new Date(item.created_at).toISOString(), updatedAt: new Date(item.updated_at).toISOString(), assets: [],
-  };
+  const id = idForMutation(userId, input.idempotencyKey, 'blog-gallery');
+  return withBlogTransaction(async (client) => {
+    const read = async () => (await client.query<any>(
+      `SELECT i.*, d.local_date, p.payload FROM blog_items i JOIN blog_days d ON d.id = i.blog_day_id LEFT JOIN blog_item_payloads p ON p.item_id = i.id
+       WHERE i.id = $1 AND i.trip_id = $2 AND i.author_user_id = $3 AND i.deleted_at IS NULL`, [id, tripId, userId])).rows[0];
+    // Sending the same mosaic again (a retry after a lost connection) finds the first one.
+    let item = input.idempotencyKey ? await read() : null;
+    if (!item) {
+      const inserted = await client.query(
+        `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, audience_list_ids)
+         VALUES ($1, $2, $3, 'core.gallery', 1, $4, $5, $6, $6, $7::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [id, tripId, dayId, input.audience ?? 'public', `${Date.now().toString().padStart(16, '0')}-${id}`, userId, JSON.stringify(input.audienceListIds ?? [])]
+      );
+      if (inserted.rows.length) {
+        if (input.caption) await client.query('INSERT INTO blog_item_payloads (item_id, payload) VALUES ($1, $2::jsonb)', [id, JSON.stringify({ caption: input.caption })]);
+        await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+      }
+      item = await read();
+    }
+    if (!item) throw new Error('Mosaic not found');
+    return {
+      id, tripId, blogDayId: String(item.blog_day_id), localDate: formatDate(item.local_date), kindKey: 'core.gallery', schemaVersion: 1,
+      audience: item.audience as BlogAudience, audienceListIds: listIdsOf({ audienceListIds: item.audience_list_ids }), sortKey: String(item.sort_key),
+      authorUserId: userId, lastEditorUserId: String(item.last_editor_user_id), version: Number(item.version),
+      caption: item.payload?.caption ?? null, createdAt: new Date(item.created_at).toISOString(), updatedAt: new Date(item.updated_at).toISOString(), assets: [],
+    };
+  });
+};
+
+export const updateGalleryCaption = async (userId: string, tripId: string, itemId: string, patch: { version: number; caption: string | null }): Promise<BlogGalleryCaptionResult> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
+  return withBlogTransaction(async (client) => {
+    const updated = (await client.query<any>(
+      `UPDATE blog_items SET version = version + 1, last_editor_user_id = $4, updated_at = NOW()
+       WHERE id = $1 AND trip_id = $2 AND version = $3 AND kind_key = 'core.gallery' AND deleted_at IS NULL RETURNING version, updated_at`,
+      [itemId, tripId, patch.version, userId])).rows[0];
+    if (!updated) {
+      const row = (await client.query<any>(
+        `SELECT i.version, i.updated_at, i.last_editor_user_id, p.payload FROM blog_items i LEFT JOIN blog_item_payloads p ON p.item_id = i.id
+         WHERE i.id = $1 AND i.trip_id = $2 AND i.kind_key = 'core.gallery' AND i.deleted_at IS NULL`, [itemId, tripId])).rows[0];
+      return row ? { conflict: true as const, latest: { id: itemId, version: Number(row.version), caption: row.payload?.caption ?? null, updatedAt: new Date(row.updated_at).toISOString(), lastEditorUserId: String(row.last_editor_user_id) } } : null;
+    }
+    await client.query(
+      `INSERT INTO blog_item_payloads (item_id, payload) VALUES ($1, $2::jsonb)
+       ON CONFLICT (item_id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`, [itemId, JSON.stringify({ caption: patch.caption })]);
+    await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+    return { id: itemId, version: Number(updated.version), caption: patch.caption, updatedAt: new Date(updated.updated_at).toISOString(), lastEditorUserId: userId };
+  });
 };
 
 export const getGalleryItemsMeta = async (tripId: string, itemIds: string[]): Promise<Record<string, { blogDayId: string; sortKey: string; audience: BlogAudience; audienceListIds: string[]; authorUserId: string; lastEditorUserId: string; version: number; caption: string | null; createdAt: string; updatedAt: string }>> => {
@@ -556,15 +586,15 @@ export const setItemAudience = async (tripId: string, itemId: string, audience: 
 
 /** For the admin report queue: who wrote an item and what it says. Includes deleted items. */
 export const getItemForModeration = async (itemId: string): Promise<{ id: string; tripId: string; authorUserId: string | null; kindKey: string; body: string | null; deleted: boolean } | null> => {
-  const result = await queryBlog<{ id: string; trip_id: string; author_user_id: string | null; kind_key: string; deleted_at: Date | null; body: string | null }>(
-    `SELECT i.id, i.trip_id, i.author_user_id, i.kind_key, i.deleted_at, t.body
-     FROM blog_items i LEFT JOIN blog_text_contents t ON t.item_id = i.id
+  const result = await queryBlog<{ id: string; trip_id: string; author_user_id: string | null; kind_key: string; deleted_at: Date | null; body: string | null; payload: { caption?: string | null } | null }>(
+    `SELECT i.id, i.trip_id, i.author_user_id, i.kind_key, i.deleted_at, t.body, p.payload
+     FROM blog_items i LEFT JOIN blog_text_contents t ON t.item_id = i.id LEFT JOIN blog_item_payloads p ON p.item_id = i.id
      WHERE i.id = $1`,
     [itemId]
   );
   const row = result.rows[0];
   if (!row) return null;
-  return { id: String(row.id), tripId: String(row.trip_id), authorUserId: row.author_user_id ? String(row.author_user_id) : null, kindKey: String(row.kind_key), body: row.body ?? null, deleted: row.deleted_at != null };
+  return { id: String(row.id), tripId: String(row.trip_id), authorUserId: row.author_user_id ? String(row.author_user_id) : null, kindKey: String(row.kind_key), body: row.body ?? row.payload?.caption ?? null, deleted: row.deleted_at != null };
 };
 
 export const setDayCover = async (userId: string, tripId: string, dayDate: string, assetId: string | null): Promise<void> => {

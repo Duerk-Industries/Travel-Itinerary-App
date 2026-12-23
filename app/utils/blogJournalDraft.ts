@@ -15,7 +15,9 @@ export type JournalDraft = {
   idempotencyKey: string;
 };
 type PendingPhoto = Omit<PickedMediaFile,'blob'> & { previewUri: string; uploadKey: string; dayDate: string };
-type PendingPhotos = { photos: PendingPhoto[]; audience: BlogAudienceChoice; tags: string[] };
+/** `newByDay` holds the caption of the new mosaic each day's photos make; `existing` is one they are being added to. */
+export type MosaicChoice = { newByDay?: Record<string,string>; existing?: { id: string; dayDate: string; caption?: string | null; photoCount: number } | null };
+type PendingPhotos = { photos: PendingPhoto[]; audience: BlogAudienceChoice; tags: string[]; mosaics?: MosaicChoice };
 
 const scope = (account: string, trip: string) => `wanderbunnies.blog-offline.v1:${account}:${trip}`;
 const noteKey = (account: string, trip: string) => scope(account,trip) + ':note';
@@ -43,7 +45,7 @@ const directory = async (account: string, trip?: string) => {
 export const loadPendingBlogPhotos = (account: string, trip: string) =>
   Platform.OS === 'web' ? Promise.resolve(null) : read<PendingPhotos>(photosKey(account,trip));
 
-export async function persistPendingBlogPhotos(account: string, trip: string, selections: Array<{file: PickedMediaFile; dayDate: string}>, audience: BlogAudienceChoice, tags: string[]) {
+export async function persistPendingBlogPhotos(account: string, trip: string, selections: Array<{file: PickedMediaFile; dayDate: string}>, audience: BlogAudienceChoice, tags: string[], mosaics?: MosaicChoice) {
   if (Platform.OS === 'web') return;
   const { File } = await import('expo-file-system');
   if (selections.length > 20 || selections.reduce((sum,entry) => sum + entry.file.size,0) > 100 * 1024 * 1024)
@@ -58,7 +60,7 @@ export async function persistPendingBlogPhotos(account: string, trip: string, se
     return { previewUri:copy.uri, uploadKey, dayDate, size:copy.size, mimeType:file.mimeType,
       name:file.name, capturedAt:file.capturedAt, capturedLat:file.capturedLat, capturedLng:file.capturedLng };
   });
-  await writeAsyncOrThrow(photosKey(account,trip),JSON.stringify({photos,audience,tags} satisfies PendingPhotos));
+  await writeAsyncOrThrow(photosKey(account,trip),JSON.stringify({photos,audience,tags,mosaics} satisfies PendingPhotos));
 }
 
 export async function reopenPendingBlogPhotos(account: string, trip: string) {

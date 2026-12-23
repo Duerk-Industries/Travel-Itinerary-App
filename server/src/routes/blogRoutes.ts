@@ -25,6 +25,7 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { suggestBlogMediaCaption } from '../services/blogCaptionSuggestionService';
 import { transcribeAndCleanCaption } from '../services/blogVoiceCaptionService';
 import { normalizeBlogTags } from '../blog/tags';
+import type { MoveToGalleryResult } from '../blog/mediaTypes';
 import { z } from 'zod';
 import { resolveBlogMainPicture } from '../services/blogMainPictureService';
 import { notifyBlogPhotoFollowers } from '../services/blogPhotoNotificationService';
@@ -71,6 +72,7 @@ const tripBlogLimits = (): Record<string, any> => {
   }
 };
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const userIdOf = (req: any): string => String(req.user?.userId ?? '');
 const textMutationId = (userId: string, key: string): string => {
   const hex = createHash('sha256').update(`blog-text:${userId}:${key}`).digest('hex').slice(0, 32);
@@ -99,6 +101,21 @@ const attachMediaUrls = async (assets: any[]): Promise<any[]> => Promise.all(ass
   return { ...asset, primaryUrl, thumbnailUrl };
 }));
 
+// A photo mosaic's own caption: blank means none.
+const readMosaicCaption = (value: unknown): string | null => {
+  const caption = value == null ? '' : String(value).trim();
+  if (caption.length > 2000) throw new AudienceListError('A mosaic caption can be up to 2,000 characters', 400);
+  return caption || null;
+};
+const MOVE_ERRORS: Record<Exclude<MoveToGalleryResult, 'moved'>, [number, string]> = {
+  photo_not_found: [404, 'That photo was not found'],
+  gallery_not_found: [404, 'That mosaic was not found'],
+  not_yours: [403, 'You can only move your own photos into a mosaic you made'],
+  other_day: [400, 'A photo can only join a mosaic from the same day'],
+  other_audience: [409, 'This photo and the mosaic are shared with different people. Change who can see one of them first.'],
+  full: [400, 'This mosaic is full'],
+};
+
 const errorResponse = (res: any, err: any): void => {
   if (err instanceof PhotoAssistError) { res.status(err.status).json({ error: err.message }); return; }
   if (err instanceof AudienceListError) { res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) }); return; }
@@ -121,7 +138,7 @@ router.get('/:tripId/blog/capabilities', async (req, res) => {
     const kinds = await Promise.all(descriptors.map(async (descriptor) => ({ ...descriptor, enabled: master && await isFeatureEnabled(descriptor.featureFlag) })));
     const limits = tripBlogLimits();
     const writable = Boolean(await ensureUserInTrip(req.params.tripId, userIdOf(req)));
-    const featureKeys = ['planning_native_map', 'trip_blog_authoring_assist', 'trip_blog_day_starter', 'trip_blog_photo_composer', 'trip_blog_ai_highlights', 'trip_blog_reactions', 'trip_blog_spend_summary', 'trip_blog_recap', 'trip_blog_alt_text', 'trip_blog_caption_ai', 'trip_blog_audio', 'trip_blog_audio_transcription', 'trip_blog_search', 'trip_blog_places', 'trip_blog_offline_queue', 'trip_blog_trip_awards', 'trip_blog_keepsake_export', 'trip_blog_mobile_share_ios', 'trip_blog_mobile_share_android', 'activity_recap', 'blog_audience_lists', 'save_to_trip'] as const;
+    const featureKeys = ['planning_native_map', 'trip_blog_authoring_assist', 'trip_blog_day_starter', 'trip_blog_photo_composer', 'trip_blog_galleries', 'trip_blog_ai_highlights', 'trip_blog_reactions', 'trip_blog_spend_summary', 'trip_blog_recap', 'trip_blog_alt_text', 'trip_blog_caption_ai', 'trip_blog_audio', 'trip_blog_audio_transcription', 'trip_blog_search', 'trip_blog_places', 'trip_blog_offline_queue', 'trip_blog_trip_awards', 'trip_blog_keepsake_export', 'trip_blog_mobile_share_ios', 'trip_blog_mobile_share_android', 'activity_recap', 'blog_audience_lists', 'save_to_trip'] as const;
     const featureValues = await Promise.all(featureKeys.map((key) => isFeatureEnabled(key)));
     const features = Object.fromEntries(featureKeys.map((key, index) => [key, master && featureValues[index]]));
     features.agent_blog_photos = writable && await photoAssistantEnabled();
@@ -247,7 +264,7 @@ router.get('/:tripId/blog', async (req, res) => {
       for (const day of blog.days) {
         targets.push({ targetKind: 'day', targetId: (day as any).id });
         for (const item of (day.items as any[])) {
-          if (item.kindKey === 'core.text') targets.push({ targetKind: 'item', targetId: item.id, audience: item.audience });
+          if (item.kindKey === 'core.text' || item.kindKey === 'core.gallery') targets.push({ targetKind: 'item', targetId: item.id, audience: item.audience });
         }
         for (const entry of mediaByDay.get(day.localDate) ?? []) {
           targets.push({ targetKind: 'asset', targetId: entry.assetId, audience: entry.audience });
@@ -270,7 +287,7 @@ router.get('/:tripId/blog', async (req, res) => {
           }))
           .filter((contributor) => contributor.itemCount + contributor.assetCount > 0);
         for (const item of (day.items as any[])) {
-          if (item.kindKey === 'core.text') item.engagement = summaries[`item:${item.id}`] ?? zeroSummary;
+          if (item.kindKey === 'core.text' || item.kindKey === 'core.gallery') item.engagement = summaries[`item:${item.id}`] ?? zeroSummary;
         }
         for (const entry of mediaByDay.get(day.localDate) ?? []) {
           entry.engagement = summaries[`asset:${entry.assetId}`] ?? zeroSummary;
@@ -335,8 +352,12 @@ router.post('/:tripId/blog/items', async (req, res) => {
         res.status(400).json({ error: 'dayDate is required' });
         return;
       }
-      const caption = req.body?.caption == null ? null : String(req.body.caption).slice(0, 2000);
-      const item = await blogRepository().createGalleryItem(userIdOf(req), req.params.tripId, { dayDate, caption, ...await resolveRequestedAudience(userIdOf(req), req.body ?? {}) });
+      const caption = readMosaicCaption(req.body?.caption);
+      const idempotencyKey = String(req.header('Idempotency-Key') ?? '').trim();
+      if (idempotencyKey.length > 200) return void res.status(400).json({ error: 'Idempotency-Key is too long' });
+      await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
+      await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_WRITE_UNIT', units: 2, requireConfiguredLimit: true });
+      const item = await blogRepository().createGalleryItem(userIdOf(req), req.params.tripId, { dayDate, caption, idempotencyKey, ...await resolveRequestedAudience(userIdOf(req), req.body ?? {}) });
       res.status(201).json(await forReader(userIdOf(req), item));
       return;
     }
@@ -417,6 +438,27 @@ router.patch('/:tripId/blog/items/:itemId', async (req, res) => {
       return;
     }
     res.json(await forReader(userIdOf(req), result));
+  } catch (err) {
+    errorResponse(res, err);
+  }
+});
+
+router.put('/:tripId/blog/items/:itemId/caption', async (req, res) => {
+  try {
+    if (!(await isFeatureEnabled('trip_blog')) || !(await isFeatureEnabled('trip_blog_galleries'))) {
+      res.status(404).json({ error: 'Galleries are not enabled' });
+      return;
+    }
+    await assertCanPost(userIdOf(req));
+    const version = Number(req.body?.version);
+    if (!Number.isInteger(version) || version < 1) return void res.status(428).json({ error: 'version is required' });
+    const caption = readMosaicCaption(req.body?.caption);
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_WRITE_UNIT', units: 2, requireConfiguredLimit: true });
+    const result = UUID.test(req.params.itemId) ? await blogRepository().updateGalleryCaption(userIdOf(req), req.params.tripId, req.params.itemId, { version, caption }) : null;
+    if (!result) return void res.status(404).json({ error: 'That mosaic was not found' });
+    if ('conflict' in result) return void res.status(409).json({ error: 'Someone else changed this caption while you were writing', code: 'VERSION_CONFLICT', latest: result.latest });
+    res.json(result);
   } catch (err) {
     errorResponse(res, err);
   }
@@ -672,6 +714,25 @@ router.get('/:tripId/blog/media', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ media: await attachMediaUrls(media.map((asset) => presentItem(asset, userIdOf(req), listsEnabled))) });
   } catch (err) { errorResponse(res, err); }
+});
+
+router.put('/:tripId/blog/media/:assetId/gallery', async (req, res) => {
+  try {
+    if (!(await isFeatureEnabled('trip_blog')) || !(await isFeatureEnabled('trip_blog_galleries'))) {
+      res.status(404).json({ error: 'Galleries are not enabled' });
+      return;
+    }
+    const userId = userIdOf(req), galleryId = String(req.body?.galleryItemId ?? '');
+    await assertCanPost(userId);
+    if (!UUID.test(galleryId) || !UUID.test(req.params.assetId)) return void res.status(400).json({ error: 'A valid galleryItemId is required' });
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_WRITE_UNIT', units: 3, requireConfiguredLimit: true });
+    const result = await blogMediaRepository().moveMediaToGallery(userId, req.params.tripId, req.params.assetId, galleryId);
+    if (result !== 'moved') return void res.status(MOVE_ERRORS[result][0]).json({ error: MOVE_ERRORS[result][1], code: result.toUpperCase() });
+    res.status(204).end();
+  } catch (err) {
+    errorResponse(res, err);
+  }
 });
 
 router.delete('/:tripId/blog/media/:assetId', async (req, res) => {

@@ -4,7 +4,7 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { createHash, randomUUID } from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getDb, ensureUserCanReadTrip, ensureUserInTrip } from '../db.firebase';
-import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextInput, BlogTextItem, BlogTextPatch, BlogActivity, BlogGalleryItem } from './types';
+import { BlogAudience, BlogCapabilities, BlogDocument, BlogDay, BlogTextInput, BlogTextItem, BlogTextPatch, BlogActivity, BlogGalleryCaptionResult, BlogGalleryItem } from './types';
 import { getCanonicalPublicPathFirebase } from './firebasePublicationRepository';
 import { buildNarrativeBlogBody } from './narrative';
 import { logError } from '../logger';
@@ -14,9 +14,9 @@ import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
 
 const nowIso = () => new Date().toISOString();
 const dateString = (value: unknown): string => new Date(String(value)).toISOString().slice(0, 10);
-const idForMutation = (userId: string, key?: string | null): string => {
+const idForMutation = (userId: string, key?: string | null, kind: 'blog-text' | 'blog-gallery' = 'blog-text'): string => {
   if (!key) return randomUUID();
-  const hex = createHash('sha256').update(`blog-text:${userId}:${key}`).digest('hex').slice(0, 32);
+  const hex = createHash('sha256').update(`${kind}:${userId}:${key}`).digest('hex').slice(0, 32);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
@@ -294,16 +294,45 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   });
 };
 
-export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[] }): Promise<BlogGalleryItem> => {
+export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[]; idempotencyKey?: string | null }): Promise<BlogGalleryItem> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
+  await ensureBlog(tripId);
   const day = await getDay(tripId, input.dayDate);
-  const id = randomUUID();
+  const id = idForMutation(userId, input.idempotencyKey, 'blog-gallery');
   const now = nowIso();
-  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, deletedAt: null };
-  await getDb().collection('blog_items').doc(id).set(data);
-  await getDb().collection('trip_blogs').doc(tripId).set({ contentRevision: (await ensureBlog(tripId)).contentRevision + 1, updatedAt: now }, { merge: true });
-  return { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery', schemaVersion: 1, audience: data.audience as BlogAudience, audienceListIds: data.audienceListIds, sortKey: data.sortKey, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, assets: [] };
+  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery' as const, schemaVersion: 1, audience: input.audience ?? 'public' as BlogAudience, audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, deletedAt: null };
+  const db = getDb();
+  const ref = db.collection('blog_items').doc(id);
+  // Sending the same mosaic again (a retry after a lost connection) finds the first one.
+  const saved = await db.runTransaction(async (tx) => {
+    const existing = (await tx.get(ref)).data() as typeof data | undefined;
+    if (existing) {
+      if (existing.tripId !== tripId || existing.authorUserId !== userId || existing.deletedAt != null) throw new Error('Mosaic not found');
+      return existing;
+    }
+    tx.create(ref, data);
+    tx.set(db.collection('trip_blogs').doc(tripId), { contentRevision: FieldValue.increment(1), updatedAt: now }, { merge: true });
+    return data;
+  });
+  const { deletedAt: _deletedAt, ...item } = saved;
+  return { ...item, assets: [] };
+};
+
+export const updateGalleryCaption = async (userId: string, tripId: string, itemId: string, patch: { version: number; caption: string | null }): Promise<BlogGalleryCaptionResult> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
+  const db = getDb();
+  const ref = db.collection('blog_items').doc(itemId);
+  return db.runTransaction(async (tx) => {
+    const row = (await tx.get(ref)).data();
+    if (!row || row.tripId !== tripId || row.deletedAt != null || row.kindKey !== 'core.gallery') return null;
+    const version = Number(row.version ?? 1);
+    if (version !== patch.version) return { conflict: true as const, latest: { id: itemId, version, caption: row.caption ?? null, updatedAt: String(row.updatedAt), lastEditorUserId: String(row.lastEditorUserId) } };
+    const update = { caption: patch.caption, version: version + 1, lastEditorUserId: userId, updatedAt: nowIso() };
+    tx.set(ref, update, { merge: true });
+    tx.set(db.collection('trip_blogs').doc(tripId), { contentRevision: FieldValue.increment(1), updatedAt: update.updatedAt }, { merge: true });
+    return { id: itemId, ...update };
+  });
 };
 
 export const getGalleryItemsMeta = async (tripId: string, itemIds: string[]): Promise<Record<string, { blogDayId: string; sortKey: string; audience: BlogAudience; audienceListIds: string[]; authorUserId: string; lastEditorUserId: string; version: number; caption: string | null; createdAt: string; updatedAt: string }>> => {

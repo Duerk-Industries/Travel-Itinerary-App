@@ -71,15 +71,24 @@ export const formatKeepsakeRange = (dates: string[]): string => {
 
 type KeepsakePhoto = { url: string; alt: string; caption: string };
 
-const photosForDay = (day: any): KeepsakePhoto[] =>
-  (day?.items || [])
-    .flatMap((item: any) => (item.kindKey === 'core.gallery' ? (item.assets || []) : item.kindKey?.startsWith('media.') ? [item] : []))
+const photosOf = (items: any[]): KeepsakePhoto[] =>
+  items
     .filter((item: any) => item.mediaKind === 'photo' && (item.primaryUrl || item.thumbnailUrl))
     .map((item: any) => ({
       url: String(item.primaryUrl || item.thumbnailUrl),
       alt: String(item.altText || item.caption || 'Trip photo'),
       caption: String(item.caption || ''),
     }));
+
+/** Each captioned mosaic keeps its photos and caption together; the day's other photos follow as one group. */
+const photoGroupsForDay = (day: any): Array<{ caption: string; photos: KeepsakePhoto[] }> => {
+  const items: any[] = day?.items || [];
+  const mosaics = items.filter((item) => item.kindKey === 'core.gallery');
+  const captioned = mosaics.filter((item) => String(item.caption || '').trim());
+  const rest = items.flatMap((item) => (item.kindKey === 'core.gallery' ? (captioned.includes(item) ? [] : item.assets || []) : item.kindKey?.startsWith('media.') ? [item] : []));
+  return [...captioned.map((item) => ({ caption: String(item.caption), photos: photosOf(item.assets || []) })), { caption: '', photos: photosOf(rest) }]
+    .filter((group) => group.photos.length);
+};
 
 const notesForDay = (day: any): string[] =>
   (day?.items || []).filter((item: any) => item.kindKey === 'core.text').flatMap((item: any) => paragraphsFromRichText(item.body));
@@ -89,12 +98,11 @@ export const buildKeepsakeHtml = (blog: any, themeKey?: string | null, maps: Rec
   const theme = getKeepsakeTheme(themeKey);
   const title = String(blog?.title || 'Trip keepsake');
   const days: any[] = Array.isArray(blog?.days) ? blog.days : [];
-  const contentDays = days.filter((day) => maps[day.localDate] || day.headline || day.summary || notesForDay(day).length || photosForDay(day).length);
+  const contentDays = days.filter((day) => maps[day.localDate] || day.headline || day.summary || notesForDay(day).length || photoGroupsForDay(day).length);
   const range = formatKeepsakeRange(days.map((day) => day.localDate));
 
   const sections = contentDays.map((day) => {
-    const photos = photosForDay(day);
-    const figures = photos.map((photo) => `<figure><img src="${escapeHtml(photo.url)}" alt="${escapeHtml(photo.alt)}">${photo.caption ? `<figcaption>${escapeHtml(photo.caption)}</figcaption>` : ''}</figure>`).join('');
+    const photoHtml = photoGroupsForDay(day).map(({ caption, photos }) => `<div class="photos${photos.length === 1 ? ' single' : ''}">${photos.map((photo) => `<figure><img src="${escapeHtml(photo.url)}" alt="${escapeHtml(photo.alt)}">${photo.caption ? `<figcaption>${escapeHtml(photo.caption)}</figcaption>` : ''}</figure>`).join('')}</div>${caption ? `<p class="mosaic-caption">${escapeHtml(caption)}</p>` : ''}`).join('\n  ');
     const map = maps[day.localDate]?.approximate ? maps[day.localDate] : undefined;
     const safeImage = map?.image && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(map.image) && map.image.length <= 1_000_000 ? map.image : null;
     const mapHtml = map ? `<figure class="day-map">${safeImage ? `<img src="${safeImage}" alt="Approximate areas visited">` : '<p>Map image unavailable — areas are listed below.</p>'}<figcaption>Approximate areas; lodging locations omitted. © OpenFreeMap © OpenMapTiles © OpenStreetMap contributors</figcaption><ol>${map.labels.slice(0, 12).map(label => `<li>${escapeHtml(label)}</li>`).join('')}</ol></figure>` : '';
@@ -104,7 +112,7 @@ export const buildKeepsakeHtml = (blog: any, themeKey?: string | null, maps: Rec
   ${day.summary ? `<p class="summary">${escapeHtml(day.summary)}</p>` : ''}
   ${notesForDay(day).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}
   ${mapHtml}
-  ${figures ? `<div class="photos${photos.length === 1 ? ' single' : ''}">${figures}</div>` : ''}
+  ${photoHtml}
 </section>`;
   }).join('\n');
 

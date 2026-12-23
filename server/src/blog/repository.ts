@@ -14,6 +14,7 @@ export interface BlogRepository {
   getBlogCapabilities: typeof postgres.getBlogCapabilities;
   createBlogTextItem: typeof postgres.createBlogTextItem;
   createGalleryItem: typeof postgres.createGalleryItem;
+  updateGalleryCaption: typeof postgres.updateGalleryCaption;
   getGalleryItemsMeta: typeof postgres.getGalleryItemsMeta;
   updateBlogTextItem: typeof postgres.updateBlogTextItem;
   deleteBlogItem: typeof postgres.deleteBlogItem;
@@ -71,6 +72,11 @@ const mediaWithActivity = (repository: typeof postgresMedia): typeof postgresMed
     const itemId = await homeFeedRepository().getAssetItemId(assetId).catch(() => null);
     const result = await repository.deleteMediaAsset(userId, assetId);
     if (result.deleted) await noteItemChanged(itemId);
+    return result;
+  },
+  moveMediaToGallery: async (userId, tripId, assetId, galleryId) => {
+    const result = await repository.moveMediaToGallery(userId, tripId, assetId, galleryId);
+    if (result === 'moved') await noteItemChanged(galleryId);
     return result;
   },
   setAssetModerationState: async (assetId, state) => {

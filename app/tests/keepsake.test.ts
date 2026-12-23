@@ -95,3 +95,13 @@ it('prints bounded consented maps with attribution and a labeled fallback; rejec
   expect(fallback).not.toContain('private.example.test');
   expect(buildKeepsakeHtml(blog, 'classic', { '2026-10-30': { approximate: true, labels: ['<script>secret</script>'] } })).not.toContain('<script>secret');
 });
+
+it('prints a captioned mosaic together with its caption, before the day\'s other photos', () => {
+  const picture = (n: number) => ({ mediaKind: 'photo', primaryUrl: `https://img/${n}.jpg` });
+  const html = buildKeepsakeHtml({ title: 'T', days: [{ localDate: '2026-10-29', items: [
+    { kindKey: 'media.photo', ...picture(1) }, { kindKey: 'core.gallery', caption: 'Fado & <friends>', assets: [picture(2), picture(3)] },
+  ] }] });
+  const order = ['img/2.jpg', 'img/3.jpg', 'Fado &amp; &lt;friends&gt;', 'img/1.jpg'].map((text) => html.indexOf(text));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order[0]).toBeGreaterThan(0);
+});

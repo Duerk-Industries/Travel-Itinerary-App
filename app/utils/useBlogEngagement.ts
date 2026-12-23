@@ -60,7 +60,7 @@ export function useBlogEngagement(backendUrl: string, headers: Record<string, st
         const dayKey = targetKey('day', day.id);
         seedTarget(dayKey, day.engagement);
         for (const item of day.items ?? []) {
-          if (item.kindKey === 'core.text' && item.engagement) {
+          if ((item.kindKey === 'core.text' || item.kindKey === 'core.gallery') && item.engagement) {
             const key = targetKey('item', item.id);
             seedTarget(key, item.engagement);
           }

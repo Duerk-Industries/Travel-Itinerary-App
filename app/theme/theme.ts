@@ -4653,6 +4653,8 @@ const styleFactories = {
   publicBlogVoiceLabel: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', color: _theme.colors.textMuted, marginBottom: 6 }),
   assistantPhotoPreview: (_theme: AppTheme): any => ({ height: 180, width: '100%', backgroundColor: _theme.colors.surfaceMuted }),
   blogJournalDetails: (_theme: AppTheme): any => ({ gap: 8, marginVertical: 8 }),
+  blogMosaicCaption: (_theme: AppTheme): any => ({ color: _theme.colors.text, fontSize: 15, lineHeight: 21, marginVertical: 6 }),
+  blogMosaic: (_theme: AppTheme): any => ({ marginBottom: 20, gap: 4 }),
   blogJournalInput: (_theme: AppTheme): any => ({ color: _theme.colors.text, borderColor: _theme.colors.border, borderWidth: 1, borderRadius: 8, padding: 10 }),
   publicBlogDayIndexTitle: (_theme: AppTheme): any => ({ fontSize: 16, fontWeight: '600', color: _theme.colors.text }),
   publicBlogDayNav: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8, marginBottom: 8 }),
@@ -9675,6 +9677,7 @@ export const keepsakeCss = (theme: KeepsakeTheme): string => `
   img { display: block; width: 100%; max-height: 520px; object-fit: cover; border-radius: 10px; }
   .photos:not(.single) img { aspect-ratio: 4 / 3; height: auto; }
   figcaption { font: 13px/1.4 system-ui, -apple-system, sans-serif; color: var(--muted); margin-top: 6px; }
+  .mosaic-caption { font: 15px/1.5 system-ui, -apple-system, sans-serif; margin-top: 8px; }
   footer { text-align: center; font: 12px/1.4 system-ui, -apple-system, sans-serif; color: var(--muted); margin-top: 36px; }
   @page { margin: 14mm; }
   @media print { .wrap { padding: 0; } }

@@ -64,6 +64,8 @@ type DayMediaLightboxProps = {
   // Who sees the photo. Shown on your own photos only; omitted while choosing an audience is off.
   audienceLists?: AudienceList[] | null;
   onChangeAudience?: (item: any, next: BlogAudienceChoice) => Promise<void>;
+  /** Editing controls for the open photo: its caption, or which mosaic it is in. */
+  renderEditor?: (item: any) => React.ReactNode;
 };
 
 // PRD §6.5's breakpoint is expressed elsewhere in this feature as "mobile (< 700px)" (§6.9) — reused
@@ -76,7 +78,7 @@ const DayMediaLightbox = ({
   canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, renderPhotoReaction, theme: _providedTheme,
   currentUserId = null, canModerate = false, audienceLabel = null, getComments,
   onPostComment, onEditComment, onDeleteComment, onReportComment, onBlockCommentAuthor, onReportAsset, onHideComment, onUnhideComment,
-  onShowEarlierReplies, onCommentError, audienceLists = null, onChangeAudience,
+  onShowEarlierReplies, onCommentError, audienceLists = null, onChangeAudience, renderEditor,
 }: DayMediaLightboxProps) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
@@ -179,7 +181,9 @@ const DayMediaLightbox = ({
               </View>
             ) : null}
             {expandedItem.caption ? <Text style={themeStyle('components_DayMediaLightbox_8', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{expandedItem.caption}</Text> : null}
-            {onChangeAudience && currentUserId && expandedItem.authorUserId === currentUserId ? (
+            {renderEditor ? <React.Fragment key={`editor-${mediaId(expandedItem)}`}>{renderEditor(expandedItem)}</React.Fragment> : null}
+            {/* A mosaic's photos are shared with whoever the mosaic is, which is changed there. */}
+            {onChangeAudience && !expandedItem.isGalleryMember && currentUserId && expandedItem.authorUserId === currentUserId ? (
               <BlogItemAudienceEditor key={`audience-${expandedItem.id}`} testID={`lightbox-audience-${expandedItem.assetId}`} item={expandedItem} lists={audienceLists}
                 onSave={(next) => onChangeAudience(expandedItem, next)} theme={theme} />
             ) : null}

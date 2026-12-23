@@ -81,7 +81,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (144 in total), generate
 | `trip_blog_day_map_render` | off | **off** |  | Retired legacy blog map renderer; retained as a disabled compatibility tombstone. New readers use authorized mapPoints. |
 | `trip_blog_day_starter` | on | on |  | A1/A6 — deterministic day-starter template (Use/Rewrite/Not now), never an LLM call itself |
 | `trip_blog_exports` | on | on |  | Phase 8 asynchronous blog export |
-| `trip_blog_galleries` | on | on |  | Phase 8 gallery parent items |
+| `trip_blog_galleries` | on | on |  | Photo mosaics: several per blog day, each with its own caption, audience and reactions |
 | `trip_blog_google_photos_import` | on | on |  | Phase 3 Google Photos album import and deep-linking |
 | `trip_blog_item_audiences` | on | on |  | Phase 8 per-item audience controls |
 | `trip_blog_keepsake_export` | on | **off** |  | C9 — local print/share keepsake renderer; no server-side export job |
