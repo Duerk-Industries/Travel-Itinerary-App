@@ -450,6 +450,11 @@ service cloud.firestore {
     // Password reset links (hashed): server-only.
     match /password_resets/{id} { allow read, write: if false; }
 
+    // AI Draft for trip blogs (docs/implementation_plans/ai-draft-trip-blog-plan.md §6): server-only.
+    match /blog_ai_day_drafts/{id} { allow read, write: if false; }
+    match /blog_ai_draft_runs/{id} { allow read, write: if false; }
+    match /blog_photo_locations/{id} { allow read, write: if false; }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -31,6 +31,7 @@ describe('checking a draft', () => {
   it('allows a planned item described as a plan, and refuses private names', () => {
     expect(problems(() => check('The Harbor cruise was planned for later.'))).toBe('');
     expect(problems(() => check('Then back to rest with Ottoline.', [], {}, ['Ottoline']))).toContain('names a traveler');
+    expect(problems(() => check('We stayed near hotel aurora before heading out.', [], {}, ['Hotel Aurora']))).toContain('names a traveler');
   });
   it('refuses text that is not the JSON object, and keeps markup out', () => {
     expect(problems(() => checkDraft('Sure! Here you go.', evidence(), []))).toContain('JSON');

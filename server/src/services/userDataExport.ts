@@ -11,6 +11,7 @@
  */
 import { getConsents, listDraftsWithPhotosOf, listPhotoLocationsOf } from '../blog/aiDraftStore';
 import {
+  ensureUserInTrip,
   getWebUserProfile,
   listUserEmails,
   listTraits,
@@ -31,6 +32,7 @@ import {
   listTripReviewSchedulesForUser,
 } from '../db';
 import { listErasureJobsForUser } from './privacyRightsService';
+import { getBlockedUserIds } from './userBlockService';
 
 /**
  * v2 (analytics Phase 4) adds `privacy`, `ageVerification`, `costLedger`,
@@ -195,9 +197,17 @@ const exportAgentA2aTasks = async (userId: string): Promise<UserDataExport['agen
 };
 
 const exportAiDraftData = async (userId: string): Promise<UserDataExport['blogAiDraft']> => {
-  const [consents, locations, drafts] = await Promise.all([getConsents([userId]), listPhotoLocationsOf(userId), listDraftsWithPhotosOf(userId)]);
+  const [consents, locations, drafts, blockedIds] = await Promise.all([
+    getConsents([userId]), listPhotoLocationsOf(userId), listDraftsWithPhotosOf(userId), getBlockedUserIds(userId, true),
+  ]);
+  const tripIds = [...new Set(drafts.map((draft) => draft.tripId))];
+  const memberTrips = new Set((await Promise.all(tripIds.map(async (tripId) => ((await ensureUserInTrip(tripId, userId)) ? tripId : null)))).filter((id): id is string => id !== null));
+  const visibleDrafts = drafts.filter((draft) =>
+    memberTrips.has(draft.tripId)
+    && ![...draft.uploaderIds, ...draft.locationUploaderIds].some((id) => blockedIds.has(id))
+    && !(draft.editedBy && blockedIds.has(draft.editedBy)));
   return { permission: consents.get(userId) ?? null, photoLocations: locations.map(({ tripId, assetId, lat, lng }) => ({ tripId, assetId, lat, lng })),
-    drafts: drafts.map(({ tripId, localDate, headline, body }) => ({ tripId, localDate, headline, body })) };
+    drafts: visibleDrafts.map(({ tripId, localDate, headline, body }) => ({ tripId, localDate, headline, body })) };
 };
 
 const exportItineraryDrafts = async (userId: string): Promise<UserDataExport['itineraryDrafts']> => {

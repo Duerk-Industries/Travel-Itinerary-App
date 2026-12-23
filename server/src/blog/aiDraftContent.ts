@@ -60,20 +60,31 @@ const fromFirebase = async (tripId: string, localDate?: string): Promise<BlogDra
   return { writtenDates, photos };
 };
 
+/** Postgres stores camera capture time in a naive TIMESTAMP column; formatting with to_char preserves wall-clock fields on both Postgres and pg-mem. */
+const naiveTimestamp = (value: unknown): string | null => {
+  if (value == null) return null;
+  if (typeof value === 'string') {
+    const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/.exec(value.trim());
+    if (match) return `${match[1]}T${match[2]}`;
+  }
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 19) : null;
+};
+
 const fromPostgres = async (tripId: string, localDate?: string): Promise<BlogDraftContent> => {
   const day = localDate ? ' AND d.local_date = $2::date' : '';
   const params = localDate ? [tripId, localDate] : [tripId];
   const texts = await queryBlog(`SELECT d.local_date, l.source_type, l.detached FROM blog_items i JOIN blog_days d ON d.id = i.blog_day_id
     LEFT JOIN blog_item_source_links l ON l.item_id = i.id
     WHERE i.trip_id = $1 AND i.kind_key = 'core.text' AND i.deleted_at IS NULL${day}`, params);
-  const rows = await queryBlog(`SELECT a.id, a.uploader_user_id, a.caption, a.tags, a.captured_at, a.captured_lat, a.captured_lng, i.author_user_id, d.local_date, p.payload
+  const rows = await queryBlog(`SELECT a.id, a.uploader_user_id, a.caption, a.tags, to_char(a.captured_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS captured_at, a.captured_lat, a.captured_lng, i.author_user_id, d.local_date, p.payload
     FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id JOIN blog_days d ON d.id = i.blog_day_id
     LEFT JOIN blog_item_payloads p ON p.item_id = i.id
     WHERE i.trip_id = $1 AND i.deleted_at IS NULL AND a.media_kind_key = 'photo' AND a.state = 'ready' AND a.moderation_state <> 'blocked'${day}`, params);
   return {
     writtenDates: new Set(texts.rows.filter((row) => !(row.source_type === 'itinerary_detail' && row.detached !== true)).map((row) => blogDateOnly(row.local_date)!)),
     photos: rows.rows.map((row) => ({ id: String(row.id), localDate: blogDateOnly(row.local_date)!, uploaderUserId: String(row.uploader_user_id), postAuthorUserId: row.author_user_id ?? null,
-      caption: row.caption || row.payload?.caption || null, tags: tagList(row.tags), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null,
+      caption: row.caption || row.payload?.caption || null, tags: tagList(row.tags), capturedAt: naiveTimestamp(row.captured_at),
       savedLocation: location(row.captured_lat, row.captured_lng) })),
   };
 };

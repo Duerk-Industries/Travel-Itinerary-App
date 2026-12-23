@@ -116,10 +116,10 @@ let pool: Pool | null = null;
 type QueryRunner = Pick<Pool, 'query'>;
 
 const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
-const formatDate = (value: any) => {
+const formatDate = (value: any, format?: string) => {
   if (value == null) return null;
   const date = value instanceof Date ? value : new Date(value);
-  return date.toISOString().slice(0, 10);
+  return date.toISOString().slice(0, typeof format === 'string' && /HH/i.test(format) ? 19 : 10);
 };
 const FOLLOW_CODE_LENGTH = 6;
 const FOLLOW_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

@@ -39,6 +39,7 @@ const REQUIRED: Array<{ collection: string; fields: string[]; query: string }> =
   { collection: 'saved_places', fields: ['userId', 'savedAt'], query: 'savedPlacesFirebase.listSavedPlaces: userId == x, orderBy savedAt desc' },
   { collection: 'stories', fields: ['tripId', 'expiresAt'], query: 'storyFirebase.listLiveByTrips: tripId in [...], expiresAt > now, orderBy expiresAt desc' },
   { collection: 'stories', fields: ['authorUserId', 'expiresAt'], query: 'storyFirebase.listLiveByAuthors: authorUserId in [...], expiresAt > now, orderBy expiresAt desc' },
+  { collection: 'blog_photo_locations', fields: ['confirmed', 'createdAt'], query: 'aiDraftStore.pruneUnconfirmedPhotoLocations: confirmed == false, createdAt < before' },
 ];
 
 describe('firestore.indexes.json', () => {

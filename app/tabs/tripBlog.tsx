@@ -639,7 +639,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   };
 
   // Lists are private to their owner, so the page only ever loads the reader's own.
-  const canChooseAudience = Boolean(capabilities.blog_audience_lists && !readOnly && !publicPreview);
+  const canChooseAudience = Boolean(capabilities.blog_audience_lists && !readOnly && (!publicPreview || ai.available));
   useEffect(() => {
     if (!canChooseAudience) { setAudienceLists(null); return undefined; }
     let live = true;

@@ -193,8 +193,15 @@ export const getConsents = async (userIds: string[]): Promise<Map<string, AiDraf
 };
 
 export const saveConsent = async (userId: string, consent: AiDraftConsent | null): Promise<void> => {
-  if (firebase()) await getDb().collection('users').doc(userId).update({ blogAiDraft: consent });
-  else await queryBlog('UPDATE users SET blog_ai_draft = $2::jsonb WHERE id = $1', [userId, consent ? JSON.stringify(consent) : null]);
+  if (firebase()) {
+    const ref = getDb().collection('users').doc(userId);
+    if (consent) await ref.set({ blogAiDraft: consent }, { merge: true });
+    else await ref.update({ blogAiDraft: null }).catch((error: { code?: number | string }) => {
+      if (error?.code !== 5 && error?.code !== 'not-found') throw error;
+    });
+  } else {
+    await queryBlog('UPDATE users SET blog_ai_draft = $2::jsonb WHERE id = $1', [userId, consent ? JSON.stringify(consent) : null]);
+  }
 };
 
 // --- Private photo locations ----------------------------------------------------------------------
@@ -248,10 +255,5 @@ export const deletePhotoLocationsOf = async (userId: string): Promise<number> =>
 /** Locations of uploads that never finished. */
 export const pruneUnconfirmedPhotoLocations = async (before: number): Promise<number> => {
   if (!firebase()) return (await queryBlog('DELETE FROM blog_photo_locations WHERE confirmed = FALSE AND created_at < $1', [before])).rowCount;
-  const waiting = await getDb().collection(LOCATIONS).where('confirmed', '==', false).limit(400).get();
-  const old = waiting.docs.filter((doc) => Number(doc.data().createdAt) < before);
-  const batch = getDb().batch();
-  old.forEach((doc) => batch.delete(doc.ref));
-  if (old.length) await batch.commit();
-  return old.length;
+  return deleteFirebaseQuery(getDb().collection(LOCATIONS).where('confirmed', '==', false).where('createdAt', '<', before));
 };

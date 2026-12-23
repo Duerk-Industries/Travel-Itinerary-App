@@ -90,7 +90,7 @@ export const BlogAiDraftButtons: React.FC<{ ai: AiDrafts; lists: AudienceList[] 
   return (
     <>
       <Pressable testID="blog-ai-draft" accessibilityRole="button" accessibilityState={{ disabled: blocked, busy: ai.active }} disabled={blocked} onPress={() => void ai.start()} style={themeStyle('blogHeaderButton', { dimmed: blocked }, theme)}>
-        <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>{ai.active ? `Drafting ${current} of ${days.length}` : ai.starting ? 'Starting…' : 'AI Draft'}</Text>
+        <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>{ai.active ? (days.length ? `Drafting ${current} of ${days.length}` : 'Drafting…') : ai.starting ? 'Starting…' : 'AI Draft'}</Text>
       </Pressable>
       {ai.active ? (
         <Pressable testID="blog-ai-draft-stop" accessibilityRole="button" accessibilityLabel="Stop drafting" disabled={ai.offline} onPress={() => void ai.stop()} style={themeStyle('blogHeaderButton', { dimmed: ai.offline }, theme)}>

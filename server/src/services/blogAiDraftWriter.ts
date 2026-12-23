@@ -204,7 +204,7 @@ export const checkDraft = (raw: string, evidence: DayEvidence, privateNames: str
     ...evidence.stops.flatMap((stop) => [stop.confirmedName ?? '', ...[stop.confirmedArticle, ...stop.candidates].flatMap((article) => (article ? [article.title, article.summary] : []))])].join(' \n ');
   const unsupported = findUnsupportedNames(everything, allowed);
   if (unsupported.length) problems.push(`These names were not supplied: ${unsupported.slice(0, 6).join(', ')}.`);
-  if (privateNames.some((name) => name.trim().length >= 3 && !mentions(allowed, name) && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name.trim())}(?![\\p{L}\\p{N}])`, 'u').test(everything))) {
+  if (privateNames.some((name) => name.trim().length >= 3 && !mentions(allowed, name) && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name.trim())}(?![\\p{L}\\p{N}])`, 'iu').test(everything))) {
     problems.push('It names a traveler or the place where they stayed.');
   }
   COORDINATES.lastIndex = 0; LINKS.lastIndex = 0;

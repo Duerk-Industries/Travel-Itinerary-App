@@ -1,10 +1,10 @@
 import { DataType, newDb } from 'pg-mem';
 import * as postgresAdapter from './db.postgres';
 
-const formatDate = (value: any) => {
+const formatDate = (value: any, format?: string) => {
   if (value == null) return null;
   const date = value instanceof Date ? value : new Date(value);
-  return date.toISOString().slice(0, 10);
+  return date.toISOString().slice(0, typeof format === 'string' && /HH/i.test(format) ? 19 : 10);
 };
 
 // Build an in-memory adapter that reuses the postgres implementation against a pg-mem Pool.

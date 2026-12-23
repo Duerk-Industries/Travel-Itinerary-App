@@ -333,6 +333,14 @@ describe('AI Draft', () => {
     expect(await draftOf(D[0])).toMatchObject({ state: 'draft', needsCheck: true });
   });
 
+  it('keeps an evening photo on its own wall-clock day without shifting to UTC', async () => {
+    await photo(owner, D[0], { capturedAt: `${D[0]}T22:30:00`, capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: 'Belém Tower at dusk' });
+    await pressAndFinish();
+    expect(lookups()).toHaveLength(1);
+    expect(lastText()).toContain('Belém Tower');
+    expect(await draftOf(D[0])).toMatchObject({ state: 'draft', needsCheck: false });
+  });
+
   it('neither looks up nor names a place near where the travelers slept, or without lookup permission', async () => {
     await photo(owner, D[0], { capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, capturedAt: `${D[0]}T22:00:00` });
     await request(app).post('/api/lodgings').set(auth(owner)).send({ tripId, name: HOTEL, checkInDate: D[0], checkOutDate: D[1], rooms: 1, refundBy: '', totalCost: '100', costPerNight: '100', address: '9 Rua Secreta', paidBy: [] }).expect(201);
@@ -342,6 +350,7 @@ describe('AI Draft', () => {
     expect(Object.values(await states())).toEqual(['draft', 'draft']);
     expect(lookups()).toEqual([]);
     expect(requests.every((req) => !JSON.stringify(req.messages).includes('Belém'))).toBe(true);
+    expect((await draftOf(D[0])).needsCheck).toBe(false);
   });
 
   it('asks once more when a draft claims too much, then marks the day failed', async () => {
@@ -391,6 +400,13 @@ describe('AI Draft', () => {
     expect(exported.permission).toMatchObject({ noticeVersion: 1, keepLocations: true });
     expect(exported.photoLocations.filter((row: any) => row.tripId === tripId)).toEqual([{ tripId, assetId: kept, lat: LANDMARK.lat, lng: LANDMARK.lng }]);
     expect(exported.drafts.filter((row: any) => row.tripId === tripId).map((row: any) => [row.localDate, row.headline])).toEqual([[D[0], 'A day by the water']]);
+    // A draft edited by someone later blocked is not handed back in the other person's export.
+    const { version: v0 } = await draftOf(D[0]);
+    await request(app).patch(url(`/${D[0]}`)).set(auth(owner)).send({ version: v0, headline: 'Owner edit' }).expect(200);
+    await db.createUserBlock(owner.userId, mate.userId); clearUserBlockCacheForTesting();
+    const blockedExport = (await request(app).get('/api/account/export').set(auth(mate)).expect(200)).body.blogAiDraft;
+    expect(blockedExport.drafts.filter((row: any) => row.tripId === tripId)).toEqual([]);
+    await db.deleteUserBlock(owner.userId, mate.userId); clearUserBlockCacheForTesting();
     // Withdrawing only the location choices clears drafts that used them and keeps the day marked.
     await allow(mate, { keepLocations: false, useSavedLocations: false });
     expect((await getPhotoLocations([kept])).size).toBe(0);

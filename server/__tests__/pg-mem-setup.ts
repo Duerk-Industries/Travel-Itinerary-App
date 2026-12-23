@@ -9,10 +9,10 @@ const pgMem = db.adapters.createPg();
 jest.mock('pg', () => pgMem);
 
 // Provide a minimal to_char implementation used in queries.
-const formatDate = (value: any) => {
+const formatDate = (value: any, format?: string) => {
   if (value == null) return null;
   const date = value instanceof Date ? value : new Date(value);
-  return date.toISOString().slice(0, 10);
+  return date.toISOString().slice(0, typeof format === 'string' && /HH/i.test(format) ? 19 : 10);
 };
 db.public.registerFunction({ name: 'to_char', args: [DataType.date, DataType.text], returns: DataType.text, implementation: formatDate });
 db.public.registerFunction({ name: 'to_char', args: [DataType.timestamp, DataType.text], returns: DataType.text, implementation: formatDate });
