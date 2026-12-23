@@ -5,9 +5,10 @@ export type PersonSummary = { handle: string; displayName: string };
 export type ProfileTrip = { title: string; path: string; coverUrl: string | null; startDate: string | null; postCount: number };
 export type PublicProfile = PersonSummary & {
   trips: ProfileTrip[];
-  viewer: { signedIn: boolean; isSelf: boolean; following: boolean };
+  viewer: { signedIn: boolean; isSelf: boolean; following: boolean; postAlerts?: boolean | null };
 };
-export type FollowListEntry = PersonSummary & { since: string };
+/** `postAlerts` is null or missing when new-post alerts can't be used. */
+export type FollowListEntry = PersonSummary & { since: string; postAlerts?: boolean | null };
 export type PublicTraveler = PersonSummary & { following: boolean; isSelf: boolean };
 
 const authHeaders = (token: string | null | undefined): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
@@ -52,6 +53,15 @@ export const fetchBlogFollowLists = async (backendUrl: string, headers: Record<s
 export const unfollowWithHeaders = async (backendUrl: string, headers: Record<string, string>, handle: string): Promise<void> => {
   const response = await fetch(`${backendUrl}/api/account/blog-follows/${encodeURIComponent(handle)}`, { method: 'DELETE', headers });
   if (!response.ok) throw await errorFrom(response, 'Unable to unfollow');
+};
+
+/** Resolves to the saved setting. */
+export const setPostAlerts = async (backendUrl: string, headers: Record<string, string>, handle: string, postAlerts: boolean): Promise<boolean> => {
+  const response = await fetch(`${backendUrl}/api/account/blog-follows/${encodeURIComponent(handle)}`, {
+    method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ postAlerts }),
+  });
+  if (!response.ok) throw await errorFrom(response, 'Unable to change this alert');
+  return (await response.json()).postAlerts === true;
 };
 
 export const removeBlogFollower = async (backendUrl: string, headers: Record<string, string>, handle: string): Promise<void> => {

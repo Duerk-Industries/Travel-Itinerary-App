@@ -121,7 +121,7 @@ const ADD_OPTION_PAGE: Record<AddOptionKey, Page> = {
 };
 import { FloatingInsetContext } from './contexts/FloatingInsetContext';
 import { nextFirstSignInDialog } from './utils/firstSignInDialogs';
-import HomeFeedTab from './tabs/homeFeed';
+import HomeFeedTab, { openPublicPath } from './tabs/homeFeed';
 import { FOLLOWED_TRIP_HIDDEN_PAGES, shouldAllowPageChange, shouldDisableTab } from './utils/wizardGuard';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -3705,6 +3705,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
             <View style={[styles.topRight, isNarrowLayout && !showBottomTabs && styles.topRightNarrow, showBottomTabs && styles.topBarActionsPhone]}>
               <OfflineSaveButton controller={offlineSave} theme={theme} />
               {!offlineReadOnly && <NotificationInbox backendUrl={backendUrl} token={userToken} openNotificationId={pendingNotificationId} onOpenHandled={() => setPendingNotificationId(null)} onOpen={target => {
+                if (target.page === 'public_blog') { if (target.publicPath) openPublicPath(target.publicPath); return; }
                 if (target.tripId) { setActiveTripId(target.tripId); setSelectedFollowedTripId(followedTripById.has(target.tripId) ? target.tripId : null); }
                 if (target.blogPhoto) setBlogPhotoFocus(target.blogPhoto);
                 if (target.openChat && target.tripId) setChatNotificationRequest({ tripId: target.tripId, key: Date.now() });

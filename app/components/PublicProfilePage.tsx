@@ -9,6 +9,7 @@ import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { blockPerson, reportContent } from '../tabs/safety';
 import ReportContentButton from './ReportContentButton';
 import FollowButton from './FollowButton';
+import PostAlertToggle from './PostAlertToggle';
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { resolveBackendUrl } from '../utils/backendUrl';
@@ -73,6 +74,13 @@ const PublicProfilePage: React.FC<Props> = ({ handle, backendUrlOverride }) => {
     return () => { cancelled = true; };
   }, [backendUrl, handle, token]);
 
+  // Following changes whether new-post alerts can be offered, so read the profile again.
+  const refresh = () => {
+    fetchPublicProfile(backendUrl, handle, token)
+      .then((profile) => { if (profile) setState({ status: 'ready', profile }); })
+      .catch(() => undefined);
+  };
+
   const openTrip = (path: string) => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(path);
   };
@@ -95,8 +103,12 @@ const PublicProfilePage: React.FC<Props> = ({ handle, backendUrlOverride }) => {
             </Text>
           </View>
           <FollowButton testID="public-profile-follow" backendUrl={backendUrl} handle={profile.handle} displayName={profile.displayName}
-            following={profile.viewer.following} isSelf={profile.viewer.isSelf} token={profile.viewer.signedIn ? token : null} />
+            following={profile.viewer.following} isSelf={profile.viewer.isSelf} token={profile.viewer.signedIn ? token : null} onChange={refresh} />
         </View>
+        {token && profile.viewer.following && typeof profile.viewer.postAlerts === 'boolean' ? (
+          <PostAlertToggle testID="public-profile-post-alerts" backendUrl={backendUrl} headers={{ Authorization: 'Bearer ' + token }}
+            handle={profile.handle} displayName={profile.displayName} value={profile.viewer.postAlerts} />
+        ) : null}
         <Text style={themeStyle('components_PublicProfilePage_8', {}, theme)}>
           Following shows you {profile.displayName}'s public trip blogs. It doesn't give access to their trips.
         </Text>

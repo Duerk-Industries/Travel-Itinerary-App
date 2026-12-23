@@ -37,7 +37,7 @@ export const isThreadMuted = async (userId: string, threadKey: string): Promise<
 };
 
 export const getUnreadCount = async (userId: string): Promise<number> => {
-  const result = await queryBlog('SELECT COUNT(*)::int FROM notifications WHERE user_id = $1 AND in_app = true AND read_at IS NULL', [userId]);
+  const result = await queryBlog('SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND in_app = true AND read_at IS NULL', [userId]);
   return result.rows[0]?.count ?? 0;
 };
 

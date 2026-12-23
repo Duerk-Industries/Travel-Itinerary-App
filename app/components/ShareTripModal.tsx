@@ -8,6 +8,8 @@ import Modal from './KeyboardAwareModal';
 import Constants from 'expo-constants';
 import { buildFollowShareLink } from '../utils/shareLinks';
 import { copyToClipboard } from '../utils/clipboard';
+import BlockFollowerButton from './BlockFollowerButton';
+import { fetchBlockingEnabled } from '../tabs/safety';
 import { taskFailure, track } from '../utils/analytics/track';
 
 type Trip = {
@@ -48,6 +50,7 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
   const [shareLoading, setShareLoading] = useState(false);
   const [shareError, setShareError] = useState('');
   const [shareInviteRows, setShareInviteRows] = useState<ShareInvite[]>([]);
+  const [canBlock, setCanBlock] = useState(false);
   const [followers, setFollowers] = useState<TripFollower[]>([]);
   const [followCode, setFollowCode] = useState('');
   const [copyFeedback, setCopyFeedback] = useState('');
@@ -89,7 +92,9 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
         setShareInviteRows(Array.isArray(metaData.invites) ? metaData.invites : []);
         const followersRes = await fetch(`${backendUrl}/api/trips/${trip.id}/share/followers`, { headers });
         const followersData = await readJson(followersRes);
-        setFollowers(followersRes.ok && Array.isArray(followersData.followers) ? followersData.followers : []);
+        const rows = followersRes.ok && Array.isArray(followersData.followers) ? followersData.followers : [];
+        setFollowers(rows);
+        if (rows.length) setCanBlock(await fetchBlockingEnabled(backendUrl, headers));
         if (!code) setShareError('Share code unavailable for this trip.');
         return;
       }
@@ -312,6 +317,11 @@ const ShareTripModal: React.FC<ShareTripModalProps> = ({
                   <TouchableOpacity style={[styles.button, styles.smallButton, styles.dangerButton]} onPress={() => void removeFollower(follower.userId)}>
                     <Text style={styles.dangerButtonText}>Remove</Text>
                   </TouchableOpacity>
+                  {canBlock && backendUrl && headers ? (
+                    <BlockFollowerButton testID={`trip-follower-block-${follower.userId}`} backendUrl={backendUrl} headers={headers} person={follower.userId} name={name}
+                      styles={styles} buttonStyle={[styles.button, styles.smallButton, styles.dangerButton]} textStyle={styles.dangerButtonText}
+                      onBlocked={() => setFollowers((prev) => prev.filter((row) => row.userId !== follower.userId))} />
+                  ) : null}
                 </View>
               );
             }) : <Text style={styles.helperText}>No current followers.</Text>}

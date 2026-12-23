@@ -21,6 +21,16 @@ type Headers = Record<string, string>;
 const errorFrom = async (response: Response, fallback: string): Promise<Error> =>
   new Error(((await response.json().catch(() => ({}))) as { error?: string }).error || fallback);
 
+/** Whether people can be blocked at the moment. False when that can't be read, so no dead button shows. */
+export const fetchBlockingEnabled = async (backendUrl: string, headers: Headers): Promise<boolean> => {
+  try {
+    const response = await fetch(`${backendUrl}/api/safety/capabilities`, { headers });
+    return response.ok && (await response.json()).blocking === true;
+  } catch {
+    return false;
+  }
+};
+
 export const fetchBlockedPeople = async (backendUrl: string, headers: Headers): Promise<BlockedPerson[]> => {
   const response = await fetch(`${backendUrl}/api/safety/blocks`, { headers });
   if (!response.ok) throw await errorFrom(response, 'Unable to load the people you blocked');

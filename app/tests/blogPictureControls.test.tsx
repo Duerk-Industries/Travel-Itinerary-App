@@ -24,10 +24,10 @@ describe('blog picture controls', () => {
   it('offers notifications after upload and sends only when selected', async () => {
     const screen = render(<BlogPhotoUpdateNotice {...context} assetIds={['new-photo']} onDismiss={jest.fn()} />);
     expect(fetchMock).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByText('Notify followers'));
-    await screen.findByText('Follower updates queued. Each follower’s notification preferences apply.');
+    fireEvent.press(screen.getByText('Notify Trip Followers'));
+    await screen.findByText('Trip Followers will be notified, if their notification settings allow it.');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ assetIds: ['new-photo'] });
-    expect(screen.queryByText('Notify followers')).toBeNull();
+    expect(screen.queryByText('Notify Trip Followers')).toBeNull();
   });
 });

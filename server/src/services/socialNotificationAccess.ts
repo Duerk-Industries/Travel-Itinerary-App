@@ -1,6 +1,7 @@
 import { ensureUserCanReadTrip } from '../db';
 import { resolveBlogPhotoNotification } from './blogPhotoNotificationService';
 import { getBlockedUserIds } from './userBlockService';
+import { isFeatureEnabled } from './entitlementService';
 
 /**
  * list: showing the inbox. open: following one alert. deliver: about to send a push or an email.
@@ -27,6 +28,13 @@ export async function canReadNotification(row: Record<string, any>, userId: stri
     // posted to again moves out of the period, and that is no reason to drop the summary.
     const { since, until } = row.payload ?? {};
     return Boolean(since && until && await countNewFollowedDays(userId, since, until));
+  }
+  if (row.category === 'new_follower') return isFeatureEnabled('blog_following');
+  if (row.category === 'person_posted') {
+    // The title only names someone this person chose to follow. Opening and sending check the blog itself.
+    if (use === 'list') return isFeatureEnabled('blog_following');
+    const { canReadPostAlert } = await import('./postAlertService');
+    return Boolean(actor) && canReadPostAlert(row.payload ?? {}, userId, String(actor), fresh);
   }
   if (row.category === 'blog_photos_added') {
     if (use === 'list') return true;

@@ -6,6 +6,9 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useState } from 'react';
 import { Platform, Text, TouchableOpacity, View } from 'react-native';
 import { fetchBlogFollowLists, removeBlogFollower, unfollowWithHeaders, type FollowListEntry } from '../tabs/blogFollows';
+import { fetchBlockingEnabled } from '../tabs/safety';
+import BlockFollowerButton from './BlockFollowerButton';
+import PostAlertToggle from './PostAlertToggle';
 import { publicProfilePath } from '../utils/appRoutes';
 
 type Props = {
@@ -15,13 +18,16 @@ type Props = {
   theme: AppTheme;
   /** The Account page's card style; the section draws its own card so nothing shows while it is hidden. */
   cardStyle?: any;
+  /** Someone was blocked here, so a list of blocked people elsewhere on the page is out of date. */
+  onBlocked?: () => void;
 };
 
-const BlogFollowsSection: React.FC<Props> = ({ backendUrl, headers, styles, theme: _providedTheme, cardStyle }) => {
+const BlogFollowsSection: React.FC<Props> = ({ backendUrl, headers, styles, theme: _providedTheme, cardStyle, onBlocked }) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme) ?? _styleTheme;
   const [lists, setLists] = useState<{ following: FollowListEntry[]; followers: FollowListEntry[] } | null>(null);
   const [enabled, setEnabled] = useState(true);
+  const [canBlock, setCanBlock] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -34,6 +40,7 @@ const BlogFollowsSection: React.FC<Props> = ({ backendUrl, headers, styles, them
         else setLists(result);
       })
       .catch((err: any) => { if (!cancelled) setError(err?.message || 'Unable to load your follows'); });
+    void fetchBlockingEnabled(backendUrl, headers).then((value) => { if (!cancelled) setCanBlock(value); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendUrl]);
@@ -60,22 +67,39 @@ const BlogFollowsSection: React.FC<Props> = ({ backendUrl, headers, styles, them
   const row = (entry: FollowListEntry, kind: 'following' | 'follower') => {
     const key = `${kind}-${entry.handle}`;
     const label = kind === 'following' ? 'Unfollow' : 'Remove';
+    const drop = (current: NonNullable<typeof lists>) => kind === 'following'
+      ? { ...current, following: current.following.filter((item) => item.handle !== entry.handle) }
+      : { ...current, followers: current.followers.filter((item) => item.handle !== entry.handle) };
     return (
       <View key={key} testID={`blog-${key}`} style={themeStyle('components_BlogFollowsSection_2', {}, theme)}>
-        <TouchableOpacity accessibilityRole="link" accessibilityLabel={`${entry.displayName}'s profile`} onPress={() => openProfile(entry.handle)}
-          style={themeStyle('components_BlogFollowsSection_6', {}, theme)}>
-          <Text style={themeStyle('components_BlogFollowsSection_3', {}, theme)}>{entry.displayName}</Text>
-        </TouchableOpacity>
+        <View style={themeStyle('components_BlogFollowsSection_6', {}, theme)}>
+          <TouchableOpacity accessibilityRole="link" accessibilityLabel={`${entry.displayName}'s profile`} onPress={() => openProfile(entry.handle)}>
+            <Text style={themeStyle('components_BlogFollowsSection_3', {}, theme)}>{entry.displayName}</Text>
+          </TouchableOpacity>
+          {kind === 'following' && typeof entry.postAlerts === 'boolean' ? (
+            <PostAlertToggle testID={`blog-${key}-alerts`} backendUrl={backendUrl} headers={headers} handle={entry.handle} displayName={entry.displayName} value={entry.postAlerts} />
+          ) : null}
+        </View>
         <TouchableOpacity testID={`blog-${key}-remove`} accessibilityRole="button" accessibilityLabel={`${label} ${entry.displayName}`} disabled={busy === key}
           onPress={() => {
             void act(key,
               () => (kind === 'following' ? unfollowWithHeaders(backendUrl, headers, entry.handle) : removeBlogFollower(backendUrl, headers, entry.handle)),
-              (current) => kind === 'following'
-                ? { ...current, following: current.following.filter((item) => item.handle !== entry.handle) }
-                : { ...current, followers: current.followers.filter((item) => item.handle !== entry.handle) });
+              drop);
           }}>
           <Text style={themeStyle('components_BlogFollowsSection_4', {}, theme)}>{busy === key ? '…' : label}</Text>
         </TouchableOpacity>
+        {kind === 'follower' && canBlock ? (
+          <BlockFollowerButton testID={`blog-${key}-block`} backendUrl={backendUrl} headers={headers} person={{ handle: entry.handle }} name={entry.displayName}
+            styles={styles}
+            // Blocking also ends my follow of them.
+            onBlocked={() => {
+              setLists((current) => current && {
+                following: current.following.filter((item) => item.handle !== entry.handle),
+                followers: current.followers.filter((item) => item.handle !== entry.handle),
+              });
+              onBlocked?.();
+            }} />
+        ) : null}
       </View>
     );
   };

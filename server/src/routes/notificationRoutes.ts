@@ -9,6 +9,7 @@ import { notificationRepository } from '../services/notificationRepository';
 import { DEFAULT_PREFERENCES, getNotificationPreference } from '../services/notificationService';
 import { notificationCursor, parseNotificationCursor } from '../services/notificationCursor';
 import { isFeatureEnabled } from '../services/entitlementService';
+import { publicPathForPost } from '../services/postAlertService';
 import { encryptPushToken, hashPushToken } from '../utils/pushTokenCrypto';
 import type { NotificationCategory } from '../types';
 
@@ -48,12 +49,13 @@ router.post('/read', safe(async (req, res) => {
 }));
 router.get('/preferences', safe(async (req, res) => {
   const saved = await notificationRepository().getPreferences([owner(req)]);
-  const homeFeed = await isFeatureEnabled('home_feed');
-  const preferences = await Promise.all((Object.keys(DEFAULT_PREFERENCES) as NotificationCategory[]).filter(category => category !== 'feed_digest' || homeFeed).map(async category => ({ category, ...await getNotificationPreference(owner(req), category, saved) })));
+  const [homeFeed, blogFollowing] = await Promise.all([isFeatureEnabled('home_feed'), isFeatureEnabled('blog_following')]);
+  const available = (category: NotificationCategory) => category === 'feed_digest' ? homeFeed : category === 'new_follower' || category === 'person_posted' ? blogFollowing : true;
+  const preferences = await Promise.all((Object.keys(DEFAULT_PREFERENCES) as NotificationCategory[]).filter(available).map(async category => ({ category, ...await getNotificationPreference(owner(req), category, saved) })));
   res.json({ preferences });
 }));
 router.patch('/preferences', safe(async (req, res) => {
-  const schema = z.object({ preferences: z.array(z.object({ category: z.enum(Object.keys(DEFAULT_PREFERENCES) as [string, ...string[]]), inApp: z.boolean(), push: z.boolean(), email: z.boolean(), digestTiming: z.object({ timezone: z.string().max(100).refine(validTimezone), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).strict().nullable().optional(), quietTiming: z.object({ timezone: z.string().max(100).refine(validTimezone), quietStart: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), quietEnd: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).strict().nullable().optional() }).strict()).max(30) }).strict();
+  const schema = z.object({ preferences: z.array(z.object({ category: z.enum(Object.keys(DEFAULT_PREFERENCES) as [string, ...string[]]), inApp: z.boolean(), push: z.boolean(), email: z.boolean(), digestTiming: z.object({ timezone: z.string().max(100).refine(validTimezone), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).strict().nullable().optional(), quietTiming: z.object({ timezone: z.string().max(100).refine(validTimezone), quietStart: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), quietEnd: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).strict().nullable().optional() }).strict()).max(Object.keys(DEFAULT_PREFERENCES).length) }).strict();
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'Invalid notification preferences.' }); return; }
   await notificationRepository().updatePreferences(owner(req), parsed.data.preferences); res.status(204).end();
@@ -77,6 +79,13 @@ router.get('/:id/open', safe(async (req, res) => {
     const target = tripId ? await resolveBlogPhotoNotification(owner(req), String(tripId), ids) : null;
     if (!target) { res.status(404).json({ error: 'These photos are no longer available to you.' }); return; }
     res.json({ tripId, page: 'blog', blogPhoto: target }); return;
+  }
+  if (row.category === 'new_follower') { res.json({ tripId: null, page: 'account-privacy' }); return; }
+  if (row.category === 'person_posted') {
+    const path = await publicPathForPost(String(row.payload?.blogTripId), String(row.actorUserId ?? row.actor_user_id));
+    if (!path) { res.status(404).json({ error: 'This blog is no longer public.' }); return; }
+    const day = row.payload?.localDate;
+    res.json({ tripId: null, page: 'public_blog', publicPath: day ? `${path}?day=${encodeURIComponent(String(day))}` : path }); return;
   }
   const activityId = row.payload?.activityId;
   if (activityId) {

@@ -3,6 +3,8 @@ import { type BlogPrivacyChoice, type BlogVisibilityContext, type BlogVisibility
 import { isFeatureEnabled } from './entitlementService';
 import { validTimezone } from './notificationTiming';
 import { timezoneForCoordinates } from './tripTimezoneService';
+import { queueBlogPublishedAlert } from './postAlertQueue';
+import { logError } from '../logger';
 
 const localDay = (now: Date, timezone: string): string => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map(p => [p.type, p.value]));
@@ -46,7 +48,9 @@ export const synchronizeBlogVisibility = async (tripId: string, now = new Date()
   const result = await evaluateBlogVisibility(tripId, now);
   const context = await loadBlogVisibilityContext(tripId);
   if (!context?.members.length) return false;
-  return persistBlogVisibility(tripId, result, context.members[0].userId, now.toISOString(), context.members.map((member) => member.userId));
+  const becamePublic = await persistBlogVisibility(tripId, result, context.members[0].userId, now.toISOString(), context.members.map((member) => member.userId));
+  if (becamePublic) await queueBlogPublishedAlert(tripId).catch((err) => logError('[post-alerts] could not queue a published blog', err));
+  return becamePublic;
 };
 
 export class BlogVisibilityError extends Error {

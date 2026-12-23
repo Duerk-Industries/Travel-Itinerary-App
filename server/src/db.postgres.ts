@@ -4073,14 +4073,34 @@ export const countBlogFollowing = async (followerUserId: string): Promise<number
   return Number(rows[0]?.count ?? 0);
 };
 
-const blogFollowRow = (row: { follower_user_id: string; followed_user_id: string; created_at: Date | string }): BlogFollow => ({
-  followerUserId: String(row.follower_user_id), followedUserId: String(row.followed_user_id), createdAt: new Date(row.created_at).toISOString(),
+const blogFollowRow = (row: { follower_user_id: string; followed_user_id: string; created_at: Date | string; post_alerts?: boolean }): BlogFollow => ({
+  followerUserId: String(row.follower_user_id), followedUserId: String(row.followed_user_id), createdAt: new Date(row.created_at).toISOString(), postAlerts: row.post_alerts === true,
 });
+
+export const getBlogFollow = async (followerUserId: string, followedUserId: string): Promise<BlogFollow | null> => {
+  const { rows } = await getPool().query<any>(
+    'SELECT follower_user_id, followed_user_id, created_at, post_alerts FROM blog_follows WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId]);
+  return rows[0] ? blogFollowRow(rows[0]) : null;
+};
+
+/** False when the person is not followed. */
+export const setBlogFollowPostAlerts = async (followerUserId: string, followedUserId: string, postAlerts: boolean): Promise<boolean> => {
+  const updated = await getPool().query('UPDATE blog_follows SET post_alerts = $3 WHERE follower_user_id = $1 AND followed_user_id = $2', [followerUserId, followedUserId, postAlerts]);
+  return Boolean(updated.rowCount);
+};
+
+/** Followers who want alerts about this person, a page at a time. */
+export const listPostAlertFollowerIds = async (followedUserId: string, afterFollowerId: string, limit: number): Promise<string[]> => {
+  const { rows } = await getPool().query<{ follower_user_id: string }>(
+    `SELECT follower_user_id FROM blog_follows WHERE followed_user_id = $1 AND post_alerts = TRUE${afterFollowerId ? ' AND follower_user_id > $3' : ''}
+     ORDER BY follower_user_id LIMIT $2`, afterFollowerId ? [followedUserId, limit, afterFollowerId] : [followedUserId, limit]);
+  return rows.map((row) => String(row.follower_user_id));
+};
 
 /** People this user blog-follows, newest first. */
 export const listBlogFollowing = async (followerUserId: string, limit: number): Promise<BlogFollow[]> => {
   const { rows } = await getPool().query<any>(
-    'SELECT follower_user_id, followed_user_id, created_at FROM blog_follows WHERE follower_user_id = $1 ORDER BY created_at DESC LIMIT $2',
+    'SELECT follower_user_id, followed_user_id, created_at, post_alerts FROM blog_follows WHERE follower_user_id = $1 ORDER BY created_at DESC LIMIT $2',
     [followerUserId, Math.max(1, Math.floor(limit))]
   );
   return rows.map(blogFollowRow);

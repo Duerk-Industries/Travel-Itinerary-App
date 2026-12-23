@@ -8,6 +8,7 @@ import { notificationRepository } from './notificationRepository';
 import { getExpoPushReceipts } from '../apis/expoPushApi';
 import { homeFeedRepository } from '../blog/dayActivity';
 import { countNewFollowedDays, isHomeFeedEnabled } from './homeFeedService';
+import { deliverPostAlert } from './postAlertService';
 import { logError } from '../logger';
 
 const DAY = 86400_000;
@@ -39,9 +40,9 @@ const deliverFeedDigest = async (job: NotificationWork, now: number) => {
   const preference = await getNotificationPreference(userId, 'feed_digest');
   if (now <= start + 3 * DAY && (preference.inApp || preference.push || preference.email) && await isHomeFeedEnabled()) {
     const count = await countNewFollowedDays(userId, new Date(start).toISOString(), new Date(start + DAY).toISOString());
-    if (count) await notify({ userIds: [userId], category: 'feed_digest', title: 'New from trips you follow',
+    if (count) await notify({ userIds: [userId], category: 'feed_digest', title: 'New from trips and people you follow',
       payload: { count, since: new Date(start).toISOString(), until: new Date(start + DAY).toISOString() },
-      body: `${count >= 20 ? '20 or more' : count} new ${count === 1 ? 'day' : 'days'} from trips you follow.`, dedupeKey: job.id, requireDurable: true });
+      body: `${count >= 20 ? '20 or more' : count} new ${count === 1 ? 'day' : 'days'} from trips and people you follow.`, dedupeKey: job.id, requireDurable: true });
   }
   await finishNotificationWork(job);
 };
@@ -94,6 +95,7 @@ const deliver = async (job: NotificationWork, now: number) => {
     }
     await finishNotificationWork(job); return;
   }
+  if (job.data.postAlert) return deliverPostAlert(job, now);
   if (job.data.feedDigest) return deliverFeedDigest(job, now);
   const tripId = String(job.data.tripId); const ownerId = String(job.data.ownerId);
   if (!(await db.ensureUserInTrip(tripId, ownerId))) { await finishNotificationWork(job); return; }

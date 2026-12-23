@@ -4,6 +4,7 @@
 //   GET    /api/people/:handle                  public profile (signed in or not)
 //   GET    /api/account/blog-follows            people I follow
 //   POST   /api/account/blog-follows            follow { handle }
+//   PATCH  /api/account/blog-follows/:handle    { postAlerts } tell me about their new posts
 //   DELETE /api/account/blog-follows/:handle    unfollow
 //   GET    /api/account/blog-followers          people who follow me
 //   DELETE /api/account/blog-followers/:handle  remove a follower
@@ -18,6 +19,7 @@ import {
   listMyBlogFollowers,
   listPeopleIFollow,
   removeBlogFollower,
+  setPostAlerts,
   unfollowPerson,
 } from '../services/blogFollowService';
 
@@ -83,6 +85,18 @@ accountBlogFollowRouter.post('/blog-follows', async (req, res) => {
     res.status(201).json(await followPerson(userIdOf(req), handle));
   } catch (err) {
     followErrorResponse(res, err, 'follow');
+  }
+});
+
+accountBlogFollowRouter.patch('/blog-follows/:handle', async (req, res) => {
+  if (typeof req.body?.postAlerts !== 'boolean') {
+    res.status(400).json({ error: 'postAlerts must be true or false' });
+    return;
+  }
+  try {
+    res.json(await setPostAlerts(userIdOf(req), String(req.params.handle), req.body.postAlerts));
+  } catch (err) {
+    followErrorResponse(res, err, 'post alerts');
   }
 });
 

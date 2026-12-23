@@ -66,6 +66,12 @@ const saveReaction = async (backendUrl: string, headers: Record<string, string>,
   return response.json();
 };
 
+/** A public page opened from a notification. In the same tab: browsers block a new one opened after a request. */
+export const openPublicPath = (path: string): void => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(path);
+  else void Linking.openURL(`${PUBLIC_SITE}${path}`).catch(() => undefined);
+};
+
 /** The public page, at this day. Never the trip: a blog follower has no access to it. */
 export const openPublicDay = (path: string, localDate: string): void => {
   const target = `${path}?day=${encodeURIComponent(localDate)}`;

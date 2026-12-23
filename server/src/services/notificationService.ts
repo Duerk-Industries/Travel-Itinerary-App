@@ -25,8 +25,12 @@ export const DEFAULT_PREFERENCES: Record<string, { inApp: boolean; push: boolean
   cancellation_deadline: { inApp: true, push: false, email: false },
   ai_finished: { inApp: true, push: false, email: false },
   trip_digest: { inApp: false, push: false, email: false },
-  // "3 new days from trips you follow" (docs/social-feed-and-stories-plan.md, step 5). Opt-in.
+  // "3 new days from trips and people you follow" (docs/social-feed-and-stories-plan.md, step 5). Opt-in.
   feed_digest: { inApp: false, push: false, email: false },
+  // Someone started following your public blogs. Can come in bursts, so mobile alerts are opt-in.
+  new_follower: { inApp: true, push: false, email: false },
+  // Someone you follow posted. Only sent for people you switched "Notify me about new posts" on for.
+  person_posted: { inApp: true, push: true, email: false },
   blog_mention: { inApp: true, push: true, email: false },
   // A new comment on your photo, video or post (docs/social-feed-and-stories-plan.md, step 2).
   // Comments can come in bursts, so mobile alerts stay off until the person turns them on.

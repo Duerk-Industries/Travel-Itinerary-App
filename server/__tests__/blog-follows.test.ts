@@ -6,8 +6,12 @@ import * as apiLimits from '../src/config/apiLimits';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 import { clearBlogProfileCacheForTesting } from '../src/services/blogFollowService';
 import { clearUserBlockCacheForTesting } from '../src/services/userBlockService';
-import { addTripMember, canonicalAlias, docs, isFirebase, setDateOfBirth, sql } from './providerRows';
+import { changeBlogPrivacy } from '../src/services/blogVisibilityService';
+import { addTripMember, canonicalAlias, docs, firestore, isFirebase, setDateOfBirth, sql } from './providerRows';
 import { registerAndLoginWebUser, seedTiersForTest } from './helpers';
+import { notificationRepository } from '../src/services/notificationRepository';
+import { clearPostAlertQueueForTesting } from '../src/services/postAlertQueue';
+import { runPlanningNotifications } from '../src/services/planningNotificationScheduler';
 
 // Step 3 of docs/social-feed-and-stories-plan.md: public profiles and blog follows. Runs on pg-mem
 // and on Firestore (npm run test:firestore).
@@ -96,7 +100,7 @@ describe('blog follows and public profiles', () => {
     const response = await profile(owner.handle).expect(200);
     expect(response.headers['cache-control']).toContain('no-store');
     expect(response.body.displayName).toBe('Alex R.');
-    expect(response.body.viewer).toEqual({ signedIn: false, isSelf: false, following: false });
+    expect(response.body.viewer).toEqual({ signedIn: false, isSelf: false, following: false, postAlerts: null });
     const alias = await canonicalAlias(publicTripId);
     expect(response.body.trips).toHaveLength(1);
     expect(response.body.trips[0]).toMatchObject({ path: `/${alias!.usernameSlug}/${alias!.tripSlug}`, postCount: 1 });
@@ -129,10 +133,10 @@ describe('blog follows and public profiles', () => {
   });
 
   it('follows at once, lists both sides, and never gives access to the trip', async () => {
-    expect((await follow(viewer, owner.handle).expect(201)).body).toEqual({ following: true, handle: owner.handle });
+    expect((await follow(viewer, owner.handle).expect(201)).body).toEqual({ following: true, handle: owner.handle, postAlerts: null });
     await follow(viewer, owner.handle.toUpperCase()).expect(201); // repeat is harmless
     await follow(viewer, viewer.handle).expect(400);
-    expect((await profile(owner.handle, viewer).expect(200)).body.viewer).toEqual({ signedIn: true, isSelf: false, following: true });
+    expect((await profile(owner.handle, viewer).expect(200)).body.viewer).toEqual({ signedIn: true, isSelf: false, following: true, postAlerts: null });
     expect((await profile(owner.handle, owner).expect(200)).body.viewer.isSelf).toBe(true);
     expect(await following(viewer)).toEqual([owner.handle]);
     expect(await followers(owner)).toEqual([viewer.handle]);
@@ -185,6 +189,142 @@ describe('blog follows and public profiles', () => {
     await profile(viewer.handle, owner).expect(404);
     // A public profile still opens signed out: blocking can't hide what is public.
     await profile(owner.handle).expect(200);
+  });
+
+  it('lets a person block a follower who has no profile, but nobody else can find them', async () => {
+    await follow(kid, owner.handle).expect(201);
+    await request(app).post('/api/safety/blocks').set(auth(viewer)).send({ handle: kid.handle }).expect(404);
+    await request(app).post('/api/safety/blocks').set(auth(owner)).send({ handle: kid.handle }).expect(201, { blocked: true });
+    expect(await followers(owner)).toEqual([]);
+    await db.deleteUserBlock(owner.userId, kid.userId);
+  });
+
+  describe('alerts', () => {
+    const inbox = async (user: Account, category: string) =>
+      (await notificationRepository().listNotifications(user.userId, { limit: 50 })).filter((row) => row.category === category);
+    const setAlerts = (as: Account, handle: string, postAlerts: unknown) =>
+      request(app).patch(`/api/account/blog-follows/${handle}`).set(auth(as)).send({ postAlerts });
+    const clearWork = async () => {
+      clearPostAlertQueueForTesting();
+      if (isFirebase()) for (const job of await docs('notification_work')) await firestore().collection('notification_work').doc(job._id).delete();
+      else await sql('DELETE FROM notification_work');
+    };
+    const jobs = async (): Promise<number> => isFirebase()
+      ? (await docs('notification_work')).filter((job) => job.data?.postAlert).length
+      : (await sql<{ data: any }>('SELECT data FROM notification_work')).rows.filter((row) => (typeof row.data === 'string' ? JSON.parse(row.data) : row.data).postAlert).length;
+    const queued = async (count: number) => {
+      for (let i = 0; i < 100 && await jobs() < count; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await jobs()).toBe(count);
+    };
+    // Making the queued work due now is the same as waiting for it.
+    const deliver = async () => {
+      if (isFirebase()) for (const job of await docs('notification_work', [['completed', false]])) await firestore().collection('notification_work').doc(job._id).update({ dueAt: 0 });
+      else await sql('UPDATE notification_work SET due_at = 0 WHERE completed = false');
+      await runPlanningNotifications();
+    };
+    const setAlertFlags = async (enabled: boolean) => {
+      for (const flag of ['notifications_in_app', 'planning_notifications']) await db.setFeatureFlag(flag, enabled, null);
+      clearFeatureFlagCacheForTesting();
+    };
+    let casey: Account, drew: Account, author: Account, tripId = '';
+    const post = (audience: string) => request(app).post(`/api/trips/${tripId}/blog/items`).set(auth(author))
+      .send({ kindKey: 'core.text', dayDate: '2027-05-02', body: 'A new note', audience }).expect(201);
+
+    beforeEach(async () => {
+      await setAlertFlags(true);
+      [author, casey, drew] = await Promise.all([person('Ada', '1980-01-01'), person('Cas', '1981-01-01'), person('Drew', '1982-01-01')]);
+      const trip = await request(app).post('/api/trips/wizard').set(auth(author)).send({ name: 'Autumn in Japan', startDate: '2027-05-02', endDate: '2027-05-05', participants: [] }).expect(201);
+      tripId = trip.body.trip?.id ?? trip.body.id;
+      await request(app).get(`/api/trips/${tripId}/blog`).set(auth(author)).expect(200);
+      await post('public');
+      await request(app).post(`/api/trips/${tripId}/blog/publication/request`).set(auth(author)).expect(201);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await clearWork();
+      await follow(casey, author.handle).expect(201);
+      await follow(drew, author.handle).expect(201);
+    });
+    afterAll(async () => { await clearWork(); await setAlertFlags(false); });
+
+    it('tells a person about a new follower once, even after unfollowing and following again', async () => {
+      const [first, second] = await inbox(author, 'new_follower');
+      expect([first.body, second.body].sort().map((body) => body.split(' now ')[0])).toEqual(['Cas R.', 'Drew R.']);
+      expect(JSON.stringify([first, second])).not.toContain(casey.email);
+      await request(app).delete(`/api/account/blog-follows/${author.handle}`).set(auth(casey)).expect(204);
+      await follow(casey, author.handle).expect(201);
+      expect(await inbox(author, 'new_follower')).toHaveLength(2);
+      expect((await request(app).get('/api/notifications').set(auth(author)).expect(200)).body.unreadCount).toBe(2);
+      expect((await request(app).get(`/api/notifications/${first.id}/open`).set(auth(author)).expect(200)).body).toEqual({ tripId: null, page: 'account-privacy' });
+    });
+
+    it('is off until chosen, and can only be set for someone you follow', async () => {
+      expect((await profile(author.handle, casey).expect(200)).body.viewer.postAlerts).toBe(false);
+      await setAlerts(casey, author.handle, 'yes').expect(400);
+      await setAlerts(casey, author.handle, true).expect(200, { postAlerts: true });
+      expect((await profile(author.handle, casey).expect(200)).body.viewer.postAlerts).toBe(true);
+      expect((await request(app).get('/api/account/blog-follows').set(auth(casey)).expect(200)).body.following[0].postAlerts).toBe(true);
+      await setAlerts(viewer, author.handle, true).expect(409);
+      await setAlertFlags(false);
+      await setAlerts(casey, author.handle, true).expect(404);
+      expect((await profile(author.handle, casey).expect(200)).body.viewer.postAlerts).toBeNull();
+    });
+
+    it('sends one alert a day for public posts, only to followers who asked, and opens the public page', async () => {
+      await setAlerts(casey, author.handle, true).expect(200);
+      await post('travelers');
+      await post('followers');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await jobs()).toBe(0);
+      await post('public');
+      await queued(1);
+      await deliver();
+      const [alert, ...others] = await inbox(casey, 'person_posted');
+      expect(others).toEqual([]);
+      expect(alert).toMatchObject({ title: 'Ada R. posted' });
+      expect(alert.body).toContain('Autumn in Japan');
+      expect(await inbox(drew, 'person_posted')).toEqual([]);
+
+      const alias = await canonicalAlias(tripId);
+      const open = () => request(app).get(`/api/notifications/${alert.id}/open`).set(auth(casey));
+      expect((await open().expect(200)).body).toEqual({ tripId: null, page: 'public_blog', publicPath: `/${alias!.usernameSlug}/${alias!.tripSlug}?day=2027-05-02` });
+
+      await clearWork();
+      await post('public');
+      await queued(1);
+      await deliver();
+      expect(await inbox(casey, 'person_posted')).toHaveLength(1);
+
+      // Once blocked, the old alert no longer opens.
+      await request(app).post('/api/safety/blocks').set(auth(author)).send({ handle: casey.handle }).expect(201);
+      clearUserBlockCacheForTesting();
+      expect((await open()).status).toBeGreaterThanOrEqual(403);
+    });
+
+    it('rechecks before sending: post removed, or blog made private', async () => {
+      await setAlerts(casey, author.handle, true).expect(200);
+      const item = await post('public');
+      await queued(1);
+      await request(app).delete(`/api/trips/${tripId}/blog/items/${item.body.item?.id ?? item.body.id}`).set(auth(author));
+      // The setup's own public post is recent too, so remove it as well.
+      const left = isFirebase() ? (await docs('blog_items', [['tripId', tripId]])).map((row) => row._id)
+        : (await sql<{ id: string }>('SELECT i.id FROM blog_items i JOIN blog_days d ON d.id = i.blog_day_id WHERE d.trip_id = $1', [tripId])).rows.map((row) => row.id);
+      for (const id of left) await request(app).delete(`/api/trips/${tripId}/blog/items/${id}`).set(auth(author));
+      await deliver();
+      expect(await inbox(casey, 'person_posted')).toEqual([]);
+
+      await clearWork();
+      await post('public');
+      await queued(1);
+      await changeBlogPrivacy(tripId, author.userId, { optOut: true });
+      await deliver();
+      expect(await inbox(casey, 'person_posted')).toEqual([]);
+
+      // Going public again tells people about the posts already there.
+      await clearWork();
+      await changeBlogPrivacy(tripId, author.userId, { optOut: false });
+      await queued(1);
+      await deliver();
+      expect((await inbox(casey, 'person_posted')).map((row) => row.title)).toEqual(['Ada R. has a new public trip blog']);
+    });
   });
 
   it('lists the travellers on a public trip blog, each with a follow state', async () => {

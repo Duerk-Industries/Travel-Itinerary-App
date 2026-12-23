@@ -229,6 +229,16 @@ People under 16 can't have a profile page or be blog-followed, and their content
   - `trip_blogs.publicTravelerIds` and `lastPublicPostAt` move to step 5: the profile reads a bounded number of the person's own trips instead, and rechecks each candidate before showing it. The feed, which reads many people's trips, needs the stored fields.
 - **Flag:** `blog_following` is fail-closed and ships off. See [feature activation](operations/feature-activation.md).
 
+#### Alerts and blocking followers (added December 2026)
+
+- **New follower:** following someone sends them one `new_follower` update (inbox on, mobile alerts and email off by default). It is sent once per pair of people, so unfollowing and following again sends nothing. It opens Account → Privacy.
+- **New posts:** **Notify me about new posts** on a followed person's profile and in the Following list. It is off for every new follow. `PATCH /api/account/blog-follows/:handle { postAlerts }` stores it on the follow (`blog_follows.postAlerts`; Postgres migration `20270101_blog_follow_post_alerts.sql`). No Firestore index is needed.
+  - A new public post queues one job per trip, day and ten-minute window (`postAlertQueue.ts`), sent 5 to 15 minutes later by the notification scheduler (`postAlertService.ts`), 25 followers a run. A blog that becomes public queues one too.
+  - A follower gets at most one `person_posted` update per person per UTC day. Posts for travelers, Trip Followers or a list never send one, nor do Stories, itinerary text the app copied in, or changing who can see an old post.
+  - Before sending and again before opening, the server checks that the blog is public, the person is still on the trip, the follow still exists and neither has blocked the other. The update carries no trip access and opens the public page.
+  - It needs `notifications_in_app` and `planning_notifications`; without them the choice is hidden.
+- **Blocking a follower:** **Block**, with a confirmation, beside **Remove** in the Blog followers list and in Share Trip → Current followers. It is hidden while `user_blocking` is off. A person can also block a follower who has no profile (under 16, or age unknown).
+
 ---
 
 ## Step 4: Named audiences
@@ -344,7 +354,7 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
 
 ### Notifications
 
-- Optional digest: "3 new days from trips you follow." It uses the existing `digestTiming` preference and is off by default.
+- Optional digest: "3 new days from trips and people you follow." It uses the existing `digestTiming` preference and is off by default.
 
 ### Flags and cost
 

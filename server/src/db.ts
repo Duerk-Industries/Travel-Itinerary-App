@@ -372,6 +372,12 @@ export const countBlogFollowing = async (...args: Parameters<ReturnType<typeof a
   adapter().countBlogFollowing(...args);
 export const listBlogFollowing = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowing']>) =>
   adapter().listBlogFollowing(...args);
+export const getBlogFollow = async (...args: Parameters<ReturnType<typeof adapter>['getBlogFollow']>) =>
+  adapter().getBlogFollow(...args);
+export const setBlogFollowPostAlerts = async (...args: Parameters<ReturnType<typeof adapter>['setBlogFollowPostAlerts']>) =>
+  adapter().setBlogFollowPostAlerts(...args);
+export const listPostAlertFollowerIds = async (...args: Parameters<ReturnType<typeof adapter>['listPostAlertFollowerIds']>) =>
+  adapter().listPostAlertFollowerIds(...args);
 export const listBlogFollowers = async (...args: Parameters<ReturnType<typeof adapter>['listBlogFollowers']>) =>
   adapter().listBlogFollowers(...args);
 export const listAudienceLists = async (...args: Parameters<ReturnType<typeof adapter>['listAudienceLists']>) =>

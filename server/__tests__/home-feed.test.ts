@@ -299,7 +299,7 @@ describe('home feed', () => {
       await runPlanningNotifications();
       const mine = (await notificationRepository().listNotifications(follower.userId, { limit: 50 })).filter((row) => row.category === 'feed_digest');
       expect(mine).toHaveLength(1);
-      expect(mine[0].body).toBe('2 new days from trips you follow.');
+      expect(mine[0].body).toBe('2 new days from trips and people you follow.');
       const open = (await request(app).get(`/api/notifications/${mine[0].id}/open`).set(auth(follower)).expect(200)).body;
       expect(open).toMatchObject({ page: 'feed', tripId: null });
     });

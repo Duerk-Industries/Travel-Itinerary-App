@@ -109,6 +109,22 @@ describe('PublicProfilePage', () => {
     } finally { session.mockRestore(); }
   });
 
+  it('offers new-post alerts once you follow', async () => {
+    const session = jest.spyOn(require('../utils/session'), 'loadSession').mockReturnValue({ token: 't' });
+    let following = false;
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') following = true;
+      return json({ handle: 'alex', displayName: 'Alex R.', trips: [], viewer: { signedIn: true, isSelf: false, following, postAlerts: following ? false : null } });
+    }) as typeof fetch;
+    try {
+      const view = render(<PublicProfilePage handle="alex" backendUrlOverride="http://api.test" />);
+      const button = await view.findByTestId('public-profile-follow');
+      expect(view.queryByTestId('public-profile-post-alerts')).not.toBeOnTheScreen();
+      await act(async () => { fireEvent.press(button); });
+      expect(await view.findByTestId('public-profile-post-alerts')).toBeTruthy();
+    } finally { session.mockRestore(); }
+  });
+
   it('says when a profile is not available', async () => {
     (global as any).fetch = jest.fn(() => json({ error: 'Profile not found' }, 404));
     const view = render(<PublicProfilePage handle="nobody" backendUrlOverride="http://api.test" />);
@@ -141,5 +157,54 @@ describe('BlogFollowsSection', () => {
     await act(async () => { fireEvent.press(view.getByTestId('blog-follower-lee-remove')); });
     expect(fetchMock).toHaveBeenCalledWith('http://api.test/api/account/blog-followers/lee', expect.objectContaining({ method: 'DELETE' }));
     expect(view.getByTestId('blog-followers-empty')).toBeTruthy();
+  });
+
+  const listsFetch = (blocking: boolean, blockStatus = 201) => jest.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith('/safety/capabilities')) return json({ blocking, reporting: true });
+    if (url.endsWith('/safety/blocks')) return json(blockStatus === 201 ? { blocked: true } : { error: 'Try again later' }, blockStatus);
+    if (init?.method === 'PATCH') return json({ postAlerts: JSON.parse(String(init.body)).postAlerts });
+    if (url.endsWith('/blog-follows')) return json({ following: [{ handle: 'sam', displayName: 'Sam K.', since: '2026-12-01', postAlerts: false }, { handle: 'lee', displayName: 'Lee P.', since: '2026-12-01', postAlerts: null }] });
+    return json({ followers: [{ handle: 'lee', displayName: 'Lee P.', since: '2026-12-02' }] });
+  });
+  const mount = () => render(<BlogFollowsSection backendUrl="http://api.test" headers={{}} styles={styles} theme={theme} />);
+
+  it('blocks a follower after confirming, and drops them from both lists', async () => {
+    const fetchMock = listsFetch(true);
+    (global as any).fetch = fetchMock;
+    const view = mount();
+    fireEvent.press(await view.findByTestId('blog-follower-lee-block'));
+    expect(view.getByText('Block Lee P.?')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('http://api.test/api/safety/blocks', expect.anything());
+    await act(async () => { fireEvent.press(view.getAllByText('Block').pop()!); });
+    expect(fetchMock).toHaveBeenCalledWith('http://api.test/api/safety/blocks', expect.objectContaining({ method: 'POST', body: JSON.stringify({ handle: 'lee' }) }));
+    expect(view.getByTestId('blog-followers-empty')).toBeTruthy();
+    expect(view.queryByTestId('blog-following-lee')).not.toBeOnTheScreen();
+    expect(view.getByTestId('blog-following-sam')).toBeTruthy();
+  });
+
+  it('keeps the follower when the block fails, and hides Block while blocking is off', async () => {
+    (global as any).fetch = listsFetch(true, 429);
+    const view = mount();
+    fireEvent.press(await view.findByTestId('blog-follower-lee-block'));
+    await act(async () => { fireEvent.press(view.getAllByText('Block').pop()!); });
+    expect(view.getByText('Try again later')).toBeTruthy();
+    expect(view.getByTestId('blog-follower-lee')).toBeTruthy();
+    view.unmount();
+    (global as any).fetch = listsFetch(false);
+    const off = mount();
+    expect(await off.findByTestId('blog-follower-lee')).toBeTruthy();
+    expect(off.queryByTestId('blog-follower-lee-block')).not.toBeOnTheScreen();
+  });
+
+  it('turns new-post alerts on for one person, and offers them only where they work', async () => {
+    const fetchMock = listsFetch(true);
+    (global as any).fetch = fetchMock;
+    const view = mount();
+    const toggle = await view.findByTestId('blog-following-sam-alerts');
+    expect(toggle.props.accessibilityState).toMatchObject({ checked: false });
+    expect(view.queryByTestId('blog-following-lee-alerts')).not.toBeOnTheScreen();
+    await act(async () => { fireEvent.press(toggle); });
+    expect(fetchMock).toHaveBeenCalledWith('http://api.test/api/account/blog-follows/sam', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ postAlerts: true }) }));
+    expect(view.getByTestId('blog-following-sam-alerts').props.accessibilityState).toMatchObject({ checked: true });
   });
 });

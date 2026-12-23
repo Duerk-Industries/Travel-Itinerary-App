@@ -6213,8 +6213,31 @@ export const countBlogFollowing = async (followerUserId: string): Promise<number
 };
 
 const blogFollowFromDoc = (data: any): BlogFollow => ({
-  followerUserId: String(data.followerUserId), followedUserId: String(data.followedUserId), createdAt: String(data.createdAt ?? ''),
+  followerUserId: String(data.followerUserId), followedUserId: String(data.followedUserId), createdAt: String(data.createdAt ?? ''), postAlerts: data.postAlerts === true,
 });
+
+export const getBlogFollow = async (followerUserId: string, followedUserId: string): Promise<BlogFollow | null> => {
+  const snap = await blogFollowRef(followerUserId, followedUserId).get();
+  return snap.exists ? blogFollowFromDoc(snap.data()) : null;
+};
+
+/** False when the person is not followed. */
+export const setBlogFollowPostAlerts = async (followerUserId: string, followedUserId: string, postAlerts: boolean): Promise<boolean> => {
+  const ref = blogFollowRef(followerUserId, followedUserId);
+  return getDb().runTransaction(async (tx) => {
+    if (!(await tx.get(ref)).exists) return false;
+    tx.update(ref, { postAlerts });
+    return true;
+  });
+};
+
+/** Followers who want alerts about this person, a page at a time. Equality filters ordered by id need no composite index. */
+export const listPostAlertFollowerIds = async (followedUserId: string, afterFollowerId: string, limit: number): Promise<string[]> => {
+  let query = getDb().collection('blog_follows').where('followedUserId', '==', followedUserId).where('postAlerts', '==', true)
+    .orderBy('__name__').limit(limit);
+  if (afterFollowerId) query = query.startAfter(`${afterFollowerId}_${followedUserId}`);
+  return (await query.get()).docs.map((doc) => String(doc.data().followerUserId));
+};
 
 /** People this user blog-follows, newest first. Index: blog_follows (followerUserId, createdAt desc). */
 export const listBlogFollowing = async (followerUserId: string, limit: number): Promise<BlogFollow[]> => {

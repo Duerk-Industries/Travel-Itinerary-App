@@ -13,9 +13,9 @@ import { registerForPushNotificationsAsync } from '../utils/pushNotifications';
 import { useAccountScopeKey } from '../hooks/useAccountScopeKey';
 
 type InboxRow = Pick<Notification, 'id' | 'category' | 'title' | 'body' | 'createdAt' | 'readAt'>;
-const LABELS: Record<string, string> = { import_result: 'Imported bookings', cancellation_deadline: 'Cancellation deadlines', ai_finished: 'Itinerary ready', trip_digest: 'Daily summary', feed_digest: 'New days from trips you follow', activity_recap: 'Activity recap', blog_photos_added: 'New trip photos', blog_comment: 'Comments on your photos and posts', blog_visibility: 'Blog going public', itinerary_draft_shared: 'Itinerary drafts shared', itinerary_draft_applied: 'Itinerary drafts applied', itinerary_draft_revised: 'Itinerary draft revisions (in app only)' };
+const LABELS: Record<string, string> = { import_result: 'Imported bookings', cancellation_deadline: 'Cancellation deadlines', ai_finished: 'Itinerary ready', trip_digest: 'Daily summary', feed_digest: 'Daily summary of trips and people you follow', new_follower: 'New blog followers', person_posted: 'New posts from people you chose', activity_recap: 'Activity recap', blog_photos_added: 'New trip photos', blog_comment: 'Comments on your photos and posts', blog_visibility: 'Blog going public', itinerary_draft_shared: 'Itinerary drafts shared', itinerary_draft_applied: 'Itinerary drafts applied', itinerary_draft_revised: 'Itinerary draft revisions (in app only)' };
 type Props = {
-  backendUrl: string; token: string; openNotificationId?: string | null; onOpenHandled?: () => void; onOpen: (target: { tripId: string | null; page: 'ingest' | 'blog' | 'overview' | 'feed'; activityId?: string; openChat?: boolean; draftId?: string | null; blogPhoto?: BlogPhotoFocus }) => void;
+  backendUrl: string; token: string; openNotificationId?: string | null; onOpenHandled?: () => void; onOpen: (target: { tripId: string | null; page: 'ingest' | 'blog' | 'overview' | 'feed' | 'account-privacy' | 'public_blog'; publicPath?: string; activityId?: string; openChat?: boolean; draftId?: string | null; blogPhoto?: BlogPhotoFocus }) => void;
 };
 function Inbox({ backendUrl, token, onOpen, openNotificationId, onOpenHandled }: Props) {
   const _styleTheme = useStyleTheme();

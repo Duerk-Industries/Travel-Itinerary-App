@@ -72,6 +72,29 @@ describe('ShareTripModal', () => {
     }
   });
 
+  it('blocks a trip follower after confirming, only while blocking is on', async () => {
+    const mount = (blocking: boolean) => {
+      const send = jest.fn(async (url: string, _init?: any) => {
+        const body = url.endsWith('/safety/capabilities') ? { blocking } : url.endsWith('/share/followers')
+          ? { followers: [{ userId: 'u9', firstName: 'Lee', lastName: 'Park' }] } : { followCode: 'ABC123', invites: [], blocked: true };
+        return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as any;
+      });
+      (global as any).fetch = send;
+      return { send, view: render(<ShareTripModal visible backendUrl="http://localhost" headers={{ Authorization: 'Bearer test' }} trip={{ id: 't1', name: 'Share Trip' }} styles={styles} onClose={jest.fn()} />) };
+    };
+    const on = mount(true);
+    fireEvent.press(await on.view.findByTestId('trip-follower-block-u9'));
+    expect(on.view.getByText('Block Lee Park?')).toBeTruthy();
+    fireEvent.press(on.view.getAllByText('Block').pop()!);
+    expect(await on.view.findByText('No current followers.')).toBeTruthy();
+    expect(on.send).toHaveBeenCalledWith('http://localhost/api/safety/blocks', expect.objectContaining({ method: 'POST', body: JSON.stringify({ userId: 'u9' }) }));
+    on.view.unmount();
+    const off = mount(false);
+    expect(await off.view.findByText('Lee Park')).toBeTruthy();
+    await waitFor(() => expect(off.send).toHaveBeenCalledWith('http://localhost/api/safety/capabilities', expect.anything()));
+    expect(off.view.queryByTestId('trip-follower-block-u9')).not.toBeOnTheScreen();
+  });
+
   describe('invite role', () => {
     const invitePosts = (fetchMock: jest.Mock) => fetchMock.mock.calls
       .filter(([url, init]) => String(url).endsWith('/share/invites') && init?.method === 'POST')

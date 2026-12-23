@@ -260,7 +260,7 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
-      - run: node node_modules/@playwright/test/cli.js test app/e2e/home-feed.test.ts app/e2e/stories.test.ts app/e2e/blog-photo-engagement.test.ts --workers=1 --reporter=list
+      - run: node node_modules/@playwright/test/cli.js test app/e2e/blog-followers.test.ts app/e2e/home-feed.test.ts app/e2e/stories.test.ts app/e2e/blog-photo-engagement.test.ts --workers=1 --reporter=list
         env:
-          STARTUP_FORCE_ENABLE_FEATURE_FLAGS: user_blocking,content_reports,blog_following,blog_audience_lists,home_feed,trip_stories,trip_blog,trip_blog_photo_uploads,trip_blog_public_sharing,trip_blog_social_layer,trip_blog_comments,trip_blog_reactions,trip_blog_mentions
+          STARTUP_FORCE_ENABLE_FEATURE_FLAGS: notifications_in_app,planning_notifications,user_blocking,content_reports,blog_following,blog_audience_lists,home_feed,trip_stories,trip_blog,trip_blog_photo_uploads,trip_blog_public_sharing,trip_blog_social_layer,trip_blog_comments,trip_blog_reactions,trip_blog_mentions
           REQUIRE_SOCIAL_E2E: '1'

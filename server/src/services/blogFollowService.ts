@@ -9,6 +9,7 @@ import {
   createBlogFollow,
   deleteBlogFollow,
   findUserByIdentifier,
+  getBlogFollow,
   getUserAgeVerificationRecord,
   getUserById,
   getWebUserProfile,
@@ -17,12 +18,15 @@ import {
   listBlogFollowing,
   listTrips,
   loadBlogVisibilityContext,
+  setBlogFollowPostAlerts,
 } from '../db';
 import { evaluateBlogVisibility } from './blogVisibilityService';
 import { blogRepository } from '../blog/repository';
 import { getApiCacheSetting } from '../config/apiLimits';
 import { isFeatureEnabled } from './entitlementService';
 import { reserveBlogFollowRateLimit } from './httpRateLimitService';
+import { notify } from './notificationService';
+import { arePostAlertsAvailable } from './postAlertQueue';
 import { getBlockedUserIds, isBlockedBetween } from './userBlockService';
 import { logError } from '../logger';
 
@@ -107,8 +111,10 @@ const findPerson = async (rawHandle: string, { requireAge = true } = {}): Promis
 /** Resolve a public handle for a safety action without exposing account ids to clients. */
 export const profileTargetId = async (viewerId: string, handle: string): Promise<string | null> => {
   if (!(await isBlogFollowingEnabled())) return null;
-  const person = await findPerson(handle);
+  const person = await findPerson(handle, { requireAge: false });
   if (!person || await isBlockedBetween(viewerId, person.userId)) return null;
+  // Someone with no profile (under 16, or age unknown) can still be blocked by a person they follow.
+  if (!(await isOldEnough(person.userId)) && !(await isBlogFollowing(person.userId, viewerId))) return null;
   return person.userId;
 };
 
@@ -163,7 +169,8 @@ const buildProfile = async (userId: string, handle: string): Promise<PublicProfi
   return { handle, displayName: await publicNameFor(userId, handle), trips: tiles };
 };
 
-export type ProfileView = PublicProfile & { viewer: { signedIn: boolean; isSelf: boolean; following: boolean } };
+/** `postAlerts` is null when it can't be used: not following, or alerts are switched off. */
+export type ProfileView = PublicProfile & { viewer: { signedIn: boolean; isSelf: boolean; following: boolean; postAlerts: boolean | null } };
 
 /** The public profile. Everyone gets the same grid; a signed-in person blocked either way gets 404. */
 export const getPublicProfile = async (rawHandle: string, viewerUserId: string | null): Promise<ProfileView> => {
@@ -175,27 +182,49 @@ export const getPublicProfile = async (rawHandle: string, viewerUserId: string |
   }
   const profile = await buildProfile(person.userId, person.handle);
   const isSelf = viewerUserId === person.userId;
-  const following = Boolean(viewerUserId && !isSelf && await isBlogFollowing(viewerUserId, person.userId));
-  return { ...profile, viewer: { signedIn: Boolean(viewerUserId), isSelf, following } };
+  const follow = viewerUserId && !isSelf ? await getBlogFollow(viewerUserId, person.userId) : null;
+  const postAlerts = follow && await arePostAlertsAvailable() ? follow.postAlerts : null;
+  return { ...profile, viewer: { signedIn: Boolean(viewerUserId), isSelf, following: Boolean(follow), postAlerts } };
 };
 
 // ---- Following ------------------------------------------------------------------------------
 
-export const followPerson = async (viewerUserId: string, rawHandle: string): Promise<{ following: true; handle: string }> => {
+export const followPerson = async (viewerUserId: string, rawHandle: string): Promise<{ following: true; handle: string; postAlerts: boolean | null }> => {
   await assertEnabled();
   const person = await findPerson(rawHandle);
   if (!person) throw new BlogFollowError('Profile not found', 404);
   if (person.userId === viewerUserId) throw new BlogFollowError('You can\'t follow yourself', 400);
   // A block either way looks the same as a profile that doesn't exist.
   if (await isBlockedBetween(viewerUserId, person.userId)) throw new BlogFollowError('Profile not found', 404);
-  if (await isBlogFollowing(viewerUserId, person.userId)) return { following: true, handle: person.handle };
+  const alertsAvailable = await arePostAlertsAvailable();
+  const existing = await getBlogFollow(viewerUserId, person.userId);
+  if (existing) return { following: true, handle: person.handle, postAlerts: alertsAvailable ? existing.postAlerts : null };
   const max = setting('maxFollowingPerUser', 300);
   if (await countBlogFollowing(viewerUserId) >= max) {
     throw new BlogFollowError(`You can follow up to ${max} people. Unfollow someone to follow someone new.`, 409, 'FOLLOW_LIMIT_REACHED');
   }
   await reserveBlogFollowRateLimit(viewerUserId);
-  await createBlogFollow(viewerUserId, person.userId);
-  return { following: true, handle: person.handle };
+  if (await createBlogFollow(viewerUserId, person.userId)) {
+    // Once per pair of people, so following again and again can't be used to pester someone.
+    await notify({
+      userIds: [person.userId], category: 'new_follower', actorUserId: viewerUserId,
+      title: 'You have a new blog follower',
+      body: `${await publicNameFor(viewerUserId, 'Someone')} now follows your public trip blogs. You can remove or block followers in Account → Privacy.`,
+      dedupeKey: `new_follower:${viewerUserId}:${person.userId}`,
+    });
+  }
+  return { following: true, handle: person.handle, postAlerts: alertsAvailable ? false : null };
+};
+
+/** "Notify me about new posts" for one person I follow. */
+export const setPostAlerts = async (viewerUserId: string, rawHandle: string, postAlerts: boolean): Promise<{ postAlerts: boolean }> => {
+  await assertEnabled();
+  if (!(await arePostAlertsAvailable())) throw new BlogFollowError('Post alerts are not available', 404, 'FEATURE_DISABLED');
+  const person = await findPerson(rawHandle, { requireAge: false });
+  if (!person) throw new BlogFollowError('Profile not found', 404);
+  await reserveBlogFollowRateLimit(viewerUserId);
+  if (!(await setBlogFollowPostAlerts(viewerUserId, person.userId, postAlerts))) throw new BlogFollowError('Follow this person first', 409, 'NOT_FOLLOWING');
+  return { postAlerts };
 };
 
 export const unfollowPerson = async (viewerUserId: string, rawHandle: string): Promise<void> => {
@@ -214,13 +243,13 @@ export const removeBlogFollower = async (viewerUserId: string, rawHandle: string
   await deleteBlogFollow(person.userId, viewerUserId);
 };
 
-export type FollowListEntry = PersonSummary & { since: string };
+export type FollowListEntry = PersonSummary & { since: string; postAlerts?: boolean | null };
 
-const toEntries = async (rows: Array<{ userId: string; since: string }>, viewerUserId: string): Promise<FollowListEntry[]> => {
+const toEntries = async (rows: Array<{ userId: string; since: string; postAlerts?: boolean | null }>, viewerUserId: string): Promise<FollowListEntry[]> => {
   const blocked = await getBlockedUserIds(viewerUserId);
   const entries = await Promise.all(rows.filter((row) => !blocked.has(row.userId)).map(async (row) => {
     const summary = await summaryFor(row.userId);
-    return summary ? { ...summary, since: row.since } : null;
+    return summary ? { ...summary, since: row.since, ...(row.postAlerts === undefined ? {} : { postAlerts: row.postAlerts }) } : null;
   }));
   return entries.filter((entry): entry is FollowListEntry => Boolean(entry));
 };
@@ -228,7 +257,8 @@ const toEntries = async (rows: Array<{ userId: string; since: string }>, viewerU
 export const listPeopleIFollow = async (viewerUserId: string): Promise<FollowListEntry[]> => {
   await assertEnabled();
   const rows = await listBlogFollowing(viewerUserId, setting('followListPageSize', 500));
-  return toEntries(rows.map((row) => ({ userId: row.followedUserId, since: row.createdAt })), viewerUserId);
+  const alertsAvailable = await arePostAlertsAvailable();
+  return toEntries(rows.map((row) => ({ userId: row.followedUserId, since: row.createdAt, postAlerts: alertsAvailable ? row.postAlerts : null })), viewerUserId);
 };
 
 export const listMyBlogFollowers = async (viewerUserId: string): Promise<FollowListEntry[]> => {

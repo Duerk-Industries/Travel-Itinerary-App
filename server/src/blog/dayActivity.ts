@@ -5,6 +5,7 @@
 // date can misplace a day but never show something to the wrong person.
 import { getCurrentDbProvider } from '../db';
 import { logError } from '../logger';
+import { queuePostAlert } from '../services/postAlertQueue';
 import * as firebase from './homeFeedFirebase';
 import * as postgres from './homeFeedPostgres';
 import type { DayActivity, DayEntry } from './homeFeedTypes';
@@ -29,11 +30,16 @@ const quietly = async (work: () => Promise<unknown>): Promise<void> => {
 };
 
 export const noteTextAdded = (item: { tripId: string; localDate: string; audience: string; createdAt: string }): Promise<void> =>
-  quietly(() => recomputeDayActivity(item.tripId, item.localDate));
+  quietly(async () => {
+    await recomputeDayActivity(item.tripId, item.localDate);
+    if (item.audience === 'public') await queuePostAlert(item.tripId, item.localDate);
+  });
 
 export const noteMediaAdded = (itemId: string, _at?: string): Promise<void> => quietly(async () => {
   const day = await homeFeedRepository().getItemDay(itemId);
-  if (day) await recomputeDayActivity(day.tripId, day.localDate);
+  if (!day) return;
+  await recomputeDayActivity(day.tripId, day.localDate);
+  if (day.audience === 'public') await queuePostAlert(day.tripId, day.localDate);
 });
 
 /** Items are soft-deleted, so the day can still be looked up after a delete. */
