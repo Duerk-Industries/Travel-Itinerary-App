@@ -183,7 +183,7 @@ export const screenFetch = async (input: RequestInfo | URL, options: ScreenFetch
       return typeof error.response.clone === 'function' ? error.response.clone() : error.response;
     }
     // A write since this read started makes the saved copy pre-write data; don't offer it as a fallback.
-    if (saved != null && savedNow() != null && policy.cachedView && (!(error instanceof HttpResult) || error.response.status >= 500)) {
+    if (saved != null && savedNow() != null && policy.cachedView && (!(error instanceof HttpResult) || error.response.status === 429 || error.response.status >= 500)) {
       return asResponse(copy(saved), true);
     }
     if (error instanceof HttpResult) return typeof error.response.clone === 'function' ? error.response.clone() : error.response;

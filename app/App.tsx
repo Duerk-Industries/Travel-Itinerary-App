@@ -183,9 +183,12 @@ import { toWebStyle } from './utils/webStyle';
 import { resolveBackendUrl as resolveConfiguredBackendUrl } from './utils/backendUrl';
 import { buildWebOAuthRedirectUrl } from './utils/oauthRedirect';
 import { installPermissionDeniedInterceptor } from './utils/permissionDeniedInterceptor';
+import { installBusyServerRetry } from './utils/busyServerRetry';
 
 // Installed once at module load so every fetch in the app — regardless of
 // which tab/hook issues it — surfaces a permission-denied modal on a 403.
+// Requests the hosting turned away are sent again first, so nothing above it sees them.
+installBusyServerRetry();
 installPermissionDeniedInterceptor();
 import { type AsyncItineraryTracker, useAsyncItineraryPolling } from './hooks/useAsyncItineraryPolling';
 import { useTripsData } from './hooks/useTripsData';

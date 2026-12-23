@@ -1,4 +1,5 @@
 import { Storage } from '@google-cloud/storage';
+import pLimit from 'p-limit';
 import { getEnvValue } from '../env';
 import { logError } from '../logger';
 
@@ -40,7 +41,12 @@ export const createBlogUploadUrl = async (objectKey: string, contentType: string
 // signing round trip. 20 minutes keeps at least 40 minutes of validity, well past the client's 45-minute refresh.
 const READ_URL_REUSE_MS = 20 * 60_000;
 const readUrlCache = new Map<string, { url: string; reuseUntil: number }>();
-export const clearBlogReadUrlCacheForTesting = (): void => { readUrlCache.clear(); };
+// Each signature is a network call. A trip with hundreds of photos used to start them all at once, which kept the
+// only instance too busy to accept other requests (Cloud Run then answers 429).
+const SIGNING_CONCURRENCY = 16;
+const signingLimit = pLimit(SIGNING_CONCURRENCY);
+const pendingReadUrls = new Map<string, Promise<string | null>>();
+export const clearBlogReadUrlCacheForTesting = (): void => { readUrlCache.clear(); pendingReadUrls.clear(); };
 
 /**
  * Signed GET URL for rendering a processed rendition. Returns null if signing fails, or (when verifyExists, the
@@ -54,9 +60,20 @@ export const createBlogReadUrl = async (objectKey: string, options: { verifyExis
   if (expires <= Date.now()) return null;
   const cached = readUrlCache.get(cacheKey);
   if (cached && cached.reuseUntil > Date.now()) return cached.url;
+  // Loads that overlap share one signature.
+  const pendingKey = `${options.verifyExists !== false}:${cacheKey}`;
+  const pending = pendingReadUrls.get(pendingKey);
+  if (pending) return pending;
+  const request = signingLimit(() => signReadUrl(objectKey, cacheKey, expires, options.verifyExists !== false))
+    .finally(() => { if (pendingReadUrls.get(pendingKey) === request) pendingReadUrls.delete(pendingKey); });
+  pendingReadUrls.set(pendingKey, request);
+  return request;
+};
+
+const signReadUrl = async (objectKey: string, cacheKey: string, expires: number, verifyExists: boolean): Promise<string | null> => {
   try {
     const file = getStorage().bucket(BUCKET_NAME).file(objectKey);
-    if (options.verifyExists !== false) {
+    if (verifyExists) {
       const [exists] = await file.exists();
       if (!exists) return null;
     }

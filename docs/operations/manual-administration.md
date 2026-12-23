@@ -79,3 +79,14 @@ Use Admin → Ingestion Ops to inspect stage outcomes, duplicates, retries and c
 ## Finish and hand off
 
 Record the operator, UTC time, environment, target, reason, before/after state, audit entry and observed result. Link any release or incident record. If follow-up remains, name the owner and next check rather than marking the operation complete. For a rollout use the [release evidence template](rollout-testing.md#release-evidence).
+
+## Many requests answered 429
+
+Two different things answer 429:
+
+- **Our own limits** reply with JSON (`{"error": ...}`). These are deliberate; see `server/config` for the limits.
+- **Cloud Run** replies with the plain text `Rate exceeded.` when its only instance is too busy to take a request. The request never reaches the API, so there is no API log line for it. The app retries these up to three times.
+
+To see the Cloud Run ones, filter the service's request log by `httpRequest.status=429` and look for "waiting too long for an available instance". Then look for `[blog] slow blog load` or other slow requests in the same seconds.
+
+Do not raise `--max-instances` above 1 to fix this: chat, presence and Socket.IO polling keep their state in one process. Reduce the work first; if it is still too busy, `--cpu 2` gives the one instance more room, at a higher cost.

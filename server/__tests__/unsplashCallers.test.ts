@@ -189,4 +189,20 @@ describe('unsplashCallers (dedupe + TTL cache)', () => {
     await expect(fetchUnsplashImageForItinerary('key', 'Tokyo')).resolves.toBeNull();
     expect(mockedSearch).toHaveBeenCalledTimes(1);
   });
+
+  it.each([403, 429])('pauses after Unsplash itself answers %i, without remembering "no photo"', async (status) => {
+    jest.useFakeTimers();
+    try {
+      clearUnsplashUrlCache();
+      mockedSearch.mockReset();
+      mockedSearch.mockRejectedValueOnce(Object.assign(new Error('refused'), { response: { status } }));
+      expect(await fetchUnsplashImageForLocation('key', 'Porto')).toBeNull();
+      expect(await fetchUnsplashImageForLocation('key', 'Lisbon')).toBeNull();
+      expect(mockedSearch).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(10 * 60 * 1000 + 1);
+      mockedSearch.mockResolvedValue({ results: [{ urls: { regular: 'https://images.example/porto.jpg' } }] } as any);
+      expect(await fetchUnsplashImageForLocation('key', 'Porto')).toBe('https://images.example/porto.jpg');
+    } finally { jest.useRealTimers(); }
+  });
 });

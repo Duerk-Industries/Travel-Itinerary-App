@@ -386,3 +386,14 @@ it('does not refetch the open packing list after a trip packing write, but does 
   await screenFetch('https://test.example/api/account/packing-list', { method: 'PUT', headers: auth, body: '{}' });
   expect(refetchedPacking()).toBe(true);
 });
+
+it('shows the saved copy when the server is too busy to answer', async () => {
+  session(); const network = global.fetch as jest.Mock;
+  const view = { headers: auth, onCached: jest.fn(), isCurrent: () => true };
+  network.mockResolvedValueOnce(json([{ id: 'x' }]));
+  await screenFetch(endpoint, view);
+  network.mockResolvedValue(new Response('Rate exceeded.', { status: 429 }));
+  const response = await screenFetch(endpoint, view);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual([{ id: 'x' }]);
+});

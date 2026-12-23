@@ -704,6 +704,8 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   const [confirmGenerate, setConfirmGenerate] = useState(false);
   const [pictureDay, setPictureDay] = useState<string | null>(null);
   const [dayImages, setDayImages] = useState<Record<string, string>>({});
+  // Which place each day's picture was last asked for, so re-renders don't ask again.
+  const requestedDayImagesRef = useRef(new Map<string, string>());
   const [blogDayImages, setBlogDayImages] = useState<Record<string, string>>({});
   const [dayWeather, setDayWeather] = useState<Record<string, OverviewWeather>>({});
   const weatherRequestKeyRef = useRef<string>('');
@@ -1488,6 +1490,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   }, [allDates, flights, lodgings, tours, carRentals, tripLocationLabel, trip?.destination]);
 
   useEffect(() => {
+    requestedDayImagesRef.current.clear();
     setDayImages({});
     setBlogDayImages({});
   }, [trip?.id]);
@@ -1697,7 +1700,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   }, [backendUrl, headers, dayCards, overviewStartDate, overviewEndDate, trip?.destination, trip?.id, tripLocationLabel, isUnscheduled]);
 
   useEffect(() => {
-    let active = true;
+    const requested = requestedDayImagesRef.current;
     const fetchImages = async () => {
       if (!dayCards.length) return;
       const missingCards = dayCards.filter((card) => /^\d{4}-\d{2}-\d{2}$/.test(card.date) && !blogDayImages[card.date] && !dayImages[card.date]);
@@ -1706,7 +1709,12 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
         date: card.date,
         dayIndex: dayCards.findIndex((candidate) => candidate.date === card.date) + 1,
         location: card.location || tripLocationLabel || trip?.destination || 'travel',
-      }));
+      })).filter((day) => requested.get(day.date) !== `${trip?.id}|${day.dayIndex}|${day.location}`);
+      if (!days.length) return;
+      const keys = new Map(days.map((day) => [day.date, `${trip?.id}|${day.dayIndex}|${day.location}`]));
+      keys.forEach((key, date) => requested.set(date, key));
+      const isLatest = (date: string) => requested.get(date) === keys.get(date);
+      const allowAnotherTry = () => keys.forEach((_key, date) => { if (isLatest(date)) requested.delete(date); });
       try {
         const res = await fetch(`${backendUrl}/api/itinerary/images/batch`, {
           method: 'POST',
@@ -1714,21 +1722,18 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
           body: JSON.stringify({ days }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !Array.isArray(data?.images)) return;
+        if (!res.ok || !Array.isArray(data?.images)) { allowAnotherTry(); return; }
         const next: Record<string, string> = {};
         data.images.forEach((entry: any) => {
-          if (entry?.date && entry?.url) next[String(entry.date)] = String(entry.url);
+          if (entry?.date && entry?.url && keys.has(String(entry.date)) && isLatest(String(entry.date))) next[String(entry.date)] = String(entry.url);
         });
-        if (active && Object.keys(next).length) setDayImages((prev) => ({ ...prev, ...next }));
+        if (Object.keys(next).length) setDayImages((prev) => ({ ...prev, ...next }));
       } catch {
-        return;
+        allowAnotherTry();
       }
     };
     fetchImages().catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [backendUrl, headers, blogDayImages, dayCards, tripLocationLabel, trip?.destination]);
+  }, [backendUrl, headers, blogDayImages, dayCards, tripLocationLabel, trip?.destination, trip?.id]);
 
   const monthOptions = useMemo(
     () =>

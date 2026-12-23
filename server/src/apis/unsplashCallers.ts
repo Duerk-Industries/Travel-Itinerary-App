@@ -94,6 +94,15 @@ const urlLookupCache = createTtlCache<string | null>({
 // into the normal placeholder path.
 const blockedCallerUntil = new Map<string, number>();
 const BLOCKED_CALLER_COOLDOWN_MS = 60 * 1000;
+// Unsplash itself answers 403 (or 429) once its hourly allowance is used; asking again sooner cannot work.
+const PROVIDER_REFUSED_COOLDOWN_MS = 10 * 60 * 1000;
+/** The search was not made, so it says nothing about whether the place has a photo. */
+class UnsplashPausedError extends Error {}
+
+const providerRefused = (error: unknown): boolean => {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  return status === 403 || status === 429;
+};
 
 const normalizeQuery = (query: string): string => String(query ?? '').trim().toLowerCase();
 
@@ -136,7 +145,12 @@ const fetchUnsplashImage = async (
         if (error instanceof ApiLimitExceededError && error.name === 'ApiLimitExceededError') {
           blockedCallerUntil.set(caller, Date.now() + BLOCKED_CALLER_COOLDOWN_MS);
           logInfo(`[unsplash] ${caller} is temporarily paused after reaching the provider limit`);
-          return null;
+          throw new UnsplashPausedError();
+        }
+        if (providerRefused(error)) {
+          blockedCallerUntil.set(caller, Date.now() + PROVIDER_REFUSED_COOLDOWN_MS);
+          logInfo(`[unsplash] ${caller} is paused for 10 minutes because Unsplash refused a search`);
+          throw new UnsplashPausedError();
         }
         throw error;
       }
@@ -153,6 +167,9 @@ const fetchUnsplashImage = async (
     // destination photo on every overview refresh.
     if (url === null) urlLookupCache.set(key, null, getNegativeUrlLookupTtlMs());
     return url;
+  }, (error) => {
+    if (error instanceof UnsplashPausedError) return null;
+    throw error;
   });
 };
 

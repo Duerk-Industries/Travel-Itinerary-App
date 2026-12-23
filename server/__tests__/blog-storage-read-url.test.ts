@@ -65,4 +65,19 @@ describe('createBlogReadUrl', () => {
     expect(await createBlogReadUrl('trip-blog/u/a/x.jpg', { verifyExists: false })).toBeNull();
     expect(await createBlogReadUrl('trip-blog/u/a/x.jpg', { verifyExists: false })).toBe('https://signed.example/object');
   });
+
+  it('signs a large trip a few at a time, and overlapping loads share the work', async () => {
+    let running = 0; let most = 0;
+    mockSign.mockImplementation(async () => {
+      most = Math.max(most, ++running);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      running -= 1;
+      return ['https://signed.example/object'];
+    });
+    const load = () => Promise.all(Array.from({ length: 200 }, (_, index) => createBlogReadUrl(`trip-blog/u/${index}/thumb.jpg`, { verifyExists: false })));
+    const [first, second] = await Promise.all([load(), load()]);
+    expect([...first, ...second].every(Boolean)).toBe(true);
+    expect(mockSign).toHaveBeenCalledTimes(200);
+    expect(most).toBeLessThanOrEqual(16);
+  });
 });
