@@ -81,7 +81,8 @@ router.post(`${base}/:date/post`, handle('WRITE', async (req, res) => {
 }));
 
 router.delete(`${base}/:date`, handle('WRITE', async (req, res) => {
-  await deleteAiDraft(userIdOf(req), req.params.tripId, req.params.date);
+  const body = z.object({ version: version.optional() }).parse(req.body ?? {});
+  await deleteAiDraft(userIdOf(req), req.params.tripId, req.params.date, body.version);
   res.status(204).end();
 }));
 

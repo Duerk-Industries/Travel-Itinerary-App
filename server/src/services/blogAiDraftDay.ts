@@ -98,7 +98,7 @@ export const dayObstacle = (localDate: string, input: { people: DraftPeople; con
   const { frame, today } = input.people;
   if ((frame.startDate && localDate < frame.startDate) || (frame.endDate && localDate > frame.endDate)) return 'OUTSIDE_TRIP';
   const photos = input.content.photos.filter((photo) => photo.localDate === localDate);
-  if (localDate > today || (localDate === today && !photos.length)) return 'NOT_OVER';
+  if (localDate > today || (localDate === today && !photos.some(photo => isUsablePhoto(photo, input.people)))) return 'NOT_OVER';
   if (!input.explicit && input.content.writtenDates.has(localDate)) return 'HAS_TEXT';
   return photos.some((photo) => isUsablePhoto(photo, input.people)) || completedDates(input.itinerary).includes(localDate) ? null : 'NOTHING_TO_USE';
 };
@@ -145,13 +145,18 @@ export interface PreparedDay {
   stopUploaderIds: Map<string, string[]>;
   /** A photo's date disagrees with the day it is on. */
   hasConflict: boolean;
+  usedPhotoIds: string[];
 }
 
-export const prepareDay = async (localDate: string, input: { people: DraftPeople; content: BlogDraftContent; itinerary: DraftItinerary; readerId: string }): Promise<PreparedDay> => {
+export const prepareDay = async (localDate: string, input: { people: DraftPeople; content: BlogDraftContent; itinerary: DraftItinerary; readerId: string; beforeLookup?: (photoIds: string[]) => Promise<void> }): Promise<PreparedDay> => {
   const { people, itinerary } = input;
   const photos = input.content.photos.filter((photo) => photo.localDate === localDate && isUsablePhoto(photo, people));
+  const conflictingDates = new Set(photos.filter((photo) => {
+    const captureDate = blogDateOnly(photo.capturedAt);
+    return captureDate !== null && captureDate !== localDate;
+  }).map((photo) => photo.id));
   const consentOf = (photo: DraftPhoto) => people.consents.get(photo.uploaderUserId)!;
-  const draftLocations = await getPhotoLocations(photos.filter((photo) => consentOf(photo).keepLocations).map((photo) => photo.id));
+  const draftLocations = await getPhotoLocations(photos.filter((photo) => !conflictingDates.has(photo.id) && consentOf(photo).keepLocations).map((photo) => photo.id));
   const locationOf = (photo: DraftPhoto) => draftLocations.get(photo.id) ?? (consentOf(photo).useSavedLocations ? photo.savedLocation : null);
 
   const members = await listGroupMembers(people.frame.groupId, input.readerId).catch(() => []);
@@ -167,14 +172,21 @@ export const prepareDay = async (localDate: string, input: { people: DraftPeople
     .filter((row) => row.date === localDate).map((row) => ({ ...row, name: safe(row.name, 140) })).filter((row) => row.name).slice(0, 25);
   const activities: DraftActivityFacts[] = onDay.map((row) => ({ id: row.id, name: row.name, status: row.status, kind: row.kind, timeOfDay: timeOfDay(hourOf(row.startTime)) }));
 
-  const facts = new Map(photos.map((photo) => [photo.id, { photoId: photo.id, caption: safe(photo.caption) || null, tags: photo.tags.map((tag) => safe(tag, 40)).filter(Boolean).slice(0, 12),
-    timeOfDay: timeOfDay(photoHour(photo)) }]));
-  const stops = await describeStops({
-    photos: photos.map((photo) => ({ id: photo.id, caption: facts.get(photo.id)!.caption, tags: facts.get(photo.id)!.tags, hour: photoHour(photo), location: locationOf(photo), mayLookUp: consentOf(photo).lookupPlaces })),
+  const facts = new Map(photos.map((photo) => {
+    const conflict = conflictingDates.has(photo.id);
+    return [photo.id, { photoId: photo.id, caption: conflict ? null : safe(photo.caption) || null,
+      tags: conflict ? [] : photo.tags.map((tag) => safe(tag, 40)).filter(Boolean).slice(0, 12),
+      timeOfDay: conflict ? timeOfDay(null) : timeOfDay(photoHour(photo)) }];
+  }));
+  const stops = (await describeStops({
+    photos: photos.filter((photo) => !conflictingDates.has(photo.id)).map((photo) => ({ id: photo.id, caption: facts.get(photo.id)!.caption, tags: facts.get(photo.id)!.tags, hour: photoHour(photo), location: locationOf(photo), mayLookUp: consentOf(photo).lookupPlaces })),
     activities: onDay.filter((row) => row.kind === 'activity').map((row): PlaceActivity => ({ id: row.id, name: row.name, completed: row.status === 'Completed', hour: hourOf(row.startTime), location: row.location })),
+    beforeLookup: input.beforeLookup,
     stays: itinerary.stays.flatMap((stay) => stay.location ?? []),
     hasUnplacedStay: itinerary.stays.some((stay) => !stay.location && (!stay.checkIn || stay.checkIn <= localDate) && (!stay.checkOut || stay.checkOut >= localDate)),
-  });
+  })).map(stop => ({ ...stop, confirmedName: safe(stop.confirmedName, 140) || null, candidates: [],
+    confirmedArticle: stop.confirmedArticle && safe(stop.confirmedArticle.title, 140) === stop.confirmedArticle.title
+      ? { ...stop.confirmedArticle, summary: safe(stop.confirmedArticle.summary, 700) } : null }));
 
   const atStop = new Set(stops.flatMap((stop) => stop.photoIds));
   const wanted = spreadPhotos([...stops.map((stop) => stop.photoIds), photos.filter((photo) => !atStop.has(photo.id)).map((photo) => photo.id)], draftSetting('maxPhotosPerDraft', 10));
@@ -186,9 +198,11 @@ export const prepareDay = async (localDate: string, input: { people: DraftPeople
   const shown = new Set(pictures.map((picture) => picture.photoId));
 
   return {
-    evidence: { localDate, destinations: people.frame.destinations, stops, activities, photos: photos.filter((photo) => shown.has(photo.id)).map((photo) => facts.get(photo.id)!), otherPhotoCount: photos.length - shown.size },
-    pictures, privateNames, photoIds: photos.map((photo) => photo.id), uploaderIds: [...new Set([...shown].map((id) => uploaderOf.get(id)!))],
+    evidence: { localDate, destinations: people.frame.destinations.map(place => safe(place, 140)).filter(Boolean), stops, activities, photos: photos.filter((photo) => shown.has(photo.id)).map((photo) => facts.get(photo.id)!), otherPhotoCount: photos.length - shown.size },
+    pictures, privateNames, photoIds: photos.map((photo) => photo.id),
+    uploaderIds: [...new Set([...shown, ...atStop].map((id) => uploaderOf.get(id)!))],
     stopUploaderIds: new Map(stops.map((stop) => [stop.id, [...new Set(stop.photoIds.map((id) => uploaderOf.get(id)!))]])),
-    hasConflict: photos.some((photo) => { const date = blogDateOnly(photo.capturedAt); return shown.has(photo.id) && date !== null && date !== localDate; }),
+    usedPhotoIds: [...new Set([...shown, ...atStop])],
+    hasConflict: pictures.some((picture) => conflictingDates.has(picture.photoId)),
   };
 };

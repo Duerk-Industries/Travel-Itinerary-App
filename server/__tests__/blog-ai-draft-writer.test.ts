@@ -15,10 +15,9 @@ const check = (body: string, stops: unknown[] = [], over: Partial<DayEvidence> =
 const problems = (work: () => unknown): string => { try { work(); } catch (error) { if (error instanceof DraftRejectedError) return error.problems.join(' '); throw error; } return ''; };
 
 describe('checking a draft', () => {
-  it('accepts supported text and marks a place known only from a picture', () => {
+  it('accepts supported text and rejects a location known only from proximity', () => {
     expect(check('We visited the Tile museum in Lisbon.').needsCheck).toBe(false);
-    const draft = check('We passed Belém Tower.', [{ stopId: 'stop1', sourceId: 'stop1s1', basis: 'photo' }]);
-    expect(draft).toMatchObject({ needsCheck: true, sources: [{ title: 'Belém Tower' }] });
+    expect(problems(() => check('We passed Belém Tower.', [{ stopId: 'stop1', sourceId: 'stop1s1', basis: 'photo' }]))).toContain('only nearby');
     expect(check('We passed Belém Tower.', [{ stopId: 'stop1', sourceId: 'stop1s1' }], { photos: [{ photoId: 'p', caption: 'belem tower!', tags: [], timeOfDay: null }] }).needsCheck).toBe(false);
   });
   it.each([

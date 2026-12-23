@@ -83,6 +83,27 @@ describe('AI Draft in the trip blog', () => {
     expect(calls.filter((call) => call.method !== 'GET')).toEqual([]);
   });
 
+  it('shows a new run immediately and continues polling after a rate limit', async () => {
+    jest.useFakeTimers();
+    startsRun([{ date: D[0], status: 'queued', reason: null }]);
+    const view = render(tab());
+    await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+    answers['GET '] = () => json({ error: 'Unavailable' }, 503);
+    await act(async () => { fireEvent.press(view.getByTestId('blog-ai-draft')); });
+    expect(view.getByText('AI draft: waiting its turn')).toBeTruthy();
+    answers['GET /runs/r1'] = () => json({ error: 'Busy', code: 'BUSY' }, 429);
+    await act(async () => { await jest.advanceTimersByTimeAsync(4000); });
+    delete answers['GET /runs/r1'];
+    run = { ...run, state: 'done', days: [{ date: D[0], status: 'ready', reason: null }] };
+    overview = { ...overview, run, drafts: [draft(D[0])] };
+    await act(async () => { await jest.advanceTimersByTimeAsync(4000); });
+    delete answers['GET '];
+    await act(async () => { await jest.advanceTimersByTimeAsync(4000); });
+    expect(view.getByText(`Headline ${D[0]}`)).toBeTruthy();
+    expect(made('POST', '/runs')).toHaveLength(1);
+    expect(made('GET', '/runs/r1')).toHaveLength(3);
+  });
+
   it('picks up a run already going, shows each finished day and says how it ended', async () => {
     jest.useFakeTimers();
     run = { runId: 'r1', state: 'active', days: [{ date: D[0], status: 'writing', reason: null }, { date: D[1], status: 'queued', reason: null }] };
@@ -120,7 +141,7 @@ describe('AI Draft in the trip blog', () => {
     overview.drafts = [draft(D[0], { needsCheck: true, sources: [{ title: 'Belém Tower', url: 'https://en.wikipedia.org/wiki/x' }], version: 3 })];
     answers[`POST /${D[0]}/post`] = () => { overview = { ...overview, drafts: [draft(D[0], { state: 'posted', headline: null, body: null })] }; items[D[0]] = [{ id: 'i1', kindKey: 'core.text', body: '<p>Posted text</p>', sourceType: 'ai_draft', version: 1 }]; return json({ itemId: 'i1', alreadyPosted: false }); };
     const view = render(tab());
-    expect(await view.findByText('Check the place names. They came from what the photos show.')).toBeTruthy();
+    expect(await view.findByText('Check the place names. A photo may be from a different day.')).toBeTruthy();
     expect(view.getByText('Belém Tower')).toBeTruthy();
     fireEvent.press(view.getByTestId(`ai-draft-post-${D[0]}`));
     fireEvent.press(await view.findByTestId('ai-draft-post-confirm'));
@@ -186,6 +207,7 @@ describe('AI Draft in the trip blog', () => {
     expect(await view.findByText('Delete this draft?')).toBeTruthy();
     fireEvent.press(view.getAllByText('Delete').pop()!);
     await waitFor(() => expect(view.queryByTestId(`ai-draft-card-${D[0]}`)).not.toBeOnTheScreen());
+    expect(made('DELETE', `/${D[0]}`)[0]?.body).toEqual({ version: 1 });
   });
 
   it('is hidden from followers and without the feature, and stays visible to travelers when the blog is public', async () => {

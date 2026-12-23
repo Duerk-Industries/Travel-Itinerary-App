@@ -137,6 +137,7 @@ export const groupIntoStops = (photos: PlacePhoto[]): Located[][] => {
  */
 export const describeStops = async (input: {
   photos: PlacePhoto[]; activities: PlaceActivity[]; stays: BlogMapPoint[]; hasUnplacedStay: boolean;
+  beforeLookup?: (photoIds: string[]) => Promise<void>;
 }): Promise<DraftStop[]> => {
   const privatePlaces = input.stays.filter(isRealMapPoint);
   const stops = groupIntoStops(input.photos).filter((members) => {
@@ -154,6 +155,7 @@ export const describeStops = async (input: {
     // Being near a planned stop doesn't prove a visit; a Completed item or a caption does.
     const visited = nearby.find((activity) => activity.completed) ?? nearby.find((activity) => mentions(words, activity.name)) ?? null;
     const allowed = members.filter((member) => member.mayLookUp);
+    if (allowed.length) await input.beforeLookup?.(members.map(member => member.id));
     const articles = (allowed.length ? await findArticles(middle(allowed.map((member) => member.location))) : [])
       .map((article, position) => ({ ...article, sourceId: `${id}s${position + 1}` }));
     const confirmed = articles.find((article) => mentions(words, plainTitle(article.title)) || (visited && sameName(visited.name, article.title))) ?? null;

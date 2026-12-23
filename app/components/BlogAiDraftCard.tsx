@@ -26,7 +26,7 @@ export const hasAiDraftToShow = (ai: AiDrafts, date: string): boolean => {
 const BlogAiDraftCard: React.FC<Props> = ({ ai, date, lists, styles, onWriteFromItinerary }) => {
   const theme = useAppTheme();
   const [edit, setEdit] = useState<{ headline: string; body: string; version: number | 'latest' } | null>(null);
-  const [asking, setAsking] = useState<'post' | 'redraft' | 'delete' | null>(null);
+  const [asking, setAsking] = useState<'post' | 'redraft' | { deleteVersion: number } | null>(null);
   const [photosChanged, setPhotosChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   // Shown here as well as at the top of the blog, which may be scrolled out of sight.
@@ -75,7 +75,7 @@ const BlogAiDraftCard: React.FC<Props> = ({ ai, date, lists, styles, onWriteFrom
           <View style={themeStyle('publicBlogDayNav', {}, theme)}>
             {button('retry', 'Try again', redraft, true)}
             {onWriteFromItinerary ? button('itinerary', 'Write from itinerary', () => onWriteFromItinerary(date)) : null}
-            {draft ? button('dismiss', 'Dismiss', () => { void working(() => ai.remove(draft)); }) : null}
+            {draft ? button('dismiss', 'Dismiss', () => { void working(() => ai.remove(date, draft.version)); }) : null}
           </View>
         </>}
         {problemText}
@@ -105,7 +105,7 @@ const BlogAiDraftCard: React.FC<Props> = ({ ai, date, lists, styles, onWriteFrom
       </> : <>
         {draft.headline ? <Text accessibilityRole="header" style={themeStyle('blogAiDraftHeading', {}, theme)}>{draft.headline}</Text> : null}
         <BlogRichTextEditor key={`${date}-${draft.version}`} testID={`ai-draft-body-${date}`} value={draft.body ?? ''} editable={false} backgroundColor={themeStyle('tabs_tripBlog_197', {}, theme)} textColor={theme.colors.text} />
-        {draft.needsCheck ? <Text style={themeStyle('blogAiDraftCheck', {}, theme)}>Check the place names. They came from what the photos show.</Text> : null}
+        {draft.needsCheck ? <Text style={themeStyle('blogAiDraftCheck', {}, theme)}>Check the place names. A photo may be from a different day.</Text> : null}
         {draft.sources.length ? (
           <View style={themeStyle('publicBlogDayNav', {}, theme)}>
             <Text tone="muted">Sources:</Text>
@@ -121,19 +121,19 @@ const BlogAiDraftCard: React.FC<Props> = ({ ai, date, lists, styles, onWriteFrom
           {button('post', 'Post', () => setAsking('post'), true, locked || draft.isRewriting)}
           {button('edit', 'Edit', () => setEdit({ headline: draft.headline ?? '', body: draft.body ?? '', version: draft.version }))}
           {draft.canRedraft ? button('redraft', 'Redraft', () => (draft.editedByPerson ? setAsking('redraft') : redraft()), false, locked || draft.isRewriting) : null}
-          {button('delete', 'Delete', () => setAsking('delete'))}
+          {button('delete', 'Delete', () => setAsking({ deleteVersion: draft.version }))}
         </View>
       </>}
       {problemText}
       {asking === 'post' ? (
         <AiDraftPostDialog title="Post this draft?" message={`It becomes an entry on ${day}, under your name.`} confirmLabel={photosChanged ? 'Post anyway' : 'Post'}
-          warning={photosChanged ? 'A photo this draft describes has been removed or is no longer shared. Read the draft again before posting.' : draft.needsCheck ? 'Check the place names first. They came from what the photos show.' : undefined}
+          warning={photosChanged ? 'A photo this draft describes has been removed or is no longer shared. Read the draft again before posting.' : draft.needsCheck ? 'Check the place names first. A photo may be from a different day.' : undefined}
           lists={lists} styles={styles} busy={ai.posting} testID="ai-draft-post" onPost={(audience) => { void post(audience); }} onClose={() => { setAsking(null); setPhotosChanged(false); }} />
       ) : null}
       <ConfirmDialog visible={asking === 'redraft'} title="Replace this draft?" message="Someone has edited it. A new version will replace their changes." confirmLabel="Redraft" styles={styles} useNativeModal
         testID="ai-draft-redraft-confirm" onConfirm={redraft} onCancel={() => setAsking(null)} />
-      <ConfirmDialog visible={asking === 'delete'} title="Delete this draft?" message="It’s removed for every traveler. AI Draft won’t write this day again unless you ask it to." styles={styles} useNativeModal busy={busy}
-        testID="ai-draft-delete-confirm" onConfirm={() => { void working(() => ai.remove(draft)).finally(() => setAsking(null)); }} onCancel={() => setAsking(null)} />
+      {asking && typeof asking === 'object' ? <ConfirmDialog visible title="Delete this draft?" message="It’s removed for every traveler. AI Draft won’t write this day again unless you ask it to." styles={styles} useNativeModal busy={busy}
+        testID="ai-draft-delete-confirm" onConfirm={() => { void working(() => ai.remove(date, asking.deleteVersion)).finally(() => setAsking(null)); }} onCancel={() => setAsking(null)} /> : null}
     </View>
   );
 };

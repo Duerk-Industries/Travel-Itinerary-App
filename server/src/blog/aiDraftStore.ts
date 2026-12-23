@@ -83,8 +83,12 @@ export const getDraft = async (tripId: string, localDate: string): Promise<AiDay
 
 /** Unposted drafts written with this person's photos. */
 export const listDraftsWithPhotosOf = async (userId: string): Promise<AiDayDraft[]> => {
-  if (firebase()) return (await getDb().collection(DRAFTS).where('uploaderIds', 'array-contains', userId).get()).docs.map((doc) => doc.data() as AiDayDraft);
-  return (await queryBlog('SELECT * FROM blog_ai_day_drafts WHERE purge_at IS NOT NULL', [])).rows.map(toDraft).filter((draft) => draft.uploaderIds.includes(userId));
+  if (firebase()) {
+    const drafts = getDb().collection(DRAFTS);
+    const pages = await Promise.all(['uploaderIds', 'locationUploaderIds'].map(field => drafts.where(field, 'array-contains', userId).get()));
+    return [...new Map(pages.flatMap(page => page.docs.map(doc => [doc.id, doc.data() as AiDayDraft] as const))).values()];
+  }
+  return (await queryBlog('SELECT * FROM blog_ai_day_drafts WHERE purge_at IS NOT NULL', [])).rows.map(toDraft).filter(draft => draft.uploaderIds.includes(userId) || draft.locationUploaderIds.includes(userId));
 };
 
 export const listDraftsToPurge = async (now: number, limit: number): Promise<AiDayDraft[]> => {

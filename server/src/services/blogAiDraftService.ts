@@ -74,7 +74,7 @@ const expireDraft = (tripId: string, localDate: string, when: (draft: AiDayDraft
     state: 'expired', resumeState: 'expired', errorCode: null, purgeAt: null, version: draft.version + 1, updatedAt: new Date().toISOString() }));
 
 const expireDraftsUsing = async (userId: string, locationsOnly: boolean): Promise<number> => {
-  const uses = (draft: AiDayDraft) => (locationsOnly ? draft.locationUploaderIds : draft.uploaderIds).includes(userId);
+  const uses = (draft: AiDayDraft) => (locationsOnly ? draft.locationUploaderIds : [...draft.uploaderIds, ...draft.locationUploaderIds]).includes(userId);
   const drafts = (await listDraftsWithPhotosOf(userId)).filter(uses);
   for (const draft of drafts) await expireDraft(draft.tripId, draft.localDate, uses);
   return drafts.length;
@@ -107,11 +107,11 @@ const presentDraft = (draft: AiDayDraft, newPhotoCount: number) => ({
 });
 
 /** A block made after a draft was written hides it from the two people it is between. */
-const visibleTo = (draft: AiDayDraft, blockedIds: ReadonlySet<string>): boolean => !draft.uploaderIds.some((id) => blockedIds.has(id));
+const visibleTo = (draft: AiDayDraft, blockedIds: ReadonlySet<string>): boolean => ![...draft.uploaderIds, ...draft.locationUploaderIds].some((id) => blockedIds.has(id));
 
 export const getAiDraftOverview = async (userId: string, tripId: string) => {
   await requireTraveler(userId, tripId);
-  const [drafts, run, consent, blockedIds, available] = await Promise.all([listDrafts(tripId), getRun(tripId), getAiDraftConsent(userId), getBlockedUserIds(userId), isDraftProviderReady()]);
+  const [drafts, run, consent, blockedIds, available] = await Promise.all([listDrafts(tripId), getRun(tripId), getAiDraftConsent(userId), getBlockedUserIds(userId, true), isDraftProviderReady()]);
   const shown = drafts.filter((draft) => visibleTo(draft, blockedIds));
   const waiting = shown.filter((draft) => draft.state === 'draft');
   const people = waiting.length ? await loadDraftPeople(tripId) : null;
@@ -281,6 +281,9 @@ const giveUp = (tripId: string, localDate: string, token: string, errorCode: str
   changeDraft(tripId, localDate, (draft) => (draft?.leaseToken !== token ? undefined : { ...draft, ...released, state: draft.resumeState, errorCode, updatedAt: new Date().toISOString() }));
 
 const outcomeOf = (error: unknown): Outcome => {
+  if (error instanceof AiDraftError && error.code === 'PHOTOS_CHANGED') return { status: 'failed', reason: error.code };
+  if (error instanceof AiDraftError && error.code === 'CHANGED') return skipped(error.code);
+  if (error instanceof AiDraftError && error.code === 'HAS_TEXT') return skipped(error.code);
   if (error instanceof AdvanceSpendError || (error as { code?: unknown } | null)?.code === 'API_BUDGET_EXCEEDED') return { status: 'limited', reason: 'BUDGET' };
   if (error instanceof ApiLimitExceededError) return { status: 'limited', reason: 'BUSY' };
   return { status: 'failed', reason: error instanceof DraftRejectedError ? 'CHECKS_FAILED' : 'AI_UNAVAILABLE' };
@@ -302,26 +305,34 @@ export const draftDay = async (tripId: string, localDate: string, day: AiDraftRu
   try {
     const limit = await useAllowance(userId);
     if (limit) { await giveUp(tripId, localDate, token, limit); return { status: 'limited', reason: limit }; }
-    const prepared = await prepareDay(localDate, { people, content, itinerary, readerId: userId });
+    // Facts can come from a photo's location even if its image wasn't selected or couldn't be read.
+    // Recheck all contributing assets before every provider attempt and before committing the result.
+    const checkInputs = async (photoIds: string[]) => {
+      const [[peopleNow, contentNow], currentDraft] = await Promise.all([load(), getDraft(tripId, localDate)]);
+      if (currentDraft?.leaseToken !== token || currentDraft.leaseUntil <= Date.now()) {
+        throw new AiDraftError('The draft changed while writing', 409, 'CHANGED');
+      }
+      const stillUsable = new Set(peopleNow ? contentNow.photos.filter((photo) => isUsablePhoto(photo, peopleNow)).map((photo) => photo.id) : []);
+      const narrowed = content.photos.filter((photo) => photoIds.includes(photo.id)).some(({ uploaderUserId: id }) => {
+        const was = people.consents.get(id), current = peopleNow?.consents.get(id);
+        return !current || Boolean(was && ((was.useSavedLocations && !current.useSavedLocations)
+          || (was.keepLocations && !current.keepLocations) || (was.lookupPlaces && !current.lookupPlaces)));
+      });
+      if (!peopleNow?.consents.has(userId) || narrowed || photoIds.some((id) => !stillUsable.has(id))) {
+        throw new AiDraftError('The photos changed while drafting', 409, 'PHOTOS_CHANGED');
+      }
+      if (!day.explicit && contentNow.writtenDates.has(localDate)) throw new AiDraftError('There is already text on this day', 409, 'HAS_TEXT');
+    };
+    const prepared = await prepareDay(localDate, { people, content, itinerary, readerId: userId, beforeLookup: checkInputs });
     const { evidence } = prepared;
     if (!evidence.photos.length && !evidence.activities.some((activity) => activity.status === 'Completed')) {
       // There were photos, but none could be read from storage.
       await giveUp(tripId, localDate, token, 'PHOTOS_UNAVAILABLE');
       return { status: 'failed', reason: 'PHOTOS_UNAVAILABLE' };
     }
-    const written = await writeDayDraft({ userId, evidence, pictures: prepared.pictures, privateNames: prepared.privateNames, monthlyBudgetUsd: draftSetting('monthlyBudgetUsd', 10) });
-
-    // Writing takes a while. Someone may have blocked, left, withdrawn permission, removed a photo or written the day.
-    const [peopleNow, contentNow] = await load();
-    const usedPhotoIds = prepared.pictures.map((picture) => picture.photoId);
-    const stillUsable = new Set(peopleNow ? contentNow.photos.filter((photo) => isUsablePhoto(photo, peopleNow)).map((photo) => photo.id) : []);
-    const narrowed = peopleNow && prepared.uploaderIds.some((id) => { const was = people.consents.get(id), is = peopleNow.consents.get(id);
-      return !is || (was!.useSavedLocations && !is.useSavedLocations) || (was!.keepLocations && !is.keepLocations) || (was!.lookupPlaces && !is.lookupPlaces); });
-    if (!peopleNow?.consents.has(userId) || narrowed || usedPhotoIds.some((id) => !stillUsable.has(id))) {
-      await giveUp(tripId, localDate, token, 'PHOTOS_CHANGED');
-      return { status: 'failed', reason: 'PHOTOS_CHANGED' };
-    }
-    if (!day.explicit && contentNow.writtenDates.has(localDate)) { await giveUp(tripId, localDate, token, null); return skipped('HAS_TEXT'); }
+    const written = await writeDayDraft({ userId, evidence, pictures: prepared.pictures, privateNames: prepared.privateNames,
+      monthlyBudgetUsd: draftSetting('monthlyBudgetUsd', 10), beforeDispatch: () => checkInputs(prepared.usedPhotoIds) });
+    await checkInputs(prepared.usedPhotoIds);
 
     let saved = false;
     await changeDraft(tripId, localDate, (draft) => {
@@ -329,7 +340,7 @@ export const draftDay = async (tripId: string, localDate: string, day: AiDraftRu
       if (!saved) return undefined;
       const now = Date.now();
       return { ...draft!, ...released, state: 'draft', resumeState: 'draft', errorCode: null, headline: written.headline, body: written.body, sources: written.sources,
-        needsCheck: written.needsCheck || prepared.hasConflict, photoIds: prepared.photoIds, usedPhotoIds, uploaderIds: prepared.uploaderIds,
+        needsCheck: written.needsCheck || prepared.hasConflict, photoIds: prepared.photoIds, usedPhotoIds: prepared.usedPhotoIds, uploaderIds: prepared.uploaderIds,
         // Any stop's grouping comes from a location, named or not.
         locationUploaderIds: [...new Set([...prepared.stopUploaderIds.values()].flat())],
         // Only a replacement that was written counts; a failed attempt doesn't use one up.
@@ -350,7 +361,7 @@ export const editAiDraft = async (userId: string, tripId: string, localDate: str
   requireDate(localDate);
   await requireTraveler(userId, tripId);
   if ((input.headline?.length ?? 0) > MAX_HEADLINE || (input.body?.length ?? 0) > MAX_BODY) throw new AiDraftError('That text is too long', 400, 'TOO_LONG');
-  const blockedIds = await getBlockedUserIds(userId);
+  const blockedIds = await getBlockedUserIds(userId, true);
   const saved = await changeDraft(tripId, localDate, (draft) => {
     if (!ready(draft) || !visibleTo(draft, blockedIds)) throw notFound();
     if (draft.version !== input.version) throw changed();
@@ -361,12 +372,14 @@ export const editAiDraft = async (userId: string, tripId: string, localDate: str
   return presentDraft(saved!, 0);
 };
 
-export const deleteAiDraft = async (userId: string, tripId: string, localDate: string): Promise<void> => {
+export const deleteAiDraft = async (userId: string, tripId: string, localDate: string, version?: number): Promise<void> => {
   requireDate(localDate);
   await requireTraveler(userId, tripId);
+  const blockedIds = await getBlockedUserIds(userId, true);
   await changeDraft(tripId, localDate, (draft) => {
-    if (!draft) throw notFound();
+    if (!draft || !visibleTo(draft, blockedIds)) throw notFound();
     if (draft.state === 'posted') throw new AiDraftError('This draft has been posted. Remove the entry from the blog instead.', 409, 'ALREADY_POSTED');
+    if (version !== undefined && draft.version !== version) throw changed();
     return draft.state === 'deleted' ? undefined : { ...draft, ...EMPTY_DRAFT_CONTENTS, ...released, state: 'deleted', resumeState: 'deleted', errorCode: null, purgeAt: null, version: draft.version + 1, updatedAt: new Date().toISOString() };
   });
 };
@@ -385,7 +398,7 @@ export const postAiDraft = async (userId: string, tripId: string, localDate: str
   requireDate(localDate);
   await requireTraveler(userId, tripId);
   await assertCanPost(userId);
-  const [draft, blockedIds] = await Promise.all([getDraft(tripId, localDate), getBlockedUserIds(userId)]);
+  const [draft, blockedIds] = await Promise.all([getDraft(tripId, localDate), getBlockedUserIds(userId, true)]);
   const itemId = entryId(tripId, localDate);
   if (draft?.state === 'posted') return { itemId: draft.itemId ?? itemId, alreadyPosted: true };
   if (!ready(draft) || !visibleTo(draft, blockedIds)) throw notFound();

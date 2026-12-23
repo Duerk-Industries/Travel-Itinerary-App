@@ -202,7 +202,7 @@ All require a traveler on the trip. The new file is `server/src/routes/blogAiDra
 | `POST /api/trips/:tripId/blog/ai-drafts/:date` | Explicitly retries or redrafts that day under the same day record |
 | `PATCH /api/trips/:tripId/blog/ai-drafts/:date` | Saves an edit; needs `version` |
 | `POST /api/trips/:tripId/blog/ai-drafts/:date/post` | Posts with a chosen audience; needs `version` |
-| `DELETE /api/trips/:tripId/blog/ai-drafts/:date` | Deletes the draft |
+| `DELETE /api/trips/:tripId/blog/ai-drafts/:date` | Deletes the draft. The blog sends the version shown when the traveler opened the confirmation. |
 | `PUT /api/account/blog-ai-draft` | Gives or withdraws permission |
 
 The server checks every rule in section 3.1 again when it claims a day. The app's list is only a guide.

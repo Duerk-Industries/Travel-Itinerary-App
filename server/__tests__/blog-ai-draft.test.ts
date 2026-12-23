@@ -188,7 +188,10 @@ describe('AI Draft', () => {
   it('leaves a deleted or expired day alone until someone asks for it by name', async () => {
     await photo(owner, D[0]); await photo(owner, D[1]);
     await pressAndFinish();
-    await request(app).delete(url(`/${D[0]}`)).set(auth(mate)).expect(204);
+    const { version } = await draftOf(D[0]);
+    await request(app).delete(url(`/${D[0]}`)).set(auth(mate)).send({ version: version + 1 }).expect(409);
+    expect((await draftOf(D[0])).version).toBe(version);
+    await request(app).delete(url(`/${D[0]}`)).set(auth(mate)).send({ version }).expect(204);
     expect(await pruneAiDrafts(Date.now() + 91 * 86_400_000)).toBeGreaterThanOrEqual(1);
     expect(await states()).toEqual({ [D[0]]: 'deleted', [D[1]]: 'expired' });
     expect(await getDraft(tripId, D[1])).toMatchObject({ body: null, headline: null, photoIds: [], sources: [] });
@@ -309,7 +312,7 @@ describe('AI Draft', () => {
 
   it('turns photo locations into place names without sending coordinates or private names', async () => {
     await allow(owner);
-    await photo(owner, D[0], { capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: `Ottoline Quennell outside, 38.6916, -9.2160, from ${HOTEL}` });
+    await photo(owner, D[0], { capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: `Ottoline Quennell outside Belém Tower, 38.6916, -9.2160, from ${HOTEL}` });
     await request(app).post('/api/lodgings').set(auth(owner)).send({ tripId, name: HOTEL, checkInDate: D[0], checkOutDate: D[1], rooms: 1, refundBy: '', totalCost: '100', costPerNight: '100', address: '9 Rua Secreta', paidBy: [] }).expect(201);
     await activity(D[0], `Breakfast at ${HOTEL}`, 'Completed');
     answer = () => reply({ body: `${goodBody} We passed Belém Tower, a fortification that once worked as a ceremonial gateway.`, stops: [{ stopId: 'stop1', sourceId: 'stop1s1', basis: 'photo' }] });
@@ -319,7 +322,15 @@ describe('AI Draft', () => {
     const sent = lastText();
     expect(sent).toContain('Belém Tower');
     for (const secret of ['38.69', '-9.21', HOTEL, 'Rua Secreta', 'Ottoline', 'Quennell', 'Secret planner note', owner.userId, tripId]) expect(sent).not.toContain(secret);
-    expect(await draftOf(D[0])).toMatchObject({ state: 'draft', needsCheck: true, sources: [{ title: 'Belém Tower', url: 'https://en.wikipedia.org/wiki/Bel%C3%A9m_Tower' }] });
+    expect(await draftOf(D[0])).toMatchObject({ state: 'draft', needsCheck: false, sources: [{ title: 'Belém Tower', url: 'https://en.wikipedia.org/wiki/Bel%C3%A9m_Tower' }] });
+  });
+
+  it('does not use location clues for a photo whose capture date disagrees with the blog day', async () => {
+    await photo(owner, D[0], { capturedAt: `${D[1]}T10:00:00`, capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: 'Belém Tower' });
+    await pressAndFinish();
+    expect(lookups()).toEqual([]);
+    expect(lastText()).not.toContain('Belém Tower');
+    expect(await draftOf(D[0])).toMatchObject({ state: 'draft', needsCheck: true });
   });
 
   it('neither looks up nor names a place near where the travelers slept, or without lookup permission', async () => {
@@ -398,6 +409,39 @@ describe('AI Draft', () => {
     await pressAndFinish();
     expect((await getRun(tripId))!.days[D[0]]).toMatchObject({ status: 'failed', reason: 'PHOTOS_CHANGED' });
     expect((await draftOf(D[0])).body).toBeNull();
+  });
+
+  it('rechecks consent after loading images and before sending them to the model', async () => {
+    await photo(mate, D[0]);
+    setDraftPictureLoaderForTesting(async () => {
+      await request(app).put('/api/account/blog-ai-draft').set(auth(mate)).send({ allowed: false }).expect(200);
+      return { data: 'cGljdHVyZQ==', mediaType: 'image/jpeg', width: 768, height: 576 };
+    });
+    try {
+      await pressAndFinish();
+      expect(requests).toHaveLength(0);
+      expect((await getRun(tripId))!.days[D[0]]).toMatchObject({ status: 'failed', reason: 'PHOTOS_CHANGED' });
+    } finally {
+      setDraftPictureLoaderForTesting(async () => ({ data: 'cGljdHVyZQ==', mediaType: 'image/jpeg', width: 768, height: 576 }));
+    }
+  });
+
+  it('tracks a photo whose location informed the draft when its image was not loaded', async () => {
+    await photo(owner, D[0]);
+    const locationOnly = await photo(mate, D[0], { capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: 'Belém Tower' });
+    setDraftPictureLoaderForTesting(async (_uploader, assetId) => {
+      if (assetId === locationOnly) throw new Error('Unavailable picture rendition');
+      return { data: 'cGljdHVyZQ==', mediaType: 'image/jpeg', width: 768, height: 576 };
+    });
+    try {
+      await pressAndFinish();
+      expect(lastText()).toContain('Belém Tower');
+      expect((await getDraft(tripId,D[0]))?.usedPhotoIds).toContain(locationOnly);
+      await request(app).put('/api/account/blog-ai-draft').set(auth(mate)).send({ allowed: false }).expect(200);
+      expect(await draftOf(D[0])).toMatchObject({ state: 'expired', body: null });
+    } finally {
+      setDraftPictureLoaderForTesting(async () => ({ data: 'cGljdHVyZQ==', mediaType: 'image/jpeg', width: 768, height: 576 }));
+    }
   });
 
   it('warns before posting a draft whose photo has gone', async () => {

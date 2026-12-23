@@ -19,7 +19,8 @@ export type AiDraft = {
 export type AiDraftRunDay = { date: string; status: 'queued' | 'writing' | 'ready' | 'skipped' | 'failed' | 'limited'; reason: string | null };
 export type AiDraftRun = { runId: string; state: 'active' | 'stopped' | 'done'; days: AiDraftRunDay[] };
 type Overview = { available: boolean; consent: AiDraftConsent; run: AiDraftRun | null; drafts: AiDraft[] };
-type RequestError = Error & { code?: string };
+type RequestError = Error & { code?: string; status?: number };
+const draftAccessEnded = (error: RequestError) => error.status === 401 || error.status === 403 || error.code === 'NOT_ENABLED';
 
 export type ReadyAiDraft = AiDraft & { body: string };
 export const isReadyDraft = (draft: AiDraft | undefined): draft is ReadyAiDraft => Boolean(draft?.body && (draft.state === 'draft' || draft.isRewriting));
@@ -73,6 +74,7 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
   }, []);
 
   const send = useCallback(async (path: string, method = 'GET', body?: unknown): Promise<any> => {
+    if (latest.current.scope !== scope) throw new Error('This trip is no longer open.');
     const response = await fetch(`${backendUrl}${path}`, {
       method, cache: 'no-store',
       headers: { ...latest.current.headers, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -80,9 +82,9 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
     });
     if (response.status === 204) return null;
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(data.error || 'AI Draft isn’t available right now. Please try again.'), { code: data.code }) as RequestError;
+    if (!response.ok) throw Object.assign(new Error(data.error || 'AI Draft isn’t available right now. Please try again.'), { code: data.code, status: response.status }) as RequestError;
     return data;
-  }, [backendUrl]);
+  }, [backendUrl, scope]);
   const base = `/api/trips/${tripId}/blog/ai-drafts`;
 
   const reload = useCallback(async () => {
@@ -91,7 +93,7 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
     return data;
   }, [send, base, scope]);
 
-  useEffect(() => { setOverview(null); setNoticeText(''); setPermissionOpen(false); }, [scope]);
+  useEffect(() => { afterPermission.current = null; setOverview(null); setNoticeText(''); setPermissionOpen(false); }, [scope]);
   // On opening the page and after coming back online, pick up wherever the server is.
   useEffect(() => { if (live && !offline) void reload().catch(() => undefined); }, [live, offline, reload]);
 
@@ -109,14 +111,24 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
         if (stopped) return;
         // The drafts are only read again when a day finishes.
         const reread = next.state !== 'active' || settled(next) !== settled(seen);
-        seen = next;
         if (reread) await reload(); else setOverview((current) => (current ? { ...current, run: next } : current));
+        seen = next;
         if (stopped) return;
         if (next.state !== 'active') { setNotice(describeFinishedRun(next)); return; }
       } catch (error) {
         if (stopped) return;
-        // Someone else's newer run replaced this one, or access ended: ask for the current state once.
-        if ((error as RequestError).code) { await reload().catch(() => undefined); return; }
+        const failure = error as RequestError;
+        if (draftAccessEnded(failure)) { setOverview(null); return; }
+        // Another traveler's newer run may have replaced this one.
+        if (failure.code === 'RUN_NOT_FOUND') {
+          try {
+            await reload();
+            return;
+          } catch (refreshError) {
+            if (stopped) return;
+            if (draftAccessEnded(refreshError as RequestError)) { setOverview(null); return; }
+          }
+        }
       }
       if (!stopped) timer = setTimeout(poll, POLL_MS);
     };
@@ -128,11 +140,16 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
   const attempt = async (work: () => Promise<void>): Promise<RequestError | null> => {
     try { await work(); return null; } catch (error) {
       const failure = error as RequestError;
+      if (latest.current.scope !== scope) return failure;
       if (failure.code === 'CONSENT_REQUIRED') { afterPermission.current = async () => { await attempt(work); }; setPermissionOpen(true); return failure; }
       if (failure.code) await reload().catch(() => undefined);
-      if (failure.code !== 'PHOTOS_CHANGED') setNotice(failure.message);
+      if (latest.current.scope === scope && failure.code !== 'PHOTOS_CHANGED') setNotice(failure.message);
       return failure;
     }
+  };
+
+  const showRun = (next: AiDraftRun) => {
+    if (latest.current.scope === scope) setOverview((current) => (current ? { ...current, run: next } : current));
   };
 
   const begin = async () => {
@@ -141,11 +158,12 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
     try {
       await attempt(async () => {
         const result = await send(`${base}/runs`, 'POST', {});
+        if (latest.current.scope !== scope) return;
         if (!result.run) {
           setNotice(result.nothingToDraft === 'ALL_DONE' ? 'Every day with something to write about already has a draft or a post.' : 'There’s nothing to draft yet. Add photos, or mark activities as Completed.');
           return;
         }
-        await reload();
+        showRun(result.run);
       });
     } finally { setStarting(false); }
   };
@@ -171,6 +189,7 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
     allow: async (choices: AiDraftChoices): Promise<string | null> => {
       try {
         const { consent } = await send('/api/account/blog-ai-draft', 'PUT', { allowed: true, noticeVersion: AI_DRAFT_NOTICE_VERSION, ...choices });
+        if (latest.current.scope !== scope) return null;
         setOverview((current) => (current ? { ...current, consent } : current));
       } catch (error) { return (error as Error).message; }
       const next = afterPermission.current;
@@ -182,10 +201,13 @@ export const useAiDrafts = ({ backendUrl, headers, tripId, enabled, offline, onP
     stop: async () => { if (run) await attempt(async () => { await send(`${base}/runs/${run.runId}/stop`, 'POST', {}); const { run: stopped } = await reload(); if (stopped) setNotice(describeFinishedRun(stopped)); }); },
     draftDay: (date: string) => withPermission(() => {
       setNotice('');
-      return attempt(async () => { await send(`${base}/${date}`, 'POST', { version: isReadyDraft(drafts.get(date)) ? drafts.get(date)!.version : null }); await reload(); });
+      return attempt(async () => {
+        const { run: next } = await send(`${base}/${date}`, 'POST', { version: isReadyDraft(drafts.get(date)) ? drafts.get(date)!.version : null });
+        showRun(next);
+      });
     }),
     save: (date: string, version: number, headline: string, body: string) => attempt(async () => { await send(`${base}/${date}`, 'PATCH', { version, headline, body }); await reload(); }),
-    remove: (draft: AiDraft) => attempt(async () => { await send(`${base}/${draft.date}`, 'DELETE'); await reload(); }),
+    remove: (date: string, version: number) => attempt(async () => { await send(`${base}/${date}`, 'DELETE', { version }); await reload(); }),
     post: async (draft: AiDraft, audience: BlogAudienceChoice, acceptChangedPhotos = false) => {
       setPosting(true);
       try {
