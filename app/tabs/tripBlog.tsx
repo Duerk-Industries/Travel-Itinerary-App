@@ -1704,13 +1704,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 testID="blog-edit-toggle"
                 accessibilityRole="button"
                 onPress={toggleEditMode}
-                style={[styles.button, themeStyle('tabs_tripBlog_19', { editMode: editMode, theme: theme }, (theme ?? _styleTheme))]}
+                style={themeStyle('blogHeaderButton', {}, theme)}
               >
-                <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_20', { editMode: editMode, textColor: textColor }, (theme ?? _styleTheme))]}>{editMode ? 'Done editing' : 'Edit blog'}</Text>
+                <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>{editMode ? 'Done editing' : 'Edit blog'}</Text>
               </TouchableOpacity>
             ) : null}
             {!readOnly && blog?.days?.length ? (
-              <TouchableOpacity accessibilityRole="button" testID="blog-new-post" style={styles.button}
+              <TouchableOpacity accessibilityRole="button" testID="blog-new-post" style={themeStyle('blogHeaderButton', {}, theme)}
                 onPress={() => {
                   const first = blog.days[0].localDate;
                   const last = finalTripDay || blog.days[blog.days.length - 1].localDate;
@@ -1718,7 +1718,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   setEditMode(true);
                   void openNoteComposer(day);
                 }}>
-                <Text style={styles.buttonText}>New post</Text>
+                <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>New post</Text>
               </TouchableOpacity>
             ) : null}
             {!readOnly && capabilities.agent_blog_photos && activeTripId ? (
@@ -1726,8 +1726,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             ) : null}
             {!readOnly && pendingPhotos ? (
               <>
-                <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => void recoverPhotos()}><Text style={styles.buttonText}>Resume photo upload</Text></TouchableOpacity>
-                <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => void discardPhotos()}><Text style={styles.buttonText}>Discard saved upload</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" style={themeStyle('blogHeaderButton', {}, theme)} onPress={() => void recoverPhotos()}><Text style={themeStyle('blogHeaderButtonText', {}, theme)}>Resume photo upload</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" style={themeStyle('blogHeaderButton', {}, theme)} onPress={() => void discardPhotos()}><Text style={themeStyle('blogHeaderButtonText', {}, theme)}>Discard saved upload</Text></TouchableOpacity>
               </>
             ) : null}
             {!readOnly && !editMode ? (
@@ -1736,26 +1736,26 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 accessibilityRole="button"
                 disabled={quickCapturing || uploading}
                 onPress={quickCapturePhoto}
-                style={[styles.button, themeStyle('tabs_tripBlog_21', { theme: theme, quickCapturing: quickCapturing, uploading: uploading }, (theme ?? _styleTheme))]}
+                style={themeStyle('blogHeaderButton', { dimmed: quickCapturing || uploading }, theme)}
               >
-                <IconText style={[styles.buttonText, themeStyle('tabs_tripBlog_22', { textColor: textColor }, (theme ?? _styleTheme))]}>{quickCapturing ? 'Opening camera…' : '📷 Add photo'}</IconText>
+                <IconText style={themeStyle('blogHeaderButtonText', {}, theme)}>{quickCapturing ? 'Opening camera…' : '📷 Add photo'}</IconText>
               </TouchableOpacity>
             ) : null}
             {publicPageUrl ? (
               <TouchableOpacity
                 accessibilityRole="link"
                 onPress={() => { void Linking.openURL(publicPageUrl).catch(() => {}); }}
-                style={themeStyle('tabs_tripBlog_23', {  }, (theme ?? _styleTheme))}
+                style={themeStyle('blogHeaderButton', {}, theme)}
               >
-                <IconText style={themeStyle('tabs_tripBlog_24', { theme: theme }, (theme ?? _styleTheme))}>View public page ↗</IconText>
+                <IconText style={themeStyle('blogHeaderButtonText', {}, theme)}>View public page ↗</IconText>
               </TouchableOpacity>
             ) : null}
             {canEdit && ((Platform.OS === 'ios' && capabilities.trip_blog_mobile_share_ios) || (Platform.OS === 'android' && capabilities.trip_blog_mobile_share_android)) ? (
-              <TouchableOpacity testID="blog-quick-capture" accessibilityRole="button" onPress={() => { const today = new Date().toISOString().slice(0, 10); const day = visibleDays.find((candidate) => candidate.localDate === today)?.localDate ?? visibleDays[0]?.localDate; if (day) void openNoteComposer(day); }} style={themeStyle('tabs_tripBlog_25', {  }, (theme ?? _styleTheme))}>
-                <Text style={themeStyle('tabs_tripBlog_26', { theme: theme }, (theme ?? _styleTheme))}>Quick capture</Text>
+              <TouchableOpacity testID="blog-quick-capture" accessibilityRole="button" onPress={() => { const today = new Date().toISOString().slice(0, 10); const day = visibleDays.find((candidate) => candidate.localDate === today)?.localDate ?? visibleDays[0]?.localDate; if (day) void openNoteComposer(day); }} style={themeStyle('blogHeaderButton', {}, theme)}>
+                <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>Quick capture</Text>
               </TouchableOpacity>
             ) : null}
-            {capabilities.trip_blog_keepsake_export ? <BlogKeepsakeButton nativeEnabled={capabilities.planning_native_map === true} backendUrl={backendUrl} headers={headers} tripId={activeTripId} textColor={theme?.colors?.link ?? themeStyle('tabs_tripBlog_193', {  }, (theme ?? _styleTheme))} /> : null}
+            {capabilities.trip_blog_keepsake_export ? <BlogKeepsakeButton nativeEnabled={capabilities.planning_native_map === true} backendUrl={backendUrl} headers={headers} tripId={activeTripId} /> : null}
           </View>
         </View>
         {/* Phase 1 masthead stat row (redesign proposal §1) — the "trip at a glance" strip. */}
@@ -2294,12 +2294,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                       })}
                       {looseMedia.length ? <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={looseMedia}
                         mosaicFooter={canReact && capabilities.trip_blog_reactions && day.engagement ? (
-                          <View>
-                            <Text style={themeStyle('publicBlogDayChipText', {}, theme)}>React to photo mosaic</Text>
-                            <BlogReactionBar targetKind="day" targetId={day.id} testID={`blog-mosaic-reactions-${day.localDate}`}
+                          <BlogReactionBar targetKind="day" targetId={day.id} testID={`blog-mosaic-reactions-${day.localDate}`}
                               summary={engagement.getSummary('day', day.id)} canEngage={canReact}
                               onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
-                          </View>
                         ) : null} /> : null}
                     </>
                   ) : null}

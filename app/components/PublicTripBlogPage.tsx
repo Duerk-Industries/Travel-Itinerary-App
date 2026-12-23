@@ -357,6 +357,10 @@ const DayEngagementFooter: React.FC<{
   );
 };
 
+const PHOTOS_PER_BATCH = 24;
+/** How far above the end of the page (in pixels) the next photos start loading. */
+const PHOTOS_LOAD_AHEAD = 800;
+
 const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) => {
   const _styleTheme = useStyleTheme();
   const [fontsLoaded] = useFonts({ Fraunces_400Regular, Fraunces_500Medium, Fraunces_600SemiBold, Fraunces_600SemiBold_Italic });
@@ -367,7 +371,10 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const [photoSelection, setPhotoSelection] = useState<{ dayDate: string | null; id: string } | null>(null);
   const [view, setView] = useState<BlogView>(() => initialBlogView(Boolean(preview)));
   const [shareNotice, setShareNotice] = useState('');
-  const [photoLimit, setPhotoLimit] = useState(24);
+  const [photoLimit, setPhotoLimit] = useState(PHOTOS_PER_BATCH);
+  const scrollPosition = useRef({ top: 0, viewport: 0, content: 0 });
+  // Page height when photos were last added.
+  const photoLoadHeight = useRef(0);
   const [mapDays, setMapDays] = useState<BlogMapDay[]>([]);
   const [viewer, setViewer] = useState<PublicViewer | null>(null);
   const [documentRefreshVersion, setDocumentRefreshVersion] = useState(0);
@@ -620,6 +627,17 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     photoCount ? `${photoCount} ${photoCount === 1 ? 'photo' : 'photos'}` : null,
   ].filter(Boolean).join('  ·  ');
 
+  // Photos view: bring in the next photos shortly before the reader reaches the end of the page.
+  const loadMorePhotos = () => {
+    const { top, viewport, content } = scrollPosition.current;
+    if (view !== 'Photos' || !viewport || photoLimit >= tripPhotos.length + gallery.length) return;
+    // Wait for the last batch to be laid out, so one scroll adds one batch.
+    if (content === photoLoadHeight.current) return;
+    if (top + viewport < content - PHOTOS_LOAD_AHEAD) return;
+    photoLoadHeight.current = content;
+    setPhotoLimit(limit => limit + PHOTOS_PER_BATCH);
+  };
+
   const openFullSize = (url?: string | null) => {
     if (url && Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
   };
@@ -783,7 +801,6 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
             onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })}
             mosaicFooter={engagementAvailable && reactionsEnabled ? (
               <View>
-                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>React to photo mosaic</Text>
                 <PublicReactionChoices data={daySummary} selectedReaction={selectedReactions[day.localDate] ?? null}
                   targetLabel="the photo mosaic" bodyFont={bodyDisplayFont} reacting={reactingTarget === day.localDate}
                   onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)} />
@@ -818,7 +835,14 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   // The whole page scrolls: on the web the app's root is fixed to the window with body scrolling turned
   // off, so without this nothing below the first screen could be reached.
   return (
-    <ScrollView ref={scrollRef} testID="public-blog-scroll" style={themeStyle('components_PublicTripBlogPage_41', {  }, _styleTheme)}
+    <ScrollView ref={scrollRef} testID="public-blog-scroll" scrollEventThrottle={100}
+      onLayout={(event) => { scrollPosition.current.viewport = event.nativeEvent.layout.height; loadMorePhotos(); }}
+      onContentSizeChange={(_width, height) => { scrollPosition.current.content = height; loadMorePhotos(); }}
+      onScroll={({ nativeEvent }) => {
+        scrollPosition.current = { top: nativeEvent.contentOffset.y, viewport: nativeEvent.layoutMeasurement.height, content: nativeEvent.contentSize.height };
+        loadMorePhotos();
+      }}
+      style={themeStyle('components_PublicTripBlogPage_41', {  }, _styleTheme)}
       contentContainerStyle={themeStyle('publicBlogScrollContent', {}, _styleTheme)}>
       <View style={themeStyle('publicBlogTopBar', {}, _styleTheme)}>
         <Text style={themeStyle('publicBlogBrand', { displayFont: displayFont }, _styleTheme)}>WanderBunnies</Text>
@@ -862,6 +886,8 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                 if (name !== view) {
                   setMapDays([]);
                   setView(name);
+                  setPhotoLimit(PHOTOS_PER_BATCH);
+                  photoLoadHeight.current = 0;
                   if (!preview && name !== 'Journal') setDocumentRefreshVersion(version => version + 1);
                   scrollRef.current?.scrollTo({ y: 0, animated: false });
                 }
@@ -904,11 +930,6 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                 </View>
               ))}
             </View>
-            {tripPhotos.length + gallery.length > photoLimit ? (
-              <Pressable accessibilityRole="button" onPress={() => setPhotoLimit(limit => limit + 24)} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
-                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>Show more photos</Text>
-              </Pressable>
-            ) : null}
           </View>
         ) : null}
 

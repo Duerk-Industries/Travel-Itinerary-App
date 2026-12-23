@@ -20,7 +20,7 @@ import {
   type KeepsakeThemeKey,
 } from '../utils/keepsake';
 
-type Props = { backendUrl: string; headers: Record<string, string>; tripId: string; nativeEnabled?: boolean; textColor?: string };
+type Props = { backendUrl: string; headers: Record<string, string>; tripId: string; nativeEnabled?: boolean };
 
 const THEME_STORAGE_KEY = 'wb.keepsakeTheme';
 
@@ -54,9 +54,8 @@ const keepsakeText = (blog: any): string =>
     ]),
   ].filter(Boolean).join('\n\n');
 
-const BlogKeepsakeButton: React.FC<Props> = ({ backendUrl, headers, tripId, nativeEnabled = false, textColor: _textColorOverride }) => {
+const BlogKeepsakeButton: React.FC<Props> = ({ backendUrl, headers, tripId, nativeEnabled = false }) => {
   const _styleTheme = useStyleTheme();
-  const textColor = _textColorOverride ?? themeStyle('components_BlogKeepsakeButton_19', {  }, _styleTheme);
   const scope = `${backendUrl}:${tripId}:${JSON.stringify(headers)}`;
   const identity = useRef({scope}); if(identity.current.scope !== scope) identity.current={scope};
   const host = useRef<KeepsakeMapCaptureHandle>(null), lock = useRef<object|null>(null);
@@ -151,8 +150,8 @@ const BlogKeepsakeButton: React.FC<Props> = ({ backendUrl, headers, tripId, nati
   return (
     <>
       <KeepsakeMapCaptureHost ref={host} enabled={nativeEnabled} scope={scope}/>
-      <TouchableOpacity testID="blog-keepsake-export" accessibilityRole="button" disabled={busy} onPress={() => setChoosing(true)} style={themeStyle('components_BlogKeepsakeButton_1', {  }, _styleTheme)}>
-        <Text style={themeStyle('components_BlogKeepsakeButton_2', { textColor: textColor }, _styleTheme)}>{busy ? 'Preparing keepsake…' : 'Print / share keepsake'}</Text>
+      <TouchableOpacity testID="blog-keepsake-export" accessibilityRole="button" disabled={busy} onPress={() => setChoosing(true)} style={themeStyle('blogHeaderButton', { dimmed: busy }, _styleTheme)}>
+        <Text style={themeStyle('blogHeaderButtonText', {}, _styleTheme)}>{busy ? 'Preparing keepsake…' : 'Print / share keepsake'}</Text>
       </TouchableOpacity>
       <Modal visible={choosing} transparent animationType="fade" onRequestClose={() => setChoosing(false)}>
         <View style={themeStyle('components_BlogKeepsakeButton_3', {  }, _styleTheme)}>

@@ -125,7 +125,7 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
 });
 
 test('two mosaics on one day keep their own captions and reactions, also on the public blog', async ({ page, request, browser }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const owner = await registerUser(request, { firstName: 'Mosaic', lastName: `Owner_${Date.now()}` });
   const headers = await tokenFor(request, owner);
   const day = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
@@ -193,5 +193,28 @@ test('two mosaics on one day keep their own captions and reactions, also on the 
       await page.screenshot({ path: `${process.env.MOSAIC_SCREENSHOTS}/read.png` });
     }
     expect((await read()).map((mosaic: any) => mosaic.engagement.reactionTotal)).toEqual([1, 1]);
+
+    // With more photos than one batch, the Photos view adds the rest while scrolling.
+    for (let index = 0; index < 33; index += 1) {
+      const init = await request.post(`${base}/media/upload-init`, { headers: { ...headers, 'Idempotency-Key': `more-${index}-${Date.now()}` },
+        data: { dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 512, audience: 'public' } });
+      expect(init.ok()).toBeTruthy();
+      expect((await request.post(`${base}/media/${(await init.json()).asset.id}/complete`, { headers, data: { physicalBytes: 512 } })).ok()).toBeTruthy();
+    }
+    await reader.reload({ waitUntil: 'domcontentloaded' });
+    await reader.getByText('Photos', { exact: true }).click();
+    const images = reader.getByTestId('public-blog-photos-view').locator('img');
+    await expect(images).toHaveCount(24);
+    await reader.getByTestId('public-blog-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await expect(images).toHaveCount(40);
+    await expect(reader.getByText('React to photo mosaic')).toHaveCount(0);
+    if (process.env.MOSAIC_SCREENSHOTS) {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.reload();
+      await openTab(page, 'blog');
+      await expect(page.getByTestId('blog-masthead-actions')).toBeVisible();
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${process.env.MOSAIC_SCREENSHOTS}/header.png` });
+    }
   } finally { await readerContext.close(); }
 });

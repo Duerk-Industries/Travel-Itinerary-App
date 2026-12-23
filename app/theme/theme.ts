@@ -1928,10 +1928,6 @@ const styleFactories = {
   components_BlogDiscoveryPanel_28: (_theme: AppTheme, { borderColor, textColor }: ThemeStyleValues): any => ({ minHeight: 88, borderWidth: 1, borderColor, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: textColor, textAlignVertical: 'top' }),
   components_BlogDiscoveryPanel_25: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.onAccent),
   // components/BlogKeepsakeButton.tsx
-  components_BlogKeepsakeButton_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }),
-  // components/BlogKeepsakeButton.tsx
-  components_BlogKeepsakeButton_2: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontWeight: '700' }),
-  // components/BlogKeepsakeButton.tsx
   components_BlogKeepsakeButton_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flex: 1, backgroundColor: _theme.colors.overlay, justifyContent: 'center', padding: 20 }),
   // components/BlogKeepsakeButton.tsx
   components_BlogKeepsakeButton_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ backgroundColor: _theme.colors.surface, borderRadius: 16, padding: 20, maxWidth: 440, width: '100%', alignSelf: 'center', maxHeight: '100%' }),
@@ -1963,8 +1959,6 @@ const styleFactories = {
   components_BlogKeepsakeButton_17: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ paddingVertical: 10, paddingHorizontal: 16, borderRadius: 10, backgroundColor: _theme.colors.cta }),
   // components/BlogKeepsakeButton.tsx
   components_BlogKeepsakeButton_18: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.onCta, fontWeight: '700' }),
-  // components/BlogKeepsakeButton.tsx
-  components_BlogKeepsakeButton_19: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.text),
   // components/BottomTabBar.tsx
   components_BottomTabBar_1: (_theme: AppTheme, { StyleSheet, BOTTOM_TAB_BAR_HEIGHT }: ThemeStyleValues): any => (StyleSheet.create({
     bar: {
@@ -4654,6 +4648,9 @@ const styleFactories = {
   assistantPhotoPreview: (_theme: AppTheme): any => ({ height: 180, width: '100%', backgroundColor: _theme.colors.surfaceMuted }),
   blogJournalDetails: (_theme: AppTheme): any => ({ gap: 8, marginVertical: 8 }),
   blogMosaicCaption: (_theme: AppTheme): any => ({ color: _theme.colors.text, fontSize: 15, lineHeight: 21, marginVertical: 6 }),
+  // Every button in the trip blog header, so they share one size and look.
+  blogHeaderButton: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ ...ctaGradientStyle(_theme), minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center', opacity: dimmed ? 0.6 : 1 }),
+  blogHeaderButtonText: (_theme: AppTheme): any => ({ color: _theme.colors.onCta, fontSize: 14, fontWeight: '700' }),
   blogMosaic: (_theme: AppTheme): any => ({ marginBottom: 20, gap: 4 }),
   blogJournalInput: (_theme: AppTheme): any => ({ color: _theme.colors.text, borderColor: _theme.colors.border, borderWidth: 1, borderRadius: 8, padding: 10 }),
   publicBlogDayIndexTitle: (_theme: AppTheme): any => ({ fontSize: 16, fontWeight: '600', color: _theme.colors.text }),
@@ -7490,22 +7487,6 @@ const styleFactories = {
   // tabs/tripBlog.tsx
   tabs_tripBlog_18: (_theme: AppTheme, { compactMasthead }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: compactMasthead ? 'flex-start' : 'flex-end', gap: 8, maxWidth: compactMasthead ? '100%' : '60%' }),
   // tabs/tripBlog.tsx
-  tabs_tripBlog_19: (_theme: AppTheme, { editMode, theme }: ThemeStyleValues): any => ({ paddingVertical: 6, paddingHorizontal: 10, backgroundColor: editMode ? (theme?.colors?.surfaceMuted ?? _theme.colors.surfaceMuted) : (theme?.colors?.cta ?? _theme.colors.dangerAction) }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_20: (_theme: AppTheme, { editMode, textColor }: ThemeStyleValues): any => ({ color: editMode ? textColor : _theme.colors.onCta }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_21: (_theme: AppTheme, { theme, quickCapturing, uploading }: ThemeStyleValues): any => ({ paddingVertical: 6, paddingHorizontal: 10, backgroundColor: theme?.colors?.surfaceMuted ?? _theme.colors.surfaceMuted, opacity: quickCapturing || uploading ? 0.6 : 1 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_22: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_23: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ paddingVertical: 6, paddingHorizontal: 8 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_24: (_theme: AppTheme, { theme }: ThemeStyleValues): any => ({ color: theme?.colors?.link ?? _theme.colors.linkText, fontWeight: '700' }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_25: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_26: (_theme: AppTheme, { theme }: ThemeStyleValues): any => ({ color: theme?.colors?.link ?? _theme.colors.linkText, fontWeight: '700' }),
-  // tabs/tripBlog.tsx
   tabs_tripBlog_27: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 6, marginBottom: 10 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_28: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 13 }),
@@ -7839,8 +7820,6 @@ const styleFactories = {
   tabs_tripBlog_191: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.surface),
   // tabs/tripBlog.tsx
   tabs_tripBlog_192: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.surfaceMuted),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_193: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.accentSurface),
   // tabs/tripBlog.tsx
   tabs_tripBlog_194: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.overlay),
   // tabs/tripBlog.tsx

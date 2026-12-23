@@ -137,6 +137,26 @@ describe('PublicTripBlogPage layout', () => {
     expect(screen.getByText('Walk the coast · Completed')).toBeTruthy();
   });
 
+  it('adds photos by itself as the reader nears the end of the Photos view', async () => {
+    installFetch({ ...DOC, days: [{ ...DOC.days[0], items: [{ id: 'many', kindKey: 'core.gallery', assets: Array.from({ length: 60 }, (_, index) => ({ ...photo(`m${index}`), altText: `Photo ${index}` })) }] }] });
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
+    fireEvent.press(await screen.findByText('Photos'));
+    const shown = () => screen.getAllByLabelText(/^Photo \d+$/).length;
+    const scrollTo = (y: number, height: number) => fireEvent.scroll(screen.getByTestId('public-blog-scroll'), {
+      nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 900 }, contentSize: { height } },
+    });
+    expect(shown()).toBe(24);
+    scrollTo(100, 4000);
+    expect(shown()).toBe(24);
+    scrollTo(2600, 4000);
+    expect(shown()).toBe(48);
+    scrollTo(2620, 4000); // still the old height: the new photos are not laid out yet
+    expect(shown()).toBe(48);
+    scrollTo(6500, 8000);
+    expect(shown()).toBe(60);
+    expect(screen.queryByText('Show more photos')).toBeNull();
+  });
+
   it('renders notes as formatted text and galleries as a grid of every photo', async () => {
     installFetch();
     const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);

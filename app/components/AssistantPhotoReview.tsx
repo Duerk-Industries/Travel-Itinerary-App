@@ -74,10 +74,10 @@ export default function AssistantPhotoReview({backendUrl,headers,tripId,onApplie
     setItems(previous=>previous?.filter(item=>item.id!==id) ?? []);
     if (edits) onApplied();
   };
-  return <View style={themeStyle('blogJournalDetails',{},theme)}>
+  return <View style={open ? themeStyle('blogJournalDetails',{},theme) : undefined}>
     <Pressable accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setOpen(previous=>!previous)}
-      style={themeStyle('publicBlogDayChip',{},theme)}>
-      <Text>{open ? 'Hide photo suggestions' : 'Review photo suggestions'}</Text>
+      style={themeStyle('blogHeaderButton',{},theme)}>
+      <Text style={themeStyle('blogHeaderButtonText',{},theme)}>{open ? 'Hide photo suggestions' : 'Review photo suggestions'}</Text>
     </Pressable>
     {open ? <>
       <Text>Ask your connected AI to organize your photos for a day or the whole trip. You can edit its captions, location details, and tags before applying them.</Text>

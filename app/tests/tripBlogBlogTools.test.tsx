@@ -85,15 +85,14 @@ describe('TripBlogTab — "Blog tools" drawer visibility', () => {
 
   it.each(['light', 'dark'] as const)('uses readable edit-button text in %s mode', async (mode) => {
     const theme = getAppTheme(mode, mode);
-    const { text, surfaceMuted } = theme.colors;
     const screen = mount(false, {}, { theme });
     const toggle = await screen.findByTestId('blog-edit-toggle');
     expect(mergedStyle(toggle.props.style).backgroundColor).toBe(theme.colors.cta);
     expect(mergedStyle(screen.getByText('Edit blog').props.style).color).toBe(theme.colors.onCta);
     fireEvent.press(toggle);
     await waitFor(() => expect(screen.getByText('Done editing')).toBeTruthy());
-    expect(mergedStyle(screen.getByTestId('blog-edit-toggle').props.style).backgroundColor).toBe(surfaceMuted);
-    expect(mergedStyle(screen.getByText('Done editing').props.style).color).toBe(text);
+    expect(mergedStyle(screen.getByTestId('blog-edit-toggle').props.style).backgroundColor).toBe(theme.colors.cta);
+    expect(mergedStyle(screen.getByText('Done editing').props.style).color).toBe(theme.colors.onCta);
   });
 });
 
