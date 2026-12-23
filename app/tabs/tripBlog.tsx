@@ -69,6 +69,7 @@ import { readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCa
 import { BlogJournalDetailsEditor, BlogJournalFacts, emptyJournalDetails, type JournalChoice } from '../components/BlogJournalDetails';
 import type { JournalDetails } from '../../server/src/blog/types';
 import { discardPendingBlogPhotos, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
+import AssistantPhotoReview from '../components/AssistantPhotoReview';
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import { isTripActiveToday, localDateString } from '../utils/offlineTripCache';
@@ -1650,6 +1651,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 <Text style={styles.buttonText}>New post</Text>
               </TouchableOpacity>
             ) : null}
+            {!readOnly && capabilities.agent_blog_photos && activeTripId ? (
+              <AssistantPhotoReview key={activeTripId + ':' + currentUserId} tripId={activeTripId} backendUrl={backendUrl} headers={headers} onApplied={() => void load()} />
+            ) : null}
             {!readOnly && pendingPhotos ? (
               <>
                 <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => void recoverPhotos()}><Text style={styles.buttonText}>Resume photo upload</Text></TouchableOpacity>
@@ -2170,7 +2174,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         canSetCover={!readOnly}
                         settingCover={settingCoverForDay === day.localDate}
                         onSetCover={(item) => setDayCover(day.localDate, item)}
-                        onOpenLightbox={() => { setLightboxAsset(null); setLightboxDay(day.localDate); }}
+                        onOpenLightbox={(item) => { setLightboxAsset(item.assetId ?? item.id); setLightboxDay(day.localDate); }}
+                        mosaicFooter={canReact && capabilities.trip_blog_reactions && day.engagement ? (
+                          <View>
+                            <Text style={themeStyle('publicBlogDayChipText', {}, theme)}>React to photo mosaic</Text>
+                            <BlogReactionBar targetKind="day" targetId={day.id} testID={`blog-mosaic-reactions-${day.localDate}`}
+                              summary={engagement.getSummary('day', day.id)} canEngage={canReact}
+                              onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
+                          </View>
+                        ) : null}
                         canRemove={canEdit}
                         removing={deleting}
                         onRemove={(item) => requestRemoval(item)}

@@ -16,6 +16,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // link is a browser-shareable artifact, not something native deep-linking needs to solve today.
 import { BlogJournalFacts } from './BlogJournalDetails';
 import type { PublishedJournalFact } from '../../server/src/blog/types';
+import DayMediaGallery from './DayMediaGallery';
+import DayMediaLightbox from './DayMediaLightbox';
 import BlogMap from './BlogMap';
 import type { BlogMapDay } from '../../server/src/services/blogMapService';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -362,6 +364,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     status: 'loading', blog: null, message: null,
   });
   const [dayIndexExpanded, setDayIndexExpanded] = useState(false);
+  const [photoSelection, setPhotoSelection] = useState<{ dayDate: string | null; id: string } | null>(null);
   const [view, setView] = useState<BlogView>(() => initialBlogView(Boolean(preview)));
   const [shareNotice, setShareNotice] = useState('');
   const [photoLimit, setPhotoLimit] = useState(24);
@@ -378,6 +381,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     setPhotoLimit(24);
     setDayIndexExpanded(false);
     setMapDays([]);
+    setPhotoSelection(null);
   }, [username, tripSlug, preview?.tripId]);
   useBlogMediaUrlRefresh(state.blog, () => setDocumentRefreshVersion((version) => version + 1));
 
@@ -678,16 +682,12 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const fullTile = themeStyle('publicBlogPhotoFull', {}, _styleTheme);
   const halfTile = themeStyle('publicBlogPhotoHalf', {}, _styleTheme);
 
-  // Several photos read as a grid: two across, with the first one wide when the count is odd.
+  // The day mosaic renders the photos. Keep any gallery-level caption and other media here.
   const renderGallery = (item: PublicBlogItem) => {
-    const photos = (item.assets ?? []).filter((asset) => asset.mediaKind === 'photo' && asset.primaryUrl);
-    const others = (item.assets ?? []).filter((asset) => asset.mediaKind !== 'photo');
-    if (!photos.length && !others.length) return null;
+    const others = (item.assets ?? []).filter(asset => asset.mediaKind !== 'photo');
+    if (!others.length && !item.caption) return null;
     return (
       <View key={item.id} testID={`public-blog-gallery-${item.id}`} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
-        <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)}>
-          {photos.map((photo, index) => renderPhoto(photo, photos.length === 1 || (photos.length % 2 === 1 && index === 0) ? fullTile : halfTile, `public-blog-photo-${photo.assetId}`))}
-        </View>
         {others.map((asset) => renderMedia({ ...asset, id: asset.assetId ?? item.id, kindKey: `media.${asset.mediaKind}` } as PublicBlogItem))}
         {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text> : null}
       </View>
@@ -695,15 +695,6 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   };
 
   const renderMedia = (item: PublicBlogItem) => {
-    if (item.mediaKind === 'photo' && item.primaryUrl) {
-      return (
-        <View key={item.id} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
-          {renderPhoto(item, fullTile, `public-blog-photo-${item.assetId ?? item.id}`)}
-          {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text> : null}
-          {renderPostReactions(item)}
-        </View>
-      );
-    }
     if ((item.mediaKind === 'video' || item.mediaKind === 'audio') && item.primaryUrl && Platform.OS === 'web') {
       return (
         <View key={item.id} testID={`public-blog-${item.mediaKind}-${item.assetId ?? item.id}`} style={themeStyle('components_PublicTripBlogPage_38', {  }, _styleTheme)}>
@@ -729,7 +720,16 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{label}</Text>
     </Pressable>
   );
+  const viewablePhotos = (day: PublicBlogDay) => day.items.flatMap(mediaOf)
+    .filter(photo => photo.mediaKind === 'photo' && (photo.primaryUrl || photo.thumbnailUrl))
+    .map(photo => ({ ...photo, id: photo.assetId ?? photo.id, kindKey: 'media.photo' }));
+  const selectedDay = photoSelection?.dayDate ? blog.days.find(day => day.localDate === photoSelection.dayDate) : null;
+  const selectedPhotos = selectedDay ? viewablePhotos(selectedDay) : tripPhotos;
+
   const renderDay = (day: PublicBlogDay) => {
+    const photos = viewablePhotos(day);
+    const mosaic = photos.some(photo => !photo.caption?.trim());
+    const daySummary = engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 };
     const index = daysWithContent.indexOf(day);
     const previous = daysWithContent[index - 1];
     const next = daysWithContent[index + 1];
@@ -768,8 +768,22 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
             );
           }
           if (item.kindKey === 'core.gallery') return renderGallery(item);
-          return renderMedia(item);
+          return item.mediaKind === 'photo' ? null : renderMedia(item);
         })}
+        {photos.length ? (
+          <DayMediaGallery items={photos} dayDate={day.localDate} theme={_styleTheme}
+            tileTestId={(photo) => `public-blog-photo-${photo.id}`}
+            onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })}
+            mosaicFooter={engagementAvailable && reactionsEnabled ? (
+              <View>
+                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>React to photo mosaic</Text>
+                <PublicReactionChoices data={daySummary} selectedReaction={selectedReactions[day.localDate] ?? null}
+                  targetLabel="the photo mosaic" bodyFont={bodyDisplayFont} reacting={reactingTarget === day.localDate}
+                  onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)} />
+                {reactionError[day.localDate] ? <Text accessibilityLiveRegion="polite" style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{reactionError[day.localDate]}</Text> : null}
+              </View>
+            ) : null} />
+        ) : null}
         <DayEngagementFooter
           data={engagementAvailable ? (engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 }) : undefined}
           bodyFont={bodyDisplayFont}
@@ -780,8 +794,8 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           selectedReaction={selectedReactions[day.localDate] ?? null}
           onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)}
           reacting={reactingTarget === day.localDate}
-          reactionError={reactionError[day.localDate] ?? null}
-          reactionsEnabled={reactionsEnabled}
+          reactionError={mosaic ? null : reactionError[day.localDate] ?? null}
+          reactionsEnabled={reactionsEnabled && !mosaic}
           access={commentAccessFor(day.localDate)}
         />
         {previous || next ? (
@@ -872,13 +886,14 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
             {!tripPhotos.length && !gallery.length ? <Text style={themeStyle('publicBlogMeta', {}, _styleTheme)}>No photos have been shared yet.</Text> : null}
             <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)}>
               {[...tripPhotos.map(photo => ({ photo, day: null })), ...gallery].slice(0, photoLimit).map(({ photo, day }) => (
-                <View key={photo.assetId ?? photo.id} style={themeStyle('publicBlogPhotoCard', {}, _styleTheme)}>
+                <View key={photo.assetId ?? photo.id} style={themeStyle('publicBlogPhotoCard', { captioned: Boolean(photo.caption?.trim()) }, _styleTheme)}>
                   <Pressable style={themeStyle('publicBlogPhotoCardImage', {}, _styleTheme)} accessibilityRole="button" accessibilityLabel={photo.altText || photo.caption || (day ? dayLabel(day) : 'Trip photo')}
-                    onPress={() => day ? openJournalDay(day.localDate) : openFullSize(photo.primaryUrl)}>
+                    onPress={() => setPhotoSelection({ dayDate: day?.localDate ?? null, id: photo.assetId ?? photo.id })}>
                     <Image source={{ uri: photo.thumbnailUrl || photo.primaryUrl! }} accessibilityIgnoresInvertColors
                       style={themeStyle('publicBlogPhotoImage', {}, _styleTheme)} resizeMode="cover" />
                   </Pressable>
                   {photo.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {}, _styleTheme)}>{photo.caption}</Text> : null}
+                  {day ? <Pressable accessibilityRole="button" onPress={() => openJournalDay(day.localDate)}><Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text></Pressable> : null}
                 </View>
               ))}
             </View>
@@ -976,6 +991,12 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           <Text style={themeStyle('components_PublicTripBlogPage_54', {  }, _styleTheme)}>Told with WanderBunnies</Text>
         </View>
       </View>
+      {photoSelection && selectedPhotos.some(photo => (photo.assetId ?? photo.id) === photoSelection.id) ? (
+        <DayMediaLightbox visible initialAssetId={photoSelection.id} items={selectedPhotos}
+          dayDate={photoSelection.dayDate ?? undefined} onClose={() => setPhotoSelection(null)}
+          textColor={_styleTheme.colors.text} mutedColor={_styleTheme.colors.textMuted}
+          backgroundColor={_styleTheme.colors.surface} theme={_styleTheme} renderPhotoReaction={renderPostReactions} />
+      ) : null}
     </ScrollView>
   );
 };

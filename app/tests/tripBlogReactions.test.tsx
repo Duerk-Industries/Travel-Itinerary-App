@@ -98,7 +98,6 @@ describe('TripBlogTab — reaction wiring (day, item, gallery)', () => {
 
     // Open the lightbox and expand that photo to its individual view.
     await act(async () => { fireEvent.press(getByTestId('day-media-grid-tile-asset-1')); });
-    await act(async () => { fireEvent.press(await findByTestId('day-media-tile-asset-1')); });
 
     const chip = await findByTestId('lightbox-reactions-asset-1-chip-heart');
     expect(chip).toBeTruthy();
@@ -168,7 +167,6 @@ describe('TripBlogTab — reaction wiring (day, item, gallery)', () => {
     const view = renderTab();
     fireEvent.press(await view.findByText('Edit blog'));
     fireEvent.press(await view.findByTestId('day-media-grid-tile-asset-1'));
-    fireEvent.press(await view.findByTestId('day-media-tile-asset-1'));
     expect(view.queryByTestId('lightbox-reactions-asset-1')).toBeNull();
   });
 });

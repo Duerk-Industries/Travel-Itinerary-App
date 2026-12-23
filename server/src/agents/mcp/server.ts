@@ -15,6 +15,7 @@ import { registerPrompts } from './prompts';
 import { registerDelegationTools } from './tools/delegation';
 import { registerDraftTools } from './tools/drafts';
 import { registerReadTools } from './tools/read';
+import { registerPhotoTools } from './tools/photos';
 import { registerTripTools } from './tools/trips';
 
 export const MCP_BODY_LIMIT = '256kb';
@@ -39,6 +40,7 @@ export const buildMcpServer = (auth: AgentAuth): McpServer => {
   registerReadTools(server, auth);
   if (auth.scopes.includes('trips:create')) registerTripTools(server, auth);
   registerDraftTools(server, auth);
+  registerPhotoTools(server, auth);
   registerDelegationTools(server, auth);
   registerPrompts(server, auth);
   registerResources(server, auth);

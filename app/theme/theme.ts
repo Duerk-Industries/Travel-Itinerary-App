@@ -2762,7 +2762,10 @@ const styleFactories = {
   // components/DayMediaGallery.tsx
   components_DayMediaGallery_25: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 12 }),
   // components/DayMediaLightbox.tsx
-  components_DayMediaLightbox_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ maxWidth: 720, width: '92%', maxHeight: '85%' }),
+  dayMediaBackdrop: (_theme: AppTheme): any => ({ backgroundColor: _theme.colors.overlay }),
+  dayMediaFullPhoto: (_theme: AppTheme, { height }: ThemeStyleValues): any => ({ width: '100%', height: Math.round(height * 0.62), backgroundColor: _theme.colors.surfaceMuted }),
+  dayMediaNavButton: (_theme: AppTheme, { disabled }: ThemeStyleValues): any => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, opacity: disabled ? 0.4 : 1 }),
+  components_DayMediaLightbox_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ maxWidth: 1200, width: '96%', maxHeight: '94%', backgroundColor: _theme.colors.surface, padding: 16, borderRadius: 14 }),
   // components/DayMediaLightbox.tsx
   components_DayMediaLightbox_2: (_theme: AppTheme, { wideLayout }: ThemeStyleValues): any => ({ flexDirection: wideLayout ? 'row' : 'column', gap: 12 }),
   // components/DayMediaLightbox.tsx
@@ -4643,11 +4646,12 @@ const styleFactories = {
   publicBlogDaySummary: (_theme: AppTheme, { displayFontItalic }: ThemeStyleValues): any => ({ fontFamily: displayFontItalic, fontStyle: displayFontItalic ? 'normal' : 'italic', fontSize: 18, lineHeight: 27, color: _theme.colors.text, marginBottom: 20 }),
   publicBlogGalleryGrid: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 8 }),
   publicBlogPhotoFull: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 3 / 2, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted }),
-  publicBlogPhotoCard: (_theme: AppTheme): any => ({ width: '49%', gap: 4, marginBottom: 12 }),
+  publicBlogPhotoCard: (_theme: AppTheme, { captioned }: ThemeStyleValues): any => ({ width: captioned ? '100%' : '49%', gap: 4, marginBottom: 12 }),
   publicBlogPhotoCardImage: (_theme: AppTheme): any => ({ width: '100%', aspectRatio: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted }),
   publicBlogPhotoHalf: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '49%', aspectRatio: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted }),
   publicBlogPhotoImage: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', height: '100%' }),
   publicBlogVoiceLabel: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', color: _theme.colors.textMuted, marginBottom: 6 }),
+  assistantPhotoPreview: (_theme: AppTheme): any => ({ height: 180, width: '100%', backgroundColor: _theme.colors.surfaceMuted }),
   blogJournalDetails: (_theme: AppTheme): any => ({ gap: 8, marginVertical: 8 }),
   blogJournalInput: (_theme: AppTheme): any => ({ color: _theme.colors.text, borderColor: _theme.colors.border, borderWidth: 1, borderRadius: 8, padding: 10 }),
   publicBlogDayIndexTitle: (_theme: AppTheme): any => ({ fontSize: 16, fontWeight: '600', color: _theme.colors.text }),

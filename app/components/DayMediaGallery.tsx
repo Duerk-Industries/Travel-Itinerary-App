@@ -9,9 +9,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 // Phase 0 of the trip-blog visual redesign (docs/trip-blog-social-prd.md §6.2's gallery + reaction
 // badges): replaces the old one-item-at-a-time carousel with a predictable editorial mosaic — 1
 // photo full-width, 2 split evenly, 3 one large + two stacked, 4+ one hero + three tiles with a
-// "+N" overflow badge on the last one. Every tile opens the same existing tiled DayMediaLightbox
-// (which already shows every asset, not just the visible mosaic tiles), so nothing is ever hidden
-// behind this preview — it is strictly a richer teaser of what the lightbox already contains.
+// "+N" overflow badge on the last one. Each tile opens that photo directly. The viewer can
+// navigate to the other photos, including any outside the mosaic.
 //
 // Cover selection, remove, and metadata editing move from a single "active item" toolbar (the old
 // model) to a small per-tile overlay that only appears in edit mode — "edit-mode overlays, not
@@ -28,7 +27,9 @@ type DayMediaGalleryProps = {
   canSetCover?: boolean;
   settingCover?: boolean;
   onSetCover?: (item: any) => void;
-  onOpenLightbox?: () => void;
+  onOpenLightbox?: (item: any) => void;
+  tileTestId?: (item: any) => string;
+  mosaicFooter?: React.ReactNode;
   canRemove?: boolean;
   removing?: boolean;
   onRemove?: (item: any) => void;
@@ -62,6 +63,8 @@ const DayMediaGallery = ({
   settingCover = false,
   onSetCover = () => {},
   onOpenLightbox = () => {},
+  tileTestId = item => `day-media-grid-tile-${item.id}`,
+  mosaicFooter,
   canRemove = false,
   removing = false,
   onRemove = () => {},
@@ -86,8 +89,11 @@ const DayMediaGallery = ({
 
   if (!items.length) return null;
 
-  const visible = items.slice(0, MAX_TILES);
-  const overflowCount = items.length - visible.length;
+  const isCaptioned = (item: any) => typeof item.caption === 'string' && Boolean(item.caption.trim());
+  const mosaicItems = items.filter(item => (item.mediaKind === 'photo' || item.kindKey === 'media.photo') && !isCaptioned(item));
+  const standalone = items.filter(item => !mosaicItems.includes(item));
+  const visible = mosaicItems.slice(0, MAX_TILES);
+  const overflowCount = mosaicItems.length - visible.length;
   const expandedItem = expandedMetadataItemId ? items.find((item) => item.id === expandedMetadataItemId) : null;
 
   const editRow = (item: any) => {
@@ -155,11 +161,11 @@ const DayMediaGallery = ({
   const tile = (item: any, tileHeight: number, isLast: boolean, extraStyle: any = {}) => (
     <View key={item.id} style={[themeStyle('components_DayMediaGallery_11', {  }, (theme ?? _styleTheme)), extraStyle]}>
       <TouchableOpacity
-        testID={`day-media-grid-tile-${item.id}`}
+        testID={tileTestId(item)}
         accessibilityRole="button"
-        accessibilityLabel="Open all trip media for this day"
+        accessibilityLabel={item.altText || item.caption || (item.mediaKind === 'video' ? 'Open video' : 'Open photo')}
         activeOpacity={0.85}
-        onPress={onOpenLightbox}
+        onPress={() => onOpenLightbox(item)}
       >
         <BlogMediaPreview item={item} backgroundColor={backgroundColor} tileHeight={tileHeight} />
         {isLast && overflowCount > 0 ? (
@@ -179,7 +185,7 @@ const DayMediaGallery = ({
 
   // Editorial mosaic (redesign notes §3): 1 = full width, 2 = even split, 3 = one large + two
   // stacked, 4+ = one hero + three tiles with a "+N" overlay on the last.
-  const mosaic = visible.length === 1 ? (
+  const mosaic = !visible.length ? null : visible.length === 1 ? (
     <View>{tile(visible[0], MOSAIC_HEIGHT, true)}</View>
   ) : visible.length === 2 ? (
     <View style={themeStyle('components_DayMediaGallery_16', { GAP: GAP }, (theme ?? _styleTheme))}>
@@ -199,14 +205,14 @@ const DayMediaGallery = ({
 
   return (
     <View style={themeStyle('components_DayMediaGallery_23', {  }, (theme ?? _styleTheme))}>
-      {mosaic}
-      {visible.some((item) => item.caption) ? (
-        <View style={themeStyle('components_DayMediaGallery_24', {  }, (theme ?? _styleTheme))}>
-          {visible.filter((item) => item.caption).map((item) => (
-            <Text key={item.id} testID={`day-media-caption-${item.id}`} style={themeStyle('components_DayMediaGallery_25', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.caption}</Text>
-          ))}
+      {mosaic ? <View testID={`day-photo-mosaic-${dayDate ?? 'trip'}`}>{mosaic}{mosaicFooter}</View> : null}
+      {standalone.map(item => (
+        <View key={item.id} style={themeStyle('components_DayMediaGallery_24', {  }, (theme ?? _styleTheme))}>
+          {tile(item, MOSAIC_HEIGHT, false)}
+          {isCaptioned(item) ?
+            <Text key={item.id} testID={`day-media-caption-${item.id}`} style={themeStyle('components_DayMediaGallery_25', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.caption}</Text> : null}
         </View>
-      ) : null}
+      ))}
       {expandedItem ? (
         <BlogMediaMetadataEditor
           item={expandedItem}

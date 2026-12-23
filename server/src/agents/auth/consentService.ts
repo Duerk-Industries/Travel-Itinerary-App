@@ -72,8 +72,15 @@ export interface ConsentDetails {
   trips: Array<{ id: string; name: string; startDate: string | null; endDate: string | null }>;
 }
 
+const consentResource = (interaction: InteractionLike): string => {
+  const config = getAgentConfig();
+  const asked = ([] as unknown[]).concat(interaction.params.resource ?? []).map(String);
+  return asked.includes(config.a2aResource) && !asked.includes(config.mcpResource) ? config.a2aResource : config.mcpResource;
+};
+
 const requestedScopes = async (interaction: InteractionLike): Promise<AgentScope[]> => {
-  const offered = await offeredAgentScopes();
+  const isMcp = consentResource(interaction) === getAgentConfig().mcpResource;
+  const offered = (await offeredAgentScopes()).filter(scope => isMcp || scope !== 'blog:photos');
   const requested = parseScopeString(String(interaction.params.scope ?? '')).filter((scope) => offered.includes(scope));
   return requested.length ? requested : ['trips:read'];
 };
@@ -124,7 +131,6 @@ export const approveConsent = async (
 ): Promise<{ redirectTo: string; grant: AgentGrant }> => {
   const interaction = await loadInteraction(uid);
   const provider = getOidcProvider();
-  const config = getAgentConfig();
   const clientId = String(interaction.params.client_id ?? '');
   const client = await provider.Client.find(clientId);
   if (!client) throw new ConsentError(404, 'CLIENT_NOT_FOUND', 'The assistant is not registered. Start again from the assistant.');
@@ -140,8 +146,7 @@ export const approveConsent = async (
   const grant = new provider.Grant({ accountId: userId, clientId });
   grant.addOIDCScope('openid');
   // The grant is for the one resource the client asked for: tokens for /mcp and /a2a are not interchangeable.
-  const asked = ([] as unknown[]).concat(interaction.params.resource ?? []).map(String);
-  const resource = asked.includes(config.a2aResource) && !asked.includes(config.mcpResource) ? config.a2aResource : config.mcpResource;
+  const resource = consentResource(interaction);
   grant.addResourceScope(resource, scopes.join(' '));
   // Asked for but not offered: recorded as refused, or the authorization server would ask for consent again forever.
   const refused = parseScopeString(String(interaction.params.scope ?? '')).filter((scope) => !scopes.includes(scope));

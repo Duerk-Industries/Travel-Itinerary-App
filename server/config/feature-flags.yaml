@@ -459,6 +459,10 @@ flags:
     enabled: false
     description: "Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off."
 
+  agent_blog_photos:
+    enabled: false
+    description: "Owner: planning. Outside assistants can read a traveler's own blog photos and suggest captions and tags for review. Missing row = off."
+
   agent_a2a_server:
     enabled: false
     description: "Owner: planning. The A2A 1.0 endpoint at /a2a, its Agent Card at /.well-known/agent-card.json and the published itinerary schema (MCP/A2A plan Phase 5). Needs agent_mcp_server too, because both share one OAuth server. All of it answers 404 while this is off. Missing row = off."

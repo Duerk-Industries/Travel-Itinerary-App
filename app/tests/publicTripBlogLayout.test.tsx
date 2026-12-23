@@ -126,6 +126,9 @@ describe('PublicTripBlogPage layout', () => {
     expect(screen.getByTestId('public-blog-photos-view')).toBeTruthy();
     expect(screen.getByText('The morning ferry')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Boat on the bay'));
+    expect(await screen.findByTestId('day-media-full-photo')).toBeTruthy();
+    fireEvent.press(screen.getByText('Close'));
+    fireEvent.press(screen.getByText('Day 1 · Arrival in Rio'));
     expect(screen.getByTestId('public-blog-day-2026-09-01')).toBeTruthy();
     fireEvent.press(screen.getByText('Itinerary'));
     expect(screen.getByText('Walk the coast · Completed')).toBeTruthy();

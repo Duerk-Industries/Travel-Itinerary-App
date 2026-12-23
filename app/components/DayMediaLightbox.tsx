@@ -5,11 +5,10 @@ import { layoutMetrics, resolveComponentTheme as resolveStyleTheme, themeStyle }
 
 
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
-// Tiled grid of every photo/video for a day, opened by tapping the DayMediaGallery default view.
-// Tapping a photo tile enlarges it inline; tapping a video tile plays it inline (via the same
-// platform-conditional BlogMediaPreview branch the default view already uses).
-import React, { useEffect, useState } from 'react';
-import { Image, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+// Opens the selected day photo at full size. The grid remains available through Back to all photos.
+// Videos use the shared media player.
+import React, { useEffect, useRef, useState } from 'react';
+import { Image, Platform, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import DialogShell from './DialogShell';
 import BlogItemAudienceEditor from './BlogItemAudienceEditor';
@@ -36,10 +35,10 @@ type DayMediaLightboxProps = {
   canRemove?: boolean;
   removing?: boolean;
   onRemove?: (item: any) => void;
-  // Phase 3 (B1): same engagement plumbing as DayMediaGallery — a small count badge on every
-  // grid tile that has reactions, and the full interactive reaction bar once a tile is expanded.
+  // Individual photo engagement. The reaction bar follows the selection.
   canEngage?: boolean;
   canReact?: boolean;
+  renderPhotoReaction?: (item: any) => React.ReactNode;
   getEngagementSummary?: (assetId: string) => any;
   onToggleReaction?: (targetKind: 'asset', targetId: string, emoji: string) => Promise<void>;
   onReactionError?: (message: string) => void;
@@ -74,7 +73,7 @@ const WIDE_LAYOUT_MIN_WIDTH = layoutMetrics.DayMediaLightbox_WIDE_LAYOUT_MIN_WID
 const DayMediaLightbox = ({
   visible, items, onClose, dayDate, initialAssetId = null, styles, textColor, mutedColor, borderColor: _borderColorOverride, backgroundColor,
   canRemove = false, removing = false, onRemove = () => {},
-  canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, theme: _providedTheme,
+  canEngage = false, canReact = canEngage, getEngagementSummary, onToggleReaction, onReactionError, renderPhotoReaction, theme: _providedTheme,
   currentUserId = null, canModerate = false, audienceLabel = null, getComments,
   onPostComment, onEditComment, onDeleteComment, onReportComment, onBlockCommentAuthor, onReportAsset, onHideComment, onUnhideComment,
   onShowEarlierReplies, onCommentError, audienceLists = null, onChangeAudience,
@@ -82,37 +81,54 @@ const DayMediaLightbox = ({
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const borderColor = _borderColorOverride ?? themeStyle('components_DayMediaLightbox_32', {  }, (theme ?? _styleTheme));
-  const [expandedIndex, setExpandedIndex] = useState(null);
+  const mediaId = (item: any) => item.assetId ?? item.id;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => { setSelectedId(visible ? initialAssetId : null); }, [visible, initialAssetId]);
+  const { width, height } = useWindowDimensions();
+  const isPhoto = (item: any) => item?.mediaKind === 'photo' || item?.kindKey === 'media.photo';
+  const expandedItem = items.find(item => mediaId(item) === selectedId);
+  const sequence = isPhoto(expandedItem) ? items.filter(isPhoto) : items;
+  const expandedIndex = expandedItem ? sequence.indexOf(expandedItem) : -1;
+  const move = (direction: number) => {
+    const next = expandedIndex + direction;
+    if (expandedIndex >= 0 && next >= 0 && next < sequence.length) setSelectedId(mediaId(sequence[next]));
+  };
   useEffect(() => {
-    if (visible && initialAssetId) {
-      const index = items.findIndex(item => (item.assetId ?? item.id) === initialAssetId);
-      setExpandedIndex(index < 0 ? null : index);
-    }
-  }, [visible, initialAssetId, items]);
-  const { width } = useWindowDimensions();
+    if (!visible || expandedIndex < 0 || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLElement && (event.target.closest('input, textarea, select, video, [contenteditable=true]'))) return;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        move(event.key === 'ArrowLeft' ? -1 : 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [visible, expandedIndex, items]);
   const wideLayout = width >= WIDE_LAYOUT_MIN_WIDTH;
 
   const close = () => {
-    setExpandedIndex(null);
+    setSelectedId(null);
     onClose();
   };
 
-  const expandedItem = expandedIndex != null ? items[expandedIndex] : null;
 
   return (
-    <DialogShell scrollable={false}
+    <DialogShell scrollable={Boolean(expandedItem)}
       visible={visible}
       title={dayDate ? `Photos & videos — ${dayDate}` : 'Photos & videos'}
-      styles={styles}
+      styles={styles ?? { sectionTitle: themeStyle('publicBlogDayIndexTitle', {}, theme) }}
       onClose={close}
       useNativeModal
-      cardStyle={themeStyle('components_DayMediaLightbox_1', {  }, (theme ?? _styleTheme))}
+      overlayStyle={themeStyle('dayMediaBackdrop', {}, theme)}
+      cardStyle={themeStyle('components_DayMediaLightbox_1', {}, (theme ?? _styleTheme))}
     >
       {expandedItem ? (
         <View style={themeStyle('components_DayMediaLightbox_2', { wideLayout: wideLayout }, (theme ?? _styleTheme))}>
           <View style={themeStyle('components_DayMediaLightbox_3', { wideLayout: wideLayout }, (theme ?? _styleTheme))}>
             <View style={themeStyle('components_DayMediaLightbox_4', {  }, (theme ?? _styleTheme))}>
-              <TouchableOpacity accessibilityRole="button" onPress={() => setExpandedIndex(null)}>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setSelectedId(null)}>
                 <Text style={themeStyle('components_DayMediaLightbox_5', { textColor: textColor }, (theme ?? _styleTheme))}>‹ Back to all photos</Text>
               </TouchableOpacity>
               {canRemove ? (
@@ -120,14 +136,48 @@ const DayMediaLightbox = ({
                   testID={`day-media-lightbox-remove-expanded-${expandedItem.id}`}
                   accessibilityRole="button"
                   disabled={removing}
-                  onPress={() => { onRemove(expandedItem); setExpandedIndex(null); }}
+                  onPress={() => { onRemove(expandedItem); setSelectedId(null); }}
                   style={themeStyle('components_DayMediaLightbox_6', {  }, (theme ?? _styleTheme))}
                 >
                   <Text style={themeStyle('components_DayMediaLightbox_7', {  }, (theme ?? _styleTheme))}>{removing ? 'Removing…' : 'Remove'}</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
-            <BlogMediaPreview item={expandedItem} backgroundColor={backgroundColor} />
+            <View testID="day-media-swipe-surface"
+              onTouchStart={({ nativeEvent }) => {
+                const point = nativeEvent.touches?.[0];
+                touch.current = nativeEvent.touches?.length === 1 && point ? { x: point.pageX ?? nativeEvent.pageX, y: point.pageY ?? nativeEvent.pageY } : null;
+              }}
+              onTouchCancel={() => { touch.current = null; }}
+              onTouchEnd={({ nativeEvent }) => {
+                const start = touch.current;
+                touch.current = null;
+                if (!start) return;
+                const point = nativeEvent.changedTouches?.[0] ?? nativeEvent;
+                const dx = point.pageX - start.x;
+                const dy = point.pageY - start.y;
+                if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) move(dx < 0 ? 1 : -1);
+              }}
+            >
+              {isPhoto(expandedItem) ? (
+                <Image testID="day-media-full-photo" source={{ uri: expandedItem.primaryUrl || expandedItem.thumbnailUrl }}
+                  accessibilityLabel={expandedItem.altText || expandedItem.caption || 'Trip photo'}
+                  style={themeStyle('dayMediaFullPhoto', { height }, theme)} resizeMode="contain" />
+              ) : <BlogMediaPreview item={expandedItem} backgroundColor={backgroundColor} />}
+            </View>
+            {sequence.length > 1 ? (
+              <View style={themeStyle('components_DayMediaLightbox_4', {}, theme)}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Previous photo" testID="day-media-previous"
+                  disabled={expandedIndex === 0} style={themeStyle('dayMediaNavButton', { disabled: expandedIndex === 0 }, theme)} onPress={() => move(-1)}>
+                  <Text style={themeStyle('publicBlogDayChipText', {}, theme)}>Previous</Text>
+                </TouchableOpacity>
+                <Text accessibilityLiveRegion="polite" style={themeStyle('publicBlogDayChipText', {}, theme)}>{expandedIndex + 1} of {sequence.length}</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Next photo" testID="day-media-next"
+                  disabled={expandedIndex === sequence.length - 1} style={themeStyle('dayMediaNavButton', { disabled: expandedIndex === sequence.length - 1 }, theme)} onPress={() => move(1)}>
+                  <Text style={themeStyle('publicBlogDayChipText', {}, theme)}>Next</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
             {expandedItem.caption ? <Text style={themeStyle('components_DayMediaLightbox_8', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{expandedItem.caption}</Text> : null}
             {audienceLists && onChangeAudience && currentUserId && expandedItem.authorUserId === currentUserId ? (
               <BlogItemAudienceEditor key={`audience-${expandedItem.id}`} testID={`lightbox-audience-${expandedItem.assetId}`} item={expandedItem} lists={audienceLists}
@@ -145,7 +195,7 @@ const DayMediaLightbox = ({
                 theme={theme}
               />
             ) : null}
-            {canReact && getEngagementSummary && onToggleReaction ? (
+            {renderPhotoReaction ? renderPhotoReaction(expandedItem) : canReact && getEngagementSummary && onToggleReaction ? (
               <View style={themeStyle('components_DayMediaLightbox_9', {  }, (theme ?? _styleTheme))}>
                 <BlogReactionBar
                   testID={`lightbox-reactions-${expandedItem.assetId}`}
@@ -207,17 +257,17 @@ const DayMediaLightbox = ({
             <IconText style={themeStyle('components_DayMediaLightbox_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Tap ✕ on a photo to remove it from this day.</IconText>
           ) : null}
           <View style={themeStyle('components_DayMediaLightbox_16', {  }, (theme ?? _styleTheme))}>
-            {items.map((item, index) => {
+            {items.map((item) => {
               const summary = getEngagementSummary?.(item.assetId);
               return (
               // Wrapper View so the Remove control is a *sibling* of the tap target, not nested
               // inside it — nested Touchables don't reliably deliver the inner press on web.
-              <View key={item.id} style={themeStyle('components_DayMediaLightbox_17', {  }, (theme ?? _styleTheme))}>
+              <View key={mediaId(item)} style={themeStyle('components_DayMediaLightbox_17', {  }, (theme ?? _styleTheme))}>
               <TouchableOpacity
                 testID={`day-media-tile-${item.id}`}
                 accessibilityRole="button"
                 accessibilityLabel={item.kindKey === 'media.video' ? 'Play video' : item.kindKey === 'media.audio' ? 'Play voice note' : 'View photo'}
-                onPress={() => setExpandedIndex(index)}
+                onPress={() => setSelectedId(mediaId(item))}
                 style={themeStyle('components_DayMediaLightbox_18', { backgroundColor: backgroundColor, borderColor: borderColor }, (theme ?? _styleTheme))}
               >
                 {item.kindKey === 'media.audio' ? (

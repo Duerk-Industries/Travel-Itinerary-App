@@ -11,11 +11,11 @@ const tokenFor = async (request: APIRequestContext, user: UserCredentials): Prom
 
 const openFirstPhoto = async (page: Page) => {
   await openTab(page, 'blog');
-  await page.locator('[data-testid^="day-media-grid-tile-"]').first().click();
-  await page.locator('[data-testid^="day-media-tile-"]').first().click();
+  await page.getByRole('button', { name: 'First lookout photo', exact: true }).click();
 };
 
 test('travelers react to and comment on a photo, and blocking hides it both ways', async ({ browser, request }) => {
+  test.setTimeout(90_000);
   const owner = await registerUser(request, { firstName: 'Photo', lastName: `Owner_${Date.now()}` });
   const traveler = await registerUser(request, { firstName: 'Photo', lastName: `Traveler_${Date.now()}` });
   const ownerHeaders = await tokenFor(request, owner);
@@ -40,10 +40,19 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
   // The owner adds a photo. Without cloud storage the dev server completes the upload directly.
   const init = await request.post(`${API_BASE}/api/trips/${tripId}/blog/media/upload-init`, {
     headers: { ...ownerHeaders, 'Idempotency-Key': `photo-${Date.now()}` },
-    data: { dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024 } });
+    data: { dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024, altText: 'First lookout photo' } });
   expect(init.ok()).toBeTruthy();
   const assetId = (await init.json()).asset.id;
   expect((await request.post(`${API_BASE}/api/trips/${tripId}/blog/media/${assetId}/complete`, { headers: ownerHeaders,
+    data: { physicalBytes: 1024 } })).ok()).toBeTruthy();
+
+  const captioned = await request.post(`${API_BASE}/api/trips/${tripId}/blog/media/upload-init`, {
+    headers: { ...ownerHeaders, 'Idempotency-Key': `captioned-${Date.now()}` },
+    data: { dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024, caption: 'The path to the second lookout' },
+  });
+  expect(captioned.ok()).toBeTruthy();
+  const secondId = (await captioned.json()).asset.id;
+  expect((await request.post(`${API_BASE}/api/trips/${tripId}/blog/media/${secondId}/complete`, { headers: ownerHeaders,
     data: { physicalBytes: 1024 } })).ok()).toBeTruthy();
 
   const travelerContext = await browser.newContext();
@@ -53,7 +62,31 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
     const travelerPage = await travelerContext.newPage();
     await showStandInPhotos(travelerPage, /\/api\/trips\/[^/]+\/blog(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
     await loginAsUser(travelerPage, traveler);
+    await openTab(travelerPage, 'blog');
+    const mosaic = travelerPage.getByTestId(`day-photo-mosaic-${day}`);
+    await expect(mosaic.getByRole('button', { name: 'First lookout photo' })).toBeVisible();
+    await expect(mosaic.getByText('The path to the second lookout', { exact: true })).toHaveCount(0);
+    await travelerPage.getByTestId(`blog-mosaic-reactions-${day}-add`).click();
+    await travelerPage.getByTestId(`blog-mosaic-reactions-${day}-pick-heart`).click();
+    await expect(travelerPage.getByTestId(`blog-mosaic-reactions-${day}-chip-heart`)).toBeVisible();
     await openFirstPhoto(travelerPage);
+    await expect(travelerPage.getByTestId('day-media-full-photo')).toBeVisible();
+    await expect(travelerPage.getByTestId(`lightbox-reactions-${assetId}-chip-heart`)).toHaveCount(0);
+    const next = travelerPage.getByTestId('day-media-next');
+    const direction = await next.isEnabled() ? 'next' : 'previous';
+    await travelerPage.getByTestId(`day-media-${direction}`).click();
+    await expect(travelerPage.getByTestId(`lightbox-reactions-${secondId}-add`)).toBeVisible();
+    await travelerPage.keyboard.press(direction === 'next' ? 'ArrowLeft' : 'ArrowRight');
+    const swipe = (forward: boolean) => travelerPage.getByTestId('day-media-swipe-surface').evaluate((surface, moveForward) => {
+      const touch = (x: number) => new Touch({ identifier: 1, target: surface, clientX: x, clientY: 70, pageX: x, pageY: 70 });
+      const start = touch(moveForward ? 190 : 70);
+      const end = touch(moveForward ? 70 : 190);
+      surface.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [start], changedTouches: [start] }));
+      surface.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [end] }));
+    }, forward);
+    await swipe(direction === 'next');
+    await expect(travelerPage.getByTestId(`lightbox-reactions-${secondId}-add`)).toBeVisible();
+    await swipe(direction !== 'next');
     await travelerPage.getByTestId(`lightbox-reactions-${assetId}-add`).click();
     await travelerPage.getByTestId(`lightbox-reactions-${assetId}-pick-heart`).click();
     await expect(travelerPage.getByTestId(`lightbox-reactions-${assetId}-chip-heart`)).toBeVisible();

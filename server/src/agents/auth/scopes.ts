@@ -12,14 +12,15 @@ export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
   'feedback:read',
   'share:manage',
   'costs:read',
+  'blog:photos',
 ];
 
-export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage'];
+export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage', 'blog:photos'];
 
 /** Asking to share a trip is held back from new connections until this flag is on. */
 export const SHARE_REQUESTS_FLAG = 'agent_share_requests';
 
-const SCOPE_FLAGS: Partial<Record<AgentScope, string>> = { 'itinerary:apply': 'agent_direct_apply', 'share:manage': SHARE_REQUESTS_FLAG };
+const SCOPE_FLAGS: Partial<Record<AgentScope, string>> = { 'itinerary:apply': 'agent_direct_apply', 'share:manage': SHARE_REQUESTS_FLAG, 'blog:photos': 'agent_blog_photos' };
 
 /**
  * The scopes a new connection may ask for right now: a scope whose feature is switched off is neither advertised nor
@@ -38,6 +39,7 @@ export const AGENT_SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {
   'itinerary:apply': 'Apply its own drafts to a trip without asking you, but only on a trip whose group owner turned this on and approved this connection. New items arrive as Proposed or Needs Booking. It can never remove anything.',
   'feedback:read': 'Read what you and your fellow travelers said about drafts you can see.',
   'share:manage': 'Ask to share a trip (a follow link or email invitations). Nothing is shared until the group owner approves each request in WanderBunnies.',
+  'blog:photos': 'See the blog photos you uploaded on selected trips, with optional five-minute thumbnail links, captions, tags and itinerary place names. Suggest editable captions and tags for you to review. It cannot apply them or publish photos.',
   'costs:read': 'See booking costs and estimates for those trips.',
 };
 

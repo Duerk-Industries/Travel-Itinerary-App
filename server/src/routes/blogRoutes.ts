@@ -9,6 +9,7 @@ import { getBlogItemDescriptor, listBlogItemDescriptors } from '../blog/registry
 import { blogMediaRepository, blogRepository } from '../blog/repository';
 import { blogEngagementRepository } from '../blog/engagementRepository';
 import { canViewItem, groupTargetsByAudience, isAudienceListsEnabled, presentItem, resolveBlogViewer, viewerKey, type AudienceItem } from '../blog/viewerAccess';
+import { listPhotoSuggestions, PhotoAssistError, photoAssistantEnabled, photoEdits, requirePhotoAssistant, reviewPhotoSuggestion } from '../services/agentPhotoService';
 import { readJournalDetails, projectJournalDetails } from '../services/blogJournalService';
 import { ensureUserInTrip, getCurrentDbProvider, loadBlogVisibilityContext } from '../db';
 import { assertCanUseFeature, getUserTierKey } from '../services/entitlementService';
@@ -99,6 +100,7 @@ const attachMediaUrls = async (assets: any[]): Promise<any[]> => Promise.all(ass
 }));
 
 const errorResponse = (res: any, err: any): void => {
+  if (err instanceof PhotoAssistError) { res.status(err.status).json({ error: err.message }); return; }
   if (err instanceof AudienceListError) { res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) }); return; }
   if (err instanceof UserSafetyError) { res.status(err.status).json({ error: err.message }); return; }
   if (err instanceof HttpRateLimitExceededError) { res.status(429).json({ error: 'Please wait before notifying followers again.' }); return; }
@@ -122,6 +124,7 @@ router.get('/:tripId/blog/capabilities', async (req, res) => {
     const featureKeys = ['planning_native_map', 'trip_blog_authoring_assist', 'trip_blog_day_starter', 'trip_blog_photo_composer', 'trip_blog_ai_highlights', 'trip_blog_reactions', 'trip_blog_spend_summary', 'trip_blog_recap', 'trip_blog_alt_text', 'trip_blog_caption_ai', 'trip_blog_audio', 'trip_blog_audio_transcription', 'trip_blog_search', 'trip_blog_places', 'trip_blog_offline_queue', 'trip_blog_trip_awards', 'trip_blog_keepsake_export', 'trip_blog_mobile_share_ios', 'trip_blog_mobile_share_android', 'activity_recap', 'blog_audience_lists', 'save_to_trip'] as const;
     const featureValues = await Promise.all(featureKeys.map((key) => isFeatureEnabled(key)));
     const features = Object.fromEntries(featureKeys.map((key, index) => [key, master && featureValues[index]]));
+    features.agent_blog_photos = writable && await photoAssistantEnabled();
     features.planning_native_map = master && (await getFeatureFlag('planning_native_map'))?.enabled === true;
     res.json({ enabled: master, writable, kinds, features, limits: { maxTextBlocksPerDay: Number(limits.maxTextBlocksPerDay ?? 10), maxMediaItemsPerDay: Number(limits.maxMediaItemsPerDay ?? 50), videoMaxDurationSeconds: Number(limits.videoMaxDurationSeconds ?? 300), maxAssetsPerGallery: Number(limits.maxAssetsPerGallery ?? 30), offlineQueueMaxEntries: Number(limits.offlineQueueMaxEntries ?? 25), offlineQueueRetentionDays: Number(limits.offlineQueueRetentionDays ?? 7), audioMaxBytes: Number(limits.audioMaxBytes ?? 26214400) } });
   } catch (err) {
@@ -729,6 +732,32 @@ router.post('/:tripId/blog/photo-updates', async (req, res) => {
     if (!input.success) { res.status(400).json({ error: 'Choose up to 100 newly uploaded photos.' }); return; }
     res.json(await notifyBlogPhotoFollowers(userIdOf(req), req.params.tripId, input.data.assetIds));
   } catch (error) { errorResponse(res, error); }
+});
+
+
+router.get('/:tripId/blog/photo-suggestions', async (req,res) => {
+  res.setHeader('Cache-Control','private, no-store');
+  try {
+    await requirePhotoAssistant(userIdOf(req),req.params.tripId);
+    const suggestions = await listPhotoSuggestions(userIdOf(req),req.params.tripId);
+    res.json({ suggestions });
+  } catch (error) { errorResponse(res,error); }
+});
+const reviewSchema = z.discriminatedUnion('action',[
+  z.object({action:z.literal('apply'), edits:photoEdits}).strict(),
+  z.object({action:z.literal('discard')}).strict(),
+]);
+router.post('/:tripId/blog/photo-suggestions/:id', async (req,res) => {
+  res.setHeader('Cache-Control','private, no-store');
+  try {
+    const userId = userIdOf(req);
+    await requirePhotoAssistant(userId,req.params.tripId);
+    const input = reviewSchema.safeParse(req.body);
+    if (!input.success) return void res.status(400).json({error:'Choose Apply or Discard and check the caption and tags.'});
+    if (input.data.action==='apply') await assertCanPost(userId);
+    await reviewPhotoSuggestion(userId,req.params.tripId,req.params.id,input.data.action==='apply' ? input.data.edits : null);
+    res.status(204).end();
+  } catch (error) { errorResponse(res,error); }
 });
 
 export default router;

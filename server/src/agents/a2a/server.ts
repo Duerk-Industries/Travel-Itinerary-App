@@ -64,7 +64,7 @@ const build = () => {
     { keepBusAliveStates: [] },
   );
   handlers = {
-    card: agentCardHandler({ agentCardProvider: async () => buildAgentCardJson(await offeredAgentScopes()) as never, cache: { maxAge: 300 } }),
+    card: agentCardHandler({ agentCardProvider: async () => buildAgentCardJson((await offeredAgentScopes()).filter(scope => scope !== 'blog:photos')) as never, cache: { maxAge: 300 } }),
     rpc: jsonRpcHandler({
       requestHandler,
       // Authentication already ran: the grant is on the request. The SDK still wants a User.

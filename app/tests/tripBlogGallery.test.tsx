@@ -136,10 +136,11 @@ describe('TripBlogTab gallery rendering', () => {
   });
 
   it('opens the tiled lightbox on tap and shows every gallery asset as its own tile', async () => {
-    const { findByTestId, getByTestId } = renderTab();
+    const { findByTestId, findByText, getByTestId } = renderTab();
     await findByTestId('day-media-grid-tile-asset-1');
     fireEvent.press(getByTestId('day-media-grid-tile-asset-1'));
 
+    fireEvent.press(await findByText('‹ Back to all photos'));
     await waitFor(() => expect(getByTestId('day-media-tile-asset-1')).toBeTruthy());
     expect(getByTestId('day-media-tile-asset-2')).toBeTruthy();
     expect(getByTestId('day-media-tile-asset-3')).toBeTruthy();

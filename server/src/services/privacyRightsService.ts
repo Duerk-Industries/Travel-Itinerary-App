@@ -142,7 +142,10 @@ registerErasureStep({
     const { agentAuthStore } = require('../db') as typeof import('../db');
     await revokeAllAgentGrantsForUser(userId, 'account_deleted');
     const shareRequests = (await agentAuthStore().deleteShareRequestsForUser(userId)) + (await agentAuthStore().deleteA2aTasksForUser(userId));
-    return { affected: (await agentAuthStore().deleteAgentGrantsForUser(userId)) + shareRequests, note: 'Connected assistants disconnected and their tokens revoked; grant records, share requests and A2A tasks deleted.' };
+    const { deletePhotoSuggestionsForUser } = await import('./agentPhotoService');
+    const photos = await deletePhotoSuggestionsForUser(userId);
+    return { affected: (await agentAuthStore().deleteAgentGrantsForUser(userId)) + shareRequests + photos,
+      note: 'Connected assistants disconnected and their tokens revoked. Grant records, share requests, A2A tasks, and photo suggestions deleted.' };
   },
 });
 registerErasureStep({

@@ -62,6 +62,23 @@ describe('PublicTripBlogPage — public engagement', () => {
     expect(screen.getByText(/2 comments/)).toBeTruthy();
   });
 
+  it('shows a set reaction on the mosaic and an asset reaction only in the photo viewer', async () => {
+    const date = '2026-05-14';
+    const photo = (id: string, caption: string | null) => ({ id, assetId: id, mediaKind: 'photo', kindKey: 'media.photo',
+      primaryUrl: 'https://img.test/' + id, altText: 'Photo ' + id, caption });
+    const zero = { reactionCounts: {}, reactionTotal: 0, commentCount: 0 };
+    installFetch([
+      [isDocument, { ...DOC, days: [{...DOC.days[0], items: [...DOC.days[0].items, photo('one', null), photo('two', 'A caption')] }] }],
+      [isEngagementList, { reactionsEnabled: true, days: [{ ...zero, localDate: date }],
+        posts: [{ ...zero, targetKind: 'asset', targetId: 'one' }] }],
+    ]);
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="iceland" />);
+    expect(await screen.findByLabelText('React with heart on the photo mosaic')).toBeTruthy();
+    expect(screen.queryByLabelText('React with heart on photo or video')).toBeNull();
+    fireEvent.press(screen.getByTestId('public-blog-photo-one'));
+    expect(await screen.findByLabelText('React with heart on photo or video')).toBeTruthy();
+  });
+
   it('renders the day normally when the engagement endpoint 404s (flag off)', async () => {
     installFetch([
       [isDocument, DOC],

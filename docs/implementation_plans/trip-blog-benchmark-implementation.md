@@ -30,6 +30,22 @@ Verification passed on the app TypeScript check, 27 focused component and theme 
 
 **Implementation.** The Map view uses the existing opt-in day points and a published-day index. Photos displays batches of 24 with captions and accessible names. Both can open the associated journal day. Route overviews and replay are deferred until a public route projection and sharing controls exist.
 
+### Day photo mosaic and viewer
+
+Show the day's visible uncaptioned photos as a mosaic by default in the trip blog and public journal. Keep captioned photos in their own blocks with their captions. Keep video and audio separate. Show up to four mosaic tiles with an overflow count and make every photo reachable in the viewer. In the Photos view, open the selected photo and keep the separate link back to its journal day.
+
+A mosaic uses the existing day's reaction target so prior reactions carry forward. Inside the viewer, reactions apply to the selected photo. Display the full image fitted to the viewport. Provide Previous and Next controls, arrow keys on web, and horizontal touch swipes on web, iOS, and Android. Keep captions attached to the correct image and stay on the first or last photo at the ends. The viewer uses only the photos already visible to the reader.
+
+**Acceptance.** Confirm both reaction targets, a captioned photo outside the mosaic, direct opening of the selected image, forward and back navigation, and access on a day with more than four photos. Verify swipes on physical iOS and Android devices before rollout.
+
+### Connected assistant photo organization
+
+A traveler can ask a connected MCP assistant to organize their blog photos for one day or across the trip. Add the separate `blog:photos` consent scope. List only the traveler's own ready uploads in trips the connection can access. Exclude precise geotags and original files. Provide short-lived thumbnail links when the assistant asks for them. Itinerary activity names and dates give context. They cannot establish where a specific image was taken.
+
+The assistant can suggest tags to group photos, a location name and a sourced fact in the caption, and a candidate day cover. The traveler's private review list shows the proposed caption and tags. The traveler can edit them, turn off the cover suggestion, apply, or discard. Applying preserves the photo's existing audience. There is no assistant tool for applying, moving, deleting, or publishing photos.
+
+Behind `agent_blog_photos`, with the MCP and trip blog flags on. Apply `20261231_agent_photo_suggestions.sql` on Postgres or deploy the Firestore indexes. Reconnect the assistant with the new scope. Check one-day and trip-wide reads, another uploader's photo, a revoked connection, and editing or discarding suggestions before publishing the feature.
+
 ## Step 3 Link stories to itinerary facts
 
 **Priority P0 for links and P1 for richer facts.** Extend the existing post model to reference one or more authorized itinerary records. Keep authored text and photos on the journal entry. Reuse the itinerary for structured activity, transportation, and stay facts, and let the traveler add a short public-facing tip. Store the trip-scoped relation in Postgres and Firestore with migration, index, and adapter tests. Keep older posts readable without source links. For deleted or newly private source records, omit the public facts and keep the story.

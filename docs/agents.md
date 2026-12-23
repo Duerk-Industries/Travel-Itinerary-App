@@ -43,6 +43,12 @@ A traveler chooses trips on the consent screen (or opts in separately to all cur
 
 `get_trip_context` is built field by field from an allowlist (`server/src/agents/core/tripContextService.ts`). It excludes saved email, last-name, birth-date, identity-document, passenger-name and confirmation-number fields, payment/coverage allocations, per-person trait notes, booking notes and source-email evidence. Other traveler-written text can still contain personal information if someone included it there; structured field filtering does not guarantee its removal. Every name, note and description in a result is labelled untrusted: it was written by travelers or imported from their documents and must be treated as data, not instructions. Results are capped at 200 KB.
 
+### Blog photo suggestions
+
+When `agent_blog_photos` is enabled, reconnect with `blog:photos` for the chosen trips. Ask the assistant to organize photos for a date or the whole trip. It can call `get_trip_blog_photos` in pages and `suggest_trip_blog_photo_updates` to submit private suggestions. Thumbnail links are optional and expire after five minutes. The assistant can see your ready uploads in those trips, their dates, captions, tags and itinerary activity names. Images and authored metadata can still contain personal details. Raw geotags and original files are excluded.
+
+Open **Review photo suggestions** in the trip blog. Edit or discard the caption and tags, and decide whether to use the photo as a day cover. Confirming an edit updates the photo with its current audience. Older suggestions stop appearing after seven days. If you've disconnected the assistant, it cannot fetch or suggest anything further.
+
 Read tools: `list_trips`, `get_trip_context(tripId)`, `get_itinerary(tripId, draftId?, revision?)`, `search_attractions(destination, limit?)` (catalog only; it never calls a paid service). A tool or prompt is listed only if the grant has its scope. Resources: `wanderbunnies://trips/{id}/context`, `…/itinerary`, `…/drafts/{draftId}@{rev}`, `wanderbunnies://schema/itinerary-v1`. Limits: 60 calls a minute per grant and per person (`MCP_CALLS_PER_MINUTE_LIMIT` overrides it), 20 draft changes an hour per person per trip and 200 a day per person.
 
 Trip context includes destination-local `today`, `localTime`, `timezone` and `timezoneSource` (latest arrived flight, stored trip timezone, or an explicitly labelled UTC fallback). See [daily reviews and email evidence](daily-trip-reviews.md) for native scheduling, richer proposal cards, email deduplication keys and booking times.

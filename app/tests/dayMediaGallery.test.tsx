@@ -5,7 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
-import { render, fireEvent } from '@testing-library/react-native';
+import { render, fireEvent, within } from '@testing-library/react-native';
 import DayMediaGallery from '../components/DayMediaGallery';
 import DayMediaLightbox from '../components/DayMediaLightbox';
 
@@ -26,7 +26,7 @@ describe('DayMediaGallery — photo mosaic', () => {
     );
     items.forEach((item) => expect(getByTestId(`day-media-grid-tile-${item.id}`)).toBeTruthy());
     fireEvent.press(getByTestId('day-media-grid-tile-item-2'));
-    expect(onOpenLightbox).toHaveBeenCalled();
+    expect(onOpenLightbox).toHaveBeenCalledWith(items[1]);
   });
 
   it('shows only captions that exist, each attributed to its own tile', () => {
@@ -34,13 +34,17 @@ describe('DayMediaGallery — photo mosaic', () => {
     const { getByTestId, queryByTestId } = render(
       <DayMediaGallery items={items} dayDate="2026-09-10" coverItemId="item-1" canSetCover={false} onSetCover={() => {}} onOpenLightbox={() => {}} styles={styles} />
     );
+    const mosaic = within(getByTestId('day-photo-mosaic-2026-09-10'));
+    expect(mosaic.getByTestId('day-media-grid-tile-item-2')).toBeTruthy();
+    expect(mosaic.queryByTestId('day-media-grid-tile-item-1')).toBeNull();
+    expect(mosaic.queryByTestId('day-media-grid-tile-item-3')).toBeNull();
     expect(getByTestId('day-media-caption-item-1').props.children).toBe('First caption');
     expect(queryByTestId('day-media-caption-item-2')).toBeNull();
     expect(getByTestId('day-media-caption-item-3').props.children).toBe('Third caption');
   });
 
   it('shows a "+N" overflow badge on the fourth tile once there are more than four items', () => {
-    const items = [...makeItems(), { id: 'item-4', assetId: 'asset-4', kindKey: 'media.photo', primaryUrl: 'https://example.com/4.jpg' }, { id: 'item-5', assetId: 'asset-5', kindKey: 'media.photo', primaryUrl: 'https://example.com/5.jpg' }];
+    const items = Array.from({ length: 5 }, (_, index) => ({ id: 'item-' + (index + 1), kindKey: 'media.photo', primaryUrl: 'https://example.com/photo.jpg' }));
     const { getByTestId, queryByTestId } = render(
       <DayMediaGallery items={items} dayDate="2026-09-10" coverItemId="item-1" canSetCover={false} onSetCover={() => {}} onOpenLightbox={() => {}} styles={styles} />
     );
@@ -107,6 +111,25 @@ describe('DayMediaGallery — photo mosaic', () => {
 });
 
 describe('DayMediaLightbox', () => {
+  it('opens the selected photo and changes the individual reaction target with buttons and swipes', () => {
+    const items = makeItems().slice(0, 2);
+    const screen = render(
+      <DayMediaLightbox visible initialAssetId="asset-2" items={items} onClose={() => {}} styles={styles}
+        canReact getEngagementSummary={() => ({ reactionCounts: {}, reactionTotal: 0, commentCount: 0, userReaction: null })} onToggleReaction={async () => {}} />
+    );
+    expect(screen.getByTestId('day-media-full-photo').props.source.uri).toBe(items[1].primaryUrl);
+    expect(screen.getByTestId('lightbox-reactions-asset-2-add')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('day-media-previous'));
+    expect(screen.getByTestId('lightbox-reactions-asset-1-add')).toBeTruthy();
+    const surface = screen.getByTestId('day-media-swipe-surface');
+    fireEvent(surface, 'touchStart', { nativeEvent: { touches: [{ pageX: 150, pageY: 40 }] } });
+    fireEvent(surface, 'touchEnd', { nativeEvent: { changedTouches: [{ pageX: 30, pageY: 45 }] } });
+    expect(screen.getByTestId('lightbox-reactions-asset-2-add')).toBeTruthy();
+    fireEvent(surface, 'touchStart', { nativeEvent: { touches: [{ pageX: 30, pageY: 40 }] } });
+    fireEvent(surface, 'touchEnd', { nativeEvent: { changedTouches: [{ pageX: 150, pageY: 42 }] } });
+    expect(screen.getByTestId('lightbox-reactions-asset-1-add')).toBeTruthy();
+  });
+
   it('renders every item as a tile, and tapping a video tile switches to inline playback', () => {
     const items = makeItems();
     const { getByTestId, queryByTestId } = render(
