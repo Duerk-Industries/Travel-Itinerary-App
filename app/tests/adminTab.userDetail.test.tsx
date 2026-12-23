@@ -113,6 +113,8 @@ describe('AdminTab user detail tier controls', () => {
     const userRow = await findByText('test.user@example.com');
     fireEvent.press(userRow);
 
+    expect(await findByText('User UUID')).toBeTruthy();
+    expect((await findByText(userListResponse.users[0].id)).props.selectable).toBe(true);
     expect(await findByText('Current Tier: free')).toBeTruthy();
 
     fireEvent.press(getByTestId('user-tier-dropdown-button'));

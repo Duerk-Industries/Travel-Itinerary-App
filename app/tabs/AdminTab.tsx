@@ -920,6 +920,10 @@ const UserDetailSection: React.FC<{
       </TouchableOpacity>
       <Text style={[localStyles((theme ?? _styleTheme)).sectionTitle, themeStyle('tabs_AdminTab_58', { theme: theme }, (theme ?? _styleTheme))]}>{displayName}</Text>
       <Text style={[localStyles((theme ?? _styleTheme)).cardSub, themeStyle('tabs_AdminTab_59', { theme: theme }, (theme ?? _styleTheme))]}>{user.email}</Text>
+      <View>
+        <Text style={localStyles(theme).fieldLabel}>User UUID</Text>
+        <Text selectable style={localStyles(theme).cardSub}>{user.id}</Text>
+      </View>
 
       <View style={[localStyles((theme ?? _styleTheme)).card, getCardStyle(theme)]}>
         <Text style={[localStyles((theme ?? _styleTheme)).cardTitle, themeStyle('tabs_AdminTab_60', { theme: theme }, (theme ?? _styleTheme))]}>Current Tier: {currentTierKey}</Text>

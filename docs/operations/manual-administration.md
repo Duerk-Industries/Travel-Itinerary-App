@@ -39,7 +39,7 @@ Admins do not bypass flags. A flag can expose a path that still requires a tier,
 A cohort limits a flag to listed users, which lets you try a feature on yourself and a few accounts before everyone gets it. Only flags marked **Cohort** in the [flag inventory](../feature-flag-inventory.md) support this. The list is `COHORT_FEATURES` in `server/src/services/featureCohorts.ts`.
 
 1. Open Admin → Feature Flags and find the flag. Flags that support cohorts show a cohort editor under the switch.
-2. Enter the user IDs (up to 1,000), an **owner** (who is responsible for this rollout) and a **retire after** date in UTC, then save with a reason. API equivalent: `PUT /api/admin/features/:key/cohort` with `{ cohort: { userIds, owner, retireAfter }, reason }`.
+2. To find a user ID, go to **Admin → Users**, search by email, open the account, and copy its **User UUID**. Enter one UUID per line (up to 1,000), an **owner** (who is responsible for this rollout) and a **retire after** date in UTC, then save with a reason. API equivalent: `PUT /api/admin/features/:key/cohort` with `{ cohort: { userIds, owner, retireAfter }, reason }`.
 3. Turn the flag on. Both must hold: the global flag is on **and** the user is in the cohort.
 4. Wait 60 seconds. Check as a listed user (feature present) and as an unlisted user (feature absent, and the API denies it).
 5. To widen access, add users. To open it to everyone, remove the cohort (`cohort: null`). To stop it, turn the flag off; that applies to everyone regardless of the cohort.
