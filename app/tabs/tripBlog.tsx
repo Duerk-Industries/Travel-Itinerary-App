@@ -66,6 +66,9 @@ import { convertImageToJpeg, isHeicMimeType, toJpegName } from '../utils/heicToJ
 import { actualAudioType, readLocalBlob } from '../utils/localBlob';
 import { defaultTemperatureUnitForRegion, formatWeatherFactValue, type TemperatureUnit } from '../utils/temperatureUnit';
 import { readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
+import { BlogJournalDetailsEditor, BlogJournalFacts, emptyJournalDetails, type JournalChoice } from '../components/BlogJournalDetails';
+import type { JournalDetails } from '../../server/src/blog/types';
+import { discardPendingBlogPhotos, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import { isTripActiveToday, localDateString } from '../utils/offlineTripCache';
@@ -89,6 +92,8 @@ export { BlogMediaPreview, resolveMediaAspectRatio, isVideoMimeType, guessMimeTy
 const isRichTextEmpty = (html) => !String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
 const isUnavailableVoiceNote = (item) =>
   (item?.mediaKind === 'audio' || item?.kindKey === 'media.audio') && (item.state !== 'ready' || !item.primaryUrl);
+
+const PRIVATE_JOURNAL_AUDIENCE = { audience: 'travelers' as const, audienceListIds: [] };
 
 const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
@@ -135,6 +140,14 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [showQuotaModal, setShowQuotaModal] = useState(false);
   const [storagePlans, setStoragePlans] = useState<PlanInfo[]>([]);
   const [addingDay, setAddingDay] = useState(null);
+  const [draftId, setDraftId] = useState('');
+  const draftOwner = useRef('');
+  const [newJournal, setNewJournal] = useState(emptyJournalDetails);
+  const [showNewJournal, setShowNewJournal] = useState(false);
+  const [editJournal, setEditJournal] = useState<{id:string; details:JournalDetails} | null>(null);
+  const [journalBusy, setJournalBusy] = useState(false);
+  const [pendingPhotos, setPendingPhotos] = useState(false);
+  const [resumePhotos, setResumePhotos] = useState(null);
   const [composerFiles, setComposerFiles] = useState(null); // photo-first composer (A2): picked files awaiting day assignment
   // Quick capture: snap-a-photo-and-dictate-a-caption, available outside edit mode (see
   // quickCapturePhoto below). Holds the freshly uploaded asset while its caption modal is open.
@@ -175,7 +188,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [capabilities, setCapabilities] = useState({});
   // null: choosing an audience is switched off (or not for this reader), so no control is shown.
   const [audienceLists, setAudienceLists] = useState(null);
-  const [newAudience, setNewAudience] = useState(DEFAULT_BLOG_AUDIENCE);
+  const [newAudience, setNewAudience] = useState(PRIVATE_JOURNAL_AUDIENCE);
   const [recap, setRecap] = useState(null);
   const [recapBusy, setRecapBusy] = useState(false);
   const [recapNotice, setRecapNotice] = useState(null);
@@ -265,7 +278,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const nextFutureDay = useMemo(() => (blog?.days || []).map((day) => day.localDate)
     .filter((date) => date > currentDay).sort()[0] ?? null, [blog?.days, currentDay]);
   const visibleDays = useMemo(() => (blog?.days || []).filter((day) =>
-    day.localDate <= currentDay || day.localDate === nextFutureDay || (day.items || []).length > 0,
+    day.localDate <= currentDay || day.localDate === nextFutureDay || day.localDate === addingDay || (day.items || []).length > 0,
   ).map((day) => {
     if (editMode) return day;
     const readableItems = (day.items || []).filter((item) => {
@@ -277,7 +290,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       ? { ...item, assets: (item.assets || []).filter((asset) => !isUnavailableVoiceNote(asset)) }
       : item);
     return { ...day, items: readableItems, activities: publicPreview ? [] : day.activities };
-  }).filter((day) => editMode || (day.items || []).length > 0), [blog?.days, publicPreview, editMode, currentDay, nextFutureDay]);
+  }).filter((day) => editMode || (day.items || []).length > 0), [blog?.days, publicPreview, editMode, currentDay, nextFutureDay, addingDay]);
 
   useEffect(() => { setVoiceUploadFailures({}); }, [activeTripId]);
   const mediaForDay = (day) => (day.items || []).flatMap((item) => {
@@ -368,7 +381,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     setDayStarterBusy(dayDate);
     setDayStarterNotice(null);
     try {
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter`, { headers });
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter?completed=1`, { headers });
       const data = response.ok && response.status !== 204 ? await response.json().catch(() => null) : null;
       if (!data?.draft) {
         setDayStarterNotice({ dayDate, message: 'Nothing in the itinerary to draft from for this day.' });
@@ -376,12 +389,78 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       }
       const paragraphs = String(data.draft).split(/\n+/).map((line) => line.trim()).filter(Boolean)
         .map((line) => `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`);
+      setNewAudience(PRIVATE_JOURNAL_AUDIENCE);
       fillComposer(paragraphs.join(''));
     } catch {
       setDayStarterNotice({ dayDate, message: 'Could not build a draft. Please try again.' });
     } finally {
       setDayStarterBusy(null);
     }
+  };
+
+  const choices = useMemo<JournalChoice[]>(() => [
+    ...tours.map(row => ({ sourceId:String(row.id), kind:'activity' as const, label:String(row.name || 'Activity').slice(0,120), description:row.date ? row.name + ' · ' + row.date : row.name })),
+    ...flights.map(row => ({ sourceId:String(row.id), kind:'transport' as const, label:String(row.transferType || 'Transfer'), description:'Transfer · ' + String(row.departureDate ?? '') })),
+    ...lodgings.map(row => ({ sourceId:String(row.id), kind:'stay' as const, label:'Overnight stay', description:String(row.name || 'Stay') + ' · ' + String(row.check_in_date ?? '').slice(0,10) })),
+  ], [tours, flights, lodgings]);
+
+  const openNoteComposer = async (dayDate, recapNote = false) => {
+    const scope = blogReadScopeRef.current;
+    if (addingDay) { scrollRef.current?.scrollTo({ y: dayPositions.current[addingDay] ?? 0, animated:true }); return; }
+    const draft = currentUserId && activeTripId ? await loadJournalDraft(currentUserId,activeTripId) : null;
+    if (scope !== blogReadScopeRef.current) return;
+    let draftDay = draft?.dayDate ?? dayDate;
+    if (!blog?.days?.some(day => day.localDate === draftDay)) {
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?date=${encodeURIComponent(draftDay)}`, { headers }).catch(() => null);
+      const result = response?.ok ? await response.json().catch(() => null) : null;
+      if (scope !== blogReadScopeRef.current) return;
+      const selectedDay = result?.days?.find(day => day.localDate === draftDay);
+      if (selectedDay) {
+        setBlog(current => current && !current.days.some(day => day.localDate === selectedDay.localDate)
+          ? { ...current, days:[...current.days, selectedDay].sort((a,b) => a.localDate.localeCompare(b.localDate)) }
+          : current);
+      } else if (draft) {
+        alertMessage('Trip blog','This draft’s day could not be opened. Try again when the trip is available.');
+        return;
+      } else {
+        draftDay = blog?.days?.[blog.days.length - 1]?.localDate;
+        if (!draftDay) return;
+      }
+    }
+    draftOwner.current = currentUserId + ':' + activeTripId;
+    focusedDay.current = draftDay;
+    setDraftId(draft?.idempotencyKey ?? createIdempotencyKey('journal'));
+    setNewTags(draft?.tags ?? '');
+    setNewAudience(draft?.audience ?? PRIVATE_JOURNAL_AUDIENCE);
+    const journal = draft?.journalDetails ?? emptyJournalDetails();
+    setNewJournal(recapNote ? {...journal,recap:true} : journal);
+    setShowNewJournal(Boolean(recapNote || journal.facts.length || journal.recap));
+    setAddingDay(draftDay);
+    fillComposer(draft?.body ?? '');
+    if (dayPositions.current[draftDay] != null) scrollRef.current?.scrollTo({ y:dayPositions.current[draftDay], animated:true });
+  };
+
+  useEffect(() => {
+    if (!addingDay || !draftId || !currentUserId || !activeTripId || !canEdit || creating || draftOwner.current !== currentUserId + ':' + activeTripId) return;
+    const captured = { dayDate:addingDay, body:newBody, tags:newTags, audience:newAudience, journalDetails:newJournal, idempotencyKey:draftId };
+    void saveJournalDraft(currentUserId,activeTripId,captured).catch(() => undefined);
+  }, [addingDay,draftId,currentUserId,activeTripId,canEdit,creating,newBody,newTags,newAudience,newJournal]);
+
+  const saveExistingJournal = async (item) => {
+    if (!editJournal || editJournal.id !== item.id) return;
+    setJournalBusy(true);
+    try {
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items/${item.id}`, {
+        method:'PATCH',headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({version:item.version,journalDetails:editJournal.details}),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (response.status === 409) await load();
+      if (!response.ok) throw new Error(result.error || 'Could not save planning facts');
+      setEditJournal(null);
+      await load();
+    } catch (error) { alertMessage('Trip blog',error.message); }
+    finally { setJournalBusy(false); }
   };
 
   // Deleting a post or a photo asks first: one tap used to remove it with no way back.
@@ -875,6 +954,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     // Guard: a bare onPress={openPhotoComposer} would hand us the press event here.
     const forDay = typeof defaultDayDate === 'string' ? defaultDayDate : null;
     if (!canEdit) return;
+    if (pendingPhotos) { alertMessage('Add photos','Resume or discard the saved upload first.'); return; }
     const picked = await pickMediaFiles();
     if (!picked.length) return;
     const supported = picked.filter((file) => SUPPORTED_MIME_TYPES.includes(file.mimeType));
@@ -884,9 +964,37 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     }
     setComposerDefaultDay(forDay);
     setComposerDefaultTags(Array.isArray(defaultTags) ? defaultTags.map((tag) => String(tag).trim()).filter(Boolean) : []);
-    setComposerFiles(supported);
+    setComposerFiles(supported.map(file => ({...file,uploadKey:createIdempotencyKey('blog-photo')})));
   };
-  const closePhotoComposer = () => { setComposerFiles(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
+  const closePhotoComposer = () => { setResumePhotos(null); setComposerFiles(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
+
+  useEffect(() => {
+    let current = true;
+    setPendingPhotos(false);
+    closePhotoComposer();
+    if (currentUserId && activeTripId) void loadPendingBlogPhotos(currentUserId,activeTripId).then(draft => {
+      if (current) setPendingPhotos(Boolean(draft));
+    });
+    return () => { current = false; };
+  }, [currentUserId,activeTripId]);
+
+  const recoverPhotos = async () => {
+    const scope = blogReadScopeRef.current;
+    try {
+      const draft = await reopenPendingBlogPhotos(currentUserId,activeTripId);
+      if (!draft || scope !== blogReadScopeRef.current) return;
+      setComposerDefaultTags(draft.tags);
+      setResumePhotos({ days:draft.photos.map(photo => photo.dayDate), audience:draft.audience });
+      setComposerFiles(draft.files);
+    } catch (error) { alertMessage('Add photos',error.message); }
+  };
+
+  const discardPhotos = async () => {
+    try {
+      await discardPendingBlogPhotos(currentUserId,activeTripId);
+      setPendingPhotos(false);
+    } catch (error) { alertMessage('Add photos',error.message); }
+  };
 
   // Add actions enter authoring before the photo effect waits for editable days.
   useEffect(() => {
@@ -919,6 +1027,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (blogReadScopeRef.current !== blogReadScope) return;
     if (photoAssetIds?.length) setPhotoUpdate({ tripId: tripId || uploadTripId || activeTripId, assetIds: photoAssetIds, scope: blogReadScope });
     closePhotoComposer();
+    if (pendingPhotos || resumePhotos) await discardPhotos();
     if (quotaBlocked) {
       const plans = await fetchBillingPlans(backendUrl, headers.Authorization?.replace('Bearer ', ''));
       setStoragePlans(plans.filter((p) => p.planKey.startsWith('storage_')));
@@ -1319,15 +1428,24 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const createTextItem = async (dayDate) => {
     if (!canEdit) return;
     const body = trimBlogNoteEnd(newBody);
+    const tags = newTags.split(',').map(tag => tag.trim()).filter(Boolean);
+    const journalDetails = newJournal.recap || newJournal.facts.length ? newJournal : undefined;
+    const key = draftId || createIdempotencyKey('journal');
+    const clearDraft = async () => {
+      if (currentUserId) await removeJournalDraft(currentUserId,activeTripId);
+      setDraftId('');
+      setNewJournal(emptyJournalDetails());
+    };
     if (isRichTextEmpty(body)) return;
     setCreating(true);
     try {
       if (connection.status === 'offline' && capabilities.trip_blog_offline_queue && currentUserId) {
         const queued = await enqueueOfflineBlogEntry(
-          { accountId: currentUserId, tripId: activeTripId, dayDate, body, ...(audienceLists ? { audience: newAudience } : {}) },
+          { accountId: currentUserId, tripId: activeTripId, dayDate, body, audience:newAudience, tags, journalDetails },
           Number(capabilities?.limits?.offlineQueueMaxEntries ?? 25),
-          Number(capabilities?.limits?.offlineQueueRetentionDays ?? 7)
+          Number(capabilities?.limits?.offlineQueueRetentionDays ?? 7), key
         );
+        await clearDraft();
         setOfflineQueueCount(queued.length);
         setNewBody('');
         setNewTags('');
@@ -1336,10 +1454,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         return;
       }
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
-        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags: newTags.split(',').map((tag) => tag.trim()).filter(Boolean), ...(audienceLists ? newAudience : {}) }),
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key':key },
+        body: JSON.stringify({ kindKey: 'core.text', dayDate, body, tags, journalDetails, ...newAudience }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to add blog item');
+      await clearDraft();
       setNewBody('');
       setNewTags('');
       setNewAudience(DEFAULT_BLOG_AUDIENCE);
@@ -1361,7 +1480,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const send = (audience) => fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': entry.id },
-        body: JSON.stringify({ kindKey: 'core.text', dayDate: entry.dayDate, body: entry.body, ...(audience ?? {}) }),
+        body: JSON.stringify({ kindKey: 'core.text', dayDate: entry.dayDate, body: entry.body, tags:entry.tags, journalDetails:entry.journalDetails, ...(audience ?? {}) }),
       });
       let response = await send(entry.audience);
       // The chosen list went away while this was waiting. As with any deleted list, fall back to
@@ -1374,7 +1493,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     }, retentionDays).then(({ remaining, sent }) => {
       setOfflineQueueCount(remaining.length);
       if (sent > 0) void load();
-    });
+    }).catch(() => undefined);
   }, [activeTripId, currentUserId, connection.status, capabilities.trip_blog_offline_queue]);
 
   const deleteItem = async (item) => {
@@ -1519,6 +1638,24 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_20', { editMode: editMode, textColor: textColor }, (theme ?? _styleTheme))]}>{editMode ? 'Done editing' : 'Edit blog'}</Text>
               </TouchableOpacity>
             ) : null}
+            {!readOnly && blog?.days?.length ? (
+              <TouchableOpacity accessibilityRole="button" testID="blog-new-post" style={styles.button}
+                onPress={() => {
+                  const first = blog.days[0].localDate;
+                  const last = finalTripDay || blog.days[blog.days.length - 1].localDate;
+                  const day = currentDay < first ? first : currentDay > last ? last : currentDay;
+                  setEditMode(true);
+                  void openNoteComposer(day);
+                }}>
+                <Text style={styles.buttonText}>New post</Text>
+              </TouchableOpacity>
+            ) : null}
+            {!readOnly && pendingPhotos ? (
+              <>
+                <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => void recoverPhotos()}><Text style={styles.buttonText}>Resume photo upload</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => void discardPhotos()}><Text style={styles.buttonText}>Discard saved upload</Text></TouchableOpacity>
+              </>
+            ) : null}
             {!readOnly && !editMode ? (
               <TouchableOpacity
                 testID="blog-camera-capture"
@@ -1540,7 +1677,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               </TouchableOpacity>
             ) : null}
             {canEdit && ((Platform.OS === 'ios' && capabilities.trip_blog_mobile_share_ios) || (Platform.OS === 'android' && capabilities.trip_blog_mobile_share_android)) ? (
-              <TouchableOpacity testID="blog-quick-capture" accessibilityRole="button" onPress={() => { const today = new Date().toISOString().slice(0, 10); const day = visibleDays.find((candidate) => candidate.localDate === today)?.localDate ?? visibleDays[0]?.localDate; if (day) { setAddingDay(day); setNewBody(''); } }} style={themeStyle('tabs_tripBlog_25', {  }, (theme ?? _styleTheme))}>
+              <TouchableOpacity testID="blog-quick-capture" accessibilityRole="button" onPress={() => { const today = new Date().toISOString().slice(0, 10); const day = visibleDays.find((candidate) => candidate.localDate === today)?.localDate ?? visibleDays[0]?.localDate; if (day) void openNoteComposer(day); }} style={themeStyle('tabs_tripBlog_25', {  }, (theme ?? _styleTheme))}>
                 <Text style={themeStyle('tabs_tripBlog_26', { theme: theme }, (theme ?? _styleTheme))}>Quick capture</Text>
               </TouchableOpacity>
             ) : null}
@@ -1771,7 +1908,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 {canEdit && (
                   <TouchableOpacity
                     style={[styles.button, themeStyle('tabs_tripBlog_67', {  }, (theme ?? _styleTheme))]}
-                    onPress={() => { setAddingDay(day.localDate); setNewBody(''); }}
+                    onPress={() => { void openNoteComposer(day.localDate); }}
                   >
                     <IconText style={[styles.buttonText, themeStyle('tabs_tripBlog_68', {  }, (theme ?? _styleTheme))]}>+ Add note</IconText>
                   </TouchableOpacity>
@@ -1913,6 +2050,19 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     textColor={textColor}
                   />
                 )}
+                <BlogJournalFacts facts={item.journalFacts} />
+                {canEdit ? (
+                  <TouchableOpacity style={styles.button} onPress={() => setEditJournal({id:item.id,details:item.journalDetails ?? emptyJournalDetails()})}>
+                    <Text style={styles.buttonText}>Edit planning facts and recap</Text>
+                  </TouchableOpacity>
+                ) : null}
+                {canEdit && editJournal?.id === item.id ? <>
+                  <BlogJournalDetailsEditor value={editJournal.details} choices={choices} onChange={details => setEditJournal({id:item.id,details})} />
+                  <TouchableOpacity style={styles.button} disabled={journalBusy || ['pending','saving'].includes(autosave.states?.[`item-${item.id}`]?.status)} onPress={() => void saveExistingJournal(item)}>
+                    <Text style={styles.buttonText}>Save planning facts</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.button} onPress={() => setEditJournal(null)}><Text style={styles.buttonText}>Cancel fact edits</Text></TouchableOpacity>
+                </> : null}
                 {(item.tags || []).length ? <Text style={themeStyle('tabs_tripBlog_88', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Note tags: {(item.tags || []).map((tag) => `#${tag}`).join(' ')}</Text> : null}
                 {!editMode && item.engagement ? (
                   <View style={themeStyle('tabs_tripBlog_89', {  }, (theme ?? _styleTheme))}>
@@ -2191,10 +2341,24 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   placeholderTextColor={mutedColor}
                   style={themeStyle('tabs_tripBlog_119', { textColor: textColor, borderColor: borderColor }, (theme ?? _styleTheme))}
                 />
-                {audienceLists ? <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists} disabled={creating} theme={theme} /> : null}
+                <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists ?? []} disabled={creating} theme={theme} />
+                <TouchableOpacity style={styles.button} onPress={() => setShowNewJournal(!showNewJournal)}>
+                  <Text style={styles.buttonText}>{showNewJournal ? 'Hide planning facts and recap' : 'Add planning facts or recap'}</Text>
+                </TouchableOpacity>
+                {showNewJournal ? <BlogJournalDetailsEditor value={newJournal} choices={choices} onChange={setNewJournal} /> : null}
+                {capabilities.trip_blog_photo_composer && !pendingPhotos ? <TouchableOpacity style={styles.button} onPress={() => void openPhotoComposer(day.localDate)}>
+                  <Text style={styles.buttonText}>Add photos to this day</Text>
+                </TouchableOpacity> : null}
                 <View style={themeStyle('tabs_tripBlog_120', {  }, (theme ?? _styleTheme))}>
                   <TouchableOpacity style={styles.button} disabled={creating || isRichTextEmpty(newBody)} onPress={() => createTextItem(day.localDate)}><Text style={styles.buttonText}>{creating ? 'Adding…' : 'Add to blog'}</Text></TouchableOpacity>
-                  <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_121', { theme: theme }, (theme ?? _styleTheme))]} onPress={() => { setAddingDay(null); setNewTags(''); setNewAudience(DEFAULT_BLOG_AUDIENCE); }}><Text style={themeStyle('tabs_tripBlog_122', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text></TouchableOpacity>
+                  <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_121', { theme: theme }, (theme ?? _styleTheme))]} disabled={creating} onPress={() => setAddingDay(null)}><Text style={themeStyle('tabs_tripBlog_122', { textColor: textColor }, (theme ?? _styleTheme))}>Keep draft</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.button} disabled={creating} onPress={() => {
+                    setAddingDay(null);
+                    setDraftId('');
+                    setNewBody('');
+                    setNewJournal(emptyJournalDetails());
+                    if (currentUserId && activeTripId) void removeJournalDraft(currentUserId,activeTripId);
+                  }}><Text style={styles.buttonText}>Discard draft</Text></TouchableOpacity>
                 </View>
               </View>
             ) : null}
@@ -2219,6 +2383,14 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             prominent after the last day rather than buried above the story. */}
         {capabilities.trip_blog_recap && canReliveTrip ? (
           <View style={themeStyle('tabs_tripBlog_129', {  }, (theme ?? _styleTheme))} onLayout={(e) => { recapY.current = e.nativeEvent.layout.y; }}>
+            {!readOnly && blog?.days?.length ? (
+              <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => {
+                setEditMode(true);
+                void openNoteComposer(blog.days[blog.days.length - 1].localDate,true);
+              }}>
+                <Text style={styles.buttonText}>Write a recap note</Text>
+              </TouchableOpacity>
+            ) : null}
             {recap ? (
               <TripRecapCards
                 nativeEnabled={capabilities.planning_native_map === true}
@@ -2384,6 +2556,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         defaultDayDate={composerDefaultDay}
         defaultTags={composerDefaultTags}
         audienceLists={audienceLists}
+        resume={resumePhotos}
+        offline={connection.status === 'offline'}
+        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId ? async (selections,audience) => {
+          await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags);
+          setPendingPhotos(true);
+        } : undefined}
         context={{ backendUrl, headers, tripId: uploadTripId || activeTripId }}
         onClose={closePhotoComposer}
         onCommitted={handleComposerCommitted}

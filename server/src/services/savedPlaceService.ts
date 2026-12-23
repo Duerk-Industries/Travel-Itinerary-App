@@ -4,6 +4,8 @@
 // Only what the place is gets copied: name, place id, address and category. Cost, payer, booking details,
 // travellers, notes and photos are never read, so they can't be copied by mistake. The copy keeps no link
 // to the post or trip it came from, and the author is not told.
+import { readCopyableRecapFacts } from './blogJournalService';
+import { evaluateBlogVisibility } from './blogVisibilityService';
 import { createHash } from 'crypto';
 import { ensureUserInTrip, getCurrentDbProvider, insertActivity } from '../db';
 import { reserveApiUsageOrThrow } from '../apis/usageLimiter';
@@ -100,21 +102,43 @@ export const addPlaceToTrip = async (userId: string, input: { tripId: string; it
     if (!saved) throw MISSING();
     found = { place: saved, message: 'Added to your trip.' };
   } else found = await placeFromBlog(userId, String(input.itemId ?? ''));
-  const { place, message } = found;
+  return insertProposedPlace(userId,input.tripId,found);
+};
 
+const insertProposedPlace = async (userId: string, tripId: string, { place, message }: Found) => {
   // Also makes a repeated tap or a retry safe.
-  const existing = (await repository().listTripActivityNames(input.tripId)).find((activity) => activity.status !== 'Cancelled' && sameName(activity.name, place.name));
+  const existing = (await repository().listTripActivityNames(tripId)).find((activity) => activity.status !== 'Cancelled' && sameName(activity.name, place.name));
   if (existing) return { activityId: existing.id, alreadyThere: true, message: 'This place is already in that trip.' };
 
   await reserveApiUsageOrThrow({ provider: 'ACTIVITIES_API', caller: 'ACTIVITIES_ACTIVITY_ROW_WRITE' });
   // The app builds map links from the location, so the address (or the name) is the copied map link.
   const activity = await insertActivity({
-    userId, tripId: input.tripId, status: 'Proposed', activityType: place.activityType, date: '', name: place.name,
+    userId, tripId, status: 'Proposed', activityType: place.activityType, date: '', name: place.name,
     startLocation: place.address || place.name, startTime: '', duration: '', cost: 0, freeCancelBy: null, bookedOn: '', reference: '',
     notes: '', paidBy: [], travelerIds: [], nearLodgingId: null,
   });
   return { activityId: activity.id, alreadyThere: false, message };
 };
+
+export async function copyRecapPlaces(userId: string, tripId: string, itemId: string) {
+  await assertEnabled();
+  await reserveSavePlaceRateLimit(userId);
+  if (!UUID.test(tripId) || !await ensureUserInTrip(tripId,userId)) throw new SavedPlaceError('Choose one of your trips',403);
+  if (!UUID.test(itemId)) throw MISSING();
+  const source = await blogRepository().getItemAccess(itemId);
+  if (!source || source.audience !== 'public' || !(await evaluateBlogVisibility(source.tripId)).isPublic) throw MISSING();
+  if (!canViewItem(await resolveBlogViewer(source.tripId,userId),source)) throw MISSING();
+  const facts = await readCopyableRecapFacts(source.tripId,itemId);
+  if (!facts.length) throw MISSING();
+  let added = 0;
+  for (const fact of facts) {
+    const result = await insertProposedPlace(userId,tripId,{
+      place:{name:fact.label,address:'',placeId:null,activityType:'Other'},message:'Added to your trip.',
+    });
+    if (!result.alreadyThere) added++;
+  }
+  return { message: added ? `Added ${added} proposed ${added === 1 ? 'place' : 'places'}.` : 'These places are already in your trip.' };
+}
 
 export const listMySavedPlaces = async (userId: string, cursor: string | null): Promise<{ places: SavedPlaceView[]; nextCursor: string | null }> => {
   await assertEnabled();

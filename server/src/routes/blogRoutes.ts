@@ -9,6 +9,7 @@ import { getBlogItemDescriptor, listBlogItemDescriptors } from '../blog/registry
 import { blogMediaRepository, blogRepository } from '../blog/repository';
 import { blogEngagementRepository } from '../blog/engagementRepository';
 import { canViewItem, groupTargetsByAudience, isAudienceListsEnabled, presentItem, resolveBlogViewer, viewerKey, type AudienceItem } from '../blog/viewerAccess';
+import { readJournalDetails, projectJournalDetails } from '../services/blogJournalService';
 import { ensureUserInTrip, getCurrentDbProvider, loadBlogVisibilityContext } from '../db';
 import { assertCanUseFeature, getUserTierKey } from '../services/entitlementService';
 import { ApiLimitExceededError, commitCapacityReservation, releaseCapacityReservation, reserveApiUsageOrThrow, reserveCapacityOrThrow } from '../apis/usageLimiter';
@@ -298,6 +299,7 @@ router.get('/:tripId/blog', async (req, res) => {
     const selection = await blogRepository().getMainPicture(req.params.tripId);
     const selectedMedia = await attachMediaUrls(allMedia.filter(asset => asset.id === selection && asset.state === 'ready' && asset.mediaKind === 'photo'));
     const mainPicture = await resolveBlogMainPicture(req.params.tripId, [...mediaItems, ...selectedMedia], tripPhotos, selection);
+    await projectJournalDetails(req.params.tripId, blog.days.flatMap(day => day.items), viewer.membership === 'traveler');
     const shown = (item: any) => ({
       ...presentItem(item, userIdOf(req), listsEnabled),
       ...(item.assets ? { assets: item.assets.map((asset: any) => presentItem(asset, userIdOf(req), listsEnabled)) } : {}),
@@ -346,6 +348,7 @@ router.post('/:tripId/blog/items', async (req, res) => {
       return;
     }
     const chosen = await resolveRequestedAudience(userIdOf(req), req.body ?? {});
+    const journalDetails = await readJournalDetails(req.params.tripId, userIdOf(req), req.body?.journalDetails);
     const idempotencyKey = String(req.header('Idempotency-Key') ?? '').trim();
     if (idempotencyKey.length > 200) return res.status(400).json({ error: 'Idempotency-Key is too long' });
     const effectiveIdempotencyKey = idempotencyKey || randomUUID();
@@ -355,7 +358,7 @@ router.post('/:tripId/blog/items', async (req, res) => {
     await reserveCapacityOrThrow({ provider: 'TRIP_BLOG_SOCIAL_CAPACITY', caller: 'TEXT_RETAINED_KIB', units: 128, idempotencyKey: retainedReservationId });
     let item;
     try {
-      item = await blogRepository().createBlogTextItem(userIdOf(req), req.params.tripId, { dayDate, body, languageTag: req.body?.languageTag ?? null, ...chosen, tags: normalizeBlogTags(req.body?.tags), idempotencyKey: effectiveIdempotencyKey });
+      item = await blogRepository().createBlogTextItem(userIdOf(req), req.params.tripId, { dayDate, body, journalDetails, languageTag: req.body?.languageTag ?? null, ...chosen, tags: normalizeBlogTags(req.body?.tags), idempotencyKey: effectiveIdempotencyKey });
       await commitCapacityReservation(retainedReservationId, Math.max(1, Math.ceil(Buffer.byteLength(String(item.body ?? ''), 'utf8') / 1024) + 4));
     } catch (err) {
       await releaseCapacityReservation(retainedReservationId).catch(() => undefined);
@@ -379,7 +382,12 @@ router.patch('/:tripId/blog/items/:itemId', async (req, res) => {
       res.status(428).json({ error: 'version or If-Match is required' });
       return;
     }
-    const patch = { version, body: req.body?.body === undefined ? undefined : String(req.body.body), languageTag: req.body?.languageTag, ...await resolveAudienceEdit(userIdOf(req), req.params.itemId, req.body ?? {}), tags: req.body?.tags === undefined ? undefined : normalizeBlogTags(req.body.tags) };
+    if (req.body?.journalDetails !== undefined) {
+      const item = await blogRepository().getItemAccess(req.params.itemId);
+      if (!item || item.tripId !== req.params.tripId) return void res.status(404).json({ error: 'Blog item not found' });
+    }
+    const journalDetails = await readJournalDetails(req.params.tripId, userIdOf(req), req.body?.journalDetails);
+    const patch = { version, journalDetails, body: req.body?.body === undefined ? undefined : String(req.body.body), languageTag: req.body?.languageTag, ...await resolveAudienceEdit(userIdOf(req), req.params.itemId, req.body ?? {}), tags: req.body?.tags === undefined ? undefined : normalizeBlogTags(req.body.tags) };
     const result = await blogRepository().updateBlogTextItem(userIdOf(req), req.params.itemId, patch);
     if (!result) {
       // Item not found or already deleted — distinct from a version conflict, but the client's

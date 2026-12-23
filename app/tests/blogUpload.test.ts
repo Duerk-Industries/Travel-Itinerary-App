@@ -25,6 +25,16 @@ describe('blog media upload finalization', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ tripCover: true, dayDate: '' });
   });
 
+  it('reuses a saved upload key and skips sending a file already finalized', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(jsonResponse({ asset:{id:'a1',state:'ready'},uploadUrl:null },201));
+    global.fetch = fetchMock as jest.Mock;
+    const result = await uploadOneBlogFile({backendUrl:'https://example.test',headers:{},tripId:'trip-1'},
+      '2026-09-01',{blob:new Blob(['x']),mimeType:'image/jpeg',size:1,uploadKey:'persistent-file-key'});
+    expect(result.outcome).toBe('ok');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe('persistent-file-key');
+  });
+
   it('does not finalize a voice note when storage did not provide an upload URL', async () => {
     const fetchMock = jest.fn().mockResolvedValueOnce(jsonResponse({ asset: { id: 'voice-1' }, uploadUrl: null }, 201));
     global.fetch = fetchMock as jest.Mock;

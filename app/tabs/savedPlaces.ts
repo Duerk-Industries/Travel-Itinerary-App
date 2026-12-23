@@ -4,7 +4,7 @@
 export type SavedPlace = { id: string; placeId: string | null; name: string; address: string; activityType: string; savedAt: string };
 export type TripChoice = { id: string; name: string };
 /** A place in a blog note, or one already in my list. */
-export type PlaceSource = { itemId: string } | { savedPlaceId: string };
+export type PlaceSource = { itemId: string } | { savedPlaceId: string } | { recapItemId: string };
 
 type Headers = Record<string, string>;
 const base = (backendUrl: string) => `${backendUrl}/api/account/saved-places`;
@@ -27,7 +27,7 @@ export const fetchSavedPlaces = async (backendUrl: string, headers: Headers, cur
 
 export const savePlaceForLater = (backendUrl: string, headers: Headers, itemId: string) => post(base(backendUrl), headers, { itemId });
 
-export const addPlaceToTrip = (backendUrl: string, headers: Headers, tripId: string, source: PlaceSource) => post(`${base(backendUrl)}/to-trip`, headers, { tripId, ...source });
+export const addPlaceToTrip = (backendUrl: string, headers: Headers, tripId: string, source: PlaceSource) => post(`${base(backendUrl)}/${'recapItemId' in source ? 'copy-recap' : 'to-trip'}`, headers, { tripId, ...source });
 
 export const removeSavedPlace = async (backendUrl: string, headers: Headers, id: string): Promise<void> => {
   const response = await fetch(`${base(backendUrl)}/${encodeURIComponent(id)}`, { method: 'DELETE', headers });

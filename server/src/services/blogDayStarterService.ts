@@ -195,3 +195,15 @@ export const dismissDayStarter = async (tripId: string, actorUserId: string, day
     [tripId, dayDate, actorUserId]
   );
 };
+
+export async function getCompletedDayStarter(tripId: string, actorUserId: string, dayDate: string): Promise<DayStarterSuggestion | null> {
+  if (!(await ensureUserInTrip(tripId,actorUserId))) throw new BlogEngagementUnauthorizedError('Not authorized on this trip');
+  const [activities,transfers,stays] = await Promise.all([
+    listActivities(actorUserId,tripId), listFlights(actorUserId,tripId), listLodgings(actorUserId,tripId),
+  ]);
+  const done = activities.filter(activity => activity.status === 'Completed' && activity.date === dayDate);
+  const traveled = transfers.some(transfer => transfer.status === 'Completed' && transfer.departureDate === dayDate);
+  const stayed = stays.some(stay => stay.status === 'Completed' && String(stay.check_in_date).slice(0,10) === dayDate);
+  const lines = [...done.slice(0,20).map(activity => 'Completed ' + activity.name + '.'), ...(traveled ? ['Completed a transfer.'] : []), ...(stayed ? ['Checked in for a stay.'] : [])];
+  return lines.length ? { dayDate, body:lines.join('\n'), sourceTypes:[...(done.length ? ['tours'] : []), ...(traveled ? ['flights'] : []), ...(stayed ? ['lodgings'] : [])] } : null;
+}

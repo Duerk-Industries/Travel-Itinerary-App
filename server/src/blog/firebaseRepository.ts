@@ -71,7 +71,7 @@ const ensureDays = async (tripId: string): Promise<void> => {
 
 const mapItem = (doc: any): BlogTextItem => {
   const data = doc.data ? doc.data() : doc;
-  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached), placeName: placeNameOf(data) };
+  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), journalDetails: data.journalDetails ?? null, sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached), placeName: placeNameOf(data) };
 };
 
 const linkedSourceBody = (data: any): string => buildNarrativeBlogBody({
@@ -275,18 +275,20 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   if (String(input.body ?? '').length > 100_000) throw new Error('Text block is too large');
   const day = await getDay(tripId, input.dayDate);
   const id = idForMutation(userId, input.idempotencyKey);
-  if (input.idempotencyKey) {
-    const replay = await getDb().collection('blog_items').doc(id).get();
-    if (replay.exists) {
-      const data = replay.data() as any;
-      if (String(data.tripId) !== tripId || String(data.authorUserId) !== userId) throw new Error('Idempotency key conflict');
-      return mapItem(replay);
+  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, journalDetails: input.journalDetails ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
+  const db = getDb();
+  const ref = db.collection('blog_items').doc(id);
+  return db.runTransaction(async tx => {
+    const existing = await tx.get(ref);
+    if (existing.exists) {
+      const previous = existing.data()!;
+      if (previous.tripId !== tripId || previous.authorUserId !== userId) throw new Error('Idempotency key conflict');
+      return mapItem(existing);
     }
-  }
-  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
-  await getDb().collection('blog_items').doc(id).set(data);
-  await getDb().collection('trip_blogs').doc(tripId).set({ contentRevision: (await ensureBlog(tripId)).contentRevision + 1, updatedAt: nowIso() }, { merge: true });
-  return mapItem({ id, data: () => data });
+    tx.create(ref,data);
+    tx.set(db.collection('trip_blogs').doc(tripId),{contentRevision:FieldValue.increment(1),updatedAt:nowIso()},{merge:true});
+    return mapItem({id,data:()=>data});
+  });
 };
 
 export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[] }): Promise<BlogGalleryItem> => {
@@ -315,24 +317,40 @@ export const getGalleryItemsMeta = async (tripId: string, itemIds: string[]): Pr
 };
 
 export const updateBlogTextItem = async (userId: string, itemId: string, patch: BlogTextPatch): Promise<BlogTextItem | { conflict: true; latest: BlogTextItem | null } | null> => {
-  const ref = getDb().collection('blog_items').doc(itemId);
-  const snapshot = await ref.get();
-  if (!snapshot.exists) return null;
-  const row = snapshot.data() as any;
-  const access = await ensureUserInTrip(String(row.tripId), userId);
-  if (!access) throw new Error('Not authorized to edit this trip');
-  if (Number(row.version ?? 1) !== patch.version) {
-    // See the matching comment in postgresRepository.ts: architecture §5.5 requires the latest
-    // authorized state on a conflict, not a bare rejection.
-    return { conflict: true, latest: mapItem({ id: itemId, data: () => row }) };
+  const db = getDb();
+  const ref = db.collection('blog_items').doc(itemId);
+  const tripId = (await ref.get()).data()?.tripId;
+  if (!tripId) return null;
+  if (!(await ensureUserInTrip(tripId,userId))) throw new Error('Not authorized to edit this trip');
+  const result = await db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    const row = snapshot.data();
+    if (!row || row.tripId !== tripId || row.deletedAt != null || row.kindKey !== 'core.text') return null;
+    if (Number(row.version ?? 1) !== patch.version) return { conflict:true as const, latest:mapItem(snapshot) };
+    if (patch.body !== undefined && patch.body.length > 100_000) throw new Error('Text block is too large');
+    // A metadata change leaves the original linked text alone.
+    const detach = row.sourceId && patch.body !== undefined;
+    const links = detach ? await tx.get(db.collection('blog_item_source_links').where('itemId','==',itemId)) : null;
+    const update = {
+      journalDetails: patch.journalDetails === undefined ? row.journalDetails ?? null : patch.journalDetails,
+      body: patch.body ?? row.body,
+      tags: normalizeBlogTags(patch.tags ?? row.tags ?? []),
+      languageTag: patch.languageTag === undefined ? row.languageTag ?? null : patch.languageTag,
+      audience: patch.audience ?? row.audience ?? 'public',
+      audienceListIds: patch.audience === undefined ? listIdsOf(row) : patch.audienceListIds ?? [],
+      version: patch.version + 1,
+      lastEditorUserId: userId,
+      updatedAt: nowIso(),
+      ...(detach ? { sourceDetached: true } : {}),
+    };
+    tx.set(ref,update,{merge:true});
+    for (const doc of links?.docs ?? []) tx.update(doc.ref,{detached:true,updatedAt:update.updatedAt});
+    return mapItem({id:itemId,data:()=>({...row,...update})});
+  });
+  if (result && !('conflict' in result)) {
+    await db.collection('trip_blogs').doc(tripId).set({contentRevision:FieldValue.increment(1),updatedAt:nowIso()},{merge:true});
   }
-  // Editing detaches an item from its itinerary source (the link, and the item field the API reads).
-  const detach = row.sourceId ? { sourceDetached: true } : {};
-  const update = { body: patch.body === undefined ? row.body : String(patch.body), tags: patch.tags === undefined ? normalizeBlogTags(row.tags ?? []) : normalizeBlogTags(patch.tags), languageTag: patch.languageTag === undefined ? row.languageTag ?? null : patch.languageTag, audience: patch.audience ?? row.audience ?? 'public', audienceListIds: patch.audience === undefined ? listIdsOf(row) : patch.audienceListIds ?? [], version: Number(row.version ?? 1) + 1, lastEditorUserId: userId, updatedAt: nowIso(), ...detach };
-  await ref.set(update, { merge: true });
-  await getDb().collection('blog_item_source_links').where('itemId', '==', itemId).get().then((snap) => Promise.all(snap.docs.map((doc) => doc.ref.set({ detached: true, updatedAt: nowIso() }, { merge: true }))));
-  await getDb().collection('trip_blogs').doc(String(row.tripId)).set({ contentRevision: (await ensureBlog(String(row.tripId))).contentRevision + 1, updatedAt: nowIso() }, { merge: true });
-  return mapItem({ id: itemId, data: () => ({ ...row, ...update }) });
+  return result;
 };
 
 // `asModerator`: an admin removing reported content from the review queue, who is not on the trip.

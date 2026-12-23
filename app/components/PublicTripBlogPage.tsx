@@ -14,6 +14,8 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 //
 // Deliberately web-only (App.tsx only checks window.location on Platform.OS === 'web'): a public
 // link is a browser-shareable artifact, not something native deep-linking needs to solve today.
+import { BlogJournalFacts } from './BlogJournalDetails';
+import type { PublishedJournalFact } from '../../server/src/blog/types';
 import BlogMap from './BlogMap';
 import type { BlogMapDay } from '../../server/src/services/blogMapService';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -47,8 +49,19 @@ type PublicBlogItem = {
   thumbnailUrl?: string | null;
   /** The itinerary stop named in this note, which a signed-in reader can save. */
   placeName?: string | null;
+  journalFacts?: PublishedJournalFact[];
+  journalRecap?: boolean;
   /** A gallery post (kindKey core.gallery) holds its photos here. */
   assets?: PublicBlogItem[];
+};
+
+type BlogView = 'Journal' | 'Map' | 'Photos' | 'Itinerary' | 'Recap';
+
+const initialBlogView = (preview: boolean): BlogView => {
+  if (preview || Platform.OS !== 'web' || typeof window === 'undefined') return 'Journal';
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('day')) return 'Journal';
+  return params.get('view') === 'recap' ? 'Recap' : 'Journal';
 };
 
 type PublicBlogDay = {
@@ -348,6 +361,10 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const [state, setState] = useState<{ status: 'loading' | 'ready' | 'not-found' | 'error'; blog: PublicBlogPayload | null; message: string | null }>({
     status: 'loading', blog: null, message: null,
   });
+  const [dayIndexExpanded, setDayIndexExpanded] = useState(false);
+  const [view, setView] = useState<BlogView>(() => initialBlogView(Boolean(preview)));
+  const [shareNotice, setShareNotice] = useState('');
+  const [photoLimit, setPhotoLimit] = useState(24);
   const [mapDays, setMapDays] = useState<BlogMapDay[]>([]);
   const [viewer, setViewer] = useState<PublicViewer | null>(null);
   const [documentRefreshVersion, setDocumentRefreshVersion] = useState(0);
@@ -355,6 +372,13 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const scrollRef = useRef<ScrollView | null>(null);
   const dayOffsets = useRef<Record<string, number>>({});
   const contentTop = useRef(0);
+  useEffect(() => {
+    setView(initialBlogView(Boolean(preview)));
+    setShareNotice('');
+    setPhotoLimit(24);
+    setDayIndexExpanded(false);
+    setMapDays([]);
+  }, [username, tripSlug, preview?.tripId]);
   useBlogMediaUrlRefresh(state.blog, () => setDocumentRefreshVersion((version) => version + 1));
 
   const backendUrl = useMemo(() => resolveBackendUrl({
@@ -383,6 +407,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           return;
         }
         const data = await response.json();
+        if (cancelled) return;
         setState({ status: 'ready', blog: data, message: null });
       } catch {
         if (!cancelled) setState((current) => current.status === 'ready' ? current : { status: 'error', blog: null, message: 'Unable to load this trip blog right now.' });
@@ -394,22 +419,31 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
 
   useEffect(() => {
     let cancelled = false;
-    if (preview || typeof document === 'undefined') return;
+    if (preview || view !== 'Map' || state.status !== 'ready' || typeof document === 'undefined') return;
     const controller = new AbortController();
     const refresh = async () => {
-      setMapDays([]);
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') { setMapDays([]); return; }
       try {
         const response = await fetch(`${backendUrl}/public/blog/${encodeURIComponent(username)}/${encodeURIComponent(tripSlug)}/maps`, { cache: 'no-store', signal: controller.signal });
         const data = response.ok ? await response.json() : {};
         if (!cancelled) setMapDays(Array.isArray(data.days) ? data.days : []);
-      } catch { /* prose remains readable */ }
+      } catch { if (!cancelled) setMapDays([]); }
     };
     void refresh();
     const timer = setInterval(() => { void refresh(); }, 30_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { cancelled = true; controller.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [backendUrl, username, tripSlug, documentRefreshVersion]);
+  }, [backendUrl, username, tripSlug, documentRefreshVersion, view, state.status]);
+
+  useEffect(() => {
+    if (preview || view === 'Journal' || typeof document === 'undefined') return;
+    const refresh = () => {
+      if (document.visibilityState !== 'hidden') setDocumentRefreshVersion(version => version + 1);
+    };
+    const timer = setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [preview, view]);
 
   // Who is looking. A signed-in follower or traveler gets a comment box under each day; anyone else
   // sees the page exactly as before. A separate, uncached request from the document, like engagement.
@@ -459,6 +493,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const [reactingTarget, setReactingTarget] = useState<string | null>(null);
   const [reactionError, setReactionError] = useState<Record<string, string>>({});
   // Opened from a Home feed card: start at that day.
+  const shouldFocusLinkedDay = useRef(false);
   const linkedDay = useRef<string | null>(!preview && Platform.OS === 'web' && typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('day') : null);
   const publicPath = `/${username}/${tripSlug}`;
   useEffect(() => { setSelectedReactions(readPublicSelections(publicPath)); }, [publicPath]);
@@ -566,6 +601,13 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const mediaOf = (item: PublicBlogItem): PublicBlogItem[] => (item.kindKey === 'core.gallery' ? item.assets ?? [] : [item]);
   const photoCount = blog.days.flatMap((day) => day.items.flatMap(mediaOf)).filter((item) => item.mediaKind === 'photo' && item.primaryUrl).length;
   const tripPhotos = (blog.tripPhotos ?? []).filter((photo) => photo.primaryUrl && photo.primaryUrl !== coverPhoto?.primaryUrl);
+  const gallery = blog.days.flatMap(day => day.items.flatMap(mediaOf)
+    .filter(photo => photo.mediaKind === 'photo' && photo.primaryUrl)
+    .map(photo => ({ photo, day })));
+  const factDays = daysWithContent.map(day => ({ day, facts: day.items.flatMap(item => item.journalFacts ?? []) }))
+    .filter(({ facts }) => facts.length > 0);
+  const recapEntries = daysWithContent.flatMap(day => day.items.filter(item => item.journalRecap).map(item => ({ day, item })));
+  const recapCover = coverPhoto ?? gallery.find(({ day }) => recapEntries.some(entry => entry.day === day))?.photo;
   const firstDate = blog.days[0]?.localDate;
   const lastDate = blog.days[blog.days.length - 1]?.localDate;
   const metaLine = [
@@ -577,9 +619,36 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const openFullSize = (url?: string | null) => {
     if (url && Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
   };
-  const jumpToDay = (localDate: string) => {
+  const jumpToDay = (localDate: string, focusHeading = false) => {
+    if (focusHeading && Platform.OS === 'web' && typeof document !== 'undefined') {
+      const heading = document.getElementById(`public-blog-day-heading-${localDate}`);
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    }
     const y = dayOffsets.current[localDate];
     if (typeof y === 'number') scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  };
+
+  const openJournalDay = (date: string) => {
+    linkedDay.current = date;
+    shouldFocusLinkedDay.current = true;
+    dayOffsets.current = {};
+    setView('Journal');
+  };
+
+  const shareRecap = async () => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.search = '?view=recap';
+    url.hash = '';
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setShareNotice('Recap link copied.');
+    } catch {
+      setShareNotice(url.toString());
+    }
   };
 
   const renderPostReactions = (item: PublicBlogItem) => {
@@ -653,29 +722,44 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     return null;
   };
 
+  const dayLabel = (day: PublicBlogDay) => `Day ${dayNumber(day.localDate)}${day.headline ? ` · ${day.headline}` : ` · ${formatDateLong(day.localDate)}`}`;
+  const renderDayLink = (day: PublicBlogDay, label: string, testID: string) => (
+    <Pressable key={day.localDate} accessibilityRole="button" accessibilityLabel={label}
+      onPress={() => jumpToDay(day.localDate, true)} testID={testID} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+      <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{label}</Text>
+    </Pressable>
+  );
   const renderDay = (day: PublicBlogDay) => {
-    const map = mapDays.find((d) => d.dayDate === day.localDate)?.mapPoints;
+    const index = daysWithContent.indexOf(day);
+    const previous = daysWithContent[index - 1];
+    const next = daysWithContent[index + 1];
     return (
       <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
         onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current;
-          if (linkedDay.current === day.localDate) { linkedDay.current = null; setTimeout(() => jumpToDay(day.localDate), 0); }
+          if (linkedDay.current === day.localDate) {
+            const focus = shouldFocusLinkedDay.current;
+            linkedDay.current = null;
+            shouldFocusLinkedDay.current = false;
+            setTimeout(() => jumpToDay(day.localDate, focus), 0);
+          }
         }}>
-        <Text style={themeStyle('components_PublicTripBlogPage_30', {  }, _styleTheme)}>
+        <Text nativeID={day.headline ? undefined : `public-blog-day-heading-${day.localDate}`}
+          accessibilityRole={day.headline ? undefined : 'header'} style={themeStyle('components_PublicTripBlogPage_30', {}, _styleTheme)}>
           {`Day ${dayNumber(day.localDate)}  ·  ${formatDateLong(day.localDate)}`}
         </Text>
         {day.headline ? (
-          <Text accessibilityRole="header" style={themeStyle('components_PublicTripBlogPage_31', { displayFont: displayFont, day: day }, _styleTheme)}>{day.headline}</Text>
+          <Text nativeID={`public-blog-day-heading-${day.localDate}`} accessibilityRole="header" style={themeStyle('components_PublicTripBlogPage_31', { displayFont: displayFont, day: day }, _styleTheme)}>{day.headline}</Text>
         ) : null}
         {day.summary ? (
           <Text style={themeStyle('publicBlogDaySummary', { displayFontItalic: displayFontItalic }, _styleTheme)}>{day.summary}</Text>
         ) : null}
-        {map ? <BlogMap testID={`public-map-${day.localDate}`} map={map} /> : null}
         {day.items.map((item) => {
           if (item.kindKey === 'core.text') {
             if (!stripHtml(item.body || '')) return null;
             return (
               <View key={item.id} testID={`public-blog-note-${item.id}`} style={themeStyle('components_PublicTripBlogPage_33', {  }, _styleTheme)}>
                 <BlogRichTextView html={item.body || ''} />
+                <BlogJournalFacts facts={item.journalFacts} />
                 {renderPostReactions(item)}
                 {item.placeName && viewer?.canSavePlaces && sessionToken ? (
                   <SaveToTripButton testID={`public-blog-save-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }} placeName={item.placeName} source={{ itemId: item.id }} />
@@ -700,6 +784,12 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           reactionsEnabled={reactionsEnabled}
           access={commentAccessFor(day.localDate)}
         />
+        {previous || next ? (
+          <View style={themeStyle('publicBlogDayNav', {}, _styleTheme)} testID={`public-blog-adjacent-days-${day.localDate}`}>
+            {previous ? renderDayLink(previous, `Previous · ${dayLabel(previous)}`, `public-blog-previous-${day.localDate}`) : null}
+            {next ? renderDayLink(next, `Next · ${dayLabel(next)}`, `public-blog-next-${day.localDate}`) : null}
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -744,20 +834,127 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
         {blog.introduction ? (
           <Text style={themeStyle('components_PublicTripBlogPage_47', { bodyDisplayFont: bodyDisplayFont }, _styleTheme)}>{blog.introduction}</Text>
         ) : null}
-        {tripPhotos.length ? (
-          <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)} testID="public-blog-trip-photos">
-            {tripPhotos.slice(0, 6).map((photo, index) => renderPhoto(photo, tripPhotos.length === 1 ? fullTile : halfTile, `public-blog-trip-photo-${index}`))}
+        <View testID="public-blog-views" style={themeStyle('publicBlogDayNav', {}, _styleTheme)}>
+          {(['Journal', ...(!preview ? ['Map'] as const : []), 'Photos', ...(factDays.length ? ['Itinerary'] as const : []), ...(recapEntries.length ? ['Recap'] as const : [])] as const).map(name => (
+            <Pressable key={name} accessibilityRole="button" accessibilityState={{ selected: view === name }}
+              onPress={() => {
+                if (name !== view) {
+                  setMapDays([]);
+                  setView(name);
+                  if (!preview && name !== 'Journal') setDocumentRefreshVersion(version => version + 1);
+                  scrollRef.current?.scrollTo({ y: 0, animated: false });
+                }
+              }}
+              style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+              <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{name}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {view === 'Map' ? (
+          <View testID="public-blog-map-view">
+            <Text accessibilityRole="header" style={themeStyle('publicBlogDayIndexTitle', {}, _styleTheme)}>Published days on the map</Text>
+            {!daysWithContent.some(day => mapDays.some(mapped => mapped.dayDate === day.localDate)) ?
+              <Text style={themeStyle('publicBlogMeta', {}, _styleTheme)}>No shared locations to show. You can still browse the journal by day.</Text> : null}
+            {daysWithContent.map(day => {
+              const map = mapDays.find(mapped => mapped.dayDate === day.localDate)?.mapPoints;
+              return <View key={day.localDate}>
+                <Pressable accessibilityRole="button" onPress={() => openJournalDay(day.localDate)} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                  <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text>
+                </Pressable>
+                {map ? <BlogMap testID={`public-map-${day.localDate}`} map={map} onSelect={() => openJournalDay(day.localDate)} /> : null}
+              </View>;
+            })}
+          </View>
+        ) : null}
+        {view === 'Photos' ? (
+          <View testID="public-blog-photos-view">
+            <Text accessibilityRole="header" style={themeStyle('publicBlogDayIndexTitle', {}, _styleTheme)}>Trip photos</Text>
+            {!tripPhotos.length && !gallery.length ? <Text style={themeStyle('publicBlogMeta', {}, _styleTheme)}>No photos have been shared yet.</Text> : null}
+            <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)}>
+              {[...tripPhotos.map(photo => ({ photo, day: null })), ...gallery].slice(0, photoLimit).map(({ photo, day }) => (
+                <View key={photo.assetId ?? photo.id} style={themeStyle('publicBlogPhotoCard', {}, _styleTheme)}>
+                  <Pressable style={themeStyle('publicBlogPhotoCardImage', {}, _styleTheme)} accessibilityRole="button" accessibilityLabel={photo.altText || photo.caption || (day ? dayLabel(day) : 'Trip photo')}
+                    onPress={() => day ? openJournalDay(day.localDate) : openFullSize(photo.primaryUrl)}>
+                    <Image source={{ uri: photo.thumbnailUrl || photo.primaryUrl! }} accessibilityIgnoresInvertColors
+                      style={themeStyle('publicBlogPhotoImage', {}, _styleTheme)} resizeMode="cover" />
+                  </Pressable>
+                  {photo.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {}, _styleTheme)}>{photo.caption}</Text> : null}
+                </View>
+              ))}
+            </View>
+            {tripPhotos.length + gallery.length > photoLimit ? (
+              <Pressable accessibilityRole="button" onPress={() => setPhotoLimit(limit => limit + 24)} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>Show more photos</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
-        {daysWithContent.length > 1 ? (
-          <View testID="public-blog-day-nav" style={themeStyle('publicBlogDayNav', {}, _styleTheme)}>
-            {daysWithContent.map((day) => (
-              <Pressable key={day.localDate} accessibilityRole="link" accessibilityLabel={`Go to day ${dayNumber(day.localDate)}`}
-                onPress={() => jumpToDay(day.localDate)} testID={`public-blog-day-link-${day.localDate}`} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
-                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{`Day ${dayNumber(day.localDate)}`}</Text>
-              </Pressable>
+        {view === 'Itinerary' ? (
+          <View testID="public-blog-itinerary-view">
+            <Text accessibilityRole="header" style={themeStyle('publicBlogDayIndexTitle', {}, _styleTheme)}>Shared itinerary facts</Text>
+            {!factDays.length ? <Text style={themeStyle('publicBlogMeta', {}, _styleTheme)}>No itinerary facts are currently shared.</Text> : null}
+            {factDays.map(({ day, facts }) => (
+              <View key={day.localDate}>
+                <Pressable accessibilityRole="button" onPress={() => openJournalDay(day.localDate)}
+                  style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                  <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text>
+                </Pressable>
+                <BlogJournalFacts facts={facts} expandedInitially />
+              </View>
             ))}
+          </View>
+        ) : null}
+        {view === 'Recap' ? (
+          <View testID="public-blog-recap-view">
+            <Text accessibilityRole="header" style={themeStyle('publicBlogDayIndexTitle', {}, _styleTheme)}>Trip recap</Text>
+            {metaLine ? <Text style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{metaLine}</Text> : null}
+            {recapEntries.length && recapCover ? renderPhoto(recapCover as PublicBlogItem, fullTile, 'public-blog-recap-cover') : null}
+            {!preview && recapEntries.length && Platform.OS === 'web' ? (
+              <Pressable accessibilityRole="button" onPress={() => void shareRecap()} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>Copy recap link</Text>
+              </Pressable>
+            ) : null}
+            {shareNotice ? <Text selectable accessibilityLiveRegion="polite" style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{shareNotice}</Text> : null}
+            {!recapEntries.length ? <Text style={themeStyle('publicBlogMeta', {}, _styleTheme)}>No recap is currently shared.</Text> : null}
+            {recapEntries.map(({ day, item }) => (
+              <View key={item.id}>
+                <Pressable accessibilityRole="button" onPress={() => openJournalDay(day.localDate)}
+                  style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                  <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text>
+                </Pressable>
+                <BlogRichTextView html={item.body || ''} />
+                <BlogJournalFacts facts={item.journalFacts} expandedInitially />
+                {viewer?.canSavePlaces && sessionToken && item.journalFacts?.some(fact => fact.copyable) ? (
+                  <SaveToTripButton testID={`copy-recap-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }}
+                    source={{ recapItemId: item.id }} label="Copy recap places to my trip" placeName="these places" />
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {view === 'Journal' ? <>
+        {daysWithContent.length > 1 ? (
+          <View testID="public-blog-day-index">
+            <Text accessibilityRole="header" style={themeStyle('publicBlogDayIndexTitle', {}, _styleTheme)}>Jump to a day</Text>
+            <View testID="public-blog-day-nav" style={themeStyle('publicBlogDayNav', {}, _styleTheme)}>
+              {(daysWithContent.length > 6 && !dayIndexExpanded
+                ? [daysWithContent[0], daysWithContent[daysWithContent.length - 1]]
+                : daysWithContent).map(day => renderDayLink(day, dayLabel(day), `public-blog-day-link-${day.localDate}`))}
+              {daysWithContent.length > 6 ? (
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: dayIndexExpanded }}
+                  onPress={() => setDayIndexExpanded(expanded => !expanded)} style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
+                  <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>
+                    {dayIndexExpanded ? 'Show fewer days' : `Show all ${daysWithContent.length} days with entries`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+        {tripPhotos.length ? (
+          <View style={themeStyle('publicBlogGalleryGrid', {}, _styleTheme)} testID="public-blog-trip-photos">
+            {tripPhotos.slice(0, 6).map((photo, index) => renderPhoto(photo, tripPhotos.length === 1 ? fullTile : halfTile, `public-blog-trip-photo-${index}`))}
           </View>
         ) : null}
 
@@ -774,6 +971,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           <Text style={themeStyle('components_PublicTripBlogPage_52', {  }, _styleTheme)}>This trip's story hasn't been shared publicly yet.</Text>
         ) : null}
 
+        </> : null}
         <View style={themeStyle('components_PublicTripBlogPage_53', {  }, _styleTheme)}>
           <Text style={themeStyle('components_PublicTripBlogPage_54', {  }, _styleTheme)}>Told with WanderBunnies</Text>
         </View>

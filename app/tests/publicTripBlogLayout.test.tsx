@@ -5,7 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 jest.mock('../utils/backendUrl', () => ({ resolveBackendUrl: () => 'https://api.test' }));
@@ -87,6 +87,51 @@ describe('PublicTripBlogPage layout', () => {
     expect(screen.getByTestId('public-blog-day-link-2026-09-05')).toBeTruthy();
     expect(screen.getByTestId('public-blog-gap-2026-09-03')).toBeTruthy();
     expect(screen.getByText(/^Day 5\s.*Sat, Sep 5$/)).toBeTruthy();
+  });
+
+  it('navigates between published days across gaps', async () => {
+    installFetch();
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
+    expect(await screen.findByTestId('public-blog-day-link-2026-09-05')).toHaveTextContent('Day 5 · Salvador');
+    expect(screen.getByTestId('public-blog-next-2026-09-02')).toHaveTextContent('Next · Day 5 · Salvador');
+    expect(screen.getByTestId('public-blog-previous-2026-09-05')).toHaveTextContent('Previous · Day 2 · Maracanã');
+    expect(screen.queryByTestId('public-blog-day-link-2026-09-03')).toBeNull();
+    expect(screen.queryByTestId('public-blog-next-2026-09-05')).toBeNull();
+    expect(screen.queryByTestId('public-blog-previous-2026-09-01')).toBeNull();
+  });
+
+  it('keeps long day indexes compact with access to every published day', async () => {
+    installFetch({ ...DOC, days: Array.from({ length: 8 }, (_, index) => ({
+      localDate: `2026-09-0${index + 1}`, headline: `Stop ${index + 1}`, summary: null, items: [],
+    })) });
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
+    const expand = await screen.findByText('Show all 8 days with entries');
+    expect(screen.getByTestId('public-blog-day-link-2026-09-08')).toBeTruthy();
+    expect(screen.queryByTestId('public-blog-day-link-2026-09-04')).toBeNull();
+    fireEvent.press(expand);
+    expect(screen.getByTestId('public-blog-day-link-2026-09-04')).toHaveTextContent('Day 4 · Stop 4');
+    fireEvent.press(screen.getByText('Show fewer days'));
+    expect(screen.queryByTestId('public-blog-day-link-2026-09-04')).toBeNull();
+    expect(screen.getByTestId('public-blog-day-2026-09-04')).toBeTruthy();
+  });
+
+  it('uses only projected photos and facts in the reader views', async () => {
+    installFetch({ ...DOC, days: DOC.days.map((day,index) => index === 0 ? {
+      ...day, items: day.items.map(item => item.id === 'n1' ? {
+        ...item, journalRecap:true,journalFacts:[{kind:'activity',label:'Walk the coast',status:'Completed'}],
+      } : item.id === 'p1' ? { ...item, caption:'The morning ferry',altText:'Boat on the bay' } : item),
+    } : day) });
+    const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
+    fireEvent.press(await screen.findByText('Photos'));
+    expect(screen.getByTestId('public-blog-photos-view')).toBeTruthy();
+    expect(screen.getByText('The morning ferry')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('Boat on the bay'));
+    expect(screen.getByTestId('public-blog-day-2026-09-01')).toBeTruthy();
+    fireEvent.press(screen.getByText('Itinerary'));
+    expect(screen.getByText('Walk the coast · Completed')).toBeTruthy();
+    fireEvent.press(screen.getByText('Recap'));
+    expect(screen.getByTestId('public-blog-recap-view')).toBeTruthy();
+    expect(screen.getByText('Walk the coast · Completed')).toBeTruthy();
   });
 
   it('renders notes as formatted text and galleries as a grid of every photo', async () => {

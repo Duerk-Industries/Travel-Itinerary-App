@@ -3,7 +3,7 @@ import { authenticate } from '../auth';
 import { isFeatureEnabled } from '../services/entitlementService';
 import { blogRepository } from '../blog/repository';
 import { reserveApiUsageOrThrow, ApiLimitExceededError } from '../apis/usageLimiter';
-import { getDayStarter, acceptDayStarter, dismissDayStarter } from '../services/blogDayStarterService';
+import { getCompletedDayStarter, getDayStarter, acceptDayStarter, dismissDayStarter } from '../services/blogDayStarterService';
 import { groupMediaByDay } from '../services/blogMediaGroupingService';
 import { BlogTargetNotFoundError } from '../services/blogEngagementErrors';
 import { logError } from '../logger';
@@ -121,7 +121,8 @@ router.get('/:tripId/blog/days/:dayDate/starter', async (req, res) => {
   try {
     if (!(await requireDayStarterEnabled(res))) return;
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
-    const suggestion = await getDayStarter(req.params.tripId, userIdOf(req), req.params.dayDate);
+    const starter = req.query.completed === '1' ? getCompletedDayStarter : getDayStarter;
+    const suggestion = await starter(req.params.tripId, userIdOf(req), req.params.dayDate);
     if (!suggestion) {
       res.status(204).end();
       return;

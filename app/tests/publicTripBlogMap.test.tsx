@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import PublicTripBlogPage from '../components/PublicTripBlogPage';
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
 jest.mock('../utils/backendUrl', () => ({ resolveBackendUrl: () => 'https://api.test' }));
@@ -17,11 +17,14 @@ it('renders only server-projected public maps and removes them after a visibilit
   });
   const screen = render(<PublicTripBlogPage username="ada" tripSlug="paris" />);
   try {
+    fireEvent.press(await screen.findByText('Map'));
     await waitFor(() => expect(screen.getByTestId('public-map-2027-04-05')).toBeTruthy());
     expect(screen.getByText(/Approximate areas/)).toBeTruthy();
     sharing = false;
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => expect(screen.queryByTestId('public-map-2027-04-05')).not.toBeOnTheScreen());
+    expect(screen.getByText('Day 1 · Museum day')).toBeTruthy();
+    fireEvent.press(screen.getByText('Day 1 · Museum day'));
     expect(screen.getByText('Museum day')).toBeTruthy();
   } finally {
     screen.unmount(); global.fetch = originalFetch;

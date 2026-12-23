@@ -56,6 +56,59 @@ describe('save to my trip', () => {
     await synchronizeBlogVisibility(tripId);
   });
 
+  it('publishes reviewed itinerary facts and copies only approved labels from a recap', async () => {
+    const create = async (user:Account, trip:string, name:string, status:string) => (await request(app)
+      .post('/api/activities').set(auth(user)).send({tripId:trip,status,activityType:'Other',date:day(-2),name,
+        startLocation:'Private dock',cost:45,reference:'Secret reservation',notes:'Private notes',paidBy:[],travelerIds:[]}).expect(201)).body;
+    const completed = await create(owner,tripId,'Original completed name','Completed');
+    const planned = await create(owner,tripId,'Future activity','Proposed');
+    const copyTrip = await createTrip(stranger,'Copy of coastal recap');
+    const unrelated = await create(stranger,copyTrip,'Another trip','Proposed');
+    const base = '/api/trips/'+tripId+'/blog';
+    const post = (journalDetails:unknown, key = randomUUID()) => request(app).post(base+'/items').set(auth(owner)).set('Idempotency-Key',key).send({
+      kindKey:'core.text',dayDate:day(-2),body:'What we learned at the lighthouse',audience:'public',journalDetails,
+    });
+    const completedFact = {sourceId:completed.id,kind:'activity',label:'Coastal hike',tip:'Bring water',distanceKm:8,copyable:true};
+    const plannedFact = {sourceId:planned.id,kind:'activity',label:'Planned return walk'};
+    await post({recap:true,facts:[{...completedFact,sourceId:unrelated.id}]}).expect(404);
+    await post({recap:true,facts:[{...completedFact,routeUrl:'javascript:alert(1)'}]}).expect(400);
+    const mutationKey = randomUUID();
+    const item = (await post({recap:true,facts:[completedFact,plannedFact]},mutationKey).expect(201)).body;
+    const replay = await post({recap:true,facts:[completedFact,plannedFact]},mutationKey);
+    expect({status:replay.status, itemId:replay.body.id, error:replay.body.error}).toEqual({status:201,itemId:item.id});
+    const {publicPath} = (await request(app).get(base).set(auth(owner)).expect(200)).body;
+    const publicItem = async () => {
+      const page = await request(app).get('/public/blog'+publicPath).expect(200);
+      for (const secret of [completed.id, planned.id, 'Private dock','Secret reservation','Private notes','Original completed name']) {
+        expect(page.text).not.toContain(secret);
+      }
+      return page.body.days.flatMap((row:any) => row.items).find((row:any) => row.id === item.id);
+    };
+    expect(await publicItem()).toMatchObject({ journalRecap:true, journalFacts:[
+      {label:'Coastal hike',status:'Completed',copyable:true},
+      {label:'Planned return walk',status:'Planned',copyable:false},
+    ] });
+    const copy = () => request(app).post('/api/account/saved-places/copy-recap').set(auth(stranger))
+      .send({tripId:copyTrip, recapItemId:item.id});
+    await copy().expect(200);
+    await copy().expect(200);
+    const added = (await activities(stranger,copyTrip)).filter(activity=>activity.name==='Coastal hike');
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({status:'Proposed',date:'',notes:'',reference:''});
+    const updated = (await request(app).patch(base+'/items/'+item.id).set(auth(owner)).send({
+      version:item.version,journalDetails:{recap:true,facts:[{...plannedFact,label:'Updated walking tip'}]},
+    }).expect(200)).body;
+    expect((await publicItem()).journalFacts).toEqual([{kind:'activity',label:'Updated walking tip',status:'Planned',copyable:false}]);
+    expect((await activities(owner,tripId)).find(activity=>activity.id===planned.id).name).toBe('Future activity');
+    await request(app).delete('/api/activities/'+planned.id).set(auth(owner)).expect(res => expect([200,204]).toContain(res.status));
+    expect((await publicItem()).journalFacts).toEqual([]);
+    await request(app).patch(base+'/items/'+item.id).set(auth(owner)).send({
+      version:updated.version,journalDetails:null,
+    }).expect(200);
+    expect(await publicItem()).not.toHaveProperty('journalRecap');
+    await copy().expect(404);
+  });
+
   it('marks only notes written from an itinerary place', async () => {
     expect(lighthouse.placeName).toBe('Old Lighthouse');
     expect((await itemFor(await addStop('Packing', 'bring a coat', 'note'))).placeName).toBeNull();

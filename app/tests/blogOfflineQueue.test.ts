@@ -19,6 +19,24 @@ describe('blogOfflineQueue', () => {
     expect(result.remaining[0].attempts).toBe(1);
   });
 
+  it('keeps a reviewed fact draft in the queue once under a stable mutation key', async () => {
+    const journalDetails = {recap:true,facts:[{sourceId:'source-1',kind:'activity' as const,label:'Reviewed place'}]};
+    const draft = { accountId,tripId,dayDate:'2027-04-02',body:'Draft',journalDetails };
+    await enqueueOfflineBlogEntry(draft,2,7,'stable-note-key');
+    await enqueueOfflineBlogEntry(draft,2,7,'stable-note-key');
+    expect(await listOfflineBlogEntries(accountId,tripId)).toMatchObject([{id:'stable-note-key',journalDetails}]);
+  });
+
+  it('preserves entries added while another entry is being sent', async () => {
+    const draft = { accountId,tripId,dayDate:'2027-04-02',body:'Draft' };
+    await enqueueOfflineBlogEntry(draft);
+    const result = await flushOfflineBlogEntries(accountId,tripId,async () => {
+      await enqueueOfflineBlogEntry({...draft,body:'Written during send'});
+    });
+    expect(result.sent).toBe(1);
+    expect(result.remaining).toMatchObject([{body:'Written during send'}]);
+  });
+
   it('enforces its finite local queue cap', async () => {
     await enqueueOfflineBlogEntry({ accountId, tripId, dayDate: '2027-04-02', body: 'One' }, 1, 7);
     await expect(enqueueOfflineBlogEntry({ accountId, tripId, dayDate: '2027-04-03', body: 'Two' }, 1, 7)).rejects.toThrow('Offline queue is full');

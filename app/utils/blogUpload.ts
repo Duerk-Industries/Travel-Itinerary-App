@@ -48,6 +48,7 @@ export type PickedMediaFile = {
   // A local, displayable URI for a pre-upload thumbnail (blob: URL on web, file URI on native).
   // Never sent to the server; the composer revokes web blob URLs when it closes.
   previewUri?: string | null;
+  uploadKey?: string;
 };
 
 export type UploadOutcome = 'ok' | 'quota_exceeded' | 'entitlement_required' | 'error';
@@ -78,7 +79,7 @@ export const uploadOneBlogFile = async (
   audience?: BlogAudienceChoice
 ): Promise<UploadOneFileResult> => {
   const mediaKind = isAudioMimeType(pickedFile.mimeType) ? 'audio' : isVideoMimeType(pickedFile.mimeType) ? 'video' : 'photo';
-  const idempotencyKey = createIdempotencyKey('up');
+  const idempotencyKey = pickedFile.uploadKey ?? createIdempotencyKey('up');
   // Guard against a NaN slipping through from EXIF parsing — JSON.stringify turns it into null
   // anyway, but be explicit.
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -114,6 +115,8 @@ export const uploadOneBlogFile = async (
     return { outcome: 'error', error: body.error || 'Upload failed' };
   }
   const { asset, uploadUrl } = await initRes.json();
+  if (asset?.state === 'ready') return { outcome: 'ok', asset };
+  if (asset?.state === 'deleted') return { outcome: 'error', error: 'This upload expired. Discard it and pick the file again.' };
 
   // A voice note without a signed upload URL has nowhere to send its audio bytes.
   // Finalizing it would create a "ready" record with no playable file.

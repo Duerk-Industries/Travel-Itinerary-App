@@ -1,3 +1,4 @@
+import { projectJournalDetails } from '../services/blogJournalService';
 import { isSaveToTripEnabled } from '../services/savedPlaceService';
 import { placeNameOf } from '../blog/placeName';
 import { attachPublicBlogMainPicture } from '../services/blogMainPictureService';
@@ -374,7 +375,7 @@ type PublicBlogMeta = { title: string | null; subtitle: string | null; introduct
 const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta): Promise<any> => {
   const days = await queryBlog<any>('SELECT id, local_date, headline, summary FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC', [tripId]);
   const items = await queryBlog<any>(
-    `SELECT i.id, i.blog_day_id, i.kind_key, i.schema_version, i.audience, i.sort_key, t.body, t.language_tag,
+    `SELECT i.id, i.blog_day_id, i.kind_key, i.schema_version, i.audience, i.sort_key, i.journal_details, t.body, t.language_tag,
             a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.object_key, a.uploader_user_id,
             p.payload ->> 'caption' AS gallery_caption,
             sl.source_type, sl.source_snapshot ->> 'activity' AS place_name, sl.source_snapshot ->> 'kind' AS place_kind
@@ -395,7 +396,7 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
     const base = { id: item.id, kindKey: item.kind_key, schemaVersion: item.schema_version, audience: item.audience, sortKey: item.sort_key };
     const asset = item.asset_id ? { assetId: item.asset_id, mediaKind: item.media_kind_key, caption: item.caption, altText: item.alt_text, objectKey: item.object_key, uploaderUserId: item.uploader_user_id } : null;
     if (item.kind_key === 'core.text') {
-      list.push({ ...base, body: item.body ?? '', languageTag: item.language_tag ?? null,
+      list.push({ ...base, ...(item.journal_details ? { journalDetails: item.journal_details } : {}), body: item.body ?? '', languageTag: item.language_tag ?? null,
         placeName: item.place_kind === 'place' ? placeNameOf({ sourceType: item.source_type, placeName: item.place_name, body: item.body }) : null });
     } else if (item.kind_key === 'core.gallery') {
       // A gallery is one post holding several photos, one row per photo here.
@@ -413,6 +414,7 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
   }
   for (const [day, list] of byDay) byDay.set(day, list.filter((entry) => entry.kindKey !== 'core.gallery' || entry.assets.length > 0));
   const responseDays = days.rows.map((d) => ({ localDate: new Date(d.local_date).toISOString().slice(0, 10), headline: d.headline, summary: d.summary, items: byDay.get(String(d.id)) ?? [] }));
+  await projectJournalDetails(tripId, responseDays.flatMap(day => day.items));
   const tripPhotos = (byDay.get('null') ?? []).filter((item) => item.mediaKind === 'photo').reverse();
   await attachPublicMediaUrls([...responseDays, { items: tripPhotos }]);
   return attachPublicBlogMainPicture(tripId, { tripPhotos, title: meta.title, subtitle: meta.subtitle, introduction: meta.introduction, contentRevision: Number(meta.contentRevision ?? 0), visibilityEpoch: Number(meta.visibilityEpoch ?? 0), days: responseDays });

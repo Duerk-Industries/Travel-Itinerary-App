@@ -1,0 +1,85 @@
+import { screenFetch as fetch } from '../cache/screenFetch';
+import { Platform } from 'react-native';
+import type { JournalDetails } from '../../server/src/blog/types';
+import type { BlogAudienceChoice } from '../tabs/audienceLists';
+import type { PickedMediaFile } from './blogUpload';
+import { createIdempotencyKey } from './idempotencyKey';
+import { readAsync, removeAsync, writeAsyncOrThrow } from './persistentStorage';
+
+export type JournalDraft = {
+  dayDate: string;
+  body: string;
+  tags: string;
+  audience: BlogAudienceChoice;
+  journalDetails: JournalDetails;
+  idempotencyKey: string;
+};
+type PendingPhoto = Omit<PickedMediaFile,'blob'> & { previewUri: string; uploadKey: string; dayDate: string };
+type PendingPhotos = { photos: PendingPhoto[]; audience: BlogAudienceChoice; tags: string[] };
+
+const scope = (account: string, trip: string) => `wanderbunnies.blog-offline.v1:${account}:${trip}`;
+const noteKey = (account: string, trip: string) => scope(account,trip) + ':note';
+const photosKey = (account: string, trip: string) => scope(account,trip) + ':photos';
+const read = async <T>(key: string): Promise<T | null> => {
+  try { return JSON.parse(await readAsync(key) ?? 'null'); }
+  catch { return null; }
+};
+
+export const loadJournalDraft = (account: string, trip: string) => read<JournalDraft>(noteKey(account,trip));
+export const saveJournalDraft = (account: string, trip: string, draft: JournalDraft) =>
+  writeAsyncOrThrow(noteKey(account,trip),JSON.stringify(draft));
+export const removeJournalDraft = (account: string, trip: string) => removeAsync(noteKey(account,trip));
+
+const directory = async (account: string, trip?: string) => {
+  const { Directory, Paths } = await import('expo-file-system');
+  return new Directory(Paths.document,'blog-upload-drafts',encodeURIComponent(account),
+    ...(trip ? [encodeURIComponent(trip)] : []));
+};
+
+export const loadPendingBlogPhotos = (account: string, trip: string) =>
+  Platform.OS === 'web' ? Promise.resolve(null) : read<PendingPhotos>(photosKey(account,trip));
+
+export async function persistPendingBlogPhotos(account: string, trip: string, selections: Array<{file: PickedMediaFile; dayDate: string}>, audience: BlogAudienceChoice, tags: string[]) {
+  if (Platform.OS === 'web') return;
+  const { File } = await import('expo-file-system');
+  if (selections.length > 20 || selections.reduce((sum,entry) => sum + entry.file.size,0) > 100 * 1024 * 1024)
+    throw new Error('Save a batch of up to 20 files and 100 MB for offline retry.');
+  const folder = await directory(account,trip);
+  folder.create({ intermediates:true,idempotent:true });
+  const photos = selections.map(({file,dayDate}) => {
+    if (!file.previewUri) throw new Error('This file cannot be reopened. Pick it from your library again.');
+    const uploadKey = file.uploadKey ?? createIdempotencyKey('blog-photo');
+    const copy = new File(folder,uploadKey);
+    if (!copy.exists) new File(file.previewUri).copy(copy);
+    return { previewUri:copy.uri, uploadKey, dayDate, size:copy.size, mimeType:file.mimeType,
+      name:file.name, capturedAt:file.capturedAt };
+  });
+  await writeAsyncOrThrow(photosKey(account,trip),JSON.stringify({photos,audience,tags} satisfies PendingPhotos));
+}
+
+export async function reopenPendingBlogPhotos(account: string, trip: string) {
+  const draft = await loadPendingBlogPhotos(account,trip);
+  if (!draft) return null;
+  const { File } = await import('expo-file-system');
+  const files = await Promise.all(draft.photos.map(async photo => {
+    if (!new File(photo.previewUri).exists) throw new Error('A file is missing. Discard this upload and pick the files again.');
+    const blob = await (await fetch(photo.previewUri)).blob();
+    return { ...photo, blob };
+  }));
+  return { ...draft, files };
+}
+
+export async function discardPendingBlogPhotos(account: string, trip: string) {
+  if (Platform.OS !== 'web') {
+    const folder = await directory(account,trip);
+    if (folder.exists) folder.delete();
+  }
+  await removeAsync(photosKey(account,trip));
+}
+
+export async function clearBlogPhotoDraftAccount(account: string) {
+  if (Platform.OS === 'web') return;
+  const folder = await directory(account);
+  if (folder.exists) folder.delete();
+}
+

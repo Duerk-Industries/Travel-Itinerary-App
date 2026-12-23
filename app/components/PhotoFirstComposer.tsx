@@ -23,11 +23,16 @@ import Modal from './KeyboardAwareModal';
 import { uploadBlogFiles, type PickedMediaFile } from '../utils/blogUpload';
 import { formatDateLong } from '../utils/formatDateLong';
 import BlogAudiencePicker from './BlogAudiencePicker';
-import { DEFAULT_BLOG_AUDIENCE, type AudienceList } from '../tabs/audienceLists';
+import { type AudienceList, type BlogAudienceChoice } from '../tabs/audienceLists';
 
 type Ctx = { backendUrl: string; headers: Record<string, string>; tripId: string };
 
+const PRIVATE_AUDIENCE: BlogAudienceChoice = { audience: 'travelers', audienceListIds: [] };
+type Selection = { file: PickedMediaFile; dayDate: string };
 type Props = {
+  resume?: { days: string[]; audience: BlogAudienceChoice } | null;
+  onPersist?: (selections: Selection[], audience: BlogAudienceChoice) => Promise<void>;
+  offline?: boolean;
   visible: boolean;
   files: PickedMediaFile[];
   dayDates: string[];
@@ -53,7 +58,7 @@ const MB = 1024 * 1024;
 const mb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 
 const PhotoFirstComposer: React.FC<Props> = ({
-  visible, files, dayDates, context, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
+  visible, files, dayDates, context, resume, onPersist, offline, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
   styles, theme: _providedTheme, textColor: _textColorOverride, mutedColor: _mutedColorOverride, borderColor: _borderColorOverride,
   backgroundColor: _backgroundColorOverride, testID = 'photo-composer',
 }) => {
@@ -75,7 +80,8 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [headroom, setHeadroom] = useState<{ availableBytes: number; entitlementActive: boolean } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [audience, setAudience] = useState(DEFAULT_BLOG_AUDIENCE);
+  const [audience, setAudience] = useState(PRIVATE_AUDIENCE);
+  const [attempted, setAttempted] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   // The full trip day list from the grouping response — so a photo can be placed on ANY trip
   // day, not just the ones the blog tab has paged in (the `dayDates` prop). Falls back to the prop.
@@ -87,7 +93,16 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setPhase('grouping');
     setMessage(null);
     setRemoved(new Set());
-    setAudience(DEFAULT_BLOG_AUDIENCE);
+    setAudience(resume?.audience ?? PRIVATE_AUDIENCE);
+    setAttempted(Boolean(resume));
+    setHeadroom(null);
+    setOutOfRange({});
+    setAllDayDates([]);
+    if (resume || offline) {
+      setAssignment(Object.fromEntries(clientFiles.map((file,index) => [file.clientId,resume?.days[index] ?? defaultDayDate ?? null])));
+      setPhase('ready');
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -129,7 +144,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
       }
     })();
     return () => { cancelled = true; };
-  }, [visible, context.backendUrl, context.tripId, clientFiles, defaultDayDate]);
+  }, [visible, context.backendUrl, context.tripId, clientFiles, defaultDayDate, resume]);
 
   // Free the web blob: URLs created for thumbnails once this batch is done with.
   useEffect(() => {
@@ -152,9 +167,20 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const removeFile = (clientId: string) =>
     setRemoved((current) => new Set(current).add(clientId));
 
-  const commit = async () => {
+  const commit = async (saveForLater = false) => {
     setPhase('committing');
     setMessage(null);
+    if (onPersist && !resume && !attempted) {
+      try {
+        await onPersist(included.map(file => ({file,dayDate:assignment[file.clientId]!})),audience);
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'Could not save this batch for retry.');
+        setPhase('ready');
+        return;
+      }
+    }
+    if (saveForLater) { onClose(); return; }
+    setAttempted(true);
     const byDay = new Map<string, PickedMediaFile[]>();
     for (const file of included) {
       const day = assignment[file.clientId];
@@ -170,7 +196,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
     for (const [dayDate, group] of byDay) {
       const result = await uploadBlogFiles(context, dayDate, group, {
         tags: defaultTags,
-        ...(audienceLists ? { audience } : {}),
+        audience,
         onProgress: (current) => setProgress({ current: done + current, total: included.length }),
       });
       photoAssetIds.push(...(result.assets ?? []).filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id));
@@ -183,10 +209,9 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setProgress(null);
     // Keep the composer open on a partial/total failure so the user can see why and retry the
     // same selection instead of re-picking everything.
-    if (failed > 0 && !quotaBlocked) {
-      setMessage(errors[0] || `${failed} photo${failed === 1 ? '' : 's'} failed to upload.`);
+    if (failed > 0 || quotaBlocked) {
+      setMessage(errors[0] || (quotaBlocked ? 'There is no storage left for this upload.' : `${failed} photo${failed === 1 ? '' : 's'} failed to upload.`));
       setPhase('ready');
-      if (succeeded > 0) onCommitted({ succeeded, failed: 0, quotaBlocked: false, tripId: context.tripId, photoAssetIds });
       return;
     }
     onCommitted({ succeeded, failed, quotaBlocked, tripId: context.tripId, photoAssetIds });
@@ -224,7 +249,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
         <View style={themeStyle('components_PhotoFirstComposer_8', {  }, (theme ?? _styleTheme))}>
         <View style={themeStyle('components_PhotoFirstComposer_9', {  }, (theme ?? _styleTheme))}>
           <Text style={themeStyle('components_PhotoFirstComposer_10', { textColor: textColor }, (theme ?? _styleTheme))} numberOfLines={1}>{file.name || 'photo'}</Text>
-          <TouchableOpacity testID={`${testID}-file-${file.clientId}-remove`} accessibilityRole="button" accessibilityLabel="Remove this photo" onPress={() => removeFile(file.clientId)} style={themeStyle('components_PhotoFirstComposer_11', {  }, (theme ?? _styleTheme))}>
+          <TouchableOpacity testID={`${testID}-file-${file.clientId}-remove`} accessibilityRole="button" accessibilityLabel="Remove this photo" disabled={attempted} onPress={() => removeFile(file.clientId)} style={themeStyle('components_PhotoFirstComposer_11', {  }, (theme ?? _styleTheme))}>
             <IconText style={themeStyle('components_PhotoFirstComposer_12', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>✕</IconText>
           </TouchableOpacity>
         </View>
@@ -237,7 +262,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
         ) : (
           <Text style={themeStyle('components_PhotoFirstComposer_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No capture date — choose a day.</Text>
         )}
-        {dayChips(file.clientId)}
+        {!attempted ? dayChips(file.clientId) : null}
         </View>
       </View>
     );
@@ -298,20 +323,24 @@ const PhotoFirstComposer: React.FC<Props> = ({
                 ))}
               </ScrollView>
 
-              {audienceLists ? (
-                <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists} disabled={phase === 'committing'} theme={theme} />
-              ) : null}
+              <BlogAudiencePicker testID={`${testID}-audience`} value={audience} onChange={setAudience} lists={audienceLists ?? []} disabled={phase === 'committing' || attempted} theme={theme} />
               {message ? (
                 <Text testID={`${testID}-error`} style={themeStyle('components_PhotoFirstComposer_31', { theme: theme }, (theme ?? _styleTheme))}>{message}</Text>
               ) : null}
 
               <View style={themeStyle('components_PhotoFirstComposer_32', {  }, (theme ?? _styleTheme))}>
+                {onPersist && !attempted && included.length > 0 && unplaced.length === 0 ? (
+                  <TouchableOpacity accessibilityRole="button" style={styles.button} disabled={phase === 'committing'}
+                    onPress={() => void commit(true)}>
+                    <Text style={styles.buttonText}>Save photo draft</Text>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                   testID={`${testID}-commit`}
                   accessibilityRole="button"
                   style={[styles.button, !canCommit || phase === 'committing' ? themeStyle('components_PhotoFirstComposer_33', {  }, (theme ?? _styleTheme)) : null]}
                   disabled={!canCommit || phase === 'committing'}
-                  onPress={commit}
+                  onPress={() => void commit()}
                 >
                   {phase === 'committing'
                     ? <Text style={styles.buttonText}>{progress ? `${progress.current}/${progress.total}…` : 'Adding…'}</Text>

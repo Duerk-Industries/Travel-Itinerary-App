@@ -10,7 +10,7 @@ import { ApiLimitExceededError } from '../apis/usageLimiter';
 import { authenticate } from '../auth';
 import { logError } from '../logger';
 import { HttpRateLimitExceededError } from '../services/httpRateLimitService';
-import { addPlaceToTrip, listMySavedPlaces, removeMySavedPlace, savePlaceForLater, SavedPlaceError } from '../services/savedPlaceService';
+import { addPlaceToTrip, copyRecapPlaces, listMySavedPlaces, removeMySavedPlace, savePlaceForLater, SavedPlaceError } from '../services/savedPlaceService';
 
 const userIdOf = (req: any): string => String(req.user?.userId ?? '');
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
@@ -45,6 +45,9 @@ accountSavedPlaceRouter.post('/saved-places', handle('save', async (req, res) =>
 accountSavedPlaceRouter.post('/saved-places/to-trip', handle('add to trip', async (req, res) => {
   const result = await addPlaceToTrip(userIdOf(req), { tripId: text(req.body?.tripId) ?? '', itemId: text(req.body?.itemId), savedPlaceId: text(req.body?.savedPlaceId) });
   res.status(result.alreadyThere ? 200 : 201).json(result);
+}));
+accountSavedPlaceRouter.post('/saved-places/copy-recap', handle('copy recap places', async (req,res) => {
+  res.json(await copyRecapPlaces(userIdOf(req),text(req.body?.tripId) ?? '',text(req.body?.recapItemId) ?? ''));
 }));
 accountSavedPlaceRouter.delete('/saved-places/:id', handle('remove', async (req, res) => {
   await removeMySavedPlace(userIdOf(req), String(req.params.id));

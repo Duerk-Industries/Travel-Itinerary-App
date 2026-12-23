@@ -26,7 +26,25 @@ export interface BlogItemTypeDescriptor {
   maxBytes?: number;
 }
 
+export type JournalFactKind = 'activity' | 'transport' | 'stay';
+export type JournalFact = {
+  sourceId: string;
+  kind: JournalFactKind;
+  label: string;
+  tip?: string;
+  distanceKm?: number;
+  elevationGainM?: number;
+  durationMinutes?: number;
+  routeUrl?: string;
+  copyable?: boolean;
+};
+export type PublishedJournalFact = Omit<JournalFact, 'sourceId'> & { status: 'Planned' | 'Completed' };
+export type JournalDetails = { facts: JournalFact[]; recap: boolean };
+
 export interface BlogTextItem {
+  journalDetails?: JournalDetails | null;
+  journalFacts?: PublishedJournalFact[];
+  journalRecap?: boolean;
   id: string;
   tripId: string;
   blogDayId: string;
@@ -146,6 +164,7 @@ export interface BlogCapabilities {
 }
 
 export interface BlogTextInput {
+  journalDetails?: JournalDetails | null;
   dayDate: string;
   body: string;
   languageTag?: string | null;
@@ -160,6 +179,7 @@ export interface BlogTextInput {
 }
 
 export interface BlogTextPatch {
+  journalDetails?: JournalDetails | null;
   body?: string;
   languageTag?: string | null;
   audience?: BlogAudience;

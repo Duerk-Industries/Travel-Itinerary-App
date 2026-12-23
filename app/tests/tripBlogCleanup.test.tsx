@@ -43,6 +43,7 @@ describe('Trip blog cleanup', () => {
       if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
       if (url.includes('/starter')) return jsonResponse(starter.body ?? {}, starter.status);
       if (method === 'GET' && url.includes(`/api/trips/${tripId}/blog?`)) return jsonResponse(blogBody);
+      if (method === 'PATCH' && url.includes('/blog/items/')) return jsonResponse({},200);
       if (method === 'DELETE' && url.includes('/blog/items/item-1')) return jsonResponse({}, 204);
       return jsonResponse({}, 404);
     });
@@ -75,6 +76,25 @@ describe('Trip blog cleanup', () => {
     expect(starterCalls()).toHaveLength(1);
     // Accepting the draft posts it only through Add to blog, never straight from the starter endpoint.
     expect(fetchMock.mock.calls.some(([url]: [string]) => String(url).includes('/starter/accept'))).toBe(false);
+  });
+
+  it('lets a traveler edit and remove published itinerary facts without updating the itinerary', async () => {
+    blogBody = { ...baseBlog, days:[day('day-1','2026-09-01',[{...textItem,journalDetails:{recap:true,facts:[
+      {sourceId:'hike',kind:'activity',label:'Hike'},{sourceId:'hotel',kind:'stay',label:'Stay'},
+    ]}}])] };
+    const view = renderTab();
+    fireEvent.press(await view.findByText('Edit blog'));
+    fireEvent.press(await view.findByText('Edit planning facts and recap'));
+    fireEvent.changeText(view.getAllByLabelText('Shared fact label')[0],'A better hike');
+    fireEvent.press(view.getByText('Remove Stay'));
+    fireEvent.press(view.getByText('Save planning facts'));
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(([url,init]) => String(url).endsWith('/blog/items/item-1') && init?.method === 'PATCH');
+      expect(JSON.parse(patch?.[1].body)).toEqual({version:3,journalDetails:{recap:true,facts:[
+        {sourceId:'hike',kind:'activity',label:'A better hike'},
+      ]}});
+    });
+    expect(fetchMock.mock.calls.some(([url,init])=>String(url).includes('/api/activities') && init?.method === 'PATCH')).toBe(false);
   });
 
   it('has no writing prompts in the note editor', async () => {

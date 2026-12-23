@@ -125,6 +125,7 @@ const mapItem = (row: any): BlogTextItem => ({
   authorUserId: String(row.author_user_id),
   lastEditorUserId: String(row.last_editor_user_id),
   version: Number(row.version ?? 1),
+  journalDetails: row.journal_details ?? null,
   body: String(row.body ?? ''),
   tags: normalizeBlogTags(row.tags ?? []),
   languageTag: row.language_tag == null ? null : String(row.language_tag),
@@ -366,37 +367,40 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   if (body.length > 100_000) throw new Error('Text block is too large');
   const dayId = await getDayId(tripId, input.dayDate);
   const id = idForMutation(userId, input.idempotencyKey);
-  if (input.idempotencyKey) {
-    const replay = await queryBlog<any>(
-      `SELECT i.*, t.body, t.language_tag, d.local_date FROM blog_items i
+  return withBlogTransaction(async client => {
+    const readExisting = async () => (await client.query(
+      `SELECT i.*, i.origin_source_type AS source_type, t.body, t.language_tag, d.local_date FROM blog_items i
        JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id
        WHERE i.id = $1 AND i.trip_id = $2 AND i.author_user_id = $3`,
       [id, tripId, userId]
+    )).rows[0];
+    if (input.idempotencyKey) {
+      const existing = await readExisting();
+      if (existing) return mapItem(existing);
+    }
+    const sortKey = `${Date.now().toString().padStart(16, '0')}-${id}`;
+    const inserted = await client.query(
+      `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, origin_source_type, tags, audience_list_ids, journal_details)
+       VALUES ($1, $2, $3, 'core.text', 1, $4, $5, $6, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id`,
+      [id, tripId, dayId, input.audience ?? 'public', sortKey, userId, input.sourceType ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), JSON.stringify(input.audienceListIds ?? []), JSON.stringify(input.journalDetails ?? null)]
     );
-    if (replay.rows[0]) return mapItem(replay.rows[0]);
-  }
-  const sortKey = `${Date.now().toString().padStart(16, '0')}-${id}`;
-  await queryBlog(
-    `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, origin_source_type, tags, audience_list_ids)
-     VALUES ($1, $2, $3, 'core.text', 1, $4, $5, $6, $6, $7, $8::jsonb, $9::jsonb)`,
-    [id, tripId, dayId, input.audience ?? 'public', sortKey, userId, input.sourceType ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), JSON.stringify(input.audienceListIds ?? [])]
-  );
-  await queryBlog(
-    `INSERT INTO blog_text_contents (item_id, body, language_tag) VALUES ($1, $2, $3)`,
-    [id, body, input.languageTag ?? null]
-  );
-  await queryBlog(
-    `INSERT INTO blog_item_versions (id, item_id, version, editor_user_id, change_kind, content_snapshot)
-     VALUES ($1, $2, 1, $3, 'create', $4::jsonb)`,
-    [randomUUID(), id, userId, JSON.stringify({ body, languageTag: input.languageTag ?? null, tags: normalizeBlogTags(input.tags ?? []) })]
-  );
-  await queryBlog('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
-  const item = await queryBlog<any>(
-    `SELECT i.*, i.origin_source_type AS source_type, t.body, t.language_tag, d.local_date FROM blog_items i
-     JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id WHERE i.id = $1`,
-    [id]
-  );
-  return mapItem(item.rows[0]);
+    if (!inserted.rows.length) {
+      const existing = await readExisting();
+      if (existing) return mapItem(existing);
+      throw new Error('Idempotency key conflict');
+    }
+    await client.query(
+      `INSERT INTO blog_text_contents (item_id, body, language_tag) VALUES ($1, $2, $3)`,
+      [id, body, input.languageTag ?? null]
+    );
+    await client.query(
+      `INSERT INTO blog_item_versions (id, item_id, version, editor_user_id, change_kind, content_snapshot)
+       VALUES ($1, $2, 1, $3, 'create', $4::jsonb)`,
+      [randomUUID(), id, userId, JSON.stringify({ body, languageTag: input.languageTag ?? null, tags: normalizeBlogTags(input.tags ?? []) })]
+    );
+    await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+    return mapItem(await readExisting());
+  });
 };
 
 export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[] }): Promise<BlogGalleryItem> => {
@@ -454,43 +458,46 @@ export const updateBlogTextItem = async (userId: string, itemId: string, patch: 
   const access = await ensureUserInTrip(String(current.rows[0].trip_id), userId);
   if (!access) throw new Error('Not authorized to edit this trip');
   const row = current.rows[0];
-  const body = patch.body === undefined ? String(row.body ?? '') : String(patch.body);
-  const tags = patch.tags === undefined ? normalizeBlogTags(row.tags ?? []) : normalizeBlogTags(patch.tags);
-  if (body.length > 100_000) throw new Error('Text block is too large');
-  const nextVersion = Number(row.version) + 1;
-  const updated = await queryBlog<any>(
-    `UPDATE blog_items SET audience = $3, audience_list_ids = $7::jsonb, tags = $6::jsonb, last_editor_user_id = $4, version = $2, updated_at = NOW()
-     WHERE id = $1 AND version = $5 AND deleted_at IS NULL RETURNING *`,
-    [itemId, nextVersion, patch.audience ?? row.audience, userId, patch.version, JSON.stringify(tags),
-      JSON.stringify(patch.audience === undefined ? listIdsOf({ audienceListIds: row.audience_list_ids }) : patch.audienceListIds ?? [])]
-  );
-  if (!updated.rows[0]) {
-    // Version mismatch, not a missing item (already ruled out above). Architecture §5.5's
-    // autosave conflict contract requires the 409 to carry the latest authorized state so the
-    // client's conflict banner can offer "Keep mine" (retry against this exact version) and
-    // "Use theirs" (adopt it) without a second round-trip. Re-select rather than trust `row`,
-    // which is now stale by definition.
-    const latestRow = await queryBlog<any>(
-      `SELECT i.*, t.body, t.language_tag, d.local_date FROM blog_items i
-       JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id
-       WHERE i.id = $1 AND i.deleted_at IS NULL`,
+  return withBlogTransaction(async client => {
+    const body = patch.body === undefined ? String(row.body ?? '') : String(patch.body);
+    const tags = patch.tags === undefined ? normalizeBlogTags(row.tags ?? []) : normalizeBlogTags(patch.tags);
+    if (body.length > 100_000) throw new Error('Text block is too large');
+    const nextVersion = Number(row.version) + 1;
+    const updated = await client.query<any>(
+      `UPDATE blog_items SET audience = COALESCE($3, audience), audience_list_ids = COALESCE($7::jsonb, audience_list_ids), journal_details = $8::jsonb, tags = $6::jsonb, last_editor_user_id = $4, version = $2, updated_at = NOW()
+       WHERE id = $1 AND version = $5 AND deleted_at IS NULL RETURNING *`,
+      [itemId, nextVersion, patch.audience ?? null, userId, patch.version, JSON.stringify(tags),
+        patch.audience === undefined ? null : JSON.stringify(patch.audienceListIds ?? []),
+        JSON.stringify(patch.journalDetails === undefined ? row.journal_details ?? null : patch.journalDetails)]
+    );
+    if (!updated.rows[0]) {
+      // Version mismatch, not a missing item (already ruled out above). Architecture §5.5's
+      // autosave conflict contract requires the 409 to carry the latest authorized state so the
+      // client's conflict banner can offer "Keep mine" (retry against this exact version) and
+      // "Use theirs" (adopt it) without a second round-trip. Re-select rather than trust `row`,
+      // which is now stale by definition.
+      const latestRow = await client.query<any>(
+        `SELECT i.*, t.body, t.language_tag, d.local_date FROM blog_items i
+         JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id
+         WHERE i.id = $1 AND i.deleted_at IS NULL`,
+        [itemId]
+      );
+      return { conflict: true, latest: latestRow.rows[0] ? mapItem(latestRow.rows[0]) : null };
+    }
+    if (patch.body !== undefined) await client.query('UPDATE blog_item_source_links SET detached = TRUE, updated_at = NOW() WHERE item_id = $1', [itemId]);
+    await client.query('UPDATE blog_text_contents SET body = $2, language_tag = $3 WHERE item_id = $1', [itemId, body, patch.languageTag ?? row.language_tag ?? null]);
+    await client.query(
+      `INSERT INTO blog_item_versions (id, item_id, version, editor_user_id, change_kind, content_snapshot)
+       VALUES ($1, $2, $3, $4, 'update', $5::jsonb)`,
+      [randomUUID(), itemId, nextVersion, userId, JSON.stringify({ body, languageTag: patch.languageTag ?? row.language_tag ?? null, tags })]
+    );
+    await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [row.trip_id]);
+    const result = await client.query<any>(
+      `SELECT i.*, t.body, t.language_tag, d.local_date FROM blog_items i JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id WHERE i.id = $1`,
       [itemId]
     );
-    return { conflict: true, latest: latestRow.rows[0] ? mapItem(latestRow.rows[0]) : null };
-  }
-  await queryBlog('UPDATE blog_item_source_links SET detached = TRUE, updated_at = NOW() WHERE item_id = $1', [itemId]);
-  await queryBlog('UPDATE blog_text_contents SET body = $2, language_tag = $3 WHERE item_id = $1', [itemId, body, patch.languageTag ?? row.language_tag ?? null]);
-  await queryBlog(
-    `INSERT INTO blog_item_versions (id, item_id, version, editor_user_id, change_kind, content_snapshot)
-     VALUES ($1, $2, $3, $4, 'update', $5::jsonb)`,
-    [randomUUID(), itemId, nextVersion, userId, JSON.stringify({ body, languageTag: patch.languageTag ?? row.language_tag ?? null, tags })]
-  );
-  await queryBlog('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [row.trip_id]);
-  const result = await queryBlog<any>(
-    `SELECT i.*, t.body, t.language_tag, d.local_date FROM blog_items i JOIN blog_days d ON d.id = i.blog_day_id JOIN blog_text_contents t ON t.item_id = i.id WHERE i.id = $1`,
-    [itemId]
-  );
-  return mapItem(result.rows[0]);
+    return mapItem(result.rows[0]);
+  });
 };
 
 // `asModerator`: an admin removing reported content from the review queue, who is not on the trip.

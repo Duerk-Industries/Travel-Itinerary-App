@@ -1,3 +1,4 @@
+import { projectJournalDetails } from '../services/blogJournalService';
 import { placeNameOf } from './placeName';
 import { canViewItem, PUBLIC_VIEWER } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
@@ -100,7 +101,7 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
     const isMedia = String(item.kindKey ?? '').startsWith('media.');
     const media = isMedia ? mediaByItem.get(doc.id) : null;
     if (isMedia && (media?.state !== 'ready' || media.moderationState === 'blocked')) return;
-    const output = media ? { ...base, assetId: media.assetId, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null } : { ...base, body: String(item.body ?? ''), languageTag: item.languageTag ?? null, placeName: placeNameOf(item) };
+    const output = media ? { ...base, assetId: media.assetId, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null } : { ...base, body: String(item.body ?? ''), languageTag: item.languageTag ?? null, placeName: placeNameOf(item), ...(item.journalDetails ? { journalDetails: item.journalDetails } : {}) };
     // Text items use the blog day document id; Firebase media items use the day date. These are
     // two different keys into the same map — a day with both kinds of item needs entries under
     // both to be found below, not an either/or fallback (that silently dropped every media item
@@ -115,6 +116,7 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
     return { localDate: String(day.localDate), headline: day.headline ?? null, summary: day.summary ?? null, items };
   }).sort((a, b) => a.localDate.localeCompare(b.localDate));
   const tripPhotos = (itemsByDay.get('') ?? []).filter((item) => item.mediaKind === 'photo').sort((a, b) => String(b.sortKey).localeCompare(String(a.sortKey)));
+  await projectJournalDetails(tripId, days.flatMap(day => day.items));
   return { tripPhotos, title: blogData.title ?? '', subtitle: blogData.subtitle ?? null, introduction: blogData.introduction ?? null, contentRevision: Number(blogData.contentRevision ?? 0), visibilityEpoch: Number(blogData.visibilityEpoch ?? 0), indexingEnabled: blogData.indexingEnabled !== false, days };
 };
 
