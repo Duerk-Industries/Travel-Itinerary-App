@@ -14,6 +14,7 @@ describe('trip blog photo galleries', () => {
   let token = '';
   let tripId = '';
   const day = futureDateString();
+  const nextDay = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
 
   const uploadPhoto = async (idempotencyKey: string, galleryItemId?: string) => {
     const init = await request(app)
@@ -47,10 +48,45 @@ describe('trip blog photo galleries', () => {
     await registerWebUser(owner);
     await confirmWebUser(owner.email);
     token = (await loginWebUser(owner)).body.token;
-    const trip = await request(app).post('/api/trips/wizard').set('Authorization', `Bearer ${token}`).send({ name: 'Gallery Trip', startDate: day, endDate: day, participants: [] }).expect(201);
+    const trip = await request(app).post('/api/trips/wizard').set('Authorization', `Bearer ${token}`).send({ name: 'Gallery Trip', startDate: day, endDate: nextDay, participants: [] }).expect(201);
     tripId = trip.body.trip?.id ?? trip.body.id;
   });
   afterAll(async () => { await cleanupTestUsersByEmail([owner.email]); });
+
+  it('organizes selected photos together, keeps their asset IDs, and releases storage when deleted', async () => {
+    const photos = [];
+    for (const key of ['batch-first', 'batch-second']) {
+      const uploaded = await uploadPhoto(key);
+      expect(uploaded.status).toBe(201);
+      photos.push({ id: uploaded.body.asset.id, itemId: uploaded.body.asset.blogItemId });
+    }
+    const group = { action: 'move', sourceDate: day, date: day, destination: 'new_mosaic', photos };
+    await send('post', '/media/organize', group).expect(204);
+    await send('post', '/media/organize', group).expect(409);
+    const ids = photos.map(({ id }) => id);
+    const mosaic = (await getDay()).items.find((item: any) => item.assets?.some((asset: any) => asset.id === ids[0]));
+    expect(mosaic.assets.map((asset: any) => asset.id)).toEqual(ids);
+
+    const galleryPhotos = ids.map((id) => ({ id, itemId: mosaic.id }));
+    await send('post', '/media/organize', { action: 'move', sourceDate: day, date: nextDay, destination: 'day', photos: galleryPhotos }).expect(204);
+    expect(await findItem(mosaic.id)).toBeUndefined();
+    const moved = (await getDay(nextDay)).items.filter((item: any) => ids.includes(item.assetId));
+    expect(moved).toHaveLength(2);
+    expect(moved.every((item: any) => item.audience === mosaic.audience && item.kindKey === 'media.photo')).toBe(true);
+
+    const destination = (await makeGallery({ dayDate: nextDay }).expect(201)).body.id;
+    await send('post', '/media/organize', { action: 'move', sourceDate: nextDay, date: nextDay, destination: 'mosaic',
+      mosaicId: destination, photos: moved.map((item: any) => ({ id: item.assetId, itemId: item.id })) }).expect(204);
+    const storage = async () => (await request(app).get('/api/account/blog-storage').set('Authorization', `Bearer ${token}`).expect(200)).body;
+    const before = (await storage()).visibleCommittedBytes;
+    await send('post', '/media/organize', { action: 'delete', sourceDate: nextDay,
+      photos: [{ id: ids[0], itemId: destination }, { id: randomUUID(), itemId: destination }] }).expect(409);
+    expect((await getDay(nextDay)).items.find((item: any) => item.id === destination).assets).toHaveLength(2);
+    await send('post', '/media/organize', { action: 'delete', sourceDate: nextDay,
+      photos: ids.map((id) => ({ id, itemId: destination })) }).expect(204);
+    expect((await getDay(nextDay)).items.find((item: any) => item.id === destination)).toBeUndefined();
+    expect((await storage()).visibleCommittedBytes).toBe(before - 2048);
+  });
 
   it('rejects creating a gallery item while the flag is disabled', async () => {
     await setFeatureFlag('trip_blog_galleries', false, null);

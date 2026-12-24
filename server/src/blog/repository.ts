@@ -1,5 +1,5 @@
 import type { BlogViewer } from './viewerAccess';
-import { homeFeedRepository, noteItemChanged, noteMediaAdded, noteTextAdded } from './dayActivity';
+import { homeFeedRepository, noteItemChanged, noteMediaAdded, noteTextAdded, recomputeDayActivity } from './dayActivity';
 import { getCurrentDbProvider } from '../db';
 import * as firebase from './firebaseRepository';
 import * as postgres from './postgresRepository';
@@ -87,6 +87,12 @@ const mediaWithActivity = (repository: typeof postgresMedia): typeof postgresMed
     const result = await repository.moveMediaToGallery(userId, tripId, assetId, galleryId);
     if (result === 'moved') await noteItemChanged(galleryId);
     return result;
+  },
+  organizeBlogPhotos: async (userId, tripId, batch) => {
+    await repository.organizeBlogPhotos(userId, tripId, batch);
+    const dates = new Set([batch.sourceDate, ...(batch.action === 'move' ? [batch.date] : [])]);
+    await Promise.all([...dates].map((date) => recomputeDayActivity(tripId, date)
+      .catch((error) => logError('[home-feed] could not update day activity after organizing photos', error))));
   },
   setAssetModerationState: async (assetId, state) => {
     const tripId = await repository.setAssetModerationState(assetId, state);

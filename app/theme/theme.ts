@@ -4647,6 +4647,13 @@ const styleFactories = {
   publicBlogVoiceLabel: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', color: _theme.colors.textMuted, marginBottom: 6 }),
   assistantPhotoPreview: (_theme: AppTheme): any => ({ height: 180, width: '100%', backgroundColor: _theme.colors.surfaceMuted }),
   blogJournalDetails: (_theme: AppTheme): any => ({ gap: 8, marginVertical: 8 }),
+  blogPhotoSelectionGrid: (): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 8 }),
+  blogPhotoSelectionTile: (theme: AppTheme, { selected, photo }: ThemeStyleValues): any => ({
+    borderWidth: 2, borderColor: selected ? theme.colors.primary : theme.colors.border, backgroundColor: theme.colors.surface,
+    borderRadius: 8, padding: 6, minHeight: 44, justifyContent: 'center',
+    width: photo ? 92 : undefined,
+  }),
+  blogPhotoSelectionImage: (): any => ({ width: 76, height: 76, borderRadius: 4 }),
   blogMosaicCaption: (_theme: AppTheme): any => ({ color: _theme.colors.text, fontSize: 15, lineHeight: 21, marginVertical: 6 }),
   // Every button in the trip blog header, so they share one size and look.
   blogHeaderButton: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ ...ctaGradientStyle(_theme), minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center', opacity: dimmed ? 0.6 : 1 }),

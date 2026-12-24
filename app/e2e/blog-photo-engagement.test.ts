@@ -220,3 +220,44 @@ test('two mosaics on one day keep their own captions and reactions, also on the 
     }
   } finally { await readerContext.close(); }
 });
+
+test('moves two selected blog photos to another day through the editor', async ({ page, request }) => {
+  const owner = await registerUser(request, { firstName: 'Batch', lastName: `Owner_${Date.now()}` });
+  const headers = await tokenFor(request, owner);
+  const day = new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10);
+  const nextDay = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+  const created = await request.post(`${API_BASE}/api/trips/wizard`, {
+    headers, data: { name: `Photo batch ${Date.now()}`, startDate: day, endDate: nextDay, participants: [] },
+  });
+  expect(created.ok()).toBeTruthy();
+  const payload = await created.json(), tripId = payload.trip?.id ?? payload.id;
+  const base = `${API_BASE}/api/trips/${tripId}/blog`;
+  expect((await request.get(base, { headers })).ok()).toBeTruthy();
+  const ids: string[] = [];
+  for (const caption of ['First scenic photo', 'Second scenic photo']) {
+    const init = await request.post(`${base}/media/upload-init`, {
+      headers: { ...headers, 'Idempotency-Key': `${caption}-${Date.now()}` },
+      data: { dayDate: day, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 512, caption, audience: 'travelers' },
+    });
+    expect(init.ok()).toBeTruthy();
+    const { asset } = await init.json();
+    ids.push(asset.id);
+    expect((await request.post(`${base}/media/${asset.id}/complete`, { headers, data: { physicalBytes: 512 } })).ok()).toBeTruthy();
+  }
+  await showStandInPhotos(page, /\/api\/trips\/[^/]+\/blog(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
+  await loginAsUser(page, owner);
+  await openTab(page, 'blog');
+  await page.getByTestId('blog-actions-menu').click();
+  await page.getByTestId('blog-edit-toggle').click();
+  await page.getByTestId(`blog-select-photos-${day}`).click();
+  for (const id of ids) await page.getByTestId(`blog-photo-select-${id}`).click();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await page.getByTestId('blog-photos-move').click();
+  await page.getByTestId('blog-photos-destination-day').fill(nextDay);
+  await page.getByTestId('blog-photos-confirm-move').click();
+  await expect(page.getByTestId(`blog-photo-selection-${day}`)).toHaveCount(0);
+  await expect(page.getByTestId(`blog-select-photos-${nextDay}`)).toBeVisible();
+  const blog = await (await request.get(base, { headers })).json();
+  const destination = blog.days.find((entry: { localDate: string }) => entry.localDate === nextDay);
+  expect(destination.items.map((photo: { assetId: string }) => photo.assetId).sort()).toEqual(ids.sort());
+});

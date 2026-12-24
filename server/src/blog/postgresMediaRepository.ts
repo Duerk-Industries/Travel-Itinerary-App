@@ -10,6 +10,7 @@ import { getApiCacheSetting } from '../config/apiLimits';
 import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
+import { PhotoBatchError, planPhotoBatch, type PhotoBatch, type PhotoBatchAsset, type PhotoBatchItem } from './photoBatch';
 
 const tierConfig = (() => {
   try { return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../config/blog-storage-tiers.json'), 'utf8')); } catch { return { tiers: { free: { includedBytes: 2 * 1024 ** 3 } } }; }
@@ -380,6 +381,74 @@ export const moveMediaToGallery = async (userId: string, tripId: string, assetId
     }
     await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
     return 'moved';
+  });
+};
+
+export const organizeBlogPhotos = async (userId: string, tripId: string, batch: PhotoBatch): Promise<void> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new PhotoBatchError('Not authorized to edit this trip.', 403);
+  const targetDate = batch.action === 'move' ? batch.date : batch.sourceDate;
+  const itemIds = [...new Set([...batch.photos.map(({ itemId }) => itemId), ...(batch.action === 'move' && batch.mosaicId ? [batch.mosaicId] : [])])];
+  const placeholders = (ids: string[]) => ids.map((_, index) => `$${index + 2}`).join(', ');
+  const itemParams = placeholders(itemIds);
+  await withBlogTransaction(async (client) => {
+    const days = (await client.query<{ id: string; local_date: string }>(
+      'SELECT id, local_date FROM blog_days WHERE trip_id = $1 AND local_date IN ($2::date, $3::date)', [tripId, batch.sourceDate, targetDate],
+    )).rows;
+    const sourceDayId = days.find((day) => dateString(day.local_date) === batch.sourceDate)?.id;
+    const targetDayId = days.find((day) => dateString(day.local_date) === targetDate)?.id;
+    if (!sourceDayId || !targetDayId) throw new PhotoBatchError('Choose a day on this trip.');
+    const itemRows = (await client.query(
+      `SELECT id, kind_key, blog_day_id, author_user_id, audience, audience_list_ids FROM blog_items WHERE trip_id = $1 AND id IN (${itemParams}) AND deleted_at IS NULL ORDER BY id FOR UPDATE`,
+      [tripId, ...itemIds],
+    )).rows;
+    const items: PhotoBatchItem[] = itemRows.map((row) => ({
+      id: row.id, dayId: row.blog_day_id, author: row.author_user_id, kind: row.kind_key, audience: row.audience,
+      lists: listIdsOf({ audienceListIds: row.audience_list_ids }),
+    }));
+    const assetRows = (await client.query(
+      `SELECT a.id, a.uploader_user_id, a.media_kind_key, a.state, a.moderation_state, a.storage_account_user_id, a.billable_bytes, ia.item_id, ia.position
+       FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id
+       WHERE a.trip_id = $1 AND ia.item_id IN (${itemParams}) AND a.state <> 'deleted' ORDER BY a.id FOR UPDATE`,
+      [tripId, ...itemIds],
+    )).rows;
+    const members: PhotoBatchAsset[] = assetRows.map((row) => ({
+      id: row.id, itemId: row.item_id, uploader: row.uploader_user_id, state: row.state, kind: row.media_kind_key,
+      position: Number(row.position), storageAccount: row.storage_account_user_id, billableBytes: Number(row.billable_bytes),
+      blocked: row.moderation_state === 'blocked',
+    }));
+    const plan = planPhotoBatch({ batch, sourceDayId, targetDayId, userId, items, members });
+    for (const item of plan.created) {
+      await client.query(
+        `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, audience, audience_list_ids, sort_key, author_user_id, last_editor_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $8)`,
+        [item.id, tripId, item.dayId, item.kind, item.audience, JSON.stringify(item.lists), `${Date.now().toString().padStart(16, '0')}-${item.id}`, userId],
+      );
+    }
+    for (const id of plan.movedItems) {
+      await client.query('UPDATE blog_items SET blog_day_id = $2, version = version + 1, last_editor_user_id = $3, updated_at = NOW() WHERE id = $1', [id, targetDayId, userId]);
+    }
+    for (const link of plan.links) {
+      await client.query('UPDATE blog_item_assets SET item_id = $2, position = $3, role = $4 WHERE asset_id = $1',
+        [link.assetId, link.itemId, link.position, link.kind === 'core.gallery' ? 'gallery_member' : 'primary']);
+    }
+    for (const [account, bytes] of plan.storageDeductions) {
+      await client.query('UPDATE blog_storage_accounts SET visible_committed_bytes = GREATEST(0, visible_committed_bytes - $2), updated_at = NOW() WHERE user_id = $1', [account, bytes]);
+    }
+    for (const photo of plan.removed) {
+      await client.query("UPDATE blog_media_assets SET state = 'deleted', tags = '[]'::jsonb, updated_at = NOW() WHERE id = $1", [photo.id]);
+      await client.query('DELETE FROM blog_item_assets WHERE asset_id = $1', [photo.id]);
+      await client.query('DELETE FROM blog_photo_locations WHERE asset_id = $1', [photo.id]);
+      await clearPostgresDeletedTarget(client, 'asset', photo.id);
+    }
+    for (const id of plan.emptied) {
+      await client.query("UPDATE blog_items SET deleted_at = NOW(), tags = '[]'::jsonb, version = version + 1, last_editor_user_id = $2, updated_at = NOW() WHERE id = $1", [id, userId]);
+      await clearPostgresDeletedTarget(client, 'item', id);
+    }
+    if (plan.clearSourceCover.length) {
+      await client.query(`UPDATE blog_days SET cover_asset_id = NULL, cover_set_by_user_id = NULL, cover_set_at = NULL, updated_at = NOW()
+        WHERE id = $1 AND cover_asset_id IN (${placeholders(plan.clearSourceCover)})`, [sourceDayId, ...plan.clearSourceCover]);
+    }
+    await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
   });
 };
 

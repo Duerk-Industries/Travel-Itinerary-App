@@ -49,7 +49,7 @@ import DayMediaLightbox from '../components/DayMediaLightbox';
 import BlogAudiencePicker from '../components/BlogAudiencePicker';
 import BlogItemAudienceEditor from '../components/BlogItemAudienceEditor';
 import SaveToTripButton from '../components/SaveToTripButton';
-import { PRIVATE_BLOG_AUDIENCE, audienceOf, fetchAudienceLists, saveItemAudience } from './audienceLists';
+import { PRIVATE_BLOG_AUDIENCE, audienceOf, fetchAudienceLists, sameBlogAudience, saveItemAudience } from './audienceLists';
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
@@ -79,6 +79,8 @@ import AssistantPhotoReview from '../components/AssistantPhotoReview';
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
 import BlogMosaicDetails from '../components/BlogMosaicDetails';
 import BlogMosaicMover from '../components/BlogMosaicMover';
+import BlogPhotoSelection, { type PhotoMoveMosaic } from '../components/BlogPhotoSelection';
+import type { PhotoBatch } from '../../server/src/blog/photoBatch';
 import DropdownOptionButton from '../components/DropdownOptionButton';
 import { isTripActiveToday, localDateString } from '../utils/offlineTripCache';
 import { trimBlogNoteEnd } from '../utils/trimBlogNoteEnd';
@@ -1634,9 +1636,31 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to move this photo');
     await load(null, true);
   };
-  const sameViewers = (a, b) => {
-    const [first, second] = [audienceOf(a), audienceOf(b)];
-    return first.audience === second.audience && [...first.audienceListIds].sort().join() === [...second.audienceListIds].sort().join();
+  const ownPhotoMosaics = (items): PhotoMoveMosaic[] => (items ?? [])
+    .filter((item) => item.kindKey === 'core.gallery' && item.authorUserId === currentUserId)
+    .map((item) => ({ id: item.id, caption: item.caption, sharing: audienceOf(item) }));
+  const loadPhotoMosaics = async (date: string) => {
+    const day = blog?.days?.find((entry) => entry.localDate === date);
+    if (day) return ownPhotoMosaics(day.items);
+    const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?date=${encodeURIComponent(date)}`, { headers });
+    if (!response.ok) throw new Error('Unable to load mosaics for this day.');
+    const data = await response.json();
+    return ownPhotoMosaics(data.days?.find((entry) => entry.localDate === date)?.items);
+  };
+  const applyPhotoBatch = async (batch: PhotoBatch) => {
+    const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/media/organize`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(batch),
+    });
+    if (!response.ok) {
+      if (response.status === 409) void load(null, true);
+      throw new Error((await response.json().catch(() => ({}))).error || 'Unable to organize these photos.');
+    }
+    if (blogReadScopeRef.current !== blogReadScope) return;
+    const changedDays = new Set([batch.sourceDate, ...(batch.action === 'move' ? [batch.date] : [])]);
+    for (const date of changedDays) loadedFactDays.current.delete(date);
+    setDayFacts((current) => Object.fromEntries(Object.entries(current).filter(([date]) => !changedDays.has(date))));
+    setDayMapPoints((current) => Object.fromEntries(Object.entries(current).filter(([date]) => !changedDays.has(date))));
+    await load(null, true);
   };
   const recoverMediaUpload = async (assetId: string) => {
     if (!canEdit || recoveringUpload || uploading) return;
@@ -2281,6 +2305,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               const visualMedia = allMedia.filter((item) => !isAudioMediaItem(item));
               const readyMedia = visualMedia.filter((item) => item.thumbnailUrl || item.primaryUrl);
               const looseMedia = readyMedia.filter((item) => !item.isGalleryMember);
+              const selectablePhotos = canEdit && currentUserId
+                ? visualMedia.filter((item) => item.state === 'ready' && item.mediaKind === 'photo' && item.uploaderUserId === currentUserId)
+                  .map((item) => ({
+                    id: item.assetId ?? item.id, itemId: item.mosaicId ?? item.id, caption: item.caption, altText: item.altText,
+                    thumbnailUrl: item.thumbnailUrl ?? item.primaryUrl, sharing: audienceOf(item),
+                  }))
+                : [];
               const galleryProps = {
                 dayDate: day.localDate,
                 coverItemId: day.coverItemId,
@@ -2307,6 +2338,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
               const processingMedia = visualMedia.filter((item) => !(item.thumbnailUrl || item.primaryUrl));
               return (
                 <>
+                  {selectablePhotos.length ? (
+                    <BlogPhotoSelection date={day.localDate} firstDay={blog.days[0]?.localDate}
+                      lastDay={finalTripDay || undefined} photos={selectablePhotos} mosaics={ownPhotoMosaics(mosaics)}
+                      canGroup={Boolean(capabilities.trip_blog_galleries)} loadMosaics={loadPhotoMosaics} onApply={applyPhotoBatch}
+                      theme={theme} styles={styles} />
+                  ) : null}
                   {readyMedia.length ? (
                     <>
                       {canEdit && capabilities.trip_blog_reactions ? (
@@ -2444,7 +2481,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         ) : null}
                         {capabilities.trip_blog_galleries && currentUserId && item.uploaderUserId === currentUserId ? (
                           <BlogMosaicMover theme={theme} onMove={(id) => movePhotoToMosaic(item, day.localDate, id)}
-                            mosaics={mosaics.filter((mosaic) => mosaic.id !== item.mosaicId && mosaic.authorUserId === currentUserId && sameViewers(mosaic, item))} />
+                            mosaics={mosaics.filter((mosaic) => mosaic.id !== item.mosaicId && mosaic.authorUserId === currentUserId && sameBlogAudience(audienceOf(mosaic), audienceOf(item)))} />
                         ) : null}
                       </>
                     ) : undefined}

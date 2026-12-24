@@ -11,7 +11,7 @@ import { blogEngagementRepository } from '../blog/engagementRepository';
 import { canViewItem, groupTargetsByAudience, isAudienceListsEnabled, presentItem, resolveBlogViewer, viewerKey, type AudienceItem } from '../blog/viewerAccess';
 import { listPhotoSuggestions, PhotoAssistError, photoAssistantEnabled, photoEdits, requirePhotoAssistant, reviewPhotoSuggestion } from '../services/agentPhotoService';
 import { readJournalDetails, projectJournalDetails } from '../services/blogJournalService';
-import { ensureUserInTrip, getCurrentDbProvider, loadBlogVisibilityContext } from '../db';
+import { ensureUserInTrip, getCurrentDbProvider, getTripById, loadBlogVisibilityContext } from '../db';
 import { assertCanUseFeature, getUserTierKey } from '../services/entitlementService';
 import { ApiLimitExceededError, commitCapacityReservation, releaseCapacityReservation, reserveApiUsageOrThrow, reserveCapacityOrThrow } from '../apis/usageLimiter';
 import { validateVideoEnvelope } from '../services/blogVideoProcessingService';
@@ -25,7 +25,9 @@ import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { suggestBlogMediaCaption } from '../services/blogCaptionSuggestionService';
 import { transcribeAndCleanCaption } from '../services/blogVoiceCaptionService';
 import { normalizeBlogTags } from '../blog/tags';
-import type { MoveToGalleryResult } from '../blog/mediaTypes';
+import { MAX_BLOG_PHOTO_SELECTION, type MoveToGalleryResult } from '../blog/mediaTypes';
+import { PhotoBatchError } from '../blog/photoBatch';
+import { blogDateOnly } from '../blog/visibilityTypes';
 import { z } from 'zod';
 import { resolveBlogMainPicture } from '../services/blogMainPictureService';
 import { notifyBlogPhotoFollowers } from '../services/blogPhotoNotificationService';
@@ -731,6 +733,50 @@ router.get('/:tripId/blog/media', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({ media: await attachMediaUrls(media.map((asset) => presentItem(asset, userIdOf(req), listsEnabled))) });
   } catch (err) { errorResponse(res, err); }
+});
+
+const photoSelection = z.object({
+  sourceDate: z.string().date(),
+  photos: z.array(z.object({ id: z.string().regex(UUID), itemId: z.string().regex(UUID) })).min(1).max(MAX_BLOG_PHOTO_SELECTION),
+});
+const organizePhotosBody = z.discriminatedUnion('action', [
+  photoSelection.extend({ action: z.literal('delete') }),
+  photoSelection.extend({
+    action: z.literal('move'), date: z.string().date(), destination: z.enum(['day', 'new_mosaic', 'mosaic']),
+    mosaicId: z.string().regex(UUID).optional(),
+  }),
+]).refine((value) => new Set(value.photos.map(({ id }) => id)).size === value.photos.length &&
+  (value.action === 'delete' || (value.destination === 'mosaic') === Boolean(value.mosaicId)));
+
+router.post('/:tripId/blog/media/organize', async (req, res) => {
+  try {
+    const parsed = organizePhotosBody.safeParse(req.body);
+    if (!parsed.success || !UUID.test(req.params.tripId)) {
+      res.status(400).json({ error: 'Choose valid photos and a destination.' });
+      return;
+    }
+    const batch = parsed.data, tripId = req.params.tripId, userId = userIdOf(req);
+    await assertCanUseFeature(userId, 'trip_blog', (req as any).user.role);
+    if (!(await ensureUserInTrip(tripId, userId))) throw new PhotoBatchError('Not authorized to edit this trip.', 403);
+    if (batch.action === 'move') {
+      await assertCanPost(userId);
+      if (batch.destination !== 'day' && !(await isFeatureEnabled('trip_blog_galleries'))) throw new PhotoBatchError('Mosaics are not enabled.', 404);
+      if (batch.date !== batch.sourceDate) {
+        const trip = await getTripById(tripId);
+        const start = blogDateOnly(trip?.startDate), end = blogDateOnly(trip?.endDate);
+        if (!start || !end || batch.date < start || batch.date > end) throw new PhotoBatchError('Choose a day within this trip’s dates.');
+      }
+    }
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
+    await reserveApiUsageOrThrow({
+      provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_WRITE_UNIT', units: batch.photos.length * 4 + 2, requireConfiguredLimit: true,
+    });
+    await blogMediaRepository().organizeBlogPhotos(userId, tripId, batch);
+    res.status(204).end();
+  } catch (err) {
+    if (err instanceof PhotoBatchError) { res.status(err.status).json({ error: err.message }); return; }
+    errorResponse(res, err);
+  }
 });
 
 router.put('/:tripId/blog/media/:assetId/gallery', async (req, res) => {

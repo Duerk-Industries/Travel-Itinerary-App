@@ -59,6 +59,7 @@ describe('several mosaics on one day', () => {
       if (method === 'GET' && url.includes('/blog?')) return json(blog);
       if (url.endsWith('/caption')) return captionStatus === 409 ? json({ error: 'changed', latest: { caption: 'Theirs' } }, 409) : json({ version: 4 });
       if (url.endsWith('/blog/items')) return json({ id: 'm-new' }, 201);
+      if (url.endsWith('/media/organize')) return json({}, 204);
       if (method === 'PUT' && url.endsWith('/gallery')) return json({}, 204);
       if (method === 'PUT') return json({ ...reactions(1), userReaction: 'heart' });
       return json({}, 404);
@@ -128,6 +129,34 @@ describe('several mosaics on one day', () => {
     await act(async () => { fireEvent.press(screen.getByTestId('blog-mosaic-move-new')); });
     expect(requests).toContainEqual({ method: 'POST', url: '/items', body: { kindKey: 'core.gallery', dayDate: day, caption: null, audience: 'travelers', audienceListIds: [] } });
     expect(requests).toContainEqual({ method: 'PUT', url: '/media/loose/gallery', body: { galleryItemId: 'm-new' } });
+  });
+
+  it('groups, moves, and confirms deletion of selected photos from the same day', async () => {
+    const screen = await renderTab();
+    await chooseBlogAction(screen);
+    const choose = async () => {
+      fireEvent.press(await screen.findByTestId(`blog-select-photos-${day}`));
+      fireEvent.press(screen.getByTestId('blog-photo-select-b1'));
+      fireEvent.press(screen.getByTestId('blog-photo-select-b2'));
+      expect(screen.queryByTestId('blog-photo-select-k1')).toBeNull();
+    };
+    const photos = [{ id: 'b1', itemId: 'm1' }, { id: 'b2', itemId: 'm1' }];
+    await choose();
+    await act(async () => { fireEvent.press(screen.getByTestId('blog-photos-group')); });
+    expect(requests).toContainEqual({ method: 'POST', url: '/media/organize', body: {
+      action: 'move', sourceDate: day, date: day, destination: 'new_mosaic', photos,
+    } });
+    await choose();
+    fireEvent.press(screen.getByTestId('blog-photos-move'));
+    await act(async () => { fireEvent.press(screen.getByTestId('blog-photos-confirm-move')); });
+    expect(requests).toContainEqual({ method: 'POST', url: '/media/organize', body: {
+      action: 'move', sourceDate: day, date: day, destination: 'day', photos,
+    } });
+    await choose();
+    fireEvent.press(screen.getByTestId('blog-photos-delete'));
+    expect(requests.filter((entry) => entry.body?.action === 'delete')).toHaveLength(0);
+    await act(async () => { fireEvent.press(screen.getByTestId('blog-photos-confirm-delete')); });
+    expect(requests).toContainEqual({ method: 'POST', url: '/media/organize', body: { action: 'delete', sourceDate: day, photos } });
   });
 
   it('says that deleting a mosaic deletes its photos', async () => {

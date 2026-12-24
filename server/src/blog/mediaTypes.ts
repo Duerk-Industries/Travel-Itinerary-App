@@ -1,6 +1,7 @@
 import type { BlogAudience } from './types';
 
 export type BlogMediaKind = 'photo' | 'video' | 'audio' | 'panorama';
+export const MAX_BLOG_PHOTO_SELECTION = 30;
 
 export interface BlogStorageSummary {
   userId: string;

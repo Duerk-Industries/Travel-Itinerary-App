@@ -10,7 +10,78 @@ import { getApiCacheSetting } from '../config/apiLimits';
 import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
+import { PhotoBatchError, planPhotoBatch, type PhotoBatch, type PhotoBatchAsset, type PhotoBatchItem } from './photoBatch';
+import { logError } from '../logger';
 import { getDb } from '../db.firebase';
+
+export const organizeBlogPhotos = async (userId: string, tripId: string, batch: PhotoBatch): Promise<void> => {
+  if (!(await ensureUserInTrip(tripId, userId))) throw new PhotoBatchError('Not authorized to edit this trip.', 403);
+  const db = getDb();
+  const items = db.collection('blog_items'), assets = db.collection('blog_media_assets');
+  const targetDate = batch.action === 'move' ? batch.date : batch.sourceDate;
+  const targetMosaic = batch.action === 'move' ? batch.mosaicId : undefined;
+  const itemIds = [...new Set([...batch.photos.map(({ itemId }) => itemId), ...(targetMosaic ? [targetMosaic] : [])])];
+  const plan = await db.runTransaction(async (tx) => {
+    const [days, itemDocs] = await Promise.all([
+      tx.get(db.collection('blog_days').where('tripId', '==', tripId).where('localDate', 'in', [...new Set([batch.sourceDate, targetDate])])),
+      tx.getAll(...itemIds.map((id) => items.doc(id))),
+    ]);
+    const dayByDate = new Map(days.docs.map((doc) => [doc.get('localDate'), doc]));
+    const sourceDay = dayByDate.get(batch.sourceDate), targetDay = dayByDate.get(targetDate);
+    if (!sourceDay || !targetDay) throw new PhotoBatchError('Choose a day on this trip.');
+    const activeItems: PhotoBatchItem[] = itemDocs.flatMap((doc) => {
+      const row = doc.data();
+      return row && row.tripId === tripId && row.deletedAt == null ? [{
+        id: doc.id, dayId: dayByDate.get(row.localDate)?.id ?? '', author: row.authorUserId, kind: row.kindKey,
+        audience: row.audience ?? 'public', lists: listIdsOf(row),
+      }] : [];
+    });
+    const memberDocs = await Promise.all(activeItems.map(({ id }) => tx.get(assets.where('blogItemId', '==', id))));
+    const members: PhotoBatchAsset[] = memberDocs.flatMap((snapshot) => snapshot.docs.flatMap((doc) => {
+      const row = doc.data();
+      return row.tripId === tripId && row.state !== 'deleted' ? [{
+        id: doc.id, itemId: row.blogItemId, uploader: row.uploaderUserId, state: row.state, kind: row.mediaKind,
+        position: Number(row.position ?? 0), storageAccount: row.storageAccountUserId, billableBytes: Number(row.billableBytes ?? 0),
+        blocked: row.moderationState === 'blocked',
+      }] : [];
+    }));
+    const plan = planPhotoBatch({ batch, sourceDayId: sourceDay.id, targetDayId: targetDay.id, userId, items: activeItems, members });
+    const deductions = plan.storageDeductions;
+    const accounts = deductions.size ? await tx.getAll(...[...deductions.keys()].map((id) => db.collection('blog_storage_accounts').doc(id))) : [];
+    const now = nowIso();
+    for (const item of plan.created) tx.create(items.doc(item.id), {
+      id: item.id, tripId, blogDayId: targetDay.id, localDate: targetDate, kindKey: item.kind, schemaVersion: 1,
+      audience: item.audience, audienceListIds: item.lists, sortKey: `${Date.now().toString().padStart(16, '0')}-${item.id}`,
+      authorUserId: userId, lastEditorUserId: userId, version: 1, createdAt: now, updatedAt: now, deletedAt: null,
+    });
+    for (const id of plan.movedItems) {
+      tx.update(items.doc(id), { blogDayId: targetDay.id, localDate: targetDate, lastEditorUserId: userId, version: FieldValue.increment(1), updatedAt: now });
+      const member = members.find((asset) => asset.itemId === id);
+      if (member) tx.update(assets.doc(member.id), { dayDate: targetDate, updatedAt: now });
+    }
+    for (const link of plan.links) tx.update(assets.doc(link.assetId), {
+      blogItemId: link.itemId, dayDate: targetDate, parentKindKey: link.kind, position: link.position, updatedAt: now,
+    });
+    for (const account of accounts) if (account.exists) tx.update(account.ref, {
+      visibleCommittedBytes: Math.max(0, Number(account.get('visibleCommittedBytes') ?? 0) - (deductions.get(account.id) ?? 0)), updatedAt: now,
+    });
+    for (const photo of plan.removed) {
+      tx.update(assets.doc(photo.id), { state: 'deleted', tags: [], updatedAt: now });
+      tx.delete(db.collection('blog_photo_locations').doc(photo.id));
+    }
+    for (const id of plan.emptied) tx.update(items.doc(id), { deletedAt: now, tags: [], version: FieldValue.increment(1), lastEditorUserId: userId, updatedAt: now });
+    if (plan.clearSourceCover.includes(sourceDay.get('coverAssetId'))) {
+      tx.update(sourceDay.ref, { coverAssetId: null, coverSetByUserId: null, coverSetAt: null, updatedAt: now });
+    }
+    tx.set(db.collection('trip_blogs').doc(tripId), { contentRevision: FieldValue.increment(1), updatedAt: now }, { merge: true });
+    return plan;
+  });
+  const results = await Promise.allSettled([
+    ...plan.removed.map(({ id }) => clearFirebaseDeletedTarget(db, 'asset', id)),
+    ...plan.emptied.map((id) => clearFirebaseDeletedTarget(db, 'item', id)),
+  ]);
+  for (const result of results) if (result.status === 'rejected') logError('[blog] could not clear deleted photo engagement', result.reason);
+};
 
 const config = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../config/blog-storage-tiers.json'), 'utf8')); } catch { return { tiers: { free: { includedBytes: 2 * 1024 ** 3 } } }; } })();
 const included = (tier: string) => Number(config.tiers?.[tier]?.includedBytes ?? config.tiers?.free?.includedBytes ?? 0);

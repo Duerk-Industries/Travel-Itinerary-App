@@ -19,6 +19,9 @@ export const audienceOf = (item: { audience?: string | null; audienceListIds?: s
   audienceListIds: item?.audience === 'followers' ? item.audienceListIds ?? [] : [],
 });
 
+export const sameBlogAudience = (first: BlogAudienceChoice, second: BlogAudienceChoice): boolean =>
+  first.audience === second.audience && [...first.audienceListIds].sort().join() === [...second.audienceListIds].sort().join();
+
 export const describeAudience = (choice: BlogAudienceChoice, lists: AudienceList[]): string => {
   if (choice.audience === 'travelers') return 'Travelers only';
   if (choice.audience === 'public') return 'Everyone';
