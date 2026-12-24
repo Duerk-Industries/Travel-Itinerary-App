@@ -141,7 +141,7 @@ describe('AI Draft in the trip blog', () => {
     overview.drafts = [draft(D[0], { needsCheck: true, sources: [{ title: 'Belém Tower', url: 'https://en.wikipedia.org/wiki/x' }], version: 3 })];
     answers[`POST /${D[0]}/post`] = () => { overview = { ...overview, drafts: [draft(D[0], { state: 'posted', headline: null, body: null })] }; items[D[0]] = [{ id: 'i1', kindKey: 'core.text', body: '<p>Posted text</p>', sourceType: 'ai_draft', version: 1 }]; return json({ itemId: 'i1', alreadyPosted: false }); };
     const view = render(tab());
-    expect(await view.findByText('Check the place names. A photo may be from a different day.')).toBeTruthy();
+    expect(await view.findByText('Check the place names, and that every photo is from this day.')).toBeTruthy();
     expect(view.getByText('Belém Tower')).toBeTruthy();
     fireEvent.press(view.getByTestId(`ai-draft-post-${D[0]}`));
     fireEvent.press(await view.findByTestId('ai-draft-post-confirm'));

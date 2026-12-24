@@ -86,7 +86,7 @@ test('one press drafts each day, survives leaving, and posts only when told to',
   finish(days[1]);
   run.state = 'done';
   await expect(page.getByText('2 drafts are ready to review.')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('Check the place names. A photo may be from a different day.')).toBeVisible();
+  await expect(page.getByText('Check the place names, and that every photo is from this day.')).toBeVisible();
   expect(starts).toBe(1);
   expect(posts).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('drafts.png'), fullPage: true });

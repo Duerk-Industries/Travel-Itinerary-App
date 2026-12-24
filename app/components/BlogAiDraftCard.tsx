@@ -105,7 +105,7 @@ const BlogAiDraftCard: React.FC<Props> = ({ ai, date, lists, styles, onWriteFrom
       </> : <>
         {draft.headline ? <Text accessibilityRole="header" style={themeStyle('blogAiDraftHeading', {}, theme)}>{draft.headline}</Text> : null}
         <BlogRichTextEditor key={`${date}-${draft.version}`} testID={`ai-draft-body-${date}`} value={draft.body ?? ''} editable={false} backgroundColor={themeStyle('tabs_tripBlog_197', {}, theme)} textColor={theme.colors.text} />
-        {draft.needsCheck ? <Text style={themeStyle('blogAiDraftCheck', {}, theme)}>Check the place names. A photo may be from a different day.</Text> : null}
+        {draft.needsCheck ? <Text style={themeStyle('blogAiDraftCheck', {}, theme)}>Check the place names, and that every photo is from this day.</Text> : null}
         {draft.sources.length ? (
           <View style={themeStyle('publicBlogDayNav', {}, theme)}>
             <Text tone="muted">Sources:</Text>
@@ -127,7 +127,7 @@ const BlogAiDraftCard: React.FC<Props> = ({ ai, date, lists, styles, onWriteFrom
       {problemText}
       {asking === 'post' ? (
         <AiDraftPostDialog title="Post this draft?" message={`It becomes an entry on ${day}, under your name.`} confirmLabel={photosChanged ? 'Post anyway' : 'Post'}
-          warning={photosChanged ? 'A photo this draft describes has been removed or is no longer shared. Read the draft again before posting.' : draft.needsCheck ? 'Check the place names first. A photo may be from a different day.' : undefined}
+          warning={photosChanged ? 'A photo this draft describes has been removed or is no longer shared. Read the draft again before posting.' : draft.needsCheck ? 'Check the place names, and that every photo is from this day.' : undefined}
           lists={lists} styles={styles} busy={ai.posting} testID="ai-draft-post" onPost={(audience) => { void post(audience); }} onClose={() => { setAsking(null); setPhotosChanged(false); }} />
       ) : null}
       <ConfirmDialog visible={asking === 'redraft'} title="Replace this draft?" message="Someone has edited it. A new version will replace their changes." confirmLabel="Redraft" styles={styles} useNativeModal

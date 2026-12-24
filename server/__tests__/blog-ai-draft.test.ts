@@ -353,11 +353,23 @@ describe('AI Draft', () => {
     expect((await draftOf(D[0])).needsCheck).toBe(false);
   });
 
-  it('asks once more when a draft claims too much, then marks the day failed', async () => {
+  it('names a landmark seen in a photo, and asks travelers to check it', async () => {
+    await photo(owner, D[0]);
+    answer = () => reply({ body: `${goodBody} Mount Fuji rose behind the trees.`, landmarks: [{ name: 'Mount Fuji', photo: 'photo1' }] });
+    await pressAndFinish();
+    expect(await draftOf(D[0])).toMatchObject({ state: 'draft', needsCheck: true, sources: [], body: expect.stringContaining('Mount Fuji') });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('takes out what a draft claims too much of, and marks the day failed only when nothing is left', async () => {
     await photo(owner, D[0]);
     await activity(D[0], 'Harbor cruise', 'Booked');
-    answer = () => reply({ body: `${goodBody} Then we went on the Harbor cruise and visited the Colosseum.` });
+    await photo(owner, D[1]);
+    answer = (req) => (JSON.stringify(req.messages).includes(D[0]) ? reply({ body: 'We went on the Harbor cruise.' })
+      : reply({ headline: 'Pale Walls and Long Shadows', body: `${goodBody} ${goodBody} Then we visited the Colosseum.` }));
     await pressAndFinish();
+    expect(await draftOf(D[1])).toMatchObject({ state: 'draft', headline: 'Pale walls and long shadows', body: `<p>${goodBody} ${goodBody}</p>` });
+    requests = requests.filter((req) => JSON.stringify(req.messages).includes(D[0]));
     expect(requests).toHaveLength(2);
     expect(lastText()).toContain('was only planned');
     expect((await getRun(tripId))!.days[D[0]]).toMatchObject({ status: 'failed', reason: 'CHECKS_FAILED' });

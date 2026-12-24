@@ -286,7 +286,7 @@ const outcomeOf = (error: unknown): Outcome => {
   if (error instanceof AiDraftError && error.code === 'HAS_TEXT') return skipped(error.code);
   if (error instanceof AdvanceSpendError || (error as { code?: unknown } | null)?.code === 'API_BUDGET_EXCEEDED') return { status: 'limited', reason: 'BUDGET' };
   if (error instanceof ApiLimitExceededError) return { status: 'limited', reason: 'BUSY' };
-  return { status: 'failed', reason: error instanceof DraftRejectedError ? 'CHECKS_FAILED' : 'AI_UNAVAILABLE' };
+  return { status: 'failed', reason: error instanceof DraftRejectedError && !error.unreadable ? 'CHECKS_FAILED' : 'AI_UNAVAILABLE' };
 };
 
 /** Writes one day. Every rule is checked again here, because the press may have been hours ago. */

@@ -56,7 +56,7 @@ export const timeOfDay = (hour: number | null): string | null =>
   hour === null ? null : hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
 
 // An article about one of these near a photo says something about a person that a blog shouldn't guess.
-const SENSITIVE = /\b(hospital|clinic|medical cent(?:er|re)|hospice|sanatorium|psychiatric|asylum|prison|jail|detention|shelter|refugee|abortion|fertility|rehabilitation cent(?:er|re)|addiction|brothel|red-light|strip club|sex shop|massacre|murder|shooting|bombing|embassy|consulate|military base|school shooting|crematorium|funeral home)\b/i;
+export const SENSITIVE = /\b(hospital|clinic|medical cent(?:er|re)|hospice|sanatorium|psychiatric|asylum|prison|jail|detention|shelter|refugee|abortion|fertility|rehabilitation cent(?:er|re)|addiction|brothel|red-light|strip club|sex shop|massacre|murder|shooting|bombing|embassy|consulate|military base|school shooting|crematorium|funeral home)\b/i;
 
 // --- Wikipedia ------------------------------------------------------------------------------------
 

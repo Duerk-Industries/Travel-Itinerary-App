@@ -27,7 +27,7 @@ export const isReadyDraft = (draft: AiDraft | undefined): draft is ReadyAiDraft 
 
 const REASONS: Record<string, string> = {
   AI_UNAVAILABLE: 'The AI service didn’t answer. Try again in a few minutes.',
-  CHECKS_FAILED: 'The draft had details we couldn’t confirm, so we didn’t keep it.',
+  CHECKS_FAILED: 'We couldn’t tell enough about this day to write it. Add a photo caption saying where you were, or mark activities as Completed, then try again.',
   PHOTOS_CHANGED: 'The photos changed while this was being written.',
   PHOTOS_UNAVAILABLE: 'The photos couldn’t be opened.',
   INTERRUPTED: 'Drafting was interrupted.',
