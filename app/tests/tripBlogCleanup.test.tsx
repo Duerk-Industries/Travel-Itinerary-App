@@ -5,7 +5,8 @@
 /// <reference types="node" />
 
 import React from 'react';
-import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { chooseBlogAction } from './blogActions';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 
 const styles: Record<string, any> = { card: {}, sectionTitle: {}, button: {}, buttonText: {}, linkText: {} };
@@ -55,9 +56,36 @@ describe('Trip blog cleanup', () => {
   );
   const starterCalls = () => fetchMock.mock.calls.filter(([url]: [string]) => String(url).includes('/starter'));
 
+  it('keeps an unfinished photo out of the reading view and lets its uploader finish it in edit mode', async () => {
+    const photo = { id: 'photo-post', assetId: 'photo-asset', kindKey: 'media.photo', mediaKind: 'photo',
+      state: 'uploading', uploaderUserId: 'user-1', version: 1 };
+    blogBody = { ...baseBlog, days: [day('day-1', '2026-09-01', [textItem, photo])] };
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input).endsWith('/blog/media/photo-asset/complete')) {
+        blogBody = { ...baseBlog, days: [day('day-1', '2026-09-01', [textItem, { ...photo, state: 'ready', primaryUrl: 'https://example.test/photo.jpg' }])] };
+        return jsonResponse({ id: photo.assetId, state: 'ready' });
+      }
+      return defaultFetch(input, init);
+    });
+    const view = render(<TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId}
+      styles={styles} theme={{ colors: {} }} currentUserId="user-1" />);
+    await view.findByTestId('blog-day-2026-09-01');
+    expect(view.queryByText(/Photo — upload/)).toBeNull();
+    await chooseBlogAction(view);
+    expect(await view.findByText(/Photo — upload incomplete/)).toBeTruthy();
+    await act(async () => { fireEvent.press(view.getByText('Retry finishing upload')); });
+    expect(view.queryByText(/Photo — upload incomplete/)).toBeNull();
+    expect(view.getByTestId('day-media-grid-tile-photo-post')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${backendUrl}/api/trips/${tripId}/blog/media/photo-asset/complete`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ recover: true }) }),
+    );
+  });
+
   it('shows an empty day as one quiet line, without loading a Day Starter for it', async () => {
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     expect(await view.findByTestId('blog-day-empty-2026-09-02')).toBeTruthy();
     expect(view.getByTestId('blog-day-empty-2026-09-03')).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -67,7 +95,7 @@ describe('Trip blog cleanup', () => {
 
   it('drafts from the itinerary only when asked, into the note being written', async () => {
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     await view.findByTestId('blog-day-empty-2026-09-02');
     fireEvent.press(view.getAllByText(/Add note/)[1]);
     fireEvent.press(await view.findByTestId('blog-draft-from-itinerary-2026-09-02'));
@@ -83,7 +111,7 @@ describe('Trip blog cleanup', () => {
       {sourceId:'hike',kind:'activity',label:'Hike'},{sourceId:'hotel',kind:'stay',label:'Stay'},
     ]}}])] };
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     fireEvent.press(await view.findByText('Edit planning facts and recap'));
     fireEvent.changeText(view.getAllByLabelText('Shared fact label')[0],'A better hike');
     fireEvent.press(view.getByText('Remove Stay'));
@@ -99,7 +127,7 @@ describe('Trip blog cleanup', () => {
 
   it('has no writing prompts in the note editor', async () => {
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     await view.findByTestId('blog-day-empty-2026-09-02');
     fireEvent.press(view.getAllByText(/Add note/)[1]);
     await view.findByTestId('blog-new-note-editor-2026-09-02');
@@ -114,7 +142,7 @@ describe('Trip blog cleanup', () => {
       day('day-4', '2099-01-01', []), day('day-5', '2099-01-02', []), day('day-6', '2099-01-05', [futurePost]),
     ] };
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     expect(await view.findByTestId('blog-day-empty-2099-01-01')).toBeTruthy();
     expect(view.getByTestId('blog-day-empty-2026-09-03')).toBeTruthy();
     expect(view.queryByTestId('blog-day-empty-2099-01-02')).toBeNull();
@@ -124,7 +152,7 @@ describe('Trip blog cleanup', () => {
   it('says so when the itinerary has nothing to draft from', async () => {
     starter = { status: 204 };
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     await view.findByTestId('blog-day-empty-2026-09-02');
     fireEvent.press(view.getAllByText(/Add note/)[1]);
     fireEvent.press(await view.findByTestId('blog-draft-from-itinerary-2026-09-02'));
@@ -136,14 +164,14 @@ describe('Trip blog cleanup', () => {
       <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={false}
         trips={[{ id: tripId, name: 'Rio', startDate: '2026-09-02', endDate: '2026-09-03' }]} tripEndDate="2026-09-03" />,
     );
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     expect(await view.findByTestId('blog-day-outside-trip-2026-09-01')).toBeTruthy();
     expect(view.queryByTestId('blog-day-outside-trip-2026-09-02')).toBeNull();
   });
 
   it('asks before deleting a post, and Cancel keeps it', async () => {
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     fireEvent.press(await view.findByTestId('blog-item-delete-item-1'));
     const dialog = await view.findByTestId('blog-delete-confirm');
     expect(within(dialog).getByText('Delete this post?')).toBeTruthy();

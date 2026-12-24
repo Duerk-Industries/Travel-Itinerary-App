@@ -757,9 +757,6 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     const photos = loosePhotos(day);
     const mosaic = photos.some(photo => !photo.caption?.trim());
     const daySummary = engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 };
-    const index = daysWithContent.indexOf(day);
-    const previous = daysWithContent[index - 1];
-    const next = daysWithContent[index + 1];
     return (
       <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
         onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current;
@@ -825,12 +822,6 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           reactionsEnabled={reactionsEnabled && !mosaic}
           access={commentAccessFor(day.localDate)}
         />
-        {previous || next ? (
-          <View style={themeStyle('publicBlogDayNav', {}, _styleTheme)} testID={`public-blog-adjacent-days-${day.localDate}`}>
-            {previous ? renderDayLink(previous, `Previous · ${dayLabel(previous)}`, `public-blog-previous-${day.localDate}`) : null}
-            {next ? renderDayLink(next, `Next · ${dayLabel(next)}`, `public-blog-next-${day.localDate}`) : null}
-          </View>
-        ) : null}
       </View>
     );
   };

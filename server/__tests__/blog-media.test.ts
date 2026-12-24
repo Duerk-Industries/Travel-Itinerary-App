@@ -1,9 +1,23 @@
 import request from 'supertest';
+import sharp from 'sharp';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag } from '../src/db';
 import { cleanupTestUsersByEmail, confirmWebUser, futureDateString, loginWebUser, registerWebUser } from './helpers';
 import { blogMediaRepository } from '../src/blog/repository';
 import { mediaAssetRow, reactionRows, counterRows } from './providerRows';
+import { objectExists, uploadBlogObject } from '../src/services/blogStorageClient';
+
+jest.mock('../src/services/blogStorageClient', () => ({
+  ...jest.requireActual('../src/services/blogStorageClient'),
+  createBlogUploadUrl: async () => null,
+  createBlogReadUrl: async () => null,
+  objectExists: jest.fn(async () => false),
+  downloadBlogObject: async (_key: string, destination: string) => {
+    await sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).jpeg().toFile(destination);
+  },
+  uploadBlogObject: jest.fn(async () => undefined),
+  deleteBlogObject: async () => undefined,
+}));
 
 const TRIP_DAY = futureDateString();
 
@@ -31,7 +45,12 @@ describe('trip blog media quota lifecycle', () => {
   it('reserves, completes, and accounts an uploader-owned photo', async () => {
     const init = await request(app).post(`/api/trips/${tripId}/blog/media/upload-init`).set('Authorization', `Bearer ${token}`).set('Idempotency-Key', 'photo-1').send({ dayDate: TRIP_DAY, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 2048 }).expect(201);
     expect(init.body.asset.uploaderUserId).toBeDefined();
-    await request(app).post(`/api/trips/${tripId}/blog/media/${init.body.asset.id}/complete`).set('Authorization', `Bearer ${token}`).send({ physicalBytes: 2048 }).expect(200);
+    const complete = () => request(app).post(`/api/trips/${tripId}/blog/media/${init.body.asset.id}/complete`).set('Authorization', `Bearer ${token}`);
+    const missing = await complete().send({ recover: true }).expect(409);
+    expect(missing.body.code).toBe('UPLOAD_SOURCE_MISSING');
+    await complete().send({ physicalBytes: 2048 }).expect(200);
+    const retry = await complete().send({ recover: true }).expect(200);
+    expect(retry.body).toMatchObject({ id: init.body.asset.id, state: 'ready', physicalBytes: 2048 });
     const summary = await request(app).get('/api/account/blog-storage').set('Authorization', `Bearer ${token}`).expect(200);
     expect(summary.body.visibleCommittedBytes).toBe(2048);
     const media = await request(app).get(`/api/trips/${tripId}/blog/media`).set('Authorization', `Bearer ${token}`).expect(200);
@@ -146,5 +165,19 @@ describe('trip blog media quota lifecycle', () => {
     expect(await mediaAssetRow(assetId)).toMatchObject({ tags: [], state: 'deleted' });
     expect(await reactionRows([mediaItem.id, assetId])).toHaveLength(0);
     expect(await counterRows([mediaItem.id, assetId])).toHaveLength(0);
+  });
+
+  it('recovers a photo whose original reached storage before completion', async () => {
+    const init = await request(app).post(`/api/trips/${tripId}/blog/media/upload-init`).set('Authorization', `Bearer ${token}`)
+      .set('Idempotency-Key', 'photo-recover').send({ dayDate: TRIP_DAY, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 1024 }).expect(201);
+    const assetId = init.body.asset.id;
+    jest.mocked(objectExists).mockResolvedValueOnce(true);
+
+    const result = await request(app).post(`/api/trips/${tripId}/blog/media/${assetId}/complete`)
+      .set('Authorization', `Bearer ${token}`).send({ recover: true }).expect(200);
+
+    expect(result.body).toMatchObject({ id: assetId, state: 'ready', physicalBytes: expect.any(Number) });
+    expect(uploadBlogObject).toHaveBeenCalledWith(expect.stringContaining(`${assetId}/primary.jpg`), expect.any(String), 'image/jpeg');
+    expect(uploadBlogObject).toHaveBeenCalledWith(expect.stringContaining(`${assetId}/thumb.jpg`), expect.any(String), 'image/jpeg');
   });
 });

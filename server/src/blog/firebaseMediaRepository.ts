@@ -7,7 +7,7 @@ import { ensureUserInTrip } from '../db.firebase';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
 import { getDb } from '../db.firebase';
@@ -148,12 +148,18 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const capturedLat = locationEnabled && isFiniteLat(input.capturedLat) ? input.capturedLat : null;
   const capturedLng = locationEnabled && isFiniteLng(input.capturedLng) ? input.capturedLng : null;
   const data = { tripId: input.tripId, blogItemId, dayDate, uploaderUserId: userId, storageAccountUserId: userId, mediaKind: input.mediaKind, state: 'uploading', sourceMimeType: input.mimeType.toLowerCase(), physicalBytes: input.byteSize, billableBytes: input.byteSize, capturedAt: input.capturedAt ?? null, capturedLat, capturedLng, caption: input.caption ?? null, tags: normalizeBlogTags(input.tags ?? []), altText: input.altText ?? null, objectKey, sourceRef: input.idempotencyKey, isHighlight: false, parentKindKey, position, createdAt: nowIso(), updatedAt: nowIso() };
-  await db.collection('blog_media_assets').doc(assetId).set(data);
-  if (!input.galleryItemId) {
-    await db.collection('blog_items').doc(blogItemId).set({ tripId: input.tripId, blogDayId: dayDate || null, localDate: dayDate || null, kindKey: parentKindKey, schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now()}-${blogItemId}`, authorUserId: userId, lastEditorUserId: userId, version: 1, deletedAt: null, createdAt: nowIso(), updatedAt: nowIso() });
-  }
   const accountRef = db.collection('blog_storage_accounts').doc(userId);
-  await db.runTransaction(async (tx) => { const current = (await tx.get(accountRef)).data() as any; const available = Number(current?.includedBytes ?? 0) + Number(current?.purchasedBytes ?? 0) - Number(current?.visibleCommittedBytes ?? 0) - Number(current?.reservedBytes ?? 0); if (available < input.byteSize) throw new Error('QUOTA_EXCEEDED'); tx.set(accountRef, { reservedBytes: Number(current?.reservedBytes ?? 0) + input.byteSize, updatedAt: nowIso() }, { merge: true }); });
+  await db.runTransaction(async (tx) => {
+    const current = (await tx.get(accountRef)).data();
+    const available = Number(current?.includedBytes ?? 0) + Number(current?.purchasedBytes ?? 0)
+      - Number(current?.visibleCommittedBytes ?? 0) - Number(current?.reservedBytes ?? 0);
+    if (available < input.byteSize) throw new Error('QUOTA_EXCEEDED');
+    tx.set(db.collection('blog_media_assets').doc(assetId), data);
+    if (!input.galleryItemId) {
+      tx.set(db.collection('blog_items').doc(blogItemId), { tripId: input.tripId, blogDayId: dayDate || null, localDate: dayDate || null, kindKey: parentKindKey, schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now()}-${blogItemId}`, authorUserId: userId, lastEditorUserId: userId, version: 1, deletedAt: null, createdAt: nowIso(), updatedAt: nowIso() });
+    }
+    tx.set(accountRef, { reservedBytes: Number(current?.reservedBytes ?? 0) + input.byteSize, updatedAt: nowIso() }, { merge: true });
+  });
   const uploadUrl = audioUploadUrl ?? await createBlogUploadUrl(objectKey, input.mimeType.toLowerCase());
   return { asset: map(data, assetId), uploadUrl, objectKey, expiresAt: new Date(Date.now() + 900_000).toISOString(), storageMode: uploadUrl ? 'gcs' : 'managed' };
 };
@@ -171,6 +177,7 @@ export const completeUpload = async (userId: string, assetId: string, physicalBy
     if (!assetSnap.exists) throw new Error('Media upload not found');
     const asset = assetSnap.data() as any;
     if (asset.uploaderUserId !== userId) throw new Error('Not authorized');
+    if (asset.state === 'ready') return asset;
     if (!['uploading', 'quarantined'].includes(String(asset.state))) throw new Error('Media upload not found');
 
     const accountSnap = await tx.get(accountRef);
@@ -197,11 +204,12 @@ export const completeUpload = async (userId: string, assetId: string, physicalBy
 };
 
 // Internal worker lookup only — see postgresMediaRepository.getAssetForProcessing for why this exists.
-export const getAssetForProcessing = async (assetId: string): Promise<{ id: string; uploaderUserId: string; mediaKind: string; objectKey: string } | null> => {
+export const getAssetForProcessing = async (assetId: string): Promise<BlogMediaProcessingAsset | null> => {
   const snap = await getDb().collection('blog_media_assets').doc(assetId).get();
   if (!snap.exists) return null;
   const data = snap.data() as any;
-  return { id: assetId, uploaderUserId: String(data.uploaderUserId), mediaKind: String(data.mediaKind), objectKey: String(data.objectKey ?? '') };
+  return { id: assetId, tripId: String(data.tripId), uploaderUserId: String(data.uploaderUserId), mediaKind: data.mediaKind,
+    state: String(data.state), physicalBytes: Number(data.physicalBytes), objectKey: String(data.objectKey ?? '') };
 };
 
 /** The trip's photos, videos and voice notes this person may see. `known` saves looking the viewer up again. */
@@ -246,14 +254,17 @@ export const deleteMediaAsset = async (userId: string, assetId: string): Promise
   if (!(await ensureUserInTrip(String(asset.tripId), userId))) throw new Error('Not authorized to edit this trip');
 
   const accountRef = db.collection('blog_storage_accounts').doc(String(asset.storageAccountUserId));
-  const bytesField = asset.state === 'ready' ? 'visibleCommittedBytes' : asset.state === 'grace_hidden' ? 'graceHiddenBytes' : 'reservedBytes';
-  await db.runTransaction(async (tx) => {
-    const accountSnap = await tx.get(accountRef);
-    const account = accountSnap.data() as any;
-    tx.set(accountRef, { [bytesField]: Math.max(0, Number(account?.[bytesField] ?? 0) - Number(asset.billableBytes ?? 0)), updatedAt: nowIso() }, { merge: true });
+  const deleted = await db.runTransaction(async (tx) => {
+    const current = (await tx.get(assetRef)).data();
+    if (!current || current.state === 'deleted' || current.blogItemId !== asset.blogItemId) return false;
+    const bytesField = current.state === 'ready' ? 'visibleCommittedBytes' : current.state === 'grace_hidden' ? 'graceHiddenBytes' : 'reservedBytes';
+    const account = (await tx.get(accountRef)).data();
+    tx.set(accountRef, { [bytesField]: Math.max(0, Number(account?.[bytesField] ?? 0) - Number(current.billableBytes ?? 0)), updatedAt: nowIso() }, { merge: true });
     tx.set(assetRef, { state: 'deleted', tags: [], updatedAt: nowIso() }, { merge: true });
     tx.delete(db.collection('blog_photo_locations').doc(assetId));
+    return true;
   });
+  if (!deleted) return { deleted: false };
 
   await clearFirebaseDeletedTarget(db, 'asset', assetId);
 

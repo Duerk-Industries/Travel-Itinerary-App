@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import React from 'react';
+import { chooseBlogAction, openBlogActions } from './blogActions';
 import { Alert, Platform } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -61,7 +62,7 @@ describe('writing in the trip blog', () => {
 
   const open = async (props: any = {}) => {
     const view = render(<TripBlogTab backendUrl="https://api.test" headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} {...{ currentUserId: me, ...props } as any} />);
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     await view.findByTestId(`blog-day-empty-${dates[0]}`);
     return view;
   };
@@ -130,6 +131,7 @@ describe('writing in the trip blog', () => {
     // The upload finishes in the render that started it, before the saved copy was known.
     const committed = mockComposer.onCommitted;
     await act(async () => { await mockComposer.onPersist([], travelers); });
+    await openBlogActions(view);
     await view.findByText('Resume photo upload');
     await act(async () => { await committed({ succeeded: 1, failed: 0, quotaBlocked: false, tripId, photoAssetIds: [] }); });
     expect(mockPhotos.discard).toHaveBeenCalled();

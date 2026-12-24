@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 import TripBlogTab from '../tabs/tripBlog';
@@ -75,8 +76,8 @@ describe('TripBlogTab in-app voice note recording', () => {
   );
 
   it('records a voice note, uploads it, and saves the transcript as its caption -- no prerecorded file required', async () => {
-    const { findByText, getByTestId, getByLabelText, queryByTestId } = renderTab();
-    fireEvent.press(await findByText('Edit blog'));
+    const { findByTestId, getByTestId, getByLabelText, queryByTestId } = renderTab();
+    await chooseBlogAction({ findByTestId });
 
     expect(queryByTestId('blog-add-voice-2026-09-01')).toBeNull();
     const recordButton = await waitFor(() => getByTestId('blog-record-voice-2026-09-01'));
@@ -104,8 +105,8 @@ describe('TripBlogTab in-app voice note recording', () => {
 
   it('still offers Record when transcription is off, saving the audio without a transcript', async () => {
     transcriptionEnabled = false;
-    const { findByText, getByTestId, getByLabelText } = renderTab();
-    fireEvent.press(await findByText('Edit blog'));
+    const { findByTestId, getByTestId, getByLabelText } = renderTab();
+    await chooseBlogAction({ findByTestId });
 
     const recordButton = await waitFor(() => getByTestId('blog-record-voice-2026-09-01'));
     fireEvent.press(recordButton);
@@ -126,8 +127,8 @@ describe('TripBlogTab in-app voice note recording', () => {
   // re-reading the blob: address was a second chance for iPhone Safari's "Load failed".
   it('reads the recording once on web and sends that Blob to transcription', async () => {
     Platform.OS = 'web';
-    const { findByText, getByTestId, getByLabelText } = renderTab();
-    fireEvent.press(await findByText('Edit blog'));
+    const { findByTestId, getByTestId, getByLabelText } = renderTab();
+    await chooseBlogAction({ findByTestId });
 
     const recordButton = await waitFor(() => getByTestId('blog-record-voice-2026-09-01'));
     fireEvent.press(recordButton);
@@ -147,8 +148,8 @@ describe('TripBlogTab in-app voice note recording', () => {
 
   it('does not re-fetch the recording on native -- the { uri, name, type } FormData convention is used as before', async () => {
     Platform.OS = 'ios';
-    const { findByText, getByTestId, getByLabelText } = renderTab();
-    fireEvent.press(await findByText('Edit blog'));
+    const { findByTestId, getByTestId, getByLabelText } = renderTab();
+    await chooseBlogAction({ findByTestId });
 
     const recordButton = await waitFor(() => getByTestId('blog-record-voice-2026-09-01'));
     fireEvent.press(recordButton);
@@ -172,7 +173,7 @@ describe('TripBlogTab in-app voice note recording', () => {
     (global as any).fetch = fetchMock;
 
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     const recordButton = await view.findByTestId('blog-record-voice-2026-09-01');
     fireEvent.press(recordButton);
     await waitFor(() => expect(view.getByLabelText('Stop recording')).toBeTruthy());
@@ -182,7 +183,7 @@ describe('TripBlogTab in-app voice note recording', () => {
     expect(failure).toBeTruthy();
     expect(view.getByText(/Voice note failed: Voice-note storage is unavailable/)).toBeTruthy();
     expect(view.queryByTestId('blog-voice-note-item-1')).toBeNull();
-    fireEvent.press(view.getByText('Done editing'));
+    await chooseBlogAction(view);
     expect(view.queryByTestId('blog-voice-upload-failure-2026-09-01')).toBeNull();
   });
 });
@@ -236,11 +237,11 @@ describe('TripBlogTab voice note rendering', () => {
   it('hides an unplayable completed voice note from reading, but shows its failure in edit mode', async () => {
     const view = renderWithAudioItem({ primaryUrl: null, caption: null });
 
-    expect(await view.findByText('Edit blog')).toBeTruthy();
+    expect(await view.findByTestId('blog-actions-menu')).toBeTruthy();
     expect(view.queryByTestId('blog-day-2026-09-01')).toBeNull();
     expect(view.queryByTestId('blog-voice-note-item-1')).toBeNull();
 
-    fireEvent.press(view.getByText('Edit blog'));
+    await chooseBlogAction(view);
     expect(view.getByTestId('blog-voice-note-item-1')).toBeTruthy();
     expect(view.getByText('Audio unavailable — please add this voice note again.')).toBeTruthy();
     expect(view.queryByText('Uploading…')).toBeNull();
@@ -248,9 +249,9 @@ describe('TripBlogTab voice note rendering', () => {
 
   it('hides an unfinished upload from reading, but lets the editor remove it', async () => {
     const view = renderWithAudioItem({ state: 'uploading', primaryUrl: null, caption: null });
-    expect(await view.findByText('Edit blog')).toBeTruthy();
+    expect(await view.findByTestId('blog-actions-menu')).toBeTruthy();
     expect(view.queryByTestId('blog-day-2026-09-01')).toBeNull();
-    fireEvent.press(view.getByText('Edit blog'));
+    await chooseBlogAction(view);
     expect(view.getByTestId('blog-voice-note-item-1')).toBeTruthy();
     expect(view.getByText('Upload incomplete — please add this voice note again.')).toBeTruthy();
     expect(view.getByText('Remove')).toBeTruthy();

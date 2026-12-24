@@ -547,7 +547,7 @@ export const deleteBlogItem = async (userId: string, itemId: string, version?: n
     const assets = await client.query<{ id: string; storage_account_user_id: string; billable_bytes: number; state: string; source_ref: string }>(
       `SELECT a.id, a.storage_account_user_id, a.billable_bytes, a.state, a.source_ref
        FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id
-       WHERE ia.item_id = $1`, [itemId]
+       WHERE ia.item_id = $1 FOR UPDATE`, [itemId]
     );
     for (const asset of assets.rows) {
       if (asset.state !== 'deleted') {

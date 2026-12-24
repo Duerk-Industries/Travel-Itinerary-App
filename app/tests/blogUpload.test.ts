@@ -35,6 +35,23 @@ describe('blog media upload finalization', () => {
     expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe('persistent-file-key');
   });
 
+  it('retries a lost completion response without sending the file twice', async () => {
+    const completed = { id: 'photo-1', state: 'ready' };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ asset: { id: 'photo-1' }, uploadUrl: 'https://storage.test/photo-1' }, 201))
+      .mockResolvedValueOnce(jsonResponse(null, 200))
+      .mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce(jsonResponse(completed, 200));
+    global.fetch = fetchMock as jest.Mock;
+
+    const result = await uploadOneBlogFile({ backendUrl: 'https://example.test', headers: {}, tripId: 'trip-1' },
+      '2026-09-01', { blob: new Blob(['x']), mimeType: 'image/jpeg', size: 1 });
+
+    expect(result).toEqual({ outcome: 'ok', asset: completed });
+    expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'PUT', 'POST', 'POST']);
+    expect(fetchMock.mock.calls[3]).toEqual(fetchMock.mock.calls[2]);
+  });
+
   it('does not finalize a voice note when storage did not provide an upload URL', async () => {
     const fetchMock = jest.fn().mockResolvedValueOnce(jsonResponse({ asset: { id: 'voice-1' }, uploadUrl: null }, 201));
     global.fetch = fetchMock as jest.Mock;

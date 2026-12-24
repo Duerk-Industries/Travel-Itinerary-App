@@ -12,8 +12,7 @@ it('lets the traveler edit a proposed location caption before applying it', asyn
   global.fetch = fetchMock as jest.Mock;
   const applied = jest.fn();
   try {
-    const screen = render(<AssistantPhotoReview tripId="trip" backendUrl="https://test.example" headers={{Authorization:'Bearer test'}} onApplied={applied} />);
-    fireEvent.press(screen.getByText('Review photo suggestions'));
+    const screen = render(<AssistantPhotoReview tripId="trip" backendUrl="https://test.example" headers={{Authorization:'Bearer test'}} onApplied={applied} open />);
     await screen.findByText('Current caption · Original caption');
     fireEvent.changeText(screen.getByLabelText('Suggested caption'),'Our evening on the Tagus');
     fireEvent.press(screen.getByText('Day cover selected'));

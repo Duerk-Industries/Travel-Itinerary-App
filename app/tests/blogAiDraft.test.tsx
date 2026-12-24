@@ -6,6 +6,7 @@
 // AI Draft in the trip blog: the button, permission, progress, the day's card, Post all and the account
 // setting. The server is a small stand-in here; its rules are tested in server/__tests__/blog-ai-draft.test.ts.
 import React from 'react';
+import { chooseBlogAction, openBlogActions } from './blogActions';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 import BlogAiDraftSection from '../components/BlogAiDraftSection';
@@ -59,7 +60,7 @@ describe('AI Draft in the trip blog', () => {
     overview.consent.allowed = false;
     startsRun([{ date: D[0], status: 'writing', reason: null }, { date: D[1], status: 'queued', reason: null }]);
     const view = render(tab());
-    fireEvent.press(await view.findByTestId('blog-ai-draft'));
+    await chooseBlogAction(view, 'blog-ai-draft');
     expect(await view.findByText('Let AI draft your blog?')).toBeTruthy();
     expect(calls.filter((call) => call.method !== 'GET')).toEqual([]);
     // Nothing about locations is agreed to unless it is chosen.
@@ -77,7 +78,7 @@ describe('AI Draft in the trip blog', () => {
   it('sends nothing after Not now', async () => {
     overview.consent.allowed = false;
     const view = render(tab());
-    fireEvent.press(await view.findByTestId('blog-ai-draft'));
+    await chooseBlogAction(view, 'blog-ai-draft');
     fireEvent.press(await view.findByTestId('ai-draft-not-now'));
     await waitFor(() => expect(view.queryByText('Let AI draft your blog?')).not.toBeOnTheScreen());
     expect(calls.filter((call) => call.method !== 'GET')).toEqual([]);
@@ -89,6 +90,7 @@ describe('AI Draft in the trip blog', () => {
     const view = render(tab());
     await act(async () => { await jest.advanceTimersByTimeAsync(100); });
     answers['GET '] = () => json({ error: 'Unavailable' }, 503);
+    fireEvent.press(view.getByTestId('blog-actions-menu'));
     await act(async () => { fireEvent.press(view.getByTestId('blog-ai-draft')); });
     expect(view.getByText('AI draft: waiting its turn')).toBeTruthy();
     answers['GET /runs/r1'] = () => json({ error: 'Busy', code: 'BUSY' }, 429);
@@ -121,10 +123,11 @@ describe('AI Draft in the trip blog', () => {
     expect(view.getByText('1 draft is ready to review. 1 day couldn’t be drafted.')).toBeTruthy();
     expect(view.getByText(`Headline ${D[0]}`)).toBeTruthy();
     expect(view.getByTestId(`ai-draft-retry-${D[1]}`)).toBeTruthy();
-    expect(view.getByText('AI Draft')).toBeTruthy();
     const total = calls.length;
     await act(async () => { await jest.advanceTimersByTimeAsync(20_000); });
     expect(calls).toHaveLength(total);
+    fireEvent.press(view.getByTestId('blog-actions-menu'));
+    expect(view.getByText('AI Draft')).toBeTruthy();
   });
 
   it('stops a run', async () => {
@@ -132,8 +135,9 @@ describe('AI Draft in the trip blog', () => {
     overview.run = run;
     answers['POST /runs/r1/stop'] = () => { overview = { ...overview, run: { ...run, state: 'stopped' } }; return json({ run: overview.run }); };
     const view = render(tab());
-    fireEvent.press(await view.findByTestId('blog-ai-draft-stop'));
+    await chooseBlogAction(view, 'blog-ai-draft-stop');
     expect(await view.findByText('Stopped. Press AI Draft to continue.')).toBeTruthy();
+    await openBlogActions(view);
     expect(view.queryByTestId('blog-ai-draft-stop')).not.toBeOnTheScreen();
   });
 
@@ -168,7 +172,7 @@ describe('AI Draft in the trip blog', () => {
     answers[`POST /${D[0]}/post`] = () => json({ itemId: 'i1' });
     answers[`POST /${D[1]}/post`] = () => json({ error: 'No', code: 'VERSION_CONFLICT' }, 409);
     const view = render(tab());
-    fireEvent.press(await view.findByText('Post all (2)'));
+    await chooseBlogAction(view, 'blog-ai-draft-post-all');
     expect(await view.findByText('Post 2 drafts?')).toBeTruthy();
     expect(view.getByText('One draft has place names to check first.')).toBeTruthy();
     expect(calls.filter((call) => call.method === 'POST')).toEqual([]);
@@ -221,13 +225,16 @@ describe('AI Draft in the trip blog', () => {
     features.trip_blog_ai_drafts = false;
     const off = render(tab());
     await off.findByTestId('blog-item-view-i1');
+    await openBlogActions(off);
     expect(off.queryByTestId('blog-ai-draft')).toBeNull();
     expect(calls).toEqual([]);
     off.unmount();
     features.trip_blog_ai_drafts = true;
     visibilityState = 'public';
     const open = render(tab());
+    await openBlogActions(open);
     expect(await open.findByTestId('blog-ai-draft')).toBeTruthy();
+    fireEvent.press(open.getByTestId('blog-actions-menu-dismiss'));
     expect(await open.findByTestId(`ai-draft-card-${D[0]}`)).toBeTruthy();
     expect(open.getByText('AI draft · Only travelers on this trip can see it')).toBeTruthy();
     // A travelers-only post isn't part of that view, so say where it went.
@@ -241,7 +248,7 @@ describe('AI Draft in the trip blog', () => {
     overview.drafts = [draft(D[1], { state: 'deleted', headline: null, body: null })];
     answers[`POST /${D[1]}`] = () => { overview = { ...overview, run: { runId: 'r2', state: 'active', days: [{ date: D[1], status: 'queued', reason: null }] } }; return json({ run: overview.run }, 202); };
     const view = render(tab());
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     fireEvent.press(await view.findByTestId(`blog-ai-draft-day-${D[1]}`));
     expect(await view.findByText('AI draft: waiting its turn')).toBeTruthy();
     expect(made('POST', `/${D[1]}`)[0].body).toEqual({ version: null });

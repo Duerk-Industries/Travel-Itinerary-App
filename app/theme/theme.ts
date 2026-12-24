@@ -302,7 +302,7 @@ const styleFactories = {
   components_ActionDropdown_layout2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ position: 'absolute', inset: 0 }),
   components_ActionDropdown_layout3: (_theme: AppTheme, { theme, position, menuWidth, height }: ThemeStyleValues): any => ({ position: 'absolute', top: position.top, right: position.right, width: menuWidth, maxHeight: Math.max(120, height - position.top - 12), backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 10, paddingVertical: 6, elevation: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.25)' }),
   components_ActionDropdown_layout4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ paddingHorizontal: 18, paddingVertical: 13 }),
-  components_ActionDropdown_layout5: (_theme: AppTheme, { theme }: ThemeStyleValues): any => ({ color: theme.colors.text, fontSize: 15 }),
+  components_ActionDropdown_layout5: (_theme: AppTheme, { theme, disabled }: ThemeStyleValues): any => ({ color: disabled ? theme.colors.textMuted : theme.colors.text, fontSize: 15 }),
   components_ActivityEditForm_layout1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }),
   components_ActivityEditForm_layout2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: 128 }),
   components_ActivityEditForm_layout3: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: '100%', minWidth: 0 }),
@@ -7495,7 +7495,7 @@ const styleFactories = {
   // tabs/tripBlog.tsx
   tabs_tripBlog_17: (_theme: AppTheme, { mutedColor, displayFontItalic }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 14, marginTop: 2, fontFamily: displayFontItalic }),
   // tabs/tripBlog.tsx
-  tabs_tripBlog_18: (_theme: AppTheme, { compactMasthead }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: compactMasthead ? 'flex-start' : 'flex-end', gap: 8, maxWidth: compactMasthead ? '100%' : '60%' }),
+  tabs_tripBlog_18: (_theme: AppTheme, { compactMasthead }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: compactMasthead ? '100%' : '60%' }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_27: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 6, marginBottom: 10 }),
   // tabs/tripBlog.tsx

@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 
@@ -45,7 +46,7 @@ const mount = (preview: Array<{ dayDate: string; points: Array<{ lat: number; ln
 };
 
 const openSettings = async (screen: ReturnType<typeof render>) => {
-  fireEvent.press(await screen.findByText('Edit blog'));
+  await chooseBlogAction(screen);
   fireEvent.press(await screen.findByTestId('blog-tools-toggle'));
   return screen.findByTestId('blog-shared-map-settings');
 };

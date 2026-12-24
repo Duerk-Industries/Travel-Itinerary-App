@@ -66,6 +66,7 @@ test('one press drafts each day, survives leaving, and posts only when told to',
     await page.getByText('Trip Blog', { exact: true }).first().click();
   };
   await openBlog();
+  await page.getByTestId('blog-actions-menu').click();
   await page.getByTestId('blog-ai-draft').click();
   await expect(page.getByText('Let AI draft your blog?')).toBeVisible();
   await expect(page.getByTestId('ai-draft-choice-lookupPlaces')).toHaveAttribute('aria-checked', 'false');
@@ -91,6 +92,7 @@ test('one press drafts each day, survives leaving, and posts only when told to',
   expect(posts).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('drafts.png'), fullPage: true });
 
+  await page.getByTestId('blog-actions-menu').click();
   await page.getByTestId('blog-ai-draft-post-all').click();
   await page.screenshot({ path: test.info().outputPath('post-all.png') });
   await page.getByTestId('ai-draft-post-all-confirm').click();
@@ -102,6 +104,8 @@ test('one press drafts each day, survives leaving, and posts only when told to',
 
   await page.setViewportSize({ width: 390, height: 844 });
   await openBlog(true);
+  await expect(page.getByTestId('blog-camera-capture')).toBeVisible();
+  await page.getByTestId('blog-actions-menu').click();
   await expect(page.getByTestId('blog-ai-draft')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('phone.png') });
 });

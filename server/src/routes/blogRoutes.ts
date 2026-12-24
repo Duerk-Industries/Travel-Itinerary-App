@@ -241,7 +241,7 @@ router.get('/:tripId/blog', async (req, res) => {
     // unset cover) else the most-recently-uploaded media item for that day, so a day with photos
     // always has *something* to show as its default even before anyone picks one.
     for (const day of blog.days) {
-      const dayMedia = mediaByDay.get(day.localDate) ?? [];
+      const dayMedia = (mediaByDay.get(day.localDate) ?? []).filter((item) => item.state === 'ready');
       const explicit = (day as any).coverAssetId ? dayMedia.find((item) => item.assetId === (day as any).coverAssetId) : null;
       if (explicit) {
         (day as any).coverItemId = explicit.id;
@@ -610,9 +610,21 @@ router.post('/:tripId/blog/media/:assetId/complete', async (req, res) => {
     await reserveApiUsageOrThrow({ provider: 'GCS', caller: 'BLOG_OBJECT_FINALIZE' });
     if (req.body?.videoProbe) validateVideoEnvelope(req.body.videoProbe);
     const userId = userIdOf(req);
-    const pending = await blogMediaRepository().getAssetForProcessing(req.params.assetId);
-    const reallyUploaded = pending && pending.uploaderUserId === userId && pending.objectKey ? await objectExists(pending.objectKey) : false;
-    if (pending?.mediaKind === 'audio' && pending.uploaderUserId === userId && !reallyUploaded) {
+    const media = blogMediaRepository();
+    const pending = await media.getAssetForProcessing(req.params.assetId);
+    if (!pending || pending.uploaderUserId !== userId || pending.tripId !== req.params.tripId ||
+        !['ready', 'uploading', 'quarantined'].includes(pending.state) || !(await ensureUserInTrip(req.params.tripId, userId))) {
+      res.status(404).json({ error: 'Media upload not found' });
+      return;
+    }
+    const recovering = req.body?.recover === true;
+    const ready = pending.state === 'ready';
+    const reallyUploaded = !ready && pending.objectKey ? await objectExists(pending.objectKey) : false;
+    if (!ready && recovering && !reallyUploaded) {
+      res.status(409).json({ error: 'The original file could not be found in storage. Retry, or remove this upload and add the file again.', code: 'UPLOAD_SOURCE_MISSING' });
+      return;
+    }
+    if (!ready && pending.mediaKind === 'audio' && !reallyUploaded) {
       res.status(503).json({ error: 'Voice-note audio is missing from storage. Please upload it again.' });
       return;
     }
@@ -620,9 +632,10 @@ router.post('/:tripId/blog/media/:assetId/complete', async (req, res) => {
     // the actual normalization/thumbnail pipeline and trust the real processed byte count instead
     // of whatever the client claims. Otherwise (no GCS configured, so upload-init fell back to the
     // simulated path) keep the old client-trusted behavior — there's no real file to process.
-    const asset = reallyUploaded && pending?.mediaKind !== 'audio'
-      ? await processMediaUpload(userId, req.params.assetId)
-      : await blogMediaRepository().completeUpload(userId, req.params.assetId, Number(req.body?.physicalBytes), req.body?.checksum);
+    const bytes = ready || recovering ? pending.physicalBytes : Number(req.body?.physicalBytes);
+    const asset = reallyUploaded && pending.mediaKind !== 'audio'
+      ? await processMediaUpload(userId, pending.id)
+      : await media.completeUpload(userId, pending.id, bytes, req.body?.checksum);
     if (asset.mediaKind === 'photo' && asset.dayDate) {
       await blogRepository().setDayCoverIfUnset(userId, asset.tripId, asset.dayDate, asset.id).catch((err) => {
         // The media is already committed at this point. Do not turn a cover-selection failure into

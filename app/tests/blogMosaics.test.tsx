@@ -2,6 +2,7 @@
  * @jest-environment jsdom
  */
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: {} } } }));
@@ -88,7 +89,7 @@ describe('several mosaics on one day', () => {
 
   it('lets any traveler edit a caption, but only the author share, or add to, a mosaic', async () => {
     const screen = await renderTab();
-    fireEvent.press(screen.getByText('Edit blog'));
+    await chooseBlogAction(screen);
     expect(await screen.findByTestId('blog-mosaic-add-m1')).toBeTruthy();
     expect(screen.getByTestId('blog-mosaic-audience-m1')).toBeTruthy();
     expect(screen.queryByTestId('blog-mosaic-add-m2')).toBeNull();
@@ -104,7 +105,7 @@ describe('several mosaics on one day', () => {
   it('keeps your text when somebody else changed the caption first', async () => {
     captionStatus = 409;
     const screen = await renderTab();
-    fireEvent.press(screen.getByText('Edit blog'));
+    await chooseBlogAction(screen);
     fireEvent.press(await screen.findByTestId('blog-mosaic-caption-m1-edit'));
     fireEvent.changeText(screen.getByTestId('blog-mosaic-caption-m1-input'), 'Mine');
     await act(async () => { fireEvent.press(screen.getByTestId('blog-mosaic-caption-m1-save')); });
@@ -114,7 +115,7 @@ describe('several mosaics on one day', () => {
 
   it('moves your own photo only to mosaics the same people can see, or to a new one', async () => {
     const screen = await renderTab();
-    fireEvent.press(screen.getByText('Edit blog'));
+    await chooseBlogAction(screen);
     await screen.findByTestId('blog-mosaic-add-m1');
     fireEvent.press(screen.getByTestId('day-media-grid-tile-loose'));
     await screen.findByTestId('blog-mosaic-mover');
@@ -131,7 +132,7 @@ describe('several mosaics on one day', () => {
 
   it('says that deleting a mosaic deletes its photos', async () => {
     const screen = await renderTab();
-    fireEvent.press(screen.getByText('Edit blog'));
+    await chooseBlogAction(screen);
     fireEvent.press(await screen.findByTestId('blog-mosaic-delete-m1'));
     expect(await screen.findByText('Delete this mosaic?')).toBeTruthy();
     expect(screen.getByText(/The mosaic and every photo in it/)).toBeTruthy();

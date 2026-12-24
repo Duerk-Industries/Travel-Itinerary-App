@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { Platform } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -70,7 +71,7 @@ describe('TripBlogTab quick photo capture', () => {
     const { findByTestId, getByText, queryByTestId } = renderTab();
     await findByTestId('blog-camera-capture');
 
-    fireEvent.press(getByText('Edit blog'));
+    await chooseBlogAction({ findByTestId });
     await waitFor(() => expect(queryByTestId('blog-camera-capture')).not.toBeOnTheScreen());
   });
 

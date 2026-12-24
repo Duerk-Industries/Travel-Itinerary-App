@@ -42,6 +42,9 @@ export const processMediaUpload = async (userId: string, assetId: string): Promi
     if (!asset) throw new Error(`Blog media asset not found: ${assetId}`);
     if (asset.uploaderUserId !== userId) throw new Error(`Asset ${assetId} does not belong to userId=${userId}`);
 
+    if (asset.state === 'ready') return blogMediaRepository().completeUpload(userId, assetId, asset.physicalBytes);
+    if (asset.state !== 'uploading' && asset.state !== 'quarantined') throw new Error('Media upload not found');
+
     const objectKey = asset.objectKey || `trip-blog/${userId}/${assetId}/source`;
     const localOriginal = path.join(tempDir, 'original');
 

@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 
@@ -121,11 +122,11 @@ describe('TripBlogTab — reaction wiring (day, item, gallery)', () => {
     expect(view.queryByTestId('blog-day-2026-09-02')).toBeNull();
     expect(view.getByTestId('blog-item-reactions-item-1-add')).toBeTruthy();
 
-    fireEvent.press(view.getByText('Edit blog'));
+    await chooseBlogAction(view);
     expect(view.getByTestId('blog-day-2026-09-02')).toBeTruthy();
     expect(view.queryByTestId('blog-item-reactions-item-1')).toBeNull();
 
-    fireEvent.press(view.getByText('Done editing'));
+    await chooseBlogAction(view);
     expect(view.queryByTestId('blog-day-2026-09-02')).toBeNull();
     expect(view.getByTestId('blog-item-reactions-item-1-add')).toBeTruthy();
   });
@@ -165,7 +166,7 @@ describe('TripBlogTab — reaction wiring (day, item, gallery)', () => {
     });
 
     const view = renderTab();
-    fireEvent.press(await view.findByText('Edit blog'));
+    await chooseBlogAction(view);
     fireEvent.press(await view.findByTestId('day-media-grid-tile-asset-1'));
     expect(view.queryByTestId('lightbox-reactions-asset-1')).toBeNull();
   });

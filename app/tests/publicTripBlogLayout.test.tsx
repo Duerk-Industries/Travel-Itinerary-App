@@ -89,15 +89,13 @@ describe('PublicTripBlogPage layout', () => {
     expect(screen.getByText(/^Day 5\s.*Sat, Sep 5$/)).toBeTruthy();
   });
 
-  it('navigates between published days across gaps', async () => {
+  it('offers jump links across gaps without repeating navigation under every day', async () => {
     installFetch();
     const screen = render(<PublicTripBlogPage username="ada" tripSlug="brazil" />);
     expect(await screen.findByTestId('public-blog-day-link-2026-09-05')).toHaveTextContent('Day 5 · Salvador');
-    expect(screen.getByTestId('public-blog-next-2026-09-02')).toHaveTextContent('Next · Day 5 · Salvador');
-    expect(screen.getByTestId('public-blog-previous-2026-09-05')).toHaveTextContent('Previous · Day 2 · Maracanã');
+    expect(screen.getByTestId('public-blog-day-link-2026-09-02')).toHaveTextContent('Day 2 · Maracanã');
     expect(screen.queryByTestId('public-blog-day-link-2026-09-03')).toBeNull();
-    expect(screen.queryByTestId('public-blog-next-2026-09-05')).toBeNull();
-    expect(screen.queryByTestId('public-blog-previous-2026-09-01')).toBeNull();
+    expect(screen.queryAllByTestId(/^public-blog-adjacent-days-/)).toHaveLength(0);
   });
 
   it('keeps long day indexes compact with access to every published day', async () => {

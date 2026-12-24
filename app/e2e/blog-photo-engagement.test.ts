@@ -136,7 +136,8 @@ test('two mosaics on one day keep their own captions and reactions, also on the 
   await showStandInPhotos(page, /\/api\/trips\/[^/]+\/blog(\?|$)/, ['primaryUrl', 'thumbnailUrl']);
   await loginAsUser(page, owner);
   await openTab(page, 'blog');
-  await page.getByText('Edit blog', { exact: true }).click();
+  await page.getByTestId('blog-actions-menu').click();
+  await page.getByTestId('blog-edit-toggle').click();
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   const files = (count: number) => Array.from({ length: count }, (_, index) => ({ name: `photo-${index}.png`, mimeType: 'image/png', buffer: image }));
   const addMosaic = async (caption: string, count: number) => {
@@ -166,7 +167,8 @@ test('two mosaics on one day keep their own captions and reactions, also on the 
   await page.getByTestId(`blog-mosaic-caption-${dinner.id}-save`).click();
   await expect(page.getByTestId(`blog-mosaic-caption-${dinner.id}`)).toHaveText('Dinner in the old town');
 
-  await page.getByText('Done editing', { exact: true }).click();
+  await page.getByTestId('blog-actions-menu').click();
+  await page.getByTestId('blog-edit-toggle').click();
   await page.getByTestId(`blog-mosaic-reactions-${morning.id}-add`).click();
   await page.getByTestId(`blog-mosaic-reactions-${morning.id}-pick-heart`).click();
   await expect(page.getByTestId(`blog-mosaic-reactions-${morning.id}-chip-heart`)).toBeVisible();

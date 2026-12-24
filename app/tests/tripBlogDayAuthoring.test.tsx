@@ -10,6 +10,7 @@
 // poll on real timers internally — mixing fake timers with that polling is a known-unreliable
 // combination. The 1.5s debounce means these tests are a little slow rather than flaky.
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 
@@ -47,11 +48,6 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={false} />
   );
 
-  const enterEditMode = async (findByText: any) => {
-    const button = await findByText('Edit blog');
-    await act(async () => { fireEvent.press(button); });
-  };
-
   it('autosaves a day headline 1.5s after the last keystroke, PATCHing the correct payload', async () => {
     let currentDay = { ...baseDay };
     let patchBody: any = null;
@@ -69,7 +65,7 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     });
 
     const { findByText, findByTestId } = renderTab();
-    await enterEditMode(findByText);
+    await chooseBlogAction({ findByTestId });
     const headlineInput = await findByTestId('blog-day-headline-input-2026-09-10');
 
     fireEvent.changeText(headlineInput, 'Lost in Trastevere');
@@ -103,7 +99,7 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     });
 
     const { findByText, findByTestId, queryByTestId } = renderTab();
-    await enterEditMode(findByText);
+    await chooseBlogAction({ findByTestId });
     const headlineInput = await findByTestId('blog-day-headline-input-2026-09-10');
 
     fireEvent.changeText(headlineInput, 'My version');
@@ -134,7 +130,7 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     });
 
     const { findByText, findByTestId } = renderTab();
-    await enterEditMode(findByText);
+    await chooseBlogAction({ findByTestId });
     const headlineInput = await findByTestId('blog-day-headline-input-2026-09-10');
 
     fireEvent.changeText(headlineInput, 'My version');
@@ -162,7 +158,7 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     });
 
     const { findByText, findByTestId } = renderTab();
-    await enterEditMode(findByText);
+    await chooseBlogAction({ findByTestId });
     const titleInput = await findByTestId('blog-masthead-title-input');
 
     fireEvent.changeText(titleInput, 'Italy 2026');
@@ -199,7 +195,7 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     });
 
     const { findByText, findByTestId, queryByTestId, queryByText } = renderTab();
-    await enterEditMode(findByText);
+    await chooseBlogAction({ findByTestId });
     const headlineInput = await findByTestId('blog-day-headline-input-2026-09-10');
 
     fireEvent.changeText(headlineInput, 'Edited headline');

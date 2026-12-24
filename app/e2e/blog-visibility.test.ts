@@ -76,7 +76,7 @@ for (const width of [390, 1280]) {
       await dayLink.focus();
       await anonymous.keyboard.press('Enter');
       await expect(anonymous.locator(`[id="public-blog-day-heading-${laterDay}"]`)).toBeFocused();
-      await anonymous.getByTestId(`public-blog-previous-${laterDay}`).click();
+      await anonymous.getByTestId(`public-blog-day-link-${day}`).click();
       await expect(anonymous.locator(`[id="public-blog-day-heading-${day}"]`)).toBeFocused();
       await page.getByTestId('blog-make-private').click();
       await expect(page.getByTestId('blog-allow-public')).toBeVisible({timeout:15000});

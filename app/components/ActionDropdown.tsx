@@ -5,9 +5,9 @@ import { Modal, Pressable, Text, TouchableOpacity, View, useWindowDimensions } f
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import { useAppTheme } from '../theme/ThemeContext';
 
-export type DropdownAction = { id: string; label: string; onSelect: () => void };
+export type DropdownAction = { id: string; label: string; onSelect: () => void; disabled?: boolean };
 
-export default function ActionDropdown({ actions, styles, testID, label = 'Menu', accessibilityLabel = 'Menu', triggerStyle }: {
+export default function ActionDropdown({ actions, styles, testID, label = 'Menu', accessibilityLabel = 'Menu', triggerStyle, triggerTextStyle }: {
   actions: DropdownAction[];
   styles: Record<string, any>;
   testID: string;
@@ -15,6 +15,7 @@ export default function ActionDropdown({ actions, styles, testID, label = 'Menu'
   label?: string;
   accessibilityLabel?: string;
   triggerStyle?: any;
+  triggerTextStyle?: any;
 }) {
   const theme = useAppTheme();
   const { width, height } = useWindowDimensions();
@@ -31,7 +32,7 @@ export default function ActionDropdown({ actions, styles, testID, label = 'Menu'
   return <>
     <View ref={anchor} collapsable={false}>
       <TouchableOpacity testID={testID} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ expanded: open }} style={triggerStyle ?? [styles.button, styles.smallButton]} onPress={showMenu}>
-        <IconText style={triggerStyle ? styles.userNameButtonText : styles.buttonText}>{label} ▾</IconText>
+        <IconText style={triggerTextStyle ?? (triggerStyle ? styles.userNameButtonText : styles.buttonText)}>{label} ▾</IconText>
       </TouchableOpacity>
     </View>
     {open ? <Modal visible transparent animationType="fade" onRequestClose={() => setOpen(false)}>
@@ -39,8 +40,10 @@ export default function ActionDropdown({ actions, styles, testID, label = 'Menu'
         <Pressable testID={`${testID}-dismiss`} accessibilityRole="button" accessibilityLabel="Close menu" style={themeStyle('components_ActionDropdown_layout2', {  }, theme)} onPress={() => setOpen(false)} />
         <View testID={`${testID}-panel`} accessibilityRole="menu" style={themeStyle('components_ActionDropdown_layout3', { theme, position, menuWidth, height }, theme)}>
           <ScrollView scrollPolicy="dialog">
-            {actions.map((action) => <TouchableOpacity key={action.id} testID={action.id} accessibilityRole="menuitem" style={themeStyle('components_ActionDropdown_layout4', {  }, theme)} onPress={() => { setOpen(false); action.onSelect(); }}>
-              <Text style={themeStyle('components_ActionDropdown_layout5', { theme }, theme)}>{action.label}</Text>
+            {actions.map((action) => <TouchableOpacity key={action.id} testID={action.id} accessibilityRole="menuitem"
+              accessibilityState={{ disabled: action.disabled }} disabled={action.disabled} style={themeStyle('components_ActionDropdown_layout4', {  }, theme)}
+              onPress={() => { setOpen(false); action.onSelect(); }}>
+              <Text style={themeStyle('components_ActionDropdown_layout5', { theme, disabled: action.disabled }, theme)}>{action.label}</Text>
             </TouchableOpacity>)}
           </ScrollView>
         </View>

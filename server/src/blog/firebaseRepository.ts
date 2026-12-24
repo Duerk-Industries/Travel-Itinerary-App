@@ -409,10 +409,12 @@ export const deleteBlogItem = async (userId: string, itemId: string, version?: n
     const asset = doc.data() as any;
     if (asset.state !== 'deleted') {
       const accountRef = db.collection('blog_storage_accounts').doc(String(asset.storageAccountUserId));
-      const bytesField = asset.state === 'ready' ? 'visibleCommittedBytes' : asset.state === 'grace_hidden' ? 'graceHiddenBytes' : 'reservedBytes';
       await db.runTransaction(async (tx) => {
-        const account = (await tx.get(accountRef)).data() as any;
-        tx.set(accountRef, { [bytesField]: Math.max(0, Number(account?.[bytesField] ?? 0) - Number(asset.billableBytes ?? 0)), updatedAt: nowIso() }, { merge: true });
+        const current = (await tx.get(doc.ref)).data();
+        if (!current || current.state === 'deleted' || current.blogItemId !== itemId) return;
+        const bytesField = current.state === 'ready' ? 'visibleCommittedBytes' : current.state === 'grace_hidden' ? 'graceHiddenBytes' : 'reservedBytes';
+        const account = (await tx.get(accountRef)).data();
+        tx.set(accountRef, { [bytesField]: Math.max(0, Number(account?.[bytesField] ?? 0) - Number(current.billableBytes ?? 0)), updatedAt: nowIso() }, { merge: true });
         tx.set(doc.ref, { state: 'deleted', tags: [], updatedAt: nowIso() }, { merge: true });
         tx.delete(db.collection('blog_photo_locations').doc(doc.id));
       });

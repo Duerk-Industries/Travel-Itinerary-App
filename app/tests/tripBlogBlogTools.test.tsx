@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
+import { chooseBlogAction, openBlogActions } from './blogActions';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 import { getAppTheme } from '../theme/theme';
@@ -39,14 +40,25 @@ const mount = (readOnly: boolean, features: Record<string, boolean>, options: { 
 };
 
 describe('TripBlogTab — "Blog tools" drawer visibility', () => {
-  it('places blog actions below the title at phone width', async () => {
+  it('puts the header actions in a right-aligned menu and keeps Add photo visible at phone width', async () => {
     const native = require('react-native') as typeof import('react-native');
     const viewport = jest.spyOn(native, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
     try {
-      const screen = mount(false, { trip_blog_keepsake_export: true });
-      await waitFor(() => expect(screen.getByText('Edit blog')).toBeTruthy());
+      const screen = mount(false, { trip_blog_keepsake_export: true, agent_blog_photos: true },
+        { blog: { ...blogBody, publicPath: '/ada/trip' } });
+      await screen.findByTestId('blog-camera-capture');
+      expect(screen.queryByTestId('blog-edit-toggle')).toBeNull();
       expect(screen.getByTestId('blog-masthead-layout').props.style.flexDirection).toBe('column');
-      expect(screen.getByTestId('blog-masthead-actions').props.style.flexWrap).toBe('wrap');
+      expect(screen.getByTestId('blog-masthead-actions').props.style.justifyContent).toBe('flex-end');
+      await openBlogActions(screen);
+      expect(screen.getByTestId('blog-actions-menu-panel')).toBeTruthy();
+      expect(screen.getByText('Edit blog')).toBeTruthy();
+      expect(screen.getByText('New post')).toBeTruthy();
+      expect(screen.getByText('View public page')).toBeTruthy();
+      expect(screen.getByText('Review photo suggestions')).toBeTruthy();
+      await chooseBlogAction(screen, 'blog-keepsake-export');
+      expect(screen.queryByTestId('blog-actions-menu-panel')).toBeNull();
+      expect(await screen.findByTestId('keepsake-theme-picker')).toBeTruthy();
       expect(screen.getByText('Blog')).toBeTruthy();
     } finally {
       viewport.mockRestore();
@@ -73,26 +85,25 @@ describe('TripBlogTab — "Blog tools" drawer visibility', () => {
       { key: 'weather', label: 'Weather', value: 'Sunny' },
     ];
     const screen = mount(false, {}, { blog: publicBlog, facts });
-    fireEvent.press(await screen.findByText('Edit blog'));
+    await chooseBlogAction(screen);
     await waitFor(() => expect(screen.getByText('Places: Bucharest')).toBeTruthy());
     expect(screen.queryByText(/Photos & videos:/)).toBeNull();
     expect(screen.getByText('Planned vs. actual: 3 completed of 3 planned')).toBeTruthy();
-    fireEvent.press(screen.getByText('Done editing'));
+    await chooseBlogAction(screen);
     await waitFor(() => expect(screen.queryByText('Places: Bucharest')).not.toBeOnTheScreen());
     expect(screen.queryByText(/Planned vs\. actual:/)).toBeNull();
     expect(screen.getByTestId('blog-day-fact-2026-09-01-weather')).toBeTruthy();
   });
 
-  it.each(['light', 'dark'] as const)('uses readable edit-button text in %s mode', async (mode) => {
+  it.each(['light', 'dark'] as const)('uses readable menu-button text in %s mode', async (mode) => {
     const theme = getAppTheme(mode, mode);
     const screen = mount(false, {}, { theme });
-    const toggle = await screen.findByTestId('blog-edit-toggle');
-    expect(mergedStyle(toggle.props.style).backgroundColor).toBe(theme.colors.cta);
-    expect(mergedStyle(screen.getByText('Edit blog').props.style).color).toBe(theme.colors.onCta);
-    fireEvent.press(toggle);
-    await waitFor(() => expect(screen.getByText('Done editing')).toBeTruthy());
-    expect(mergedStyle(screen.getByTestId('blog-edit-toggle').props.style).backgroundColor).toBe(theme.colors.cta);
-    expect(mergedStyle(screen.getByText('Done editing').props.style).color).toBe(theme.colors.onCta);
+    const menu = await screen.findByTestId('blog-actions-menu');
+    expect(mergedStyle(menu.props.style).backgroundColor).toBe(theme.colors.cta);
+    expect(mergedStyle(screen.getByText(/^More/).props.style).color).toBe(theme.colors.onCta);
+    await chooseBlogAction(screen);
+    await openBlogActions(screen);
+    expect(screen.getByText('Done editing')).toBeTruthy();
   });
 });
 
@@ -103,7 +114,7 @@ describe('Relive this trip availability', () => {
       if (offset != null) date.setDate(date.getDate() + offset);
       const end = offset == null ? null : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
       const screen = mount(false, { trip_blog_recap: true }, { tripEndDate: end });
-      await screen.findByTestId('blog-edit-toggle');
+      await screen.findByTestId('blog-actions-menu');
       await waitFor(() => expect(Boolean(screen.queryByTestId('trip-blog-build-recap'))).toBe(visible));
     },
   );

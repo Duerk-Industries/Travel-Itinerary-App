@@ -5,6 +5,7 @@
 /// <reference types="node" />
 
 import React from 'react';
+import { chooseBlogAction } from './blogActions';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 
@@ -107,7 +108,7 @@ describe('TripBlogTab gallery rendering', () => {
     expect(ownerView.queryByText('Rainier hike')).toBeNull();
     expect(ownerView.queryByText('Planned activities')).toBeNull();
 
-    fireEvent.press(ownerView.getByText('Edit blog'));
+    await chooseBlogAction(ownerView);
     expect(await ownerView.findByText('Planned activities')).toBeTruthy();
     expect(ownerView.getByText('Rainier hike')).toBeTruthy();
   });
@@ -152,7 +153,7 @@ describe('TripBlogTab gallery rendering', () => {
       String(reqUrl).includes(`/api/trips/${tripId}/blog?`) && (reqInit?.method ?? 'GET') === 'GET').length;
 
     // The remove control only renders in edit mode.
-    fireEvent.press(await findByText('Edit blog'));
+    await chooseBlogAction({ findByTestId });
     const callsBeforeRemove = blogGetCalls();
     const removeButton = await findByTestId('day-media-remove-asset-1');
     fireEvent.press(removeButton);

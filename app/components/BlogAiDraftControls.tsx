@@ -1,3 +1,4 @@
+import type { DropdownAction } from './ActionDropdown';
 // AI Draft in the trip blog header: the button, how a run is going, Post all, and the one-time permission.
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -78,47 +79,47 @@ export const AiDraftPostDialog: React.FC<{ title: string; message?: string; warn
   );
 };
 
-/** The buttons, for the row of blog header buttons. */
-export const BlogAiDraftButtons: React.FC<{ ai: AiDrafts; lists: AudienceList[] | null; styles: Record<string, any> }> = ({ ai, lists, styles }) => {
-  const theme = useAppTheme();
-  const [postingAll, setPostingAll] = useState(false);
-  const days = ai.run?.days ?? [];
-  // The day being written now, so the count starts at 1.
-  const current = Math.min(days.length, days.filter((day) => day.status !== 'queued' && day.status !== 'writing').length + 1);
-  const blocked = ai.active || ai.starting || ai.offline;
+export const blogAiDraftActions = (ai: AiDrafts, openPostAll: () => void): DropdownAction[] => {
+  if (!ai.available) return [];
+  const actions: DropdownAction[] = [{
+    id: 'blog-ai-draft', label: ai.starting ? 'Starting AI Draft…' : 'AI Draft',
+    disabled: ai.active || ai.starting || ai.offline, onSelect: () => void ai.start(),
+  }];
+  if (ai.active) actions.push({ id: 'blog-ai-draft-stop', label: 'Stop drafting', disabled: ai.offline, onSelect: () => void ai.stop() });
+  if (ai.readyDrafts.length > 1) actions.push({
+    id: 'blog-ai-draft-post-all', label: `Post all (${ai.readyDrafts.length})`,
+    disabled: ai.offline || ai.posting, onSelect: openPostAll,
+  });
+  return actions;
+};
+
+export const BlogAiDraftDialogs: React.FC<{
+  ai: AiDrafts; lists: AudienceList[] | null; styles: Record<string, any>; postingAll: boolean; closePostAll: () => void;
+}> = ({ ai, lists, styles, postingAll, closePostAll }) => {
   const toCheck = ai.readyDrafts.filter((draft) => draft.needsCheck).length;
   return (
     <>
-      <Pressable testID="blog-ai-draft" accessibilityRole="button" accessibilityState={{ disabled: blocked, busy: ai.active }} disabled={blocked} onPress={() => void ai.start()} style={themeStyle('blogHeaderButton', { dimmed: blocked }, theme)}>
-        <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>{ai.active ? (days.length ? `Drafting ${current} of ${days.length}` : 'Drafting…') : ai.starting ? 'Starting…' : 'AI Draft'}</Text>
-      </Pressable>
-      {ai.active ? (
-        <Pressable testID="blog-ai-draft-stop" accessibilityRole="button" accessibilityLabel="Stop drafting" disabled={ai.offline} onPress={() => void ai.stop()} style={themeStyle('blogHeaderButton', { dimmed: ai.offline }, theme)}>
-          <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>Stop</Text>
-        </Pressable>
-      ) : null}
-      {ai.readyDrafts.length > 1 ? (
-        <Pressable testID="blog-ai-draft-post-all" accessibilityRole="button" disabled={ai.offline || ai.posting} onPress={() => setPostingAll(true)} style={themeStyle('blogHeaderButton', { dimmed: ai.offline || ai.posting }, theme)}>
-          <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>{`Post all (${ai.readyDrafts.length})`}</Text>
-        </Pressable>
-      ) : null}
       {postingAll ? (
         <AiDraftPostDialog title={`Post ${ai.readyDrafts.length} drafts?`} message="Each draft becomes an entry on its own day, under your name."
           warning={toCheck ? `${toCheck === 1 ? 'One draft has' : `${toCheck} drafts have`} place names to check first.` : undefined}
           confirmLabel={`Post ${ai.readyDrafts.length} entries`} lists={lists} styles={styles} busy={ai.posting} testID="ai-draft-post-all"
-          onPost={(audience) => { void ai.postAll(audience).finally(() => setPostingAll(false)); }} onClose={() => setPostingAll(false)} />
+          onPost={(audience) => { void ai.postAll(audience).finally(closePostAll); }} onClose={closePostAll} />
       ) : null}
       {ai.permissionOpen ? <PermissionDialog ai={ai} styles={styles} /> : null}
     </>
   );
 };
 
-/** What happened, under the buttons. Always mounted, so screen readers hear each change. */
+/** Progress and results stay visible when the actions menu is closed. */
 export const BlogAiDraftNotice: React.FC<{ ai: AiDrafts }> = ({ ai }) => {
   const theme = useAppTheme();
+  const days = ai.run?.days ?? [];
+  const current = Math.min(days.length, days.filter((day) => day.status !== 'queued' && day.status !== 'writing').length + 1);
+  const progress = ai.active ? (days.length ? `Drafting ${current} of ${days.length}` : 'Drafting…') : '';
   const text = ai.offline && ai.active ? 'You’re offline. Drafting continues, and progress will show when you reconnect.' : ai.notice;
   return (
-    <View accessibilityLiveRegion="polite" testID="blog-ai-draft-notice" style={text ? themeStyle('blogAiDraftNotice', {}, theme) : undefined}>
+    <View accessibilityLiveRegion="polite" testID="blog-ai-draft-notice" style={text || progress ? themeStyle('blogAiDraftNotice', {}, theme) : undefined}>
+      {progress && !ai.offline ? <Text>{progress}</Text> : null}
       {text ? <Text>{text}</Text> : null}
       {text && ai.notice ? <Pressable accessibilityRole="button" accessibilityLabel="Dismiss AI Draft message" hitSlop={hitSlop.medium} onPress={() => ai.setNotice('')}><Text tone="link">Dismiss</Text></Pressable> : null}
     </View>

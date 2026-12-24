@@ -55,6 +55,8 @@ export interface BlogMediaAsset {
   authorUserId?: string | null;
 }
 
+export type BlogMediaProcessingAsset = Pick<BlogMediaAsset, 'id' | 'tripId' | 'uploaderUserId' | 'mediaKind' | 'state' | 'physicalBytes'> & { objectKey: string };
+
 export interface BlogUploadInitInput {
   // A standalone trip photo has no blog day; it appears above the daily entries.
   tripCover?: boolean;

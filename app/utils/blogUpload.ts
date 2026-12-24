@@ -65,12 +65,22 @@ type BlogUploadContext = {
   tripId: string;
 };
 
+export const finishBlogUpload = (
+  { backendUrl, headers, tripId }: BlogUploadContext,
+  assetId: string,
+  input: { physicalBytes: number } | { recover: true },
+): Promise<Response> => fetch(`${backendUrl}/api/trips/${tripId}/blog/media/${assetId}/complete`, {
+  method: 'POST',
+  headers: { ...headers, 'Content-Type': 'application/json' },
+  body: JSON.stringify(input),
+});
+
 // Uploads a single picked file to a trip day, optionally with a caption (used by the share-intent
 // "single item + message" case — see incomingShare.ts). Returns a typed outcome rather than
 // throwing for the two well-known non-fatal cases (over quota / video needs Premium) so a caller
 // driving a batch can decide whether to stop (quota) or just skip-and-continue (entitlement).
 export const uploadOneBlogFile = async (
-  { backendUrl, headers, tripId }: BlogUploadContext,
+  context: BlogUploadContext,
   dayDate: string,
   pickedFile: PickedMediaFile,
   caption?: string | null,
@@ -79,6 +89,7 @@ export const uploadOneBlogFile = async (
   audience?: BlogAudienceChoice,
   galleryItemId?: string | null
 ): Promise<UploadOneFileResult> => {
+  const { backendUrl, headers, tripId } = context;
   const mediaKind = isAudioMimeType(pickedFile.mimeType) ? 'audio' : isVideoMimeType(pickedFile.mimeType) ? 'video' : 'photo';
   const idempotencyKey = pickedFile.uploadKey ?? createIdempotencyKey('up');
   // Guard against a NaN slipping through from EXIF parsing — JSON.stringify turns it into null
@@ -140,11 +151,20 @@ export const uploadOneBlogFile = async (
     }
   }
 
-  const completeRes = await fetch(`${backendUrl}/api/trips/${tripId}/blog/media/${asset.id}/complete`, {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ physicalBytes: pickedFile.size }),
-  });
+  const complete = () => finishBlogUpload(context, asset.id, { physicalBytes: pickedFile.size });
+  let completeRes: Response;
+  try {
+    const first = await complete().catch(() => null);
+    // Retrying completion uses the same asset. Storage does not need a second PUT.
+    if (!first || [502, 503, 504].includes(first.status)) {
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      completeRes = await complete();
+    } else {
+      completeRes = first;
+    }
+  } catch {
+    return { outcome: 'error', error: 'Could not finish the upload. Open Edit blog to try finishing it again.' };
+  }
   if (completeRes.status === 413) return { outcome: 'quota_exceeded' };
   if (!completeRes.ok) {
     const body = await completeRes.json().catch(() => ({}));

@@ -7,7 +7,7 @@ import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
 
@@ -242,14 +242,23 @@ export const completeUpload = async (userId: string, assetId: string, physicalBy
   if (!Number.isSafeInteger(physicalBytes) || physicalBytes <= 0) throw new Error('Uploaded bytes do not match the reservation');
 
   return withBlogTransaction(async (client) => {
+    const readAsset = async () => {
+      const updated = await client.query<any>(
+        `SELECT a.*, i.id AS blog_item_id, i.kind_key, ia.position, d.local_date, FALSE AS is_highlight
+         FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id LEFT JOIN blog_days d ON d.id = i.blog_day_id WHERE a.id = $1`,
+        [assetId]
+      );
+      return mapAsset(updated.rows[0]);
+    };
     const current = await client.query<any>(
       `SELECT * FROM blog_media_assets
-       WHERE id = $1 AND uploader_user_id = $2 AND state IN ('uploading', 'quarantined')
+       WHERE id = $1 AND uploader_user_id = $2 AND state IN ('uploading', 'quarantined', 'ready')
        FOR UPDATE`,
       [assetId, userId]
     );
     if (!current.rows[0]) throw new Error('Media upload not found');
     const row = current.rows[0];
+    if (row.state === 'ready') return readAsset();
     const reservedBytes = Number(row.physical_bytes);
     const additionalBytes = Math.max(0, physicalBytes - reservedBytes);
 
@@ -278,22 +287,19 @@ export const completeUpload = async (userId: string, assetId: string, physicalBy
        WHERE user_id = $1 AND idempotency_key = $2`,
       [userId, row.source_ref]
     );
-    const updated = await client.query<any>(
-      `SELECT a.*, i.id AS blog_item_id, i.kind_key, ia.position, d.local_date, FALSE AS is_highlight
-       FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id LEFT JOIN blog_days d ON d.id = i.blog_day_id WHERE a.id = $1`,
-      [assetId]
-    );
-    return mapAsset(updated.rows[0]);
+    return readAsset();
   });
 };
 
 // Internal worker lookup only (called from internalBlogWorkerRoutes.ts, which is already gated by a
 // shared-secret check) — the media processing pipeline needs to know mediaKind to pick the
 // image (sharp) vs video (ffmpeg) branch instead of assuming every upload is a photo.
-export const getAssetForProcessing = async (assetId: string): Promise<{ id: string; uploaderUserId: string; mediaKind: string; objectKey: string } | null> => {
-  const row = await queryBlog<any>('SELECT id, uploader_user_id, media_kind_key, object_key FROM blog_media_assets WHERE id = $1', [assetId]);
-  if (!row.rows[0]) return null;
-  return { id: String(row.rows[0].id), uploaderUserId: String(row.rows[0].uploader_user_id), mediaKind: String(row.rows[0].media_kind_key), objectKey: String(row.rows[0].object_key ?? '') };
+export const getAssetForProcessing = async (assetId: string): Promise<BlogMediaProcessingAsset | null> => {
+  const result = await queryBlog<any>('SELECT id, trip_id, uploader_user_id, media_kind_key, state, physical_bytes, object_key FROM blog_media_assets WHERE id = $1', [assetId]);
+  const row = result.rows[0];
+  if (!row) return null;
+  return { id: String(row.id), tripId: String(row.trip_id), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key,
+    state: String(row.state), physicalBytes: Number(row.physical_bytes), objectKey: String(row.object_key ?? '') };
 };
 
 /** The trip's photos, videos and voice notes this person may see. `known` saves looking the viewer up again. */
@@ -318,7 +324,7 @@ export const deleteMediaAsset = async (userId: string, assetId: string): Promise
     const current = await client.query<any>(
       `SELECT a.id, a.trip_id, a.storage_account_user_id, a.billable_bytes, a.state, a.source_ref, ia.item_id, i.kind_key
        FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id
-       WHERE a.id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL`, [assetId]
+       WHERE a.id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL FOR UPDATE`, [assetId]
     );
     const asset = current.rows[0];
     if (!asset) return { deleted: false };
