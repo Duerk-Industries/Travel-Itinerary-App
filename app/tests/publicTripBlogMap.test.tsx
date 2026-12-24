@@ -17,7 +17,7 @@ it('renders only server-projected public maps and removes them after a visibilit
   });
   const screen = render(<PublicTripBlogPage username="ada" tripSlug="paris" />);
   try {
-    fireEvent.press(await screen.findByText('Map'));
+    fireEvent.press(await screen.findByText('Days'));
     await waitFor(() => expect(screen.getByTestId('public-map-2027-04-05')).toBeTruthy());
     expect(screen.getByText(/Approximate areas/)).toBeTruthy();
     sharing = false;

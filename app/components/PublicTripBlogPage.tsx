@@ -887,7 +887,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                 }
               }}
               style={themeStyle('publicBlogDayChip', {}, _styleTheme)}>
-              <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{name}</Text>
+              <Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{name === 'Map' ? 'Days' : name}</Text>
             </Pressable>
           ))}
         </View>

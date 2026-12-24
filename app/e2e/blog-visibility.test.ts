@@ -56,7 +56,7 @@ for (const width of [390, 1280]) {
     try {
       await anonymous.goto(`${origin}${blog.publicPath}`, { waitUntil: 'domcontentloaded' });
       await expect(anonymous.getByText('A public story for the R1 browser check.', { exact: true })).toBeVisible();
-      await anonymous.getByRole('button', {name:'Map',exact:true}).click();
+      await anonymous.getByRole('button', {name:'Days',exact:true}).click();
       await expect(anonymous.getByTestId('public-blog-map-view')).toBeVisible();
       await anonymous.getByRole('button', {name:/Day 3/}).click();
       await expect(anonymous.getByTestId(`public-blog-day-${laterDay}`)).toBeVisible();
