@@ -72,6 +72,7 @@ import { convertImageToJpeg, isHeicMimeType, toJpegName } from '../utils/heicToJ
 import { actualAudioType, readLocalBlob } from '../utils/localBlob';
 import { defaultTemperatureUnitForRegion, formatWeatherFactValue, type TemperatureUnit } from '../utils/temperatureUnit';
 import { photoCaptureDay, readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
+import { pickBlogBrowserMedia } from '../utils/blogBrowserPicker';
 import { BlogJournalDetailsEditor, BlogJournalFacts, emptyJournalDetails, type JournalChoice } from '../components/BlogJournalDetails';
 import type { JournalDetails } from '../../server/src/blog/types';
 import { discardPendingBlogPhotos, isEmptyJournalDraft, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
@@ -167,6 +168,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // quickCapturePhoto below). Holds the freshly uploaded asset while its caption modal is open.
   const [quickCaptureAsset, setQuickCaptureAsset] = useState(null);
   const [quickCapturing, setQuickCapturing] = useState(false);
+  const [showPhotoSources, setShowPhotoSources] = useState(false);
+  const [pickingBrowserMedia, setPickingBrowserMedia] = useState(false);
+  const browserMediaPicker = useRef<AbortController | null>(null);
   const [composerDefaultDay, setComposerDefaultDay] = useState(null); // set when opened from a specific day's button
   const [composerDefaultTags, setComposerDefaultTags] = useState([]);
   // Everything adds to the open trip, except the masthead button and the evening reminder, which use the trip in the dropdown.
@@ -324,7 +328,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   const spendTotal = useMemo(() => allExpenses.reduce((sum, expense) => sum + (Number.isFinite(Number(expense?.amount)) ? Number(expense.amount) : 0), 0), [allExpenses]);
   const missingAccessibilityCount = useMemo(() => visibleDays.flatMap((day) => mediaForDay(day)).filter((item) =>
-    item.mediaKind === 'photo' && item.audience === 'public' && !String(item.altText || '').trim() && !item.isDecorative
+    item.mediaKind === 'photo' && item.audience === 'public' && !String(item.altText || '').trim() && !String(item.caption || '').trim() && !item.isDecorative
   ).length, [visibleDays]);
 
   const spotlightForDay = (day) => {
@@ -937,25 +941,23 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // multi-select of photos AND videos in one action. Returns a normalized array of { blob,
   // mimeType, size, name } regardless of platform so the upload loop below doesn't need to know
   // which one ran.
-  const pickMediaFiles = async () => {
+  const pickMediaFiles = async (takeBrowserPhoto = false) => {
     if (Platform.OS === 'web') {
-      if (typeof document === 'undefined') return [];
-      const files = await new Promise((resolve) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = SUPPORTED_MIME_TYPES.join(',');
-        input.multiple = true;
-        input.onchange = () => resolve(input.files ? Array.from(input.files) : []);
-        input.click();
-      });
-      return Promise.all(files.map(async (file) => {
-        const mimeType = file.type || guessMimeTypeFromName(file.name);
-        // Read EXIF capture time/location locally so the photo-first composer can bucket by day
-        // (A2) and the day-facts time span has data. JPEG-only, best-effort — {} on anything else.
-        const capture = await readImageCaptureMetadata(file, mimeType ?? undefined);
-        const previewUri = (typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(file) : null;
-        return { blob: file, mimeType, size: file.size, name: file.name, previewUri, ...capture };
-      }));
+      browserMediaPicker.current?.abort();
+      const request = new AbortController();
+      browserMediaPicker.current = request;
+      setPickingBrowserMedia(true);
+      try {
+        return await pickBlogBrowserMedia(request.signal, takeBrowserPhoto);
+      } catch {
+        alertMessage('Add photos', 'The browser could not read the selected files. Try selecting them again.');
+        return [];
+      } finally {
+        if (browserMediaPicker.current === request) {
+          browserMediaPicker.current = null;
+          setPickingBrowserMedia(false);
+        }
+      }
     }
 
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -1001,34 +1003,50 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   // Photo-first composer (A2): pick once, sort by day, commit as a batch. The per-day
   // "+ Photo/Video" button (handleUpload) stays for adding to one specific day.
-  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId, mosaic = null) => {
+  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId, mosaic = null, { takeBrowserPhoto = false } = {}) => {
     // Guard: a bare onPress={openPhotoComposer} would hand us the press event here.
     const forDay = typeof defaultDayDate === 'string' ? defaultDayDate : null;
-    if (!canEdit) return;
+    if (readOnly) return;
     if (pendingPhotos && targetTripId === activeTripId) { alertMessage('Add photos','Resume or discard the saved upload first.'); return; }
-    const picked = await pickMediaFiles();
+    const picked = await pickMediaFiles(takeBrowserPhoto).catch(() => {
+      alertMessage('Add photos', 'The selected photos could not be read. Try selecting them again.');
+      return [];
+    });
     if (!picked.length) return;
-    const supported = picked.filter((file) => SUPPORTED_MIME_TYPES.includes(file.mimeType));
+    const supported = picked.filter((file) => file.size > 0 && SUPPORTED_MIME_TYPES.includes(file.mimeType));
     if (!supported.length) {
-      alertMessage('Add photos', 'Only JPEG/PNG photos or MP4/MOV/WebM videos are supported.');
+      alertMessage('Add photos', 'Choose JPEG or PNG photos, or MP4, MOV or WebM videos. If your browser cannot open an HEIC photo, export it as JPEG first.');
       return;
     }
+    const skipped = picked.length - supported.length;
+    if (skipped) alertMessage('Add photos', `${skipped} selected ${skipped === 1 ? 'file could' : 'files could'} not be added. Review the remaining files below.`);
     setComposerTripId(targetTripId);
     setComposerMosaic(mosaic);
     setComposerDefaultDay(forDay);
     setComposerDefaultTags(Array.isArray(defaultTags) ? defaultTags.map((tag) => String(tag).trim()).filter(Boolean) : []);
-    setComposerFiles(supported.map(file => ({...file,uploadKey:createIdempotencyKey('blog-photo')})));
+    try {
+      const identified = supported.map(file => ({ ...file, uploadKey: createIdempotencyKey('blog-photo') }));
+      setComposerFiles(identified.map(file => ({
+        ...file,
+        previewUri: Platform.OS === 'web' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file.blob)
+          : file.previewUri,
+      })));
+    } catch {
+      alertMessage('Add photos', 'The browser could not prepare these photos. Try selecting them again.');
+    }
   };
   const closePhotoComposer = () => { setResumePhotos(null); setComposerMosaic(null); setComposerFiles(null); setComposerTripId(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
 
   useEffect(() => {
     let current = true;
     setPendingPhotos(false);
+    setShowPhotoSources(false);
     closePhotoComposer();
     if (currentUserId && activeTripId) void loadPendingBlogPhotos(currentUserId,activeTripId).then(draft => {
       if (current) setPendingPhotos(Boolean(draft));
     });
-    return () => { current = false; };
+    return () => { current = false; browserMediaPicker.current?.abort(); };
   }, [currentUserId,activeTripId]);
 
   const recoverPhotos = async () => {
@@ -1155,12 +1173,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (readOnly || quickCapturing) return;
     setQuickCapturing(true);
     try {
-      if (Platform.OS !== 'web') {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          alertMessage('Camera access needed', 'Allow camera access in Settings to take a photo for this trip blog.');
-          return;
-        }
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        alertMessage('Camera access needed', 'Allow camera access in Settings to take a photo for this trip blog.');
+        return;
       }
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
@@ -1187,15 +1203,16 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         blob, mimeType, size: converted ? blob.size : (asset.fileSize ?? blob.size),
         name: name ?? 'photo', previewUri: uri ?? null, ...capture,
       };
-      // The native camera just took this photo. Web can return an existing file without EXIF.
-      const dayDate = photoCaptureDay(capture.capturedAt) ?? (Platform.OS !== 'web' ? localDateString() : null);
-      if (!dayDate) {
-        if (!capabilities.trip_blog_photo_composer) {
-          alertMessage('Choose a trip day', 'This photo has no capture date. Open a day in the blog and use + Photo/Video.');
-          return;
-        }
+      // A newly taken photo has today's local date if the camera omitted EXIF.
+      const dayDate = photoCaptureDay(capture.capturedAt) ?? localDateString();
+      if (capabilities.trip_blog_photo_composer && isOutsideTripDates(dayDate)) {
+        closePhotoComposer();
         setComposerTripId(activeTripId);
-        setComposerFiles([{ ...pickedFile, uploadKey: createIdempotencyKey('blog-photo') }]);
+        setComposerFiles([{
+          ...pickedFile,
+          capturedAt: capture.capturedAt ?? dayDate,
+          uploadKey: createIdempotencyKey('blog-photo'),
+        }]);
         return;
       }
 
@@ -1770,6 +1787,22 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         triggerStyle={themeStyle('blogHeaderButton', {}, theme)} triggerTextStyle={themeStyle('blogHeaderButtonText', {}, theme)} />
     ) : null;
   };
+  const photoPickerBusy = quickCapturing || pickingBrowserMedia || uploading;
+  const mastheadPhotoActions: DropdownAction[] = [];
+  if (capabilities.trip_blog_photo_composer) {
+    mastheadPhotoActions.push({
+      id: 'blog-photo-choose-existing', label: 'Choose existing photos', onSelect: () => void openPhotoComposer(),
+    });
+  }
+  if (Platform.OS !== 'web' || capabilities.trip_blog_photo_composer) {
+    mastheadPhotoActions.push({
+      id: 'blog-photo-take-new', label: 'Take a photo',
+      onSelect: Platform.OS === 'web'
+        ? () => void openPhotoComposer(null, [], activeTripId, null, { takeBrowserPhoto: true })
+        : () => void quickCapturePhoto(),
+    });
+  }
+  const canAddMastheadPhoto = !readOnly && !editMode && mastheadPhotoActions.length > 0;
   // Phase 0 of the visual redesign — the trip blog gets its own page shell (renderBoundedPage in
   // App.tsx) instead of the shared renderSharedPageScroll wrapper every other tab uses, so this is
   // the only ScrollView in the tree (the old nesting put a second ScrollView here inside that
@@ -1826,15 +1859,19 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             </View>
           )}
           <View testID="blog-masthead-actions" style={themeStyle('tabs_tripBlog_18', { compactMasthead: compactMasthead }, (theme ?? _styleTheme))}>
-            {!readOnly && !editMode ? (
+            {canAddMastheadPhoto ? (
               <TouchableOpacity
                 testID="blog-camera-capture"
+                accessibilityLabel="Add photo"
                 accessibilityRole="button"
-                disabled={quickCapturing || uploading}
-                onPress={quickCapturePhoto}
-                style={themeStyle('blogHeaderButton', { dimmed: quickCapturing || uploading }, theme)}
+                accessibilityState={{ expanded: showPhotoSources }}
+                disabled={photoPickerBusy}
+                onPress={() => setShowPhotoSources(current => !current)}
+                style={themeStyle('blogHeaderButton', { dimmed: photoPickerBusy }, theme)}
               >
-                <IconText style={themeStyle('blogHeaderButtonText', {}, theme)}>{quickCapturing ? 'Opening camera…' : '📷 Add photo'}</IconText>
+                <IconText style={themeStyle('blogHeaderButtonText', {}, theme)}>
+                  {pickingBrowserMedia ? 'Preparing photos…' : quickCapturing ? 'Opening camera…' : '📷 Add photo'}
+                </IconText>
               </TouchableOpacity>
             ) : null}
             {capabilities.trip_blog_keepsake_export ? (
@@ -1843,6 +1880,17 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             ) : renderBlogActions()}
           </View>
         </View>
+        {canAddMastheadPhoto && showPhotoSources ? (
+          <View style={[styles.row, themeStyle('tabs_tripBlog_47', {}, theme)]}>
+            {mastheadPhotoActions.map(action => (
+              <TouchableOpacity key={action.id} testID={action.id} accessibilityRole="button"
+                style={themeStyle('blogHeaderButton', {}, theme)}
+                onPress={() => { setShowPhotoSources(false); action.onSelect(); }}>
+                <Text style={themeStyle('blogHeaderButtonText', {}, theme)}>{action.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
         {ai.available ? <>
           <BlogAiDraftNotice ai={ai} />
           <BlogAiDraftDialogs ai={ai} lists={audienceLists} styles={styles} postingAll={postingAllAiDrafts} closePostAll={() => setPostingAllAiDrafts(false)} />

@@ -225,12 +225,14 @@ const DayMediaLightbox = ({
               ]}
             >
               <ScrollView scrollPolicy="dialog" style={themeStyle('components_DayMediaLightbox_13', { wideLayout: wideLayout }, (theme ?? _styleTheme))}>
+                <Text accessibilityRole="header" style={themeStyle('dayMediaCommentsHeading', { textColor }, theme)}>Comments</Text>
                 <BlogCommentThread
                   testID={`lightbox-comments-${expandedItem.assetId}`}
                   comments={getComments(expandedItem.assetId)}
                   targetKind="asset"
                   targetId={expandedItem.assetId}
                   audienceLabel={audienceLabel}
+                  commentSubmitLabel="Post comment"
                   currentUserId={currentUserId}
                   canModerate={canModerate}
                   canEngage={canEngage}

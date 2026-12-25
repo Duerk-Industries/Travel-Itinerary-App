@@ -191,6 +191,7 @@ export const readImageCaptureMetadata = async (blob: Blob, mimeType = blob?.type
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result as ArrayBuffer);
         reader.onerror = () => reject(reader.error);
+        reader.onabort = () => reject(new Error('Photo metadata read was canceled'));
         reader.readAsArrayBuffer(chunk);
       });
       return readImageCaptureMetadataFromBuffer(buffer);

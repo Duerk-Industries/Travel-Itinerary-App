@@ -283,13 +283,14 @@ type ThreadProps = Omit<CommonProps, 'onReply'> & {
   targetKind: BlogCommentTargetKind;
   targetId: string;
   audienceLabel?: string | null;
+  commentSubmitLabel?: string;
   onPostTopLevel: (body: string) => Promise<any>;
   onReply: (parentCommentId: string, body: string) => Promise<any>;
   onShowEarlierReplies?: (commentId: string) => Promise<void>;
 };
 
 const BlogCommentThread: React.FC<ThreadProps> = ({
-  comments, audienceLabel, onPostTopLevel, onReply, onShowEarlierReplies,
+  comments, audienceLabel, commentSubmitLabel, onPostTopLevel, onReply, onShowEarlierReplies,
   currentUserId, canModerate, canEngage, onEdit, onDelete, onReport, onBlock, onHide, onUnhide, onError,
   textColor, mutedColor, borderColor, backgroundColor, styles, theme: _providedTheme, testID,
 }) => {
@@ -350,6 +351,7 @@ const BlogCommentThread: React.FC<ThreadProps> = ({
           <BlogCommentComposer
             testID={testID ? `${testID}-composer` : undefined}
             placeholder="Write a comment…"
+            submitLabel={commentSubmitLabel}
             audienceLabel={audienceLabel}
             onSubmit={async (body) => {
               try {

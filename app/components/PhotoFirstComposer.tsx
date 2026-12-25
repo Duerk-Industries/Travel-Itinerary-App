@@ -185,12 +185,14 @@ const PhotoFirstComposer: React.FC<Props> = ({
 
   // Free the web blob: URLs created for thumbnails once this batch is done with.
   useEffect(() => {
-    if (visible) return;
-    for (const file of clientFiles) {
-      if (typeof file.previewUri === 'string' && file.previewUri.startsWith('blob:') && typeof URL !== 'undefined' && URL.revokeObjectURL) {
-        URL.revokeObjectURL(file.previewUri);
+    if (!visible) return;
+    return () => {
+      for (const file of clientFiles) {
+        if (typeof file.previewUri === 'string' && file.previewUri.startsWith('blob:') && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+          URL.revokeObjectURL(file.previewUri);
+        }
       }
-    }
+    };
   }, [visible, clientFiles]);
 
   const included = clientFiles.filter((f) => !removed.has(f.clientId));

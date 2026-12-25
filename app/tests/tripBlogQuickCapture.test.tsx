@@ -7,7 +7,7 @@
 import React from 'react';
 import { chooseBlogAction } from './blogActions';
 import { Platform } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as ImagePicker from 'expo-image-picker';
 import TripBlogTab from '../tabs/tripBlog';
 
@@ -34,6 +34,7 @@ describe('TripBlogTab quick photo capture', () => {
   afterEach(() => {
     Platform.OS = originalOS;
     jest.clearAllMocks();
+    jest.restoreAllMocks();
   });
 
   const renderTab = (props: Partial<Parameters<typeof TripBlogTab>[0]> = {}) => render(
@@ -62,6 +63,7 @@ describe('TripBlogTab quick photo capture', () => {
   });
 
   it('shows the camera quick-capture button outside edit mode, and hides it in edit mode', async () => {
+    Platform.OS = 'ios';
     (global as any).fetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
@@ -73,6 +75,77 @@ describe('TripBlogTab quick photo capture', () => {
 
     await chooseBlogAction({ findByTestId });
     await waitFor(() => expect(queryByTestId('blog-camera-capture')).not.toBeOnTheScreen());
+  });
+
+  it('receives multiple browser files from Add photo and lets the traveler place and upload them', async () => {
+    Platform.OS = 'web';
+    const alert = jest.spyOn(window, 'alert').mockImplementation(() => undefined);
+    const startDay = blogBody.days[0].localDate;
+    const fetcher = jest.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/blog/capabilities')) return jsonResponse({ enabled: true, features: { trip_blog_photo_composer: true } });
+      if (url.endsWith('/blog/media/group')) return jsonResponse({ buckets: [], unassigned: ['f0', 'f1'], dayDates: [startDay] });
+      if (url.endsWith('/blog-storage')) return jsonResponse({ availableBytes: 1024, entitlementActive: true });
+      if (url.endsWith('/upload-init')) {
+        const payload = JSON.parse(String(options?.body));
+        expect(payload).toMatchObject({ dayDate: startDay, mimeType: 'image/jpeg' });
+        return jsonResponse({ asset: { id: 'photo-1', mediaKind: 'photo' } }, 201);
+      }
+      if (url.endsWith('/complete')) return jsonResponse({ id: 'photo-1', mediaKind: 'photo', state: 'ready' });
+      if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
+      return jsonResponse(blogBody);
+    });
+    global.fetch = fetcher;
+    const view = renderTab();
+    const chooseSource = async (source: 'take-new' | 'choose-existing') => {
+      fireEvent.press(await view.findByTestId('blog-camera-capture'));
+      fireEvent.press(await view.findByTestId(`blog-photo-${source}`));
+    };
+    await chooseSource('take-new');
+    const firstPicker = document.querySelector('input[type=file]');
+    expect(firstPicker?.getAttribute('capture')).toBe('environment');
+    expect(firstPicker?.getAttribute('accept')).toBe('image/*');
+    await act(async () => { firstPicker?.dispatchEvent(new Event('cancel')); });
+    expect(firstPicker?.isConnected).toBe(false);
+
+    await chooseSource('choose-existing');
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+    expect(input.multiple).toBe(true);
+    expect(input.hasAttribute('capture')).toBe(false);
+    Object.defineProperty(input, 'files', { value: [
+      new File(['photo1'], 'phone1.jpg', { type: 'application/octet-stream' }),
+      new File(['photo2'], 'phone2.jpg', { type: 'image/jpeg' }),
+    ] });
+    await act(async () => { input.dispatchEvent(new Event('change')); });
+    expect(input.isConnected).toBe(false);
+    expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
+    expect(ImagePicker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+    const day1 = await view.findByTestId(`photo-composer-file-f0-day-${startDay}`);
+    fireEvent.press(day1);
+    fireEvent.press(view.getByTestId(`photo-composer-file-f1-day-${startDay}`));
+    fireEvent.press(view.getByTestId('photo-composer-commit'));
+    await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/complete'))).toHaveLength(2));
+    await waitFor(() => expect(alert).toHaveBeenCalledWith(expect.stringContaining('2 added')));
+  });
+
+  it('opens the native photo library from the blog without entering edit mode', async () => {
+    Platform.OS = 'ios';
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValueOnce({ granted: true });
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValueOnce({ canceled: true, assets: null });
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/blog/capabilities')) return jsonResponse({ enabled: true, features: { trip_blog_photo_composer: true } });
+      if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
+      return jsonResponse(blogBody);
+    });
+
+    const view = renderTab();
+    fireEvent.press(await view.findByTestId('blog-camera-capture'));
+    fireEvent.press(await view.findByTestId('blog-photo-choose-existing'));
+    await waitFor(() => expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ allowsMultipleSelection: true }),
+    ));
+    expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
   });
 
   it('never shows the camera quick-capture button in a read-only view', async () => {
@@ -115,6 +188,7 @@ describe('TripBlogTab quick photo capture', () => {
 
     const { findByTestId, queryByTestId } = renderTab();
     fireEvent.press(await findByTestId('blog-camera-capture'));
+    fireEvent.press(await findByTestId('blog-photo-take-new'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/blog/media/upload-init'),
@@ -136,19 +210,4 @@ describe('TripBlogTab quick photo capture', () => {
     await waitFor(() => expect(queryByTestId('blog-media-metadata-editor')).not.toBeOnTheScreen());
   });
 
-  it('skips the permission/camera call on web (expo-image-picker handles permission itself there)', async () => {
-    Platform.OS = 'web';
-    (ImagePicker.launchCameraAsync as jest.Mock).mockResolvedValueOnce({ canceled: true, assets: null });
-    (global as any).fetch = jest.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
-      return jsonResponse(blogBody);
-    });
-
-    const { findByTestId } = renderTab();
-    fireEvent.press(await findByTestId('blog-camera-capture'));
-
-    await waitFor(() => expect(ImagePicker.launchCameraAsync).toHaveBeenCalled());
-    expect(ImagePicker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
-  });
 });

@@ -55,6 +55,11 @@ describe('trip blog media accessibility', () => {
     expect(readiness.body).toMatchObject({ isPublic: true, reminders: ['PHOTO_ALT_TEXT_MISSING'] });
 
     await request(app).patch(`/api/trips/${tripId}/blog/media/${assetId}/metadata`).set('Authorization', `Bearer ${token}`)
+      .send({ caption: 'Two backpacks beside a calm lake' }).expect(200);
+    const captioned = await request(app).get(`/api/trips/${tripId}/blog/publication/readiness`).set('Authorization', `Bearer ${token}`).expect(200);
+    expect(captioned.body).toMatchObject({ isPublic: true, altTextIssueCount: 0, reminders: [] });
+
+    await request(app).patch(`/api/trips/${tripId}/blog/media/${assetId}/metadata`).set('Authorization', `Bearer ${token}`)
       .send({ caption: '', altText: '', isDecorative: true }).expect(200);
     const afterFix = await request(app).post(`/api/trips/${tripId}/blog/publication/request`).set('Authorization', `Bearer ${token}`);
     expect(afterFix.status).not.toBe(422);

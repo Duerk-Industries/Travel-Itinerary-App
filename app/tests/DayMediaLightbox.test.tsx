@@ -14,6 +14,16 @@ const ITEMS = [
 ];
 
 describe('DayMediaLightbox', () => {
+  it('labels the comment thread and its post action separately from the photo caption', () => {
+    const { getByRole, getByTestId } = render(
+      <DayMediaLightbox visible items={ITEMS} initialAssetId="a1" onClose={() => {}} styles={{}}
+        canEngage getComments={() => []} onPostComment={jest.fn()} />
+    );
+    expect(getByRole('header', { name: 'Comments' })).toBeTruthy();
+    expect(getByTestId('lightbox-comment-rail')).toBeTruthy();
+    expect(getByTestId('lightbox-comments-a1-composer-submit').props.accessibilityLabel).toBe('Post comment');
+  });
+
   it('uses the active theme text color for the Close button', () => {
     const { getByText } = render(
       <DayMediaLightbox

@@ -30,7 +30,7 @@ describe('BlogPublicationChecklist', () => {
   afterEach(() => { (global as any).fetch = undefined; });
 
   it('loads readiness for the trip and shows one line per requirement', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ...ready, tripStarted: false, ready: false }) });
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ ...ready, tripStarted: false, altTextIssueCount: 3, ready: false }) });
     (global as any).fetch = fetchMock;
     const { findByTestId, getByTestId } = render(
       <BlogPublicationChecklist tripId="trip-1" backendUrl="http://api" headers={{ Authorization: 'Bearer t' }} styles={{}} />
@@ -38,7 +38,7 @@ describe('BlogPublicationChecklist', () => {
     await findByTestId('blog-publication-checklist');
     expect(fetchMock).toHaveBeenCalledWith('http://api/api/trips/trip-1/blog/publication/readiness', { headers: { Authorization: 'Bearer t' } });
     expect(getByTestId('blog-publication-check-start').props.accessibilityLabel).toMatch(/^To do:/);
-    expect(getByTestId('blog-publication-alt-reminder').props.children.join('')).toContain('Optional:');
+    expect(getByTestId('blog-publication-alt-reminder').props.children).toBe('Captions can help describe 3 public photos.');
   });
 
   it('renders nothing when the endpoint is unavailable', async () => {

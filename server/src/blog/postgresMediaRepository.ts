@@ -106,6 +106,7 @@ export const listPublicationAccessibilityIssues = async (userId: string, tripId:
       WHERE a.trip_id = $1 AND a.state = 'ready' AND a.media_kind_key = 'photo'
         AND i.deleted_at IS NULL AND i.audience = 'public'
         AND COALESCE(a.is_decorative, FALSE) = FALSE AND NULLIF(TRIM(COALESCE(a.alt_text, '')), '') IS NULL
+        AND NULLIF(TRIM(COALESCE(a.caption, '')), '') IS NULL
       ORDER BY d.local_date, a.id`,
     [tripId]
   );

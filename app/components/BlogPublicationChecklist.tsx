@@ -91,9 +91,13 @@ const BlogPublicationChecklist: React.FC<Props> = ({ tripId, backendUrl, headers
           {line.ok ? '☑' : '☐'} {line.text}
         </IconText>
       ))}
-      <Text testID="blog-publication-alt-reminder" style={styles.helperText}>
-        Optional: {readiness.altTextIssueCount ? `${readiness.altTextIssueCount} public photos need alt text or a decorative mark.` : 'Add alt text to help everyone enjoy your photos.'}
-      </Text>
+      {readiness.altTextIssueCount > 0 ? (
+        <Text testID="blog-publication-alt-reminder" style={styles.helperText}>
+          {readiness.altTextIssueCount === 1
+            ? 'A caption can help describe one public photo.'
+            : `Captions can help describe ${readiness.altTextIssueCount} public photos.`}
+        </Text>
+      ) : null}
       <View style={styles.row}>
         <TouchableOpacity testID={readiness.selfOptedOut ? 'blog-allow-public' : 'blog-make-private'} accessibilityRole="button"
           style={styles.button} disabled={busy} onPress={() => changePrivacy({ optOut: !readiness.selfOptedOut })}>

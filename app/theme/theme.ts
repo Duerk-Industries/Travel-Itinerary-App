@@ -2098,25 +2098,13 @@ const styleFactories = {
   // components/BlogMediaMetadataEditor.tsx
   components_BlogMediaMetadataEditor_4: (_theme: AppTheme, { textColor, borderColor }: ThemeStyleValues): any => ({ color: textColor, borderWidth: 1, borderColor, borderRadius: 6, padding: 8, marginTop: 8 }),
   // components/BlogMediaMetadataEditor.tsx
-  components_BlogMediaMetadataEditor_5: (_theme: AppTheme, { textColor, isDecorative, borderColor }: ThemeStyleValues): any => ({ color: textColor, opacity: isDecorative ? 0.55 : 1, borderWidth: 1, borderColor, borderRadius: 6, padding: 8, marginTop: 8, lineHeight: 20 }),
-  // components/BlogMediaMetadataEditor.tsx
-  components_BlogMediaMetadataEditor_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', marginTop: 8 }),
-  // components/BlogMediaMetadataEditor.tsx
-  components_BlogMediaMetadataEditor_7: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, marginRight: 6 }),
-  // components/BlogMediaMetadataEditor.tsx
-  components_BlogMediaMetadataEditor_8: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor }),
-  // components/BlogMediaMetadataEditor.tsx
   components_BlogMediaMetadataEditor_9: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }),
-  // components/BlogMediaMetadataEditor.tsx
-  components_BlogMediaMetadataEditor_10: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ opacity: 0.5 }),
   // components/BlogMediaMetadataEditor.tsx
   components_BlogMediaMetadataEditor_11: (_theme: AppTheme, { accentColor }: ThemeStyleValues): any => ({ backgroundColor: accentColor }),
   // components/BlogMediaMetadataEditor.tsx
   components_BlogMediaMetadataEditor_12: (_theme: AppTheme, { recordingState, accentColor }: ThemeStyleValues): any => ({ backgroundColor: recordingState === 'recording' ? _theme.colors.dangerAction : accentColor }),
   // components/BlogMediaMetadataEditor.tsx
   components_BlogMediaMetadataEditor_13: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 12, marginTop: 6 }),
-  // components/BlogMediaMetadataEditor.tsx
-  components_BlogMediaMetadataEditor_14: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 12, marginTop: 6 }),
   // components/BlogMediaMetadataEditor.tsx
   components_BlogMediaMetadataEditor_15: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.text),
   // components/BlogMediaMetadataEditor.tsx
@@ -2786,6 +2774,8 @@ const styleFactories = {
   components_DayMediaLightbox_12: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ borderTopWidth: 1 }),
   // components/DayMediaLightbox.tsx
   components_DayMediaLightbox_13: (_theme: AppTheme, { wideLayout }: ThemeStyleValues): any => ({ maxHeight: wideLayout ? 420 : 260 }),
+
+  dayMediaCommentsHeading: (theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor ?? theme.colors.text, fontWeight: '700', marginBottom: 8 }),
   // components/DayMediaLightbox.tsx
   components_DayMediaLightbox_14: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ maxHeight: 480 }),
   // components/DayMediaLightbox.tsx

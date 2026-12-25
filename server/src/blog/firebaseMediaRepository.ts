@@ -128,7 +128,8 @@ export const listPublicationAccessibilityIssues = async (userId: string, tripId:
   const publicItems = new Set(itemSnap.docs.filter((doc) => { const data = doc.data() as any; return data.deletedAt == null && (data.audience ?? 'public') === 'public'; }).map((doc) => doc.id));
   return mediaSnap.docs.filter((doc) => {
     const data = doc.data() as any;
-    return data.state === 'ready' && data.mediaKind === 'photo' && publicItems.has(String(data.blogItemId)) && !data.isDecorative && !String(data.altText ?? '').trim();
+    return data.state === 'ready' && data.mediaKind === 'photo' && publicItems.has(String(data.blogItemId))
+      && !data.isDecorative && !String(data.altText ?? '').trim() && !String(data.caption ?? '').trim();
   }).map((doc) => ({ assetId: doc.id, dayDate: String((doc.data() as any).dayDate) })).sort((a, b) => a.dayDate.localeCompare(b.dayDate) || a.assetId.localeCompare(b.assetId));
 };
 
