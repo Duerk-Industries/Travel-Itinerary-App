@@ -3589,7 +3589,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   // A bounded page scrolls inside itself, so the room for the floating chat buttons goes at the end of its own
   // scroll area (through the context) rather than as empty space under the page.
   const renderBoundedPage = (content: React.ReactNode) => (
-    <View style={styles.pageViewport}>
+    <View style={[styles.pageViewport, Platform.OS === 'web' && !isPhoneLayout && userToken && activeTripId ? styles.pageViewportFabGutter : null]}>
       <View style={[styles.pageViewportInner, iosSafariContentInsetStyle]}>
         <PageScrollClearanceContext.Provider value={showBottomTabs && activeTripId ? PAGE_FAB_CLEARANCE : 0}>{content}</PageScrollClearanceContext.Provider>
       </View>
