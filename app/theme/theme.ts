@@ -2352,6 +2352,8 @@ const styleFactories = {
 })),
   components_ChatButton_2: (_theme: AppTheme, { floatingInset }: ThemeStyleValues): any => ({ bottom: 24 + floatingInset }),
   components_ChatButton_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.onCta),
+  // Clear of a bounded page's scrollbar (16px page padding + up to 17px scrollbar + a gap) in a narrow mouse window.
+  components_ChatButton_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ right: 40 }),
   // components/ChatPanel.tsx
   components_ChatPanel_1: (_theme: AppTheme, { theme }: ThemeStyleValues): any => ({ backgroundColor: theme?.colors.textMuted ?? _theme.colors.surfaceMuted }),
   // components/ChatPanel.tsx
@@ -8135,6 +8137,13 @@ export const buildStyles = (theme: AppTheme) => StyleSheet.create(solidBackgroun
   // (their 56px height plus the 24px gap above the bottom bar).
   pageViewportInnerFabClearance: ({
     paddingBottom: 80,
+  }),
+  // On a wider web layout a bounded page scrolls inside itself, so its scrollbar sits just inside the page padding,
+  // right under the floating chat button (right: 20, 56px wide). Keep the page clear of both floating buttons
+  // (20 + 56 + an 8px gap on each side) so the scrollbar is never covered. No change once the window is wide enough
+  // for the 1200px page to leave that room anyway.
+  pageViewportFabGutter: ({
+    paddingHorizontal: 84,
   }),
   card: ({
     width: '100%',
