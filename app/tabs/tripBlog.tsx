@@ -165,6 +165,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [publication, setPublication] = useState(null);
   const [showPublicPreview, setShowPublicPreview] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  // load() hands the cache a callback for cached and background copies of the blog, and the cache keeps calling it long
+  // after that load finished. Those late calls must judge against the blog as it is now (days paged in, edit mode),
+  // not as it was when the callback was made, or a stale first page replaces everything paged in since.
+  const blogRef = useRef(blog); blogRef.current = blog;
+  const editModeRef = useRef(editMode); editModeRef.current = editMode;
   const [settingCoverForDay, setSettingCoverForDay] = useState(null);
   const [lightboxDay, setLightboxDay] = useState(null);
   const [lightboxAsset, setLightboxAsset] = useState(null);
@@ -452,14 +457,16 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       // On a refresh (no cursor — e.g. after any mutation), re-request every day the user has
       // already paged in, so a small edit doesn't collapse the list back to the first page and
       // lose their scroll context. Cursor-paged "Load more" keeps using the page size.
-      const loadedCount = blog?.days?.length ?? 0;
+      const loadedCount = blogRef.current?.days?.length ?? 0;
       const effectiveLimit = nextCursor ? limit : Math.max(limit, loadedCount);
       const params = new URLSearchParams({ limit: String(effectiveLimit) });
       if (nextCursor) params.set('cursor', nextCursor);
       const reactionEpochAtRequest = engagement.getMutationEpoch();
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?${params.toString()}`, { headers, isCurrent, onUnavailable: () => { if (isCurrent()) setBlog(null); },
         onCached: data => {
-          if (!isCurrent() || nextCursor || editMode || !Array.isArray(data?.days)) return;
+          if (!isCurrent() || nextCursor || editModeRef.current || !Array.isArray(data?.days)) return;
+          // Never trade days already on screen for a shorter cached page ("Load more days" then a save).
+          if (data.days.length < (blogRef.current?.days?.length ?? 0)) return;
           setBlog(data); engagement.seedFromBlog(data, reactionEpochAtRequest);
           const last = data.days[data.days.length - 1];
           setCursor(data.days.length >= effectiveLimit && last ? last.localDate : null);
