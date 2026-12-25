@@ -3,7 +3,9 @@ import { randomUUID } from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
-import { ensureUserInTrip } from '../db.firebase';
+import { ensureUserInTrip, getTripById } from '../db.firebase';
+import { getBlogDayByDate } from './firebaseBlogDayData';
+import { photoCaptureDay } from './photoCaptureDay';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
@@ -208,7 +210,25 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   }
   const assetId = randomUUID();
   const blogItemId = input.galleryItemId ?? randomUUID();
-  const dayDate = input.tripCover ? '' : galleryDayDate ?? input.dayDate;
+  let dayDate = input.tripCover ? '' : galleryDayDate ?? input.dayDate;
+  if (input.mediaKind === 'photo' && !input.tripCover) {
+    const captureDay = photoCaptureDay(input.capturedAt);
+    const isTripDay = async (date: string): Promise<boolean> => {
+      if (photoCaptureDay(date) !== date) return false;
+      if (await getBlogDayByDate(input.tripId, date)) return true;
+      // A direct upload can arrive before the first blog read has created the day rows.
+      const trip = await getTripById(input.tripId);
+      const start = String(trip?.startDate ?? '').slice(0, 10);
+      const end = String(trip?.endDate ?? '').slice(0, 10);
+      return !!start && !!end && date >= start && date <= end;
+    };
+    if (captureDay && captureDay !== dayDate && await isTripDay(captureDay)) {
+      if (galleryDayDate) throw new Error('The mosaic must be on the day the photo was taken');
+      dayDate = captureDay;
+    } else if (!galleryDayDate && !(await isTripDay(dayDate))) {
+      throw new Error('The selected day is outside the trip range');
+    }
+  }
   const objectKey = `trip-blog/${userId}/${assetId}/source`;
   const audioUploadUrl = input.mediaKind === 'audio' ? await createBlogUploadUrl(objectKey, input.mimeType.toLowerCase()) : null;
   if (input.mediaKind === 'audio' && !audioUploadUrl) throw new Error('VOICE_STORAGE_UNAVAILABLE');

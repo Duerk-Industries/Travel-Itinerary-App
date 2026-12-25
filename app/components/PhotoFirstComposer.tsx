@@ -21,6 +21,7 @@ import { ActivityIndicator, Image, Text, TouchableOpacity, View } from 'react-na
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 import Modal from './KeyboardAwareModal';
 import { createBlogMosaic, uploadBlogFiles, type PickedMediaFile } from '../utils/blogUpload';
+import { photoCaptureDay } from '../utils/exifCapture';
 import { createIdempotencyKey } from '../utils/idempotencyKey';
 import type { MosaicChoice } from '../utils/blogJournalDraft';
 import AutoGrowTextInput from './AutoGrowTextInput';
@@ -48,8 +49,7 @@ type Props = {
   files: PickedMediaFile[];
   dayDates: string[];
   context: Ctx;
-  // When the composer is opened from a specific day's "+ Photo/Video" button, photos the server
-  // can't place by capture date default to that day instead of blocking commit.
+  // Videos without capture metadata can default to the day the composer was opened from.
   defaultDayDate?: string;
   defaultTags?: string[];
   /** The author's audience lists. Omitted while choosing an audience is switched off. */
@@ -87,6 +87,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
 
   const [phase, setPhase] = useState<'idle' | 'grouping' | 'ready' | 'error' | 'committing'>('idle');
   const [assignment, setAssignment] = useState<Record<string, string | null>>({});
+  const [captureDays, setCaptureDays] = useState<Record<string, string>>({});
   const [outOfRange, setOutOfRange] = useState<Record<string, string>>({}); // clientId -> capturedAt
   const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [headroom, setHeadroom] = useState<{ availableBytes: number; entitlementActive: boolean } | null>(null);
@@ -111,8 +112,22 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setHeadroom(null);
     setOutOfRange({});
     setAllDayDates([]);
+    setCaptureDays({});
     if (resume || offline) {
-      setAssignment(Object.fromEntries(clientFiles.map((file,index) => [file.clientId,resume?.days[index] ?? defaultDayDate ?? null])));
+      const knownDays = new Set(dayDates);
+      const knownCaptureDays: Record<string, string> = {};
+      const next = clientFiles.map((file, index) => {
+        if (resume) return [file.clientId, resume.days[index] ?? null];
+        const day = photoCaptureDay(file.capturedAt);
+        if (day && knownDays.has(day)) {
+          knownCaptureDays[file.clientId] = day;
+          return [file.clientId, !existingMosaic || existingMosaic.dayDate === day ? day : null];
+        }
+        const videoDay = file.mimeType?.startsWith('video/') && defaultDayDate && knownDays.has(defaultDayDate) ? defaultDayDate : null;
+        return [file.clientId, existingMosaic?.dayDate ?? videoDay];
+      });
+      setCaptureDays(knownCaptureDays);
+      setAssignment(Object.fromEntries(next));
       setPhase('ready');
       return;
     }
@@ -136,17 +151,25 @@ const PhotoFirstComposer: React.FC<Props> = ({
         }
         const grouped = await groupRes.json();
         if (Array.isArray(grouped.dayDates) && grouped.dayDates.length) setAllDayDates(grouped.dayDates);
-        const next: Record<string, string | null> = {};
+        const matchedDays: Record<string, string> = {};
         for (const bucket of grouped.buckets ?? []) {
-          for (const clientId of bucket.clientIds) next[clientId] = bucket.dayDate;
+          for (const clientId of bucket.clientIds) matchedDays[clientId] = bucket.dayDate;
         }
-        const fallbackDay = typeof defaultDayDate === 'string' ? defaultDayDate : null;
-        for (const clientId of grouped.unassigned ?? []) next[clientId] = fallbackDay;
         const oor: Record<string, string> = {};
-        for (const item of grouped.outOfRange ?? []) { next[item.clientId] = fallbackDay; oor[item.clientId] = item.capturedAt; }
-        // The mosaic decides the day, whenever the photos were taken.
-        setAssignment(existingMosaic ? Object.fromEntries(clientFiles.map((file) => [file.clientId, existingMosaic.dayDate])) : next);
-        setOutOfRange(existingMosaic ? {} : oor);
+        for (const item of grouped.outOfRange ?? []) oor[item.clientId] = item.capturedAt;
+        const validDays = grouped.dayDates ?? dayDates;
+        setCaptureDays(matchedDays);
+        setAssignment(Object.fromEntries(clientFiles.map((file) => {
+          const takenDay = matchedDays[file.clientId];
+          const fallbackDay = file.mimeType?.startsWith('video/') && defaultDayDate && validDays.includes(defaultDayDate)
+            ? defaultDayDate : null;
+          if (existingMosaic) {
+            const fits = !takenDay || takenDay === existingMosaic.dayDate;
+            return [file.clientId, fits && !oor[file.clientId] ? existingMosaic.dayDate : null];
+          }
+          return [file.clientId, takenDay ?? fallbackDay];
+        })));
+        setOutOfRange(oor);
 
         if (storageRes.ok) {
           const s = await storageRes.json();
@@ -158,7 +181,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
       }
     })();
     return () => { cancelled = true; };
-  }, [visible, context.backendUrl, context.tripId, clientFiles, defaultDayDate, resume]);
+  }, [visible, context.backendUrl, context.tripId, clientFiles, defaultDayDate, existingMosaic?.dayDate, resume]);
 
   // Free the web blob: URLs created for thumbnails once this batch is done with.
   useEffect(() => {
@@ -273,6 +296,8 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const fileRow = (file: any) => {
     const oor = outOfRange[file.clientId];
     const isVideo = /^video\//i.test(String(file.mimeType || ''));
+    const capturedDay = captureDays[file.clientId];
+    const mosaicMismatch = existingMosaic && capturedDay && capturedDay !== existingMosaic.dayDate;
     return (
       <View key={file.clientId} testID={`${testID}-file-${file.clientId}`} style={themeStyle('components_PhotoFirstComposer_4', { borderColor: borderColor }, (theme ?? _styleTheme))}>
         <View style={themeStyle('components_PhotoFirstComposer_5', {  }, (theme ?? _styleTheme))}>
@@ -287,16 +312,22 @@ const PhotoFirstComposer: React.FC<Props> = ({
             <IconText style={themeStyle('components_PhotoFirstComposer_12', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>✕</IconText>
           </TouchableOpacity>
         </View>
-        {oor ? (
+        {mosaicMismatch ? (
           <Text style={themeStyle('components_PhotoFirstComposer_13', { theme: theme }, (theme ?? _styleTheme))}>
-            Taken {formatDateLong(oor)} — outside this trip's dates. Pick a day or remove it.
+            Taken {formatDateLong(capturedDay)}. Remove this photo to add it to that day’s blog entry.
+          </Text>
+        ) : oor ? (
+          <Text style={themeStyle('components_PhotoFirstComposer_13', { theme: theme }, (theme ?? _styleTheme))}>
+            {existingMosaic
+              ? `Taken ${formatDateLong(photoCaptureDay(oor) ?? oor)} outside this trip’s dates. Remove this photo to continue.`
+              : `Taken ${formatDateLong(photoCaptureDay(oor) ?? oor)} outside this trip’s dates. Pick a day or remove it.`}
           </Text>
         ) : file.capturedAt ? (
-          <Text style={themeStyle('components_PhotoFirstComposer_14', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Taken {formatDateLong(file.capturedAt)}</Text>
-        ) : (
-          <Text style={themeStyle('components_PhotoFirstComposer_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No capture date — choose a day.</Text>
-        )}
-        {!attempted && !existingMosaic ? dayChips(file.clientId) : null}
+          <Text style={themeStyle('components_PhotoFirstComposer_14', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Taken {formatDateLong(photoCaptureDay(file.capturedAt) ?? file.capturedAt)}</Text>
+        ) : !existingMosaic ? (
+          <Text style={themeStyle('components_PhotoFirstComposer_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No capture date. Choose a day.</Text>
+        ) : null}
+        {!attempted && !existingMosaic && (!capturedDay || isVideo) ? dayChips(file.clientId) : null}
         </View>
       </View>
     );

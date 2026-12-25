@@ -18,17 +18,14 @@ import DialogShell from './DialogShell';
 import DateField from './DateField';
 import BlogAudiencePicker from './BlogAudiencePicker';
 import { PRIVATE_BLOG_AUDIENCE } from '../tabs/audienceLists';
-import { useShareIntent, planShareUpload, normalizeShareIntentFiles } from '../utils/incomingShare';
-import { uploadOneBlogFile, uploadBlogFiles, createDayTextItem, isVideoMimeType } from '../utils/blogUpload';
+import { useShareIntent, planShareUpload, normalizeShareIntentFiles, findTripForSharedPhotos, type ShareIntentFileLike, type SharePhotoTrip } from '../utils/incomingShare';
+import { uploadOneBlogFile, uploadBlogFiles, createDayTextItem, isVideoMimeType, type PickedMediaFile } from '../utils/blogUpload';
+import { localTodayDateOnly } from '../utils/dateOnly';
+import { photoCaptureDay } from '../utils/exifCapture';
 
-const todayDate = () => new Date().toISOString().slice(0, 10);
-const isValidDayDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
-
-// Clamp a default day into the trip's known range when one is available, rather than defaulting
-// to "today" for a trip that isn't happening today (e.g. sharing photos from a past or future
-// trip's planning). Falls back to today when the trip has no known dates.
-const defaultDayDateFor = (trip) => {
-  const today = todayDate();
+// Open the picker within the trip's dates while leaving the date unselected.
+const pickerDayFor = (trip: {startDate?: string | null; endDate?: string | null} | null) => {
+  const today = localTodayDateOnly();
   if (!trip?.startDate || !trip?.endDate) return today;
   if (today < trip.startDate) return trip.startDate;
   if (today > trip.endDate) return trip.endDate;
@@ -38,7 +35,7 @@ const defaultDayDateFor = (trip) => {
 type IncomingShareModalProps = {
   backendUrl: string;
   headers: Record<string, string>;
-  trips?: Array<{ id: string; name: string; startDate?: string | null; endDate?: string | null }>;
+  trips?: SharePhotoTrip[];
   activeTripId?: string | null;
   styles?: any;
   theme?: any;
@@ -49,8 +46,9 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
-  const [selectedTripId, setSelectedTripId] = useState(activeTripId ?? null);
-  const [dayDate, setDayDate] = useState(todayDate());
+  const [chosenTripId, setChosenTripId] = useState<string | null>(null);
+  const [preparedShare, setPreparedShare] = useState<{ files: ShareIntentFileLike[]; items: PickedMediaFile[] } | null>(null);
+  const [dayDate, setDayDate] = useState('');
   const [message, setMessage] = useState('');
   const [audience, setAudience] = useState(PRIVATE_BLOG_AUDIENCE);
   const [submitting, setSubmitting] = useState(false);
@@ -67,18 +65,34 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
 
   useEffect(() => {
     if (!hasShareIntent) return;
-    const fallbackTripId = activeTripId ?? trips[0]?.id ?? null;
-    setSelectedTripId(fallbackTripId);
-    const trip = trips.find((candidate) => candidate.id === fallbackTripId);
-    setDayDate(defaultDayDateFor(trip));
+    setChosenTripId(null);
+    setDayDate('');
     setMessage(shareIntent?.text ?? '');
     setAudience(PRIVATE_BLOG_AUDIENCE);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasShareIntent]);
 
+  const sharedFiles = shareIntent?.files;
+  const openTripId = trips.some(trip => trip.id === activeTripId) ? activeTripId : null;
+  const shouldMatchTrip = hasShareIntent && !openTripId && sharedFiles?.some(file => file.mimeType?.startsWith('image/')
+    || (!file.mimeType && /\.(jpe?g|png|hei[cf])$/i.test(file.fileName ?? '')));
+  useEffect(() => {
+    if (!shouldMatchTrip || !sharedFiles) {
+      setPreparedShare(null);
+      return;
+    }
+    let current = true;
+    void normalizeShareIntentFiles(sharedFiles).then(items => {
+      if (current) setPreparedShare({ files: sharedFiles, items });
+    });
+    return () => { current = false; };
+  }, [sharedFiles, shouldMatchTrip]);
+
   if (!hasShareIntent) return null;
 
-  const files = shareIntent?.files ?? [];
+  const files = sharedFiles ?? [];
+  const preparedFiles = preparedShare?.files === sharedFiles ? preparedShare?.items : undefined;
+  const selectedTripId = chosenTripId ?? openTripId ?? (preparedFiles ? findTripForSharedPhotos(trips, preparedFiles) : null);
   const selectedTrip = trips.find((candidate) => candidate.id === selectedTripId) ?? null;
 
   const close = () => {
@@ -105,7 +119,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
   };
 
   const submit = async () => {
-    if (!selectedTripId || !isValidDayDate(dayDate) || submitting) return;
+    if (!selectedTripId || submitting) return;
     setSubmitting(true);
     try {
       const context = { backendUrl, headers, tripId: selectedTripId };
@@ -116,32 +130,60 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
         body: JSON.stringify({ platform }),
       });
       if (!handoff.ok) throw new Error((await handoff.json().catch(() => ({}))).error || 'Quick capture is not available');
-      const normalized = await normalizeShareIntentFiles(files);
+      const normalized = preparedFiles ?? await normalizeShareIntentFiles(files);
       if (!normalized.length) {
         Alert.alert('Send to WanderBunnies', 'Unable to read the shared photo or video. Please try sharing again.');
         return;
       }
+      const byDay = new Map<string, PickedMediaFile[]>();
+      const onTrip = (date: string) => (!selectedTrip?.startDate || date >= selectedTrip.startDate)
+        && (!selectedTrip?.endDate || date <= selectedTrip.endDate);
+      for (const file of normalized) {
+        const captured = photoCaptureDay(file.capturedAt);
+        const fallback = photoCaptureDay(dayDate) ?? (isVideoMimeType(file.mimeType) ? pickerDayFor(selectedTrip) : null);
+        const target = captured && onTrip(captured) ? captured : fallback;
+        if (!target || !onTrip(target)) {
+          Alert.alert('Choose a trip day', 'Choose a day for items without a capture date in this trip.');
+          return;
+        }
+        const group = byDay.get(target) ?? [];
+        group.push(file);
+        byDay.set(target, group);
+      }
+
       const plan = planShareUpload(normalized.length, message);
       let succeeded = 0;
       let failed = 0;
       let entitlementSkipped = 0;
       let quotaBlocked = false;
 
-      if (normalized.length === 1) {
-        const result = await uploadOneBlogFile(context, dayDate, normalized[0], plan.captionForSingleItem, undefined, false, audience);
-        if (result.outcome === 'ok') succeeded = 1;
-        else if (result.outcome === 'quota_exceeded') quotaBlocked = true;
-        else if (result.outcome === 'entitlement_required') entitlementSkipped = 1;
-        else failed = 1;
-      } else {
-        const batch = await uploadBlogFiles(context, dayDate, normalized, { audience });
-        succeeded = batch.succeeded;
-        failed = batch.failed;
-        entitlementSkipped = batch.entitlementSkipped;
-        quotaBlocked = batch.quotaBlocked;
-        if (plan.dayMessage && succeeded > 0) {
-          try { await createDayTextItem(context, dayDate, plan.dayMessage, [], audience); } catch { /* the photos/videos still uploaded; the message is best-effort */ }
+      let firstError: string | undefined;
+      let firstUploadedDay: string | undefined;
+      for (const [date, group] of byDay) {
+        if (normalized.length === 1) {
+          const result = await uploadOneBlogFile(context, date, group[0], plan.captionForSingleItem, undefined, false, audience);
+          if (result.outcome === 'ok') succeeded = 1;
+          else if (result.outcome === 'quota_exceeded') quotaBlocked = true;
+          else if (result.outcome === 'entitlement_required') entitlementSkipped = 1;
+          else {
+            failed = 1;
+            firstError = result.error;
+          }
+        } else {
+          const batch = await uploadBlogFiles(context, date, group, { audience });
+          if (batch.succeeded > 0) firstUploadedDay ??= batch.assets[0]?.dayDate || date;
+          succeeded += batch.succeeded;
+          failed += batch.failed;
+          entitlementSkipped += batch.entitlementSkipped;
+          firstError ??= batch.errors[0];
+          quotaBlocked = batch.quotaBlocked;
         }
+        if (quotaBlocked) break;
+      }
+      if (plan.dayMessage && firstUploadedDay) {
+        try {
+          await createDayTextItem(context, dayDate || firstUploadedDay, plan.dayMessage, [], audience);
+        } catch { /* The uploaded files are already saved. */ }
       }
 
       const parts = [];
@@ -149,8 +191,9 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
       if (failed > 0) parts.push(`${failed} failed`);
       if (entitlementSkipped > 0) parts.push(`${entitlementSkipped} skipped (video requires Premium)`);
       if (quotaBlocked) parts.push('remaining items skipped (storage full — manage storage in the trip blog)');
-      Alert.alert('Send to WanderBunnies', parts.join(', ') || 'Nothing was uploaded.');
-      close();
+      const summary = parts.join(', ') || 'Nothing was uploaded.';
+      Alert.alert('Send to WanderBunnies', firstError ? `${summary}\n\n${firstError}` : summary);
+      if (succeeded > 0) close();
     } catch (error) {
       Alert.alert('Send to WanderBunnies', error?.message || 'Unable to upload the shared item(s).');
     } finally {
@@ -177,7 +220,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
           ))}
         </View>
 
-        {trips.length > 1 ? (
+        {trips.length > 0 ? (
           <>
             <Text style={themeStyle('components_IncomingShareModal_10', { textColor: textColor }, (theme ?? _styleTheme))}>Trip</Text>
             <View style={themeStyle('components_IncomingShareModal_11', {  }, (theme ?? _styleTheme))}>
@@ -186,24 +229,32 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
                   key={trip.id}
                   testID={`share-trip-${trip.id}`}
                   accessibilityRole="button"
-                  onPress={() => { setSelectedTripId(trip.id); setDayDate(defaultDayDateFor(trip)); }}
+                  accessibilityState={{ selected: trip.id === selectedTripId }}
+                  disabled={submitting}
+                  onPress={() => { setChosenTripId(trip.id); setDayDate(''); }}
                   style={[styles?.button, themeStyle('components_IncomingShareModal_12', { trip: trip, selectedTripId: selectedTripId, theme: theme }, (theme ?? _styleTheme))]}
                 >
                   <Text style={trip.id === selectedTripId ? styles?.buttonText : themeStyle('components_IncomingShareModal_13', { textColor: textColor }, (theme ?? _styleTheme))}>{trip.name}</Text>
                 </TouchableOpacity>
               ))}
             </View>
+            {!selectedTripId ? (
+              <Text style={themeStyle('components_IncomingShareModal_17', { mutedColor }, theme)}>
+                {shouldMatchTrip && !preparedFiles ? 'Checking photo dates…' : 'Choose a trip for these items.'}
+              </Text>
+            ) : null}
           </>
         ) : null}
 
-        <Text style={themeStyle('components_IncomingShareModal_14', { textColor: textColor }, (theme ?? _styleTheme))}>Day (YYYY-MM-DD)</Text>
+        <Text style={themeStyle('components_IncomingShareModal_14', { textColor: textColor }, (theme ?? _styleTheme))}>Day for items without a capture date in this trip</Text>
         <DateField
           testID="share-day-input"
           value={dayDate}
           onChange={setDayDate}
           minDate={selectedTrip?.startDate ?? undefined}
           maxDate={selectedTrip?.endDate ?? undefined}
-          placeholder="Select day"
+          placeholder="Choose a day"
+          pickerInitialDate={pickerDayFor(selectedTrip)}
           styles={dateFieldStyles}
           theme={theme}
           style={dateFieldStyle}
@@ -231,7 +282,7 @@ const IncomingShareModal = ({ backendUrl, headers, trips = [], activeTripId, sty
         <TouchableOpacity
           testID="share-submit"
           accessibilityRole="button"
-          disabled={submitting || !selectedTripId || !isValidDayDate(dayDate) || files.some(file => file.mimeType === 'application/pdf')}
+          disabled={submitting || !selectedTripId || files.some(file => file.mimeType === 'application/pdf')}
           onPress={submit}
           style={styles?.button}
         >

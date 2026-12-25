@@ -71,7 +71,7 @@ import {
 import { convertImageToJpeg, isHeicMimeType, toJpegName } from '../utils/heicToJpeg';
 import { actualAudioType, readLocalBlob } from '../utils/localBlob';
 import { defaultTemperatureUnitForRegion, formatWeatherFactValue, type TemperatureUnit } from '../utils/temperatureUnit';
-import { readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
+import { photoCaptureDay, readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
 import { BlogJournalDetailsEditor, BlogJournalFacts, emptyJournalDetails, type JournalChoice } from '../components/BlogJournalDetails';
 import type { JournalDetails } from '../../server/src/blog/types';
 import { discardPendingBlogPhotos, isEmptyJournalDraft, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
@@ -945,7 +945,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         const mimeType = file.type || guessMimeTypeFromName(file.name);
         // Read EXIF capture time/location locally so the photo-first composer can bucket by day
         // (A2) and the day-facts time span has data. JPEG-only, best-effort — {} on anything else.
-        const capture = await readImageCaptureMetadata(file);
+        const capture = await readImageCaptureMetadata(file, mimeType ?? undefined);
         const previewUri = (typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(file) : null;
         return { blob: file, mimeType, size: file.size, name: file.name, previewUri, ...capture };
       }));
@@ -984,7 +984,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       }
       const response = await fetch(uri);
       const blob = await response.blob();
-      const capture = readNativeExifCapture(asset.exif);
+      const pickerCapture = readNativeExifCapture(asset.exif);
+      const fileCapture = pickerCapture.capturedAt ? {} : await readImageCaptureMetadata(blob, mimeType ?? undefined);
+      const capture = { ...fileCapture, ...pickerCapture };
       const converted = uri !== asset.uri;
       return { blob, mimeType, size: converted ? blob.size : (asset.fileSize ?? blob.size), name: name ?? (isVideoMimeType(mimeType) ? 'video' : 'photo'), previewUri: uri ?? null, ...capture };
     }));
@@ -1170,15 +1172,25 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       }
       const response = await fetch(uri);
       const blob = await response.blob();
-      const capture = readNativeExifCapture(asset.exif);
+      const pickerCapture = readNativeExifCapture(asset.exif);
+      const fileCapture = pickerCapture.capturedAt ? {} : await readImageCaptureMetadata(blob, mimeType);
+      const capture = { ...fileCapture, ...pickerCapture };
       const converted = uri !== asset.uri;
       const pickedFile = {
         blob, mimeType, size: converted ? blob.size : (asset.fileSize ?? blob.size),
         name: name ?? 'photo', previewUri: uri ?? null, ...capture,
       };
-      // Today's photo goes on today's entry; a capture timestamp (when present) overrides that in
-      // case the photo was actually taken earlier and is only being added now.
-      const dayDate = (typeof capture.capturedAt === 'string' ? capture.capturedAt.slice(0, 10) : null) || localDateString();
+      // The native camera just took this photo. Web can return an existing file without EXIF.
+      const dayDate = photoCaptureDay(capture.capturedAt) ?? (Platform.OS !== 'web' ? localDateString() : null);
+      if (!dayDate) {
+        if (!capabilities.trip_blog_photo_composer) {
+          alertMessage('Choose a trip day', 'This photo has no capture date. Open a day in the blog and use + Photo/Video.');
+          return;
+        }
+        setComposerTripId(activeTripId);
+        setComposerFiles([{ ...pickedFile, uploadKey: createIdempotencyKey('blog-photo') }]);
+        return;
+      }
 
       setUploading(true);
       const uploadResult = await uploadBlogFiles({ backendUrl, headers, tripId: activeTripId }, dayDate, [pickedFile], { audience: PRIVATE_BLOG_AUDIENCE });
@@ -2780,7 +2792,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       <PhotoFirstComposer
         visible={!!composerFiles}
         files={composerFiles || []}
-        dayDates={visibleDays.map((day) => day.localDate)}
+        dayDates={(composerTripId ?? activeTripId) === activeTripId ? (blog?.days ?? []).map((day) => day.localDate) : []}
         defaultDayDate={composerDefaultDay}
         defaultTags={composerDefaultTags}
         audienceLists={audienceLists}

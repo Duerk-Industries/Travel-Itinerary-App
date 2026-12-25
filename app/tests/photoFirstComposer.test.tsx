@@ -81,8 +81,8 @@ describe('PhotoFirstComposer', () => {
 
   it('requires an explicit day for an out-of-range photo', async () => {
     mockFetch({ buckets: [], unassigned: [], outOfRange: [{ clientId: 'f0', capturedAt: '2025-01-01T09:00:00' }] });
-    const screen = render(<PhotoFirstComposer {...baseProps} files={[file('old.jpg', '2025-01-01T09:00:00')]} />);
-    await waitFor(() => expect(screen.getByText(/outside this trip's dates/)).toBeTruthy());
+    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate='2026-09-02' files={[file('old.jpg', '2025-01-01T09:00:00')]} />);
+    await waitFor(() => expect(screen.getByText(/outside this trip.s dates/)).toBeTruthy());
     expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
     await act(async () => { fireEvent.press(screen.getByTestId('pc-file-f0-day-2026-09-01')); });
     await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
@@ -147,17 +147,19 @@ describe('PhotoFirstComposer', () => {
     expect(uploadBlogFiles).toHaveBeenCalledTimes(1);
   });
 
-  it('with defaultDayDate, an undated photo is pre-placed there and does not block commit', async () => {
-    mockFetch({ buckets: [], unassigned: ['f0'], outOfRange: [] });
-    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate="2026-09-02" files={[file('b.jpg')]} />);
-    await waitFor(() => expect(screen.getByTestId('pc-day-2026-09-02-count')).toBeTruthy());
-    expect(screen.queryByTestId('pc-unplaced-count')).toBeNull();
-    expect(screen.getByTestId('pc-commit').props.disabled).toBe(false);
+  it('uses the capture day even when opened from a different day and asks where to put undated photos', async () => {
+    mockFetch({ buckets: [{ dayDate: '2026-09-01', clientIds: ['f0'] }], unassigned: ['f1'], outOfRange: [] });
+    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate="2026-09-02"
+      files={[file('dated.jpg', '2026-09-01T23:30:00-04:00'), file('undated.jpg')]} />);
+    expect(await screen.findByTestId('pc-day-2026-09-01-count')).toBeTruthy();
+    expect(screen.queryByTestId('pc-file-f0-day-2026-09-02')).toBeNull();
+    expect(screen.getByTestId('pc-unplaced-count')).toBeTruthy();
+    expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
   });
 
   describe('mosaics', () => {
     const twoDays = { buckets: [{ dayDate: '2026-09-01', clientIds: ['f0', 'f1'] }, { dayDate: '2026-09-02', clientIds: ['f2'] }], unassigned: [], outOfRange: [] };
-    const files = ['a', 'b', 'c'].map((name) => ({ ...file(`${name}.jpg`, '2026-09-01T10:00:00'), uploadKey: `key-${name}` }));
+    const files = ['a', 'b', 'c'].map((name) => ({ ...file(`${name}.jpg`, name === 'c' ? '2026-09-02T10:00:00' : '2026-09-01T10:00:00'), uploadKey: `key-${name}` }));
     beforeEach(() => { createBlogMosaic.mockReset(); createBlogMosaic.mockResolvedValue('mosaic-1'); });
     const press = async (screen: any, id: string) => { await act(async () => { fireEvent.press(screen.getByTestId(id)); }); };
 
@@ -202,17 +204,26 @@ describe('PhotoFirstComposer', () => {
       expect(createBlogMosaic).toHaveBeenCalledWith(context, '2026-09-02', { caption: 'Later', audience: resume.audience, key: 'mosaic-key-c' });
     });
 
-    it('adds every photo to an existing mosaic on its day, up to its limit', async () => {
+    it('blocks adding a photo to a mosaic from a different trip day', async () => {
       mockFetch(twoDays);
+      const existingMosaic = { id: 'm9', dayDate: '2026-09-02', caption: 'Market', photoCount: 0 };
+      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existingMosaic} files={files} />);
+      expect(await screen.findAllByText(/Remove this photo to add it to that day/)).toHaveLength(2);
+      expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
+    });
+
+    it('adds same-day photos to an existing mosaic, up to its limit', async () => {
+      mockFetch({ buckets: [{ dayDate: '2026-09-02', clientIds: ['f0', 'f1', 'f2'] }], unassigned: [], outOfRange: [] });
+      const sameDayFiles = files.map(file => ({ ...file, capturedAt: '2026-09-02T10:00:00' }));
       const existing = { id: 'm9', dayDate: '2026-09-02', caption: 'Market', photoCount: 26 };
-      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existing} files={files} />);
+      const screen = render(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existing} files={sameDayFiles} />);
       expect(await screen.findByTestId('pc-existing-mosaic')).toBeTruthy();
       expect(screen.queryByTestId('pc-audience')).toBeNull();
       await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
-      screen.rerender(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={{ ...existing, photoCount: 28 }} files={files} />);
+      screen.rerender(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={{ ...existing, photoCount: 28 }} files={sameDayFiles} />);
       expect(screen.getByTestId('pc-mosaic-full')).toBeTruthy();
       expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
-      screen.rerender(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existing} files={files} />);
+      screen.rerender(<PhotoFirstComposer {...baseProps} mosaicsEnabled existingMosaic={existing} files={sameDayFiles} />);
       await press(screen, 'pc-commit');
       expect(createBlogMosaic).not.toHaveBeenCalled();
       expect(uploadBlogFiles).toHaveBeenCalledTimes(1);

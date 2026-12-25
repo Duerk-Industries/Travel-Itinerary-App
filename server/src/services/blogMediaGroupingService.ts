@@ -2,6 +2,7 @@ import { queryBlog } from '../db.postgres';
 import { ensureUserInTrip, getCurrentDbProvider } from '../db';
 import { BlogEngagementUnauthorizedError, BlogTargetNotFoundError } from './blogEngagementErrors';
 import { listBlogDayDates } from '../blog/firebaseBlogDayData';
+import { photoCaptureDay } from '../blog/photoCaptureDay';
 
 // Phase 5 of docs/trip-blog-social-implementation-plan.md (A2) — architecture §5.3: "stateless on
 // purpose: the client sends the timestamps it read locally from the picker, the server answers
@@ -35,11 +36,6 @@ export interface MediaGroupResult {
 
 const MAX_CANDIDATES = 500;
 
-const toDateString = (iso: string): string | null => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
-};
-
 export const groupMediaByDay = async (tripId: string, actorUserId: string, candidates: MediaGroupCandidate[]): Promise<MediaGroupResult> => {
   if (!(await ensureUserInTrip(tripId, actorUserId))) throw new BlogEngagementUnauthorizedError('Not authorized on this trip');
   if (candidates != null && !Array.isArray(candidates)) return { buckets: [], unassigned: [], outOfRange: [], dayDates: [] };
@@ -66,7 +62,7 @@ export const groupMediaByDay = async (tripId: string, actorUserId: string, candi
       unassigned.push(clientId);
       continue;
     }
-    const dateString = toDateString(capturedAt);
+    const dateString = photoCaptureDay(capturedAt);
     if (!dateString) {
       unassigned.push(clientId);
       continue;

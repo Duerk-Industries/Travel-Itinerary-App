@@ -9,6 +9,7 @@ import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
 import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
+import { photoCaptureDay } from './photoCaptureDay';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
 import { PhotoBatchError, planPhotoBatch, type PhotoBatch, type PhotoBatchAsset, type PhotoBatchItem } from './photoBatch';
 
@@ -178,11 +179,16 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   if (!summary.entitlementActive || input.byteSize > summary.availableBytes) throw new Error('QUOTA_EXCEEDED');
   const assetId = randomUUID();
   const blogItemId = input.galleryItemId ?? randomUUID();
-  let day: { id: string; local_date?: string } | undefined = galleryDay ? { id: galleryDay.id } : undefined;
-  if (!input.galleryItemId && !input.tripCover) {
-    await ensureMediaDays(input.tripId);
-    const dayRows = await queryBlog<{ id: string; local_date: string }>('SELECT id, local_date FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC', [input.tripId]);
-    day = dayRows.rows.find((row) => dateString(row.local_date) === input.dayDate);
+  let day: { id: string } | undefined = galleryDay ?? undefined;
+  const captureDay = input.mediaKind === 'photo' ? photoCaptureDay(input.capturedAt) : null;
+  if (!input.tripCover && (!galleryDay || (captureDay && captureDay !== galleryDay.localDate))) {
+    if (!galleryDay) await ensureMediaDays(input.tripId);
+    const { rows } = await queryBlog<{ id: string; local_date: string }>(
+      'SELECT id, local_date FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC', [input.tripId],
+    );
+    const capturedDay = rows.find((row) => dateString(row.local_date) === captureDay);
+    if (galleryDay && capturedDay) throw new Error('The mosaic must be on the day the photo was taken');
+    day = day ?? capturedDay ?? rows.find((row) => dateString(row.local_date) === input.dayDate);
     if (!day) throw new Error('The selected day is outside the trip range');
   }
   const objectKey = `trip-blog/${userId}/${assetId}/source`;

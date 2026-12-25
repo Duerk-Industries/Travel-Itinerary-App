@@ -7,6 +7,8 @@
 import React from 'react';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import IncomingShareModal from '../components/IncomingShareModal';
+import DateField from '../components/DateField';
+import * as exifCapture from '../utils/exifCapture';
 import { useShareIntent } from 'expo-share-intent';
 
 const styles = { button: {}, buttonText: {} };
@@ -20,6 +22,7 @@ const mockedUseShareIntent = useShareIntent as jest.Mock;
 describe('IncomingShareModal', () => {
   const originalFetch = (global as any).fetch;
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.clearAllMocks();
     (global as any).fetch = originalFetch;
   });
@@ -42,12 +45,13 @@ describe('IncomingShareModal', () => {
         shareIntent: { files: [{ path: 'file:///a.jpg', mimeType: 'image/jpeg', fileName: 'a.jpg', size: 100 }], text: null },
         resetShareIntent: jest.fn(),
       });
-      const { getByTestId, getByText } = render(
+      const { getByTestId, getByText, UNSAFE_getByType } = render(
         <IncomingShareModal backendUrl="https://api.example.com" headers={{}} trips={trips} activeTripId="trip-2" styles={styles} />
       );
       expect(getByTestId('share-trip-trip-1')).toBeTruthy();
       expect(getByTestId('share-trip-trip-2')).toBeTruthy();
-      expect(getByText('2026-09-01')).toBeTruthy(); // today is before the trip -> clamped to its start
+      expect(getByText('Choose a day')).toBeTruthy();
+      expect(UNSAFE_getByType(DateField).props.pickerInitialDate).toBe('2026-09-01');
     } finally {
       jest.useRealTimers();
     }
@@ -88,6 +92,64 @@ describe('IncomingShareModal', () => {
     expect(resetShareIntent).toHaveBeenCalled();
   });
 
+  it('selects the matching trip and uploads shared photos on their local capture days', async () => {
+    const resetShareIntent = jest.fn();
+    mockedUseShareIntent.mockReturnValue({
+      hasShareIntent: true,
+      shareIntent: { files: [
+        { path: 'file:///a.jpg', mimeType: 'image/jpeg', size: 100 },
+        { path: 'file:///b.jpg', mimeType: 'image/jpeg', size: 100 },
+      ] },
+      resetShareIntent,
+    });
+    jest.spyOn(exifCapture, 'readImageCaptureMetadata')
+      .mockResolvedValueOnce({ capturedAt: '2026-09-10T23:50:00-07:00' })
+      .mockResolvedValueOnce({ capturedAt: '2026-09-01T11:00:00' });
+    const destinations: Array<{ url: string; dayDate: string }> = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, options?: RequestInit) => {
+      const path = String(url);
+      if (path.startsWith('file:')) return { blob: async () => new Blob(['photo']) } as Response;
+      if (path.endsWith('/upload-init')) {
+        destinations.push({ url: path, dayDate: JSON.parse(String(options?.body)).dayDate });
+        return { ok: true, status: 201, json: async () => ({ asset: { id: 'asset-' + destinations.length } }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+
+    const { getByTestId } = render(
+      <IncomingShareModal backendUrl="https://api.example.com" headers={{}} trips={trips} styles={styles} />
+    );
+    await waitFor(() => expect(getByTestId('share-trip-trip-2').props.accessibilityState.selected).toBe(true));
+    expect(destinations).toHaveLength(0);
+    fireEvent.press(getByTestId('share-submit'));
+    await waitFor(() => expect(resetShareIntent).toHaveBeenCalled());
+    expect(destinations).toEqual([
+      { url: expect.stringContaining('/trips/trip-2/'), dayDate: '2026-09-10' },
+      { url: expect.stringContaining('/trips/trip-2/'), dayDate: '2026-09-01' },
+    ]);
+  });
+
+  it.each([
+    ['no matching trip', '2026-10-05T11:00:00'],
+    ['more than one matching trip', '2026-09-05T11:00:00'],
+    ['no capture date', undefined],
+  ])('asks for a trip when there is %s', async (_reason, capturedAt) => {
+    mockedUseShareIntent.mockReturnValue({
+      hasShareIntent: true,
+      shareIntent: { files: [{ path: 'file:///a.jpg', mimeType: 'image/jpeg', size: 100 }] },
+    });
+    jest.spyOn(exifCapture, 'readImageCaptureMetadata').mockResolvedValue({ capturedAt });
+    global.fetch = jest.fn(async () => ({ blob: async () => new Blob(['photo']) } as Response));
+    const overlappingTrips = [...trips, { ...trips[1], id: 'trip-3', name: 'Another Italy Trip' }];
+    const { findByText, getByTestId } = render(
+      <IncomingShareModal backendUrl="https://api.example.com" headers={{}} trips={overlappingTrips} styles={styles} />
+    );
+    await findByText('Choose a trip for these items.');
+    expect(getByTestId('share-submit').props.disabled).toBe(true);
+    fireEvent.press(getByTestId('share-trip-trip-2'));
+    expect(getByTestId('share-trip-trip-2').props.accessibilityState.selected).toBe(true);
+  });
+
   it('uploads a single shared item with the message as its caption', async () => {
     const resetShareIntent = jest.fn();
     mockedUseShareIntent.mockReturnValue({
@@ -104,9 +166,10 @@ describe('IncomingShareModal', () => {
       return { ok: true, status: 200, json: async () => ({}) };
     });
 
-    const { getByTestId } = render(
+    const { getByTestId, UNSAFE_getByType } = render(
       <IncomingShareModal backendUrl="https://api.example.com" headers={{}} trips={trips} activeTripId="trip-1" styles={styles} />
     );
+    fireEvent(UNSAFE_getByType(DateField), 'change', '2026-08-02');
     fireEvent.press(getByTestId('share-audience-followers'));
     fireEvent.press(getByTestId('share-submit'));
 

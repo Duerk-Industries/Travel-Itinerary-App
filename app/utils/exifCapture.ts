@@ -8,6 +8,12 @@
 // DateTimeOriginal and the GPS IFD, nothing more. Any parse failure returns {} and the upload
 // proceeds exactly as it does today.
 
+export const photoCaptureDay = (capturedAt?: string | null): string | null => {
+  const day = capturedAt?.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/)?.[1];
+  if (!day || !capturedAt || !Number.isFinite(Date.parse(capturedAt))) return null;
+  return new Date(day).toISOString().slice(0, 10) === day ? day : null;
+};
+
 export type CaptureMetadata = {
   capturedAt?: string;
   capturedLat?: number;
@@ -17,11 +23,12 @@ export type CaptureMetadata = {
 // EXIF DateTimeOriginal is "YYYY:MM:DD HH:MM:SS" with no zone. Keep it as a naive local wall-clock
 // ISO string ("YYYY-MM-DDTHH:MM:SS") — the server buckets against the trip's own calendar days.
 const exifDateToIso = (raw: string): string | undefined => {
-  const m = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(String(raw).trim());
-  if (!m) return undefined;
+  const value = raw.trim();
+  const m = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(value);
+  if (!m) return photoCaptureDay(value) ? value : undefined;
   const [, y, mo, d, h, mi, s] = m;
   const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}`;
-  return Number.isNaN(Date.parse(iso)) ? undefined : iso;
+  return photoCaptureDay(iso) ? iso : undefined;
 };
 
 // GPS coordinates are three RATIONALs (degrees, minutes, seconds) plus a N/S/E/W ref.
@@ -171,15 +178,27 @@ export const readImageCaptureMetadataFromBuffer = (buffer: ArrayBuffer): Capture
   }
 };
 
-export const readImageCaptureMetadata = async (blob: Blob): Promise<CaptureMetadata> => {
+export const readImageCaptureMetadata = async (blob: Blob, mimeType = blob?.type): Promise<CaptureMetadata> => {
   try {
-    if (!blob || !/^image\/(jpe?g|png)$/i.test(blob.type || '')) return {};
-    // Exif is nearly always in the first 128 KiB. Some phones put a color profile or a preview picture
-    // first, so when anything is missing look once more, further in.
-    const read = async (bytes: number) => readImageCaptureMetadataFromBuffer(await blob.slice(0, bytes).arrayBuffer());
+    if (!/^image\/(jpe?g|png)$/i.test(mimeType || '')) return {};
+    const read = async (bytes: number) => {
+      const chunk = blob.slice(0, bytes);
+      // React Native's Blob exposes its bytes through FileReader.
+      if (typeof chunk.arrayBuffer === 'function') {
+        return readImageCaptureMetadataFromBuffer(await chunk.arrayBuffer());
+      }
+      const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(chunk);
+      });
+      return readImageCaptureMetadataFromBuffer(buffer);
+    };
+    // Some phones put a color profile or preview picture before EXIF.
     const near = await read(128 * 1024);
     if ((near.capturedAt && near.capturedLat != null) || blob.size <= 128 * 1024) return near;
-    return { ...near, ...(await read(1024 * 1024)) };
+    return { ...near, ...(await read(1024 * 1024).catch(() => ({}))) };
   } catch {
     return {};
   }
@@ -195,10 +214,12 @@ export const readNativeExifCapture = (exif: Record<string, any> | null | undefin
   const nestedGps = exif['{GPS}'] ?? exif.GPS ?? exif;
   const out: CaptureMetadata = {};
 
-  const rawDate = nestedExif?.DateTimeOriginal ?? nestedExif?.DateTimeDigitized ?? exif?.DateTimeOriginal ?? exif?.DateTime;
-  if (typeof rawDate === 'string') {
-    const iso = exifDateToIso(rawDate);
-    if (iso) out.capturedAt = iso;
+  for (const rawDate of [nestedExif?.DateTimeOriginal, exif.DateTimeOriginal, nestedExif?.DateTimeDigitized, exif.DateTimeDigitized]) {
+    const iso = typeof rawDate === 'string' ? exifDateToIso(rawDate) : undefined;
+    if (iso) {
+      out.capturedAt = iso;
+      break;
+    }
   }
 
   const lat = Number(nestedGps?.Latitude ?? nestedGps?.GPSLatitude ?? exif?.GPSLatitude);

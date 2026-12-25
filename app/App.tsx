@@ -298,6 +298,11 @@ type Page =
   | 'following'
   | 'admin';
 
+const PHOTO_SHARE_TRIP_PAGES: ReadonlySet<Page> = new Set([
+  'overview', 'blog', 'flights', 'ground-transfers', 'lodging', 'packing',
+  'car', 'tours', 'expenses', 'ledger', 'cost',
+]);
+
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
 const resolveBackendUrl = (): string =>
@@ -650,6 +655,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const [showTripGroupDropdown, setShowTripGroupDropdown] = useState(false);
   const [tripDropdownOpenId, setTripDropdownOpenId] = useState<string | null>(null);
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
+  // The trip list can fill activeTripId automatically before the traveler opens a trip.
+  const [chosenOwnedTripId, setChosenOwnedTripId] = useState<string | null>(null);
   // A draft review link (/app/trips/{tripId}/drafts/{draftId}) opened directly or remembered across a
   // sign-in; it is opened on the trip overview once there is a session.
   const [pendingDraftLink, setPendingDraftLink] = useState<DraftReviewLink | null>(() =>
@@ -1319,6 +1326,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
   const handleSelectOwnedTrip = useCallback((tripId: string) => {
     setSelectedFollowedTripId(null);
+    setChosenOwnedTripId(tripId);
     setActiveTripId(tripId);
   }, []);
 
@@ -1661,6 +1669,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     clearSessionState();
     clearTripsData();
     setActiveTripId(null);
+    setChosenOwnedTripId(null);
     setFlights([]);
     setTours([]);
     setExpenses([]);
@@ -4839,7 +4848,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           headers={headers}
           onImported={() => setActivePage('ingest')}
           trips={trips}
-          activeTripId={activeTripId}
+          activeTripId={
+            !isFollowingMode && (PHOTO_SHARE_TRIP_PAGES.has(activePage) || activeTripId === chosenOwnedTripId)
+              ? activeTripId : null
+          }
           styles={styles}
           theme={theme}
         />

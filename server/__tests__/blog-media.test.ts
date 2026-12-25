@@ -2,7 +2,7 @@ import request from 'supertest';
 import sharp from 'sharp';
 import { app } from '../src/app';
 import { initDb, setFeatureFlag } from '../src/db';
-import { cleanupTestUsersByEmail, confirmWebUser, futureDateString, loginWebUser, registerWebUser } from './helpers';
+import { cleanupTestUsersByEmail, confirmWebUser, futureDateString, futureDateStringPlusDays, loginWebUser, registerWebUser } from './helpers';
 import { blogMediaRepository } from '../src/blog/repository';
 import { mediaAssetRow, reactionRows, counterRows } from './providerRows';
 import { objectExists, uploadBlogObject } from '../src/services/blogStorageClient';
@@ -20,6 +20,7 @@ jest.mock('../src/services/blogStorageClient', () => ({
 }));
 
 const TRIP_DAY = futureDateString();
+const TRIP_END = futureDateStringPlusDays(1);
 
 describe('trip blog media quota lifecycle', () => {
   const owner = { firstName: 'Media', lastName: 'Uploader', email: 'blog-media@example.com', password: 'Password123!' };
@@ -37,7 +38,7 @@ describe('trip blog media quota lifecycle', () => {
     const login = await loginWebUser(owner);
     token = login.body.token;
     userId = login.body.user.id;
-    const trip = await request(app).post('/api/trips/wizard').set('Authorization', `Bearer ${token}`).send({ name: 'Media Trip', startDate: TRIP_DAY, endDate: TRIP_DAY, participants: [] }).expect(201);
+    const trip = await request(app).post('/api/trips/wizard').set('Authorization', `Bearer ${token}`).send({ name: 'Media Trip', startDate: TRIP_DAY, endDate: TRIP_END, participants: [] }).expect(201);
     tripId = trip.body.trip?.id ?? trip.body.id;
   });
   afterAll(async () => { await cleanupTestUsersByEmail([owner.email]); });
@@ -69,6 +70,19 @@ describe('trip blog media quota lifecycle', () => {
     const badAsset = media.body.media.find((m: any) => m.id === bad.body.asset.id);
     expect(goodAsset.capturedAt).toContain(TRIP_DAY);
     expect(badAsset.capturedAt).toBeNull();
+  });
+
+  it('uses the photo’s local capture day when the requested blog day differs', async () => {
+    const capturedAt = TRIP_DAY + 'T23:50:00-07:00';
+    const init = await request(app).post('/api/trips/' + tripId + '/blog/media/upload-init')
+      .set('Authorization', 'Bearer ' + token).set('Idempotency-Key', 'photo-local-capture-day')
+      .send({ dayDate: TRIP_END, mediaKind: 'photo', mimeType: 'image/jpeg', byteSize: 512, capturedAt })
+      .expect(201);
+    await request(app).post('/api/trips/' + tripId + '/blog/media/' + init.body.asset.id + '/complete')
+      .set('Authorization', 'Bearer ' + token).send({ physicalBytes: 512 }).expect(200);
+    const blog = await request(app).get('/api/trips/' + tripId + '/blog?date=' + TRIP_DAY)
+      .set('Authorization', 'Bearer ' + token).expect(200);
+    expect(blog.body.days[0].items).toContainEqual(expect.objectContaining({ assetId: init.body.asset.id }));
   });
 
   it('rejects unsupported image formats before reserving bytes', async () => {

@@ -8,6 +8,7 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 import { useShareIntent } from 'expo-share-intent';
 import { guessMimeTypeFromName, isVideoMimeType, type PickedMediaFile } from './blogUpload';
 import { convertImageToJpeg, isHeicMimeType, toJpegName } from './heicToJpeg';
+import { photoCaptureDay, readImageCaptureMetadata } from './exifCapture';
 
 export { useShareIntent };
 
@@ -34,6 +35,24 @@ export type ShareIntentFileLike = {
   size?: number | null;
 };
 
+export type SharePhotoTrip = {
+  id: string;
+  name: string;
+  startDate?: string | null;
+  endDate?: string | null;
+};
+
+export const findTripForSharedPhotos = (trips: SharePhotoTrip[], files: PickedMediaFile[]): string | null => {
+  const captureDays = files.map(file => photoCaptureDay(file.capturedAt)).filter(day => day !== null);
+  if (!captureDays.length) return null;
+  const matchingTrips = trips.filter(trip => {
+    const start = photoCaptureDay(trip.startDate);
+    const end = photoCaptureDay(trip.endDate);
+    return start && end && captureDays.every(day => day >= start && day <= end);
+  });
+  return matchingTrips.length === 1 ? matchingTrips[0].id : null;
+};
+
 // Normalizes expo-share-intent's file shape ({ path, mimeType, fileName, size, ... }) into the
 // same { blob, mimeType, size, name } shape app/utils/blogUpload.ts's upload functions already
 // expect from the in-app picker, so the upload plumbing itself never needs to know which entry
@@ -58,7 +77,8 @@ export const normalizeShareIntentFiles = async (files: ShareIntentFileLike[]): P
       const response = await fetch(path);
       const blob = await response.blob();
       const converted = path !== file.path;
-      return { blob, mimeType, size: converted ? blob.size : (file.size ?? blob.size), name: name ?? (isVideoMimeType(mimeType) ? 'video' : 'photo') };
+      const { capturedAt } = await readImageCaptureMetadata(blob, mimeType ?? undefined);
+      return { blob, mimeType, size: converted ? blob.size : (file.size ?? blob.size), name: name ?? (isVideoMimeType(mimeType) ? 'video' : 'photo'), ...(capturedAt ? { capturedAt } : {}) };
     } catch {
       return null;
     }
