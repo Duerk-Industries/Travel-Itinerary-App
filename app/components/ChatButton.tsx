@@ -6,7 +6,7 @@ import { shadowStyle } from '../utils/shadowStyle';
  * Shows an unread badge when there are unread messages.
  */
 import React from 'react';
-import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import { Platform, TouchableOpacity, Text, View, StyleSheet } from 'react-native';
 import { useFloatingInset } from '../contexts/FloatingInsetContext';
 import Icon from './Icon';
 
@@ -14,6 +14,12 @@ interface Props {
   onPress: () => void;
   unreadCount: number;
 }
+
+// A narrow browser window with a mouse uses the phone layout, where a page that scrolls inside itself puts its
+// scrollbar 16px in from the window edge, under this button. Sit clear of it there. Touch screens have no scrollbar
+// to grab, so phones keep the usual position.
+const hasMouseScrollbar = (): boolean =>
+  Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
 
 const ChatButton: React.FC<Props> = ({ onPress, unreadCount }) => {
   const _styleTheme = useStyleTheme();
@@ -25,7 +31,7 @@ const ChatButton: React.FC<Props> = ({ onPress, unreadCount }) => {
   return (
     <TouchableOpacity
       onPress={onPress}
-      style={[styles(_styleTheme).fab, floatingInset ? themeStyle('components_ChatButton_2', { floatingInset: floatingInset }, _styleTheme) : null]}
+      style={[styles(_styleTheme).fab, floatingInset ? themeStyle('components_ChatButton_2', { floatingInset: floatingInset }, _styleTheme) : null, floatingInset && hasMouseScrollbar() ? themeStyle('components_ChatButton_4', {}, _styleTheme) : null]}
       testID="chat-fab"
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
