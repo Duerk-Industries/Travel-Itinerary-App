@@ -696,6 +696,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const noticedTripRef = useRef<string | null>(null);
   const loadPublicationStatus = async () => {
     if (!activeTripId) return;
+    // Publication controls belong to the trip's travelers; the server refuses anyone else, and that refusal opened the
+    // global "Permission Denied" popup every time a follower opened the blog. Read-only viewers fall back to the blog's
+    // own visibilityState.
+    if (readOnly) { setPublication(null); return; }
     try {
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/status`, { headers });
       if (response.status === 404) {
