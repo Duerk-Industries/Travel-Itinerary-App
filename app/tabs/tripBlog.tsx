@@ -1664,6 +1664,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (!response.ok) throw new Error(data.error || 'Unable to save the caption');
   };
   const movePhotoToMosaic = async (item, dayDate, mosaicId) => {
+    if (item.mediaKind === 'photo' || item.kindKey === 'media.photo') {
+      await applyPhotoBatch({
+        action: 'move', sourceDate: dayDate, date: dayDate,
+        photos: [{ id: item.assetId ?? item.id, itemId: item.mosaicId ?? item.blogItemId ?? item.id }],
+        destination: mosaicId ? 'mosaic' : 'new_mosaic',
+        ...(mosaicId ? { mosaicId } : {}),
+      });
+      return;
+    }
     const target = mosaicId ?? await createBlogMosaic({ backendUrl, headers, tripId: activeTripId }, dayDate,
       { audience: audienceOf(item), key: createIdempotencyKey('mosaic') });
     const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/media/${item.assetId}/gallery`, {

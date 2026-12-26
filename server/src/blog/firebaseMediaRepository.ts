@@ -9,7 +9,7 @@ import { photoCaptureDay } from './photoCaptureDay';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, defaultMosaicCaption, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
 import { PhotoBatchError, planPhotoBatch, type PhotoBatch, type PhotoBatchAsset, type PhotoBatchItem } from './photoBatch';
@@ -53,6 +53,7 @@ export const organizeBlogPhotos = async (userId: string, tripId: string, batch: 
     const now = nowIso();
     for (const item of plan.created) tx.create(items.doc(item.id), {
       id: item.id, tripId, blogDayId: targetDay.id, localDate: targetDate, kindKey: item.kind, schemaVersion: 1,
+      ...(item.kind === 'core.gallery' ? { caption: defaultMosaicCaption(targetDate, targetDay.get('headline')) } : {}),
       audience: item.audience, audienceListIds: item.lists, sortKey: `${Date.now().toString().padStart(16, '0')}-${item.id}`,
       authorUserId: userId, lastEditorUserId: userId, version: 1, createdAt: now, updatedAt: now, deletedAt: null,
     });

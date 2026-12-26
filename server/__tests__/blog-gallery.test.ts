@@ -54,6 +54,11 @@ describe('trip blog photo galleries', () => {
   afterAll(async () => { await cleanupTestUsersByEmail([owner.email]); });
 
   it('organizes selected photos together, keeps their asset IDs, and releases storage when deleted', async () => {
+    const headline = 'An evening in Kyoto';
+    const dayVersion = (await getDay()).updateVersion;
+    await request(app).patch(`/api/trips/${tripId}/blog/days/${day}`).set('Authorization', `Bearer ${token}`)
+      .send({ headline, updateVersion: dayVersion }).expect(200);
+    expect((await makeGallery().expect(201)).body.caption).toBe(headline);
     const photos = [];
     for (const key of ['batch-first', 'batch-second']) {
       const uploaded = await uploadPhoto(key);
@@ -66,6 +71,7 @@ describe('trip blog photo galleries', () => {
     const ids = photos.map(({ id }) => id);
     const mosaic = (await getDay()).items.find((item: any) => item.assets?.some((asset: any) => asset.id === ids[0]));
     expect(mosaic.assets.map((asset: any) => asset.id)).toEqual(ids);
+    expect(mosaic.caption).toBe(headline);
 
     const galleryPhotos = ids.map((id) => ({ id, itemId: mosaic.id }));
     await send('post', '/media/organize', { action: 'move', sourceDate: day, date: nextDay, destination: 'day', photos: galleryPhotos }).expect(204);
@@ -74,7 +80,9 @@ describe('trip blog photo galleries', () => {
     expect(moved).toHaveLength(2);
     expect(moved.every((item: any) => item.audience === mosaic.audience && item.kindKey === 'media.photo')).toBe(true);
 
-    const destination = (await makeGallery({ dayDate: nextDay }).expect(201)).body.id;
+    const newMosaic = (await makeGallery({ dayDate: nextDay }).expect(201)).body;
+    expect(newMosaic.caption).toBe(nextDay);
+    const destination = newMosaic.id;
     await send('post', '/media/organize', { action: 'move', sourceDate: nextDay, date: nextDay, destination: 'mosaic',
       mosaicId: destination, photos: moved.map((item: any) => ({ id: item.assetId, itemId: item.id })) }).expect(204);
     const storage = async () => (await request(app).get('/api/account/blog-storage').set('Authorization', `Bearer ${token}`).expect(200)).body;

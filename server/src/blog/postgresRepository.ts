@@ -12,6 +12,7 @@ import { logError } from '../logger';
 import { markSynced, shouldSkipSync, runBlogSyncForTrip } from './syncCoordination';
 import { normalizeBlogTags } from './tags';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
+import { defaultMosaicCaption } from './mediaTypes';
 
 type BlogRow = {
   id: string;
@@ -353,11 +354,11 @@ export const getBlogCapabilities = async (userId: string, tripId: string, capabi
   return capabilities;
 };
 
-const getDayId = async (tripId: string, dayDate: string): Promise<string> => {
+const getDay = async (tripId: string, dayDate: string): Promise<{ id: string; headline: string | null }> => {
   await ensureDays(tripId);
-  const day = await queryBlog<{ id: string }>('SELECT id FROM blog_days WHERE trip_id = $1 AND local_date = $2::date LIMIT 1', [tripId, dayDate]);
+  const day = await queryBlog<{ id: string; headline: string | null }>('SELECT id, headline FROM blog_days WHERE trip_id = $1 AND local_date = $2::date LIMIT 1', [tripId, dayDate]);
   if (!day.rows[0]) throw new Error('The selected day is outside the trip range');
-  return day.rows[0].id;
+  return day.rows[0];
 };
 
 export const createBlogTextItem = async (userId: string, tripId: string, input: BlogTextInput, hooks?: BlogTextCreateHooks): Promise<BlogTextItem> => {
@@ -365,7 +366,7 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   if (!access) throw new Error('Not authorized to edit this trip');
   const body = String(input.body ?? '');
   if (body.length > 100_000) throw new Error('Text block is too large');
-  const dayId = await getDayId(tripId, input.dayDate);
+  const { id: dayId } = await getDay(tripId, input.dayDate);
   const id = hooks?.itemId ?? idForMutation(userId, input.idempotencyKey);
   return withBlogTransaction(async client => {
     const readExisting = async () => (await client.query(
@@ -407,7 +408,8 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
 export const createGalleryItem = async (userId: string, tripId: string, input: { dayDate: string; caption?: string | null; audience?: BlogAudience; audienceListIds?: string[]; idempotencyKey?: string | null }): Promise<BlogGalleryItem> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
-  const dayId = await getDayId(tripId, input.dayDate);
+  const { id: dayId, headline } = await getDay(tripId, input.dayDate);
+  const caption = input.caption?.trim() || defaultMosaicCaption(input.dayDate, headline);
   const id = idForMutation(userId, input.idempotencyKey, 'blog-gallery');
   return withBlogTransaction(async (client) => {
     const read = async () => (await client.query<any>(
@@ -422,7 +424,7 @@ export const createGalleryItem = async (userId: string, tripId: string, input: {
         [id, tripId, dayId, input.audience ?? 'public', `${Date.now().toString().padStart(16, '0')}-${id}`, userId, JSON.stringify(input.audienceListIds ?? [])]
       );
       if (inserted.rows.length) {
-        if (input.caption) await client.query('INSERT INTO blog_item_payloads (item_id, payload) VALUES ($1, $2::jsonb)', [id, JSON.stringify({ caption: input.caption })]);
+        await client.query('INSERT INTO blog_item_payloads (item_id, payload) VALUES ($1, $2::jsonb)', [id, JSON.stringify({ caption })]);
         await client.query('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
       }
       item = await read();
@@ -602,7 +604,7 @@ export const getItemForModeration = async (itemId: string): Promise<{ id: string
 export const setDayCover = async (userId: string, tripId: string, dayDate: string, assetId: string | null): Promise<void> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
-  const dayId = await getDayId(tripId, dayDate);
+  const { id: dayId } = await getDay(tripId, dayDate);
   if (assetId) {
     // Plain JOIN, not NOT EXISTS/ANY(uuid[]) — pg-mem (the memory/test adapter) can't run either.
     const match = await queryBlog<{ id: string }>(
@@ -688,7 +690,7 @@ export const updateBlogDayMeta = async (
   if (patch.summary != null && patch.summary.length > MAX_DAY_SUMMARY_LENGTH) {
     throw new Error(`Summary must be ${MAX_DAY_SUMMARY_LENGTH} characters or fewer`);
   }
-  const dayId = await getDayId(tripId, dayDate);
+  const { id: dayId } = await getDay(tripId, dayDate);
   const current = await queryBlog<any>(
     'SELECT id, trip_id, local_date, headline, summary, update_version FROM blog_days WHERE id = $1',
     [dayId]

@@ -147,6 +147,35 @@ describe('TripBlogTab gallery rendering', () => {
     expect(getByTestId('day-media-tile-asset-3')).toBeTruthy();
   });
 
+  it('moves a photo from the lightbox into a new mosaic in one request', async () => {
+    const photo = { ...galleryAsset('asset-1', 0), id: 'photo-item', blogItemId: 'photo-item', audience: 'public', uploaderUserId: 'user-1' };
+    const blog = { ...blogBody, days: [{ ...blogBody.days[0], items: [photo] }] };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/blog/capabilities')) return jsonResponse({ features: { trip_blog_galleries: true } });
+      if (url.includes('/blog?')) return jsonResponse(blog);
+      if (url.endsWith('/blog/media/organize') && init?.method === 'POST') return jsonResponse({}, 204);
+      return jsonResponse({}, 404);
+    });
+    const view = render(
+      <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} currentUserId="user-1"
+        styles={styles} theme={{ colors: {} }} />
+    );
+    await chooseBlogAction(view);
+    fireEvent.press(await view.findByTestId('day-media-grid-tile-photo-item'));
+    fireEvent.press(await view.findByTestId('blog-mosaic-move-new'));
+    await waitFor(() => {
+      const writes = fetchMock.mock.calls.filter(([, init]) => ['POST', 'PUT'].includes(init?.method ?? ''));
+      const mosaicWrites = writes.filter(([url]) => /\/blog\/(?:media\/organize|items|media\/[^/]+\/gallery)$/.test(String(url)));
+      expect(mosaicWrites).toHaveLength(1);
+      expect(mosaicWrites[0][0]).toBe(`${backendUrl}/api/trips/${tripId}/blog/media/organize`);
+      expect(JSON.parse(String(mosaicWrites[0][1]?.body))).toEqual({
+        action: 'move', sourceDate: '2026-09-01', date: '2026-09-01', destination: 'new_mosaic',
+        photos: [{ id: 'asset-1', itemId: 'photo-item' }],
+      });
+    });
+  });
+
   it('removes a single gallery photo via the per-asset endpoint, not the whole-gallery endpoint', async () => {
     const { findByText, findByTestId } = renderTab();
     const blogGetCalls = () => fetchMock.mock.calls.filter(([reqUrl, reqInit]: [string, RequestInit?]) =>

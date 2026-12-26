@@ -167,3 +167,45 @@ index 65ef979..0352b07 100644
    actionable: {
      cursor: 'pointer',
      touchAction: 'manipulation'
+diff --git a/node_modules/react-native-web/src/modules/useResponderEvents/ResponderSystem.js b/node_modules/react-native-web/src/modules/useResponderEvents/ResponderSystem.js
+--- a/node_modules/react-native-web/src/modules/useResponderEvents/ResponderSystem.js
++++ b/node_modules/react-native-web/src/modules/useResponderEvents/ResponderSystem.js
+@@ -293,6 +293,10 @@
+   const isStartEvent = isStartish(eventType) && isPrimaryPointerDown(domEvent);
+   const isMoveEvent = isMoveish(eventType);
+   const isEndEvent = isEndish(eventType);
++  // A release may arrive after focus changes or from a mouse button we did not track.
++  if (isEndEvent && (trackedTouchCount === 0 || (eventType === 'mouseup' && domEvent.button !== 0))) {
++    return;
++  }
+   const isScrollEvent = isScroll(eventType);
+   const isSelectionChangeEvent = isSelectionChange(eventType);
+   const responderEvent = createResponderEvent(
+diff --git a/node_modules/react-native-web/dist/modules/useResponderEvents/ResponderSystem.js b/node_modules/react-native-web/dist/modules/useResponderEvents/ResponderSystem.js
+--- a/node_modules/react-native-web/dist/modules/useResponderEvents/ResponderSystem.js
++++ b/node_modules/react-native-web/dist/modules/useResponderEvents/ResponderSystem.js
+@@ -228,6 +228,10 @@
+   var isStartEvent = isStartish(eventType) && isPrimaryPointerDown(domEvent);
+   var isMoveEvent = isMoveish(eventType);
+   var isEndEvent = isEndish(eventType);
++  // A release may arrive after focus changes or from a mouse button we did not track.
++  if (isEndEvent && (trackedTouchCount === 0 || (eventType === 'mouseup' && domEvent.button !== 0))) {
++    return;
++  }
+   var isScrollEvent = isScroll(eventType);
+   var isSelectionChangeEvent = isSelectionChange(eventType);
+   var responderEvent = createResponderEvent(domEvent, responderTouchHistoryStore);
+diff --git a/node_modules/react-native-web/dist/cjs/modules/useResponderEvents/ResponderSystem.js b/node_modules/react-native-web/dist/cjs/modules/useResponderEvents/ResponderSystem.js
+--- a/node_modules/react-native-web/dist/cjs/modules/useResponderEvents/ResponderSystem.js
++++ b/node_modules/react-native-web/dist/cjs/modules/useResponderEvents/ResponderSystem.js
+@@ -236,6 +236,10 @@
+   var isStartEvent = (0, _ResponderEventTypes.isStartish)(eventType) && (0, _utils.isPrimaryPointerDown)(domEvent);
+   var isMoveEvent = (0, _ResponderEventTypes.isMoveish)(eventType);
+   var isEndEvent = (0, _ResponderEventTypes.isEndish)(eventType);
++  // A release may arrive after focus changes or from a mouse button we did not track.
++  if (isEndEvent && (trackedTouchCount === 0 || (eventType === 'mouseup' && domEvent.button !== 0))) {
++    return;
++  }
+   var isScrollEvent = (0, _ResponderEventTypes.isScroll)(eventType);
+   var isSelectionChangeEvent = (0, _ResponderEventTypes.isSelectionChange)(eventType);
+   var responderEvent = (0, _createResponderEvent.default)(domEvent, responderTouchHistoryStore);

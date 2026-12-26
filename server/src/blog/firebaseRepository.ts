@@ -11,6 +11,7 @@ import { logError } from '../logger';
 import { markSynced, shouldSkipSync, runBlogSyncForTrip } from './syncCoordination';
 import { normalizeBlogTags } from './tags';
 import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
+import { defaultMosaicCaption } from './mediaTypes';
 
 const nowIso = () => new Date().toISOString();
 const dateString = (value: unknown): string => new Date(String(value)).toISOString().slice(0, 10);
@@ -262,11 +263,11 @@ export const getBlogCapabilities = async (userId: string, tripId: string, capabi
   return capabilities;
 };
 
-const getDay = async (tripId: string, dayDate: string): Promise<{ id: string; localDate: string }> => {
+const getDay = async (tripId: string, dayDate: string): Promise<{ id: string; localDate: string; headline?: string | null }> => {
   await ensureDays(tripId);
   const snap = await getDb().collection('blog_days').where('tripId', '==', tripId).where('localDate', '==', dayDate).limit(1).get();
   if (snap.empty) throw new Error('The selected day is outside the trip range');
-  return { id: snap.docs[0].id, localDate: dayDate };
+  return { id: snap.docs[0].id, localDate: dayDate, headline: snap.docs[0].get('headline') };
 };
 
 export const createBlogTextItem = async (userId: string, tripId: string, input: BlogTextInput, hooks?: BlogTextCreateHooks): Promise<BlogTextItem> => {
@@ -302,7 +303,8 @@ export const createGalleryItem = async (userId: string, tripId: string, input: {
   const day = await getDay(tripId, input.dayDate);
   const id = idForMutation(userId, input.idempotencyKey, 'blog-gallery');
   const now = nowIso();
-  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery' as const, schemaVersion: 1, audience: input.audience ?? 'public' as BlogAudience, audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, caption: input.caption ?? null, createdAt: now, updatedAt: now, deletedAt: null };
+  const caption = input.caption?.trim() || defaultMosaicCaption(day.localDate, day.headline);
+  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.gallery' as const, schemaVersion: 1, audience: input.audience ?? 'public' as BlogAudience, audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, caption, createdAt: now, updatedAt: now, deletedAt: null };
   const db = getDb();
   const ref = db.collection('blog_items').doc(id);
   // Sending the same mosaic again (a retry after a lost connection) finds the first one.

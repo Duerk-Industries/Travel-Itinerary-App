@@ -7,7 +7,7 @@ import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, sameAudience } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, defaultMosaicCaption, sameAudience } from './mediaTypes';
 import { normalizeBlogTags } from './tags';
 import { photoCaptureDay } from './photoCaptureDay';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
@@ -398,12 +398,13 @@ export const organizeBlogPhotos = async (userId: string, tripId: string, batch: 
   const placeholders = (ids: string[]) => ids.map((_, index) => `$${index + 2}`).join(', ');
   const itemParams = placeholders(itemIds);
   await withBlogTransaction(async (client) => {
-    const days = (await client.query<{ id: string; local_date: string }>(
-      'SELECT id, local_date FROM blog_days WHERE trip_id = $1 AND local_date IN ($2::date, $3::date)', [tripId, batch.sourceDate, targetDate],
+    const days = (await client.query<{ id: string; local_date: string; headline: string | null }>(
+      'SELECT id, local_date, headline FROM blog_days WHERE trip_id = $1 AND local_date IN ($2::date, $3::date)', [tripId, batch.sourceDate, targetDate],
     )).rows;
     const sourceDayId = days.find((day) => dateString(day.local_date) === batch.sourceDate)?.id;
-    const targetDayId = days.find((day) => dateString(day.local_date) === targetDate)?.id;
-    if (!sourceDayId || !targetDayId) throw new PhotoBatchError('Choose a day on this trip.');
+    const targetDay = days.find((day) => dateString(day.local_date) === targetDate);
+    if (!sourceDayId || !targetDay) throw new PhotoBatchError('Choose a day on this trip.');
+    const targetDayId = targetDay.id;
     const itemRows = (await client.query(
       `SELECT id, kind_key, blog_day_id, author_user_id, audience, audience_list_ids FROM blog_items WHERE trip_id = $1 AND id IN (${itemParams}) AND deleted_at IS NULL ORDER BY id FOR UPDATE`,
       [tripId, ...itemIds],
@@ -430,6 +431,10 @@ export const organizeBlogPhotos = async (userId: string, tripId: string, batch: 
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $8)`,
         [item.id, tripId, item.dayId, item.kind, item.audience, JSON.stringify(item.lists), `${Date.now().toString().padStart(16, '0')}-${item.id}`, userId],
       );
+      if (item.kind === 'core.gallery') {
+        const caption = defaultMosaicCaption(targetDate, targetDay.headline);
+        await client.query('INSERT INTO blog_item_payloads (item_id, payload) VALUES ($1, $2::jsonb)', [item.id, JSON.stringify({ caption })]);
+      }
     }
     for (const id of plan.movedItems) {
       await client.query('UPDATE blog_items SET blog_day_id = $2, version = version + 1, last_editor_user_id = $3, updated_at = NOW() WHERE id = $1', [id, targetDayId, userId]);
