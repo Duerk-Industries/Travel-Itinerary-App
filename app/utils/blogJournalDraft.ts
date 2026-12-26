@@ -20,7 +20,7 @@ export type MosaicChoice = { newByDay?: Record<string,string>; existing?: { id: 
 type PendingPhotos = { photos: PendingPhoto[]; audience: BlogAudienceChoice; tags: string[]; mosaics?: MosaicChoice };
 
 const scope = (account: string, trip: string) => `wanderbunnies.blog-offline.v1:${account}:${trip}`;
-const noteKey = (account: string, trip: string) => scope(account,trip) + ':note';
+const noteKey = (account: string, trip: string, date?: string) => scope(account,trip) + ':note' + (date ? `:${date}` : '');
 const photosKey = (account: string, trip: string) => scope(account,trip) + ':photos';
 const read = async <T>(key: string): Promise<T | null> => {
   try { return JSON.parse(await readAsync(key) ?? 'null'); }
@@ -31,10 +31,20 @@ const read = async <T>(key: string): Promise<T | null> => {
 export const isEmptyJournalDraft = ({ body, tags, journalDetails }: Pick<JournalDraft,'body'|'tags'|'journalDetails'>): boolean =>
   !body.replace(/<[^>]*>/g,'').replace(/&nbsp;/g,' ').trim() && !tags.trim() && !journalDetails.recap && !journalDetails.facts.length;
 
-export const loadJournalDraft = (account: string, trip: string) => read<JournalDraft>(noteKey(account,trip));
-export const saveJournalDraft = (account: string, trip: string, draft: JournalDraft) =>
-  writeAsyncOrThrow(noteKey(account,trip),JSON.stringify(draft));
-export const removeJournalDraft = (account: string, trip: string) => removeAsync(noteKey(account,trip));
+export const loadJournalDraft = async (account: string, trip: string, date?: string) => {
+  const saved = await read<JournalDraft>(noteKey(account, trip, date));
+  if (saved || !date) return saved;
+  const legacy = await read<JournalDraft>(noteKey(account, trip));
+  return legacy?.dayDate === date ? legacy : null;
+};
+export const saveJournalDraft = (account: string, trip: string, draft: JournalDraft, date?: string) =>
+  writeAsyncOrThrow(noteKey(account, trip, date), JSON.stringify(draft));
+export const removeJournalDraft = async (account: string, trip: string, date?: string) => {
+  await removeAsync(noteKey(account, trip, date));
+  if (date && (await read<JournalDraft>(noteKey(account, trip)))?.dayDate === date) {
+    await removeAsync(noteKey(account, trip));
+  }
+};
 
 const directory = async (account: string, trip?: string) => {
   const { Directory, Paths } = await import('expo-file-system');
@@ -58,7 +68,7 @@ export async function persistPendingBlogPhotos(account: string, trip: string, se
     const copy = new File(folder,uploadKey);
     if (!copy.exists) new File(file.previewUri).copy(copy);
     return { previewUri:copy.uri, uploadKey, dayDate, size:copy.size, mimeType:file.mimeType,
-      name:file.name, capturedAt:file.capturedAt, capturedLat:file.capturedLat, capturedLng:file.capturedLng };
+      name:file.name, capturedAt:file.capturedAt, capturedLat:file.capturedLat, capturedLng:file.capturedLng, caption:file.caption, useSelectedDay:file.useSelectedDay };
   });
   await writeAsyncOrThrow(photosKey(account,trip),JSON.stringify({photos,audience,tags,mosaics} satisfies PendingPhotos));
 }

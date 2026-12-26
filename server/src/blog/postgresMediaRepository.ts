@@ -57,7 +57,7 @@ export const setIncludedStorage = async (userId: string, includedBytes: number):
   );
 };
 
-const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: String(row.trip_id), blogItemId: String(row.blog_item_id ?? ''), dayDate: dateString(row.local_date), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key, state: String(row.state), sourceMimeType: String(row.source_mime_type ?? ''), physicalBytes: Number(row.physical_bytes ?? 0), billableBytes: Number(row.billable_bytes ?? 0), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null, capturedLat: row.captured_lat == null ? null : Number(row.captured_lat), capturedLng: row.captured_lng == null ? null : Number(row.captured_lng), caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative), createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined, isHighlight: Boolean(row.is_highlight), parentKindKey: row.kind_key ? String(row.kind_key) : undefined, position: row.position != null ? Number(row.position) : undefined,
+const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: String(row.trip_id), blogItemId: String(row.blog_item_id ?? ''), dayDate: dateString(row.local_date), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key, state: String(row.state), sourceMimeType: String(row.source_mime_type ?? ''), physicalBytes: Number(row.physical_bytes ?? 0), billableBytes: Number(row.billable_bytes ?? 0), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null, capturedLat: row.captured_lat == null ? null : Number(row.captured_lat), capturedLng: row.captured_lng == null ? null : Number(row.captured_lng), caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative), sortKey: row.sort_key ?? undefined, createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined, isHighlight: Boolean(row.is_highlight), parentKindKey: row.kind_key ? String(row.kind_key) : undefined, position: row.position != null ? Number(row.position) : undefined,
   ...(row.item_audience ? { audience: row.item_audience, audienceListIds: listIdsOf({ audienceListIds: row.item_audience_list_ids }), authorUserId: row.item_author_user_id ? String(row.item_author_user_id) : null } : {}) });
 
 export const getMediaAuthoringContext = async (userId: string, tripId: string, assetId: string): Promise<BlogMediaAuthoringContext | null> => {
@@ -181,7 +181,7 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const assetId = randomUUID();
   const blogItemId = input.galleryItemId ?? randomUUID();
   let day: { id: string } | undefined = galleryDay ?? undefined;
-  const captureDay = input.mediaKind === 'photo' ? photoCaptureDay(input.capturedAt) : null;
+  const captureDay = input.mediaKind === 'photo' && !input.useSelectedDay ? photoCaptureDay(input.capturedAt) : null;
   if (!input.tripCover && (!galleryDay || (captureDay && captureDay !== galleryDay.localDate))) {
     if (!galleryDay) await ensureMediaDays(input.tripId);
     const { rows } = await queryBlog<{ id: string; local_date: string }>(
@@ -315,7 +315,7 @@ export const listMedia = async (userId: string, tripId: string, known?: BlogView
   const viewer = known ?? await resolveBlogViewer(tripId, userId);
   if (viewer.membership === 'public') throw new Error('Not authorized to view this trip');
   const rows = await queryBlog<any>(
-    `SELECT a.*, i.id AS blog_item_id, i.kind_key, i.audience AS item_audience, i.audience_list_ids AS item_audience_list_ids, i.author_user_id AS item_author_user_id,
+    `SELECT a.*, i.id AS blog_item_id, i.kind_key, i.sort_key, i.audience AS item_audience, i.audience_list_ids AS item_audience_list_ids, i.author_user_id AS item_author_user_id,
             ia.position, d.local_date, FALSE AS is_highlight
      FROM blog_media_assets a JOIN blog_item_assets ia ON ia.asset_id = a.id JOIN blog_items i ON i.id = ia.item_id LEFT JOIN blog_days d ON d.id = i.blog_day_id
      WHERE a.trip_id = $1 AND a.state <> 'deleted' AND i.deleted_at IS NULL ${viewer.membership === 'traveler' ? '' : "AND a.state='ready' AND a.moderation_state <> 'blocked'"} ORDER BY d.local_date ASC, i.sort_key ASC, ia.position ASC`,

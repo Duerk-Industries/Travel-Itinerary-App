@@ -49,6 +49,9 @@ type DayMediaGalleryProps = {
   onSuggestMetadata?: (item: any) => Promise<{ caption?: string; altText?: string }>;
   onTranscribeMetadata?: (item: any, recording: { uri: string; mimeType?: string; name?: string }) => Promise<{ caption?: string }>;
   proposedCoverAssetId?: string | null;
+  compactControls?: boolean;
+  /** The day editor's controls for a photo. Given, every photo is shown, and these replace the tile's own buttons. */
+  itemActions?: (item: any) => React.ReactNode;
 };
 
 const MOSAIC_HEIGHT = layoutMetrics.DayMediaGallery_MOSAIC_HEIGHT;
@@ -85,6 +88,8 @@ const DayMediaGallery = ({
   onSuggestMetadata,
   onTranscribeMetadata,
   proposedCoverAssetId = null,
+  compactControls = false,
+  itemActions,
 }: DayMediaGalleryProps) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
@@ -93,9 +98,10 @@ const DayMediaGallery = ({
   if (!items.length) return null;
 
   const isCaptioned = (item: any) => typeof item.caption === 'string' && Boolean(item.caption.trim());
-  const mosaicItems = items.filter(item => (item.mediaKind === 'photo' || item.kindKey === 'media.photo') && (mosaicId || !isCaptioned(item)));
+  const mosaicItems = items.filter(item => (item.mediaKind === 'photo' || item.kindKey === 'media.photo') && (compactControls || mosaicId || !isCaptioned(item)));
   const standalone = items.filter(item => !mosaicItems.includes(item));
-  const visible = mosaicItems.slice(0, MAX_TILES);
+  const arranging = compactControls && Boolean(itemActions);
+  const visible = arranging ? mosaicItems : mosaicItems.slice(0, compactControls && mosaicItems.length > 3 ? 2 : MAX_TILES);
   const overflowCount = mosaicItems.length - visible.length;
   const expandedItem = expandedMetadataItemId ? items.find((item) => item.id === expandedMetadataItemId) : null;
 
@@ -103,10 +109,10 @@ const DayMediaGallery = ({
     const isCover = item.id === coverItemId;
     const showCoverControl = canSetCover && !isAudioItem(item);
     const showMetadata = (canEditMetadata || canRecordCaption) && !isAudioItem(item) && onSaveMetadata;
-    if (!showCoverControl && !canRemove && !showMetadata) return null;
+    if (arranging ? !(showCoverControl && isCover) : !showCoverControl && !canRemove && !showMetadata) return null;
     return (
       <View style={themeStyle('components_DayMediaGallery_1', {  }, (theme ?? _styleTheme))}>
-        {showCoverControl ? (
+        {showCoverControl && (isCover || !arranging) ? (
           // Every eligible tile always carries a cover control -- either the filled badge marking
           // the current cover, or an outlined button offering to make this the cover -- rather than
           // the old design where the button was simply absent on whichever tile happened to be the
@@ -134,7 +140,7 @@ const DayMediaGallery = ({
             </TouchableOpacity>
           )
         ) : null}
-        {showMetadata ? (
+        {showMetadata && !arranging ? (
           <TouchableOpacity
             testID={`day-media-edit-details-${item.id}`}
             accessibilityRole="button"
@@ -145,7 +151,7 @@ const DayMediaGallery = ({
             <IconText style={themeStyle('components_DayMediaGallery_8', {  }, (theme ?? _styleTheme))}>✎</IconText>
           </TouchableOpacity>
         ) : null}
-        {canRemove ? (
+        {canRemove && !arranging ? (
           <TouchableOpacity
             testID={`day-media-remove-${item.id}`}
             accessibilityRole="button"
@@ -171,13 +177,14 @@ const DayMediaGallery = ({
         onPress={() => onOpenLightbox(item)}
       >
         <BlogMediaPreview item={item} backgroundColor={backgroundColor} tileHeight={tileHeight} />
-        {isLast && overflowCount > 0 ? (
+        {isLast && overflowCount > 0 && !compactControls ? (
           <View style={themeStyle('components_DayMediaGallery_12', {  }, (theme ?? _styleTheme))}>
             <Text testID="day-media-overflow-count" style={themeStyle('components_DayMediaGallery_13', {  }, (theme ?? _styleTheme))}>+{overflowCount}</Text>
           </View>
         ) : null}
       </TouchableOpacity>
       {editRow(item)}
+      {itemActions?.(item)}
       {item.assetId === proposedCoverAssetId && item.id !== coverItemId ? (
         <View testID={`day-media-cover-proposal-${item.id}`} style={themeStyle('components_DayMediaGallery_14', {  }, (theme ?? _styleTheme))}>
           <IconText style={themeStyle('components_DayMediaGallery_15', {  }, (theme ?? _styleTheme))}>♥ Most-loved</IconText>
@@ -188,7 +195,17 @@ const DayMediaGallery = ({
 
   // Editorial mosaic (redesign notes §3): 1 = full width, 2 = even split, 3 = one large + two
   // stacked, 4+ = one hero + three tiles with a "+N" overlay on the last.
-  const mosaic = !visible.length ? null : visible.length === 1 ? (
+  const compactGrid = visible.length ? <View style={themeStyle('blogPhotoGrid', { arranging }, theme)}>
+    {visible.map(item => tile(item, visible.length === 1 ? 200 : 120, false, themeStyle('blogPhotoGridTile', { arranging }, theme)))}
+    {overflowCount > 0 ? <TouchableOpacity testID="day-media-overflow" accessibilityRole="button"
+      accessibilityLabel={`Open ${overflowCount} more photos`} onPress={() => onOpenLightbox(mosaicItems[visible.length])}
+      style={themeStyle('blogPhotoOverflow', {}, theme)}>
+      <Text testID="day-media-overflow-count" style={themeStyle('blogPhotoOverflowText', {}, theme)}>+{overflowCount}</Text>
+    </TouchableOpacity> : null}
+  </View> : null;
+  // Captions of grouped photos are read in the lightbox; a photo on its own has room for one.
+  const onlyCaption = compactControls && mosaicItems.length === 1 && isCaptioned(mosaicItems[0]) ? mosaicItems[0] : null;
+  const mosaic = compactControls ? compactGrid : !visible.length ? null : visible.length === 1 ? (
     <View>{tile(visible[0], MOSAIC_HEIGHT, true)}</View>
   ) : visible.length === 2 ? (
     <View style={themeStyle('components_DayMediaGallery_16', { GAP: GAP }, (theme ?? _styleTheme))}>
@@ -208,7 +225,7 @@ const DayMediaGallery = ({
 
   return (
     <View style={themeStyle('components_DayMediaGallery_23', {  }, (theme ?? _styleTheme))}>
-      {mosaic ? <View testID={`day-photo-mosaic-${mosaicId ?? dayDate ?? 'trip'}`}>{mosaic}{mosaicFooter}</View> : null}
+      {mosaic ? <View testID={`day-photo-mosaic-${mosaicId ?? dayDate ?? 'trip'}`}>{mosaic}{onlyCaption ? <Text testID={`day-media-caption-${onlyCaption.id}`} style={themeStyle('components_DayMediaGallery_25', { mutedColor }, theme)}>{onlyCaption.caption}</Text> : null}{mosaicFooter}</View> : null}
       {standalone.map(item => (
         <View key={item.id} style={themeStyle('components_DayMediaGallery_24', {  }, (theme ?? _styleTheme))}>
           {tile(item, MOSAIC_HEIGHT, false)}

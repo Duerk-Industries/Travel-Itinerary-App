@@ -301,7 +301,7 @@ const styleFactories = {
   components_ActionDropdown_layout1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flex: 1 }),
   components_ActionDropdown_layout2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ position: 'absolute', inset: 0 }),
   components_ActionDropdown_layout3: (_theme: AppTheme, { theme, position, menuWidth, height }: ThemeStyleValues): any => ({ position: 'absolute', top: position.top, right: position.right, width: menuWidth, maxHeight: Math.max(120, height - position.top - 12), backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 10, paddingVertical: 6, elevation: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.25)' }),
-  components_ActionDropdown_layout4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ paddingHorizontal: 18, paddingVertical: 13 }),
+  components_ActionDropdown_layout4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 13 }),
   components_ActionDropdown_layout5: (_theme: AppTheme, { theme, disabled }: ThemeStyleValues): any => ({ color: disabled ? theme.colors.textMuted : theme.colors.text, fontSize: 15 }),
   components_ActivityEditForm_layout1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }),
   components_ActivityEditForm_layout2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ width: 128 }),
@@ -2169,7 +2169,9 @@ const styleFactories = {
     paddingHorizontal: compact ? 5 : 7,
     paddingVertical: compact ? 3 : 4,
     borderRadius: 999,
-    minHeight: compact ? 28 : 32,
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center' as const,
     backgroundColor: active ? activeChipBg : _theme.colors.transparent,
     borderWidth: 1,
     borderColor: active ? (theme?.colors?.border ?? _theme.colors.border) : _theme.colors.transparent,
@@ -2181,7 +2183,7 @@ const styleFactories = {
   // components/BlogReactionBar.tsx
   components_BlogReactionBar_4: (_theme: AppTheme, { summary, emoji, textColor, mutedColor }: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', color: summary.userReaction === emoji ? textColor : mutedColor }),
   // components/BlogReactionBar.tsx
-  components_BlogReactionBar_5: (_theme: AppTheme, { compact }: ThemeStyleValues): any => ({ minWidth: compact ? 28 : 32, justifyContent: 'center' }),
+  components_BlogReactionBar_5: (_theme: AppTheme, { compact }: ThemeStyleValues): any => ({ minWidth: 44, justifyContent: 'center' }),
   // components/BlogReactionBar.tsx
   components_BlogReactionBar_6: (_theme: AppTheme, { compact, mutedColor }: ThemeStyleValues): any => ({ fontSize: compact ? 13 : 15, color: mutedColor }),
   // components/BlogReactionBar.tsx
@@ -2335,6 +2337,8 @@ const styleFactories = {
   components_ChatButton_2: (_theme: AppTheme, { floatingInset }: ThemeStyleValues): any => ({ bottom: 24 + floatingInset }),
   components_ChatButton_3: (_theme: AppTheme, {  }: ThemeStyleValues): any => (_theme.colors.onCta),
   // Clear of a bounded page's scrollbar (16px page padding + up to 17px scrollbar + a gap) in a narrow mouse window.
+  // Beside the top bar's own button.
+  chatButtonDocked: (_theme: AppTheme, { dockedTop }: ThemeStyleValues): any => ({ top: dockedTop, bottom: undefined, right: 68, width: 44, height: 44 }),
   components_ChatButton_4: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ right: 40 }),
   // components/ChatPanel.tsx
   components_ChatPanel_1: (_theme: AppTheme, { theme }: ThemeStyleValues): any => ({ backgroundColor: theme?.colors.textMuted ?? _theme.colors.surfaceMuted }),
@@ -4553,7 +4557,7 @@ const styleFactories = {
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_7: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }),
   // components/PublicTripBlogPage.tsx
-  components_PublicTripBlogPage_8: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginBottom: 4 }),
+  components_PublicTripBlogPage_8: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginBottom: 4, minHeight: 44, justifyContent: 'center' }),
   // components/PublicTripBlogPage.tsx
   components_PublicTripBlogPage_9: (_theme: AppTheme, { bodyFont }: ThemeStyleValues): any => ({ fontFamily: bodyFont, fontSize: 13, color: _theme.colors.linkText }),
   // components/PublicTripBlogPage.tsx
@@ -4629,6 +4633,8 @@ const styleFactories = {
   publicBlogBrand: (_theme: AppTheme, { displayFont }: ThemeStyleValues): any => ({ fontFamily: displayFont, fontSize: 18, fontWeight: '600', color: _theme.colors.linkText }),
   publicBlogTopBarLabel: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 12, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', color: _theme.colors.textMuted }),
   publicBlogMeta: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ fontSize: 13, letterSpacing: 0.3, color: _theme.colors.textMuted, marginBottom: 24 }),
+  publicBlogTapTarget: (): any => ({ minHeight: 44, minWidth: 44, justifyContent: 'center', alignSelf: 'flex-start' }),
+  publicBlogDayCover: (_theme: AppTheme): any => ({ width: '100%', aspectRatio: 3 / 2, maxHeight: 420, borderRadius: 10, overflow: 'hidden', marginBottom: 14, backgroundColor: _theme.colors.surfaceMuted }),
   publicBlogDaySummary: (_theme: AppTheme, { displayFontItalic }: ThemeStyleValues): any => ({ fontFamily: displayFontItalic, fontStyle: displayFontItalic ? 'normal' : 'italic', fontSize: 18, lineHeight: 27, color: _theme.colors.text, marginBottom: 20 }),
   publicBlogGalleryGrid: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 8 }),
   publicBlogPhotoFull: (_theme: AppTheme, {}: ThemeStyleValues): any => ({ width: '100%', aspectRatio: 3 / 2, borderRadius: 10, overflow: 'hidden', backgroundColor: _theme.colors.surfaceMuted }),
@@ -4652,6 +4658,17 @@ const styleFactories = {
   blogPublicationLine: (theme: AppTheme): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.colors.border }),
   blogPublicationText: (theme: AppTheme): any => ({ color: theme.colors.text, flexShrink: 1, minWidth: 0, fontWeight: '600' }),
   blogPublicationActions: (): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }),
+  blogDayTarget: (): any => ({ minHeight: 44, minWidth: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 8 }),
+  blogDayEditorSheet: (theme: AppTheme): any => ({ flex: 1, backgroundColor: theme.colors.background, padding: 12 }),
+  blogPhotoGrid: (_theme: AppTheme, { arranging }: ThemeStyleValues): any => ({ flexDirection: 'row', gap: 6, ...(arranging ? { flexWrap: 'wrap' } : {}) }),
+  blogPhotoGridTile: (_theme: AppTheme, { arranging }: ThemeStyleValues): any => (arranging ? { flexBasis: 140, flexGrow: 1, minWidth: 0 } : { flex: 1, minWidth: 0 }),
+  blogRatePlaceRow: (theme: AppTheme): any => ({ gap: 6, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.colors.border }),
+  blogRatePlaceName: (theme: AppTheme): any => ({ color: theme.colors.text, fontWeight: '600' }),
+  blogPhotoOverflow: (theme: AppTheme): any => ({ flex: 1, minWidth: 0, minHeight: 120, borderRadius: 8, backgroundColor: theme.colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' }),
+  blogPhotoOverflowText: (theme: AppTheme): any => ({ color: theme.colors.text, fontSize: 18, fontWeight: '700' }),
+  blogDayCover: (): any => ({ width: '100%', height: 200 }),
+  blogDayFallback: (theme: AppTheme): any => ({ marginBottom: 8, paddingLeft: 12, borderLeftWidth: 4, borderColor: theme.colors.nature }),
+  blogDayFallbackText: (theme: AppTheme): any => ({ color: theme.colors.text, fontSize: 13, fontWeight: '700', letterSpacing: 0.4 }),
   blogHeaderButtonText: (_theme: AppTheme): any => ({ color: _theme.colors.onCta, fontSize: 14, fontWeight: '700' }),
   // AI Draft on the trip blog. A dashed edge marks a draft apart from posted entries.
   blogAiDraftCard: (_theme: AppTheme): any => ({ borderWidth: 1, borderStyle: 'dashed', borderColor: _theme.colors.border, borderRadius: 8, padding: 12, gap: 8, marginVertical: 8 }),

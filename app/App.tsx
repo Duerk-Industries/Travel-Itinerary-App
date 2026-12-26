@@ -4982,6 +4982,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         userId={userId ?? null}
         userName={userName ?? null}
         theme={theme}
+        dockedTop={showBottomTabs && activePage === 'blog' ? safeAreaInsets.top + 10 : null}
       />
       {/* Native has no on-device inference story yet (no WebGPU) -- this stays
           web-only until that's solved (Phase 4), rather than showing a FAB

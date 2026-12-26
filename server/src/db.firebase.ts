@@ -11262,3 +11262,5 @@ export const finishTripReviewSchedule = async (schedule: import('./types').TripR
 
 export const listTripReviewSchedulesForUser = async (userId: string): Promise<import('./types').TripReviewSchedule[]> =>
   (await getDb().collection('trip_review_schedules').where('userId', '==', userId).get()).docs.map(doc => doc.data().data);
+
+export { migrateBlogSummaries } from './blog/legacySummaryFirebase';

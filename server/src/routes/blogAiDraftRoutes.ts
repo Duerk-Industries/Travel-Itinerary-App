@@ -11,6 +11,7 @@ import {
 } from '../services/blogAiDraftService';
 import { kickAiDraftRun, reviveAiDraftRun } from '../services/blogAiDraftWorker';
 import { UserSafetyError } from '../services/userBlockService';
+import { isFeatureEnabled } from '../services/entitlementService';
 
 // AI Draft (docs/implementation_plans/ai-draft-trip-blog-plan.md, section 8). Everything here is for
 // travelers on the trip only; followers and the public have no route to a draft.
@@ -45,6 +46,7 @@ router.param('tripId', (_req, res, next, value) => {
 router.get(base, handle('READ', async (req, res) => { res.json(await getAiDraftOverview(userIdOf(req), req.params.tripId)); }));
 
 router.post(`${base}/runs`, handle('WRITE', async (req, res) => {
+  if (await isFeatureEnabled('trip_blog_day_editor')) { res.status(409).json({ error: 'Use Day Starter in the day editor.' }); return; }
   const { run, nothingToDraft } = await startAiDraftRun(userIdOf(req), req.params.tripId);
   if (run) await kickAiDraftRun(req.params.tripId);
   res.status(run ? 202 : 200).json({ run: presentRun(run), nothingToDraft });
@@ -61,6 +63,7 @@ router.post(`${base}/runs/:runId/stop`, handle('WRITE', async (req, res) => {
 }));
 
 router.post(`${base}/:date`, handle('WRITE', async (req, res) => {
+  if (await isFeatureEnabled('trip_blog_day_editor')) { res.status(409).json({ error: 'Use Day Starter in the day editor.' }); return; }
   const body = z.object({ version: version.nullish() }).parse(req.body ?? {});
   const run = await requestAiDraftDay(userIdOf(req), req.params.tripId, req.params.date, body.version ?? null);
   await kickAiDraftRun(req.params.tripId);

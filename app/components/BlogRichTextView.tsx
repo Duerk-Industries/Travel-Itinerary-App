@@ -12,11 +12,12 @@ type Props = {
   textColor?: string;
   linkColor?: string;
   testID?: string;
+  onPressText?: () => void;
 };
 
 
 
-const BlogRichTextView = ({ html, textColor: _textColorOverride, linkColor: _linkColorOverride, testID }: Props) => {
+const BlogRichTextView = ({ html, textColor: _textColorOverride, linkColor: _linkColorOverride, testID, onPressText }: Props) => {
   const _styleTheme = useStyleTheme();
   const textColor = _textColorOverride ?? themeStyle('components_BlogRichTextView_16', {  }, _styleTheme);
   const linkColor = _linkColorOverride ?? themeStyle('components_BlogRichTextView_17', {  }, _styleTheme);
@@ -26,7 +27,7 @@ const BlogRichTextView = ({ html, textColor: _textColorOverride, linkColor: _lin
   const renderRun = (run: BlogHtmlRun, index: number) => (
     <Text
       key={index}
-      onPress={run.href ? () => { void Linking.openURL(run.href as string); } : undefined}
+      onPress={run.href ? () => { void Linking.openURL(run.href as string); } : onPressText}
       accessibilityRole={run.href ? 'link' : undefined}
       style={themeStyle('richTextRun1', { run: run, linkColor: linkColor }, _styleTheme)}
     >

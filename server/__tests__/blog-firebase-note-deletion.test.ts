@@ -1,6 +1,7 @@
 let fakeDb: ReturnType<typeof makeFakeDb>;
 jest.mock('../src/db.firebase', () => ({ getDb: () => fakeDb }));
 jest.mock('firebase-admin/firestore', () => ({ FieldValue: { increment: (amount: number) => ({ incrementBy: amount }) } }));
+jest.mock('../src/services/entitlementService', () => ({ isFeatureEnabled: async () => false }));
 jest.mock('../src/blog/deletedTargetCleanup', () => ({ clearFirebaseDeletedTarget: jest.fn(async () => {}) }));
 
 import { syncItineraryToBlog } from '../src/blog/firebaseRepository';

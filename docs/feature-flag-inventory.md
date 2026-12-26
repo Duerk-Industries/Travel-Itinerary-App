@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (145 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (146 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -15,7 +15,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (145 in total), generate
 - [Planning, maps and discovery](#planning-maps-and-discovery) (15)
 - [Imports and ingestion](#imports-and-ingestion) (9)
 - [Notifications](#notifications) (5)
-- [Trip blog](#trip-blog) (40)
+- [Trip blog](#trip-blog) (41)
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
@@ -78,6 +78,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (145 in total), generate
 | `trip_blog_authoring_assist` | on | on |  | Parent flag for Day Starter (A1) and the photo-first composer (A2) |
 | `trip_blog_caption_ai` | on | **off** |  | A8 — on-demand Premium/Pro caption and alt-text suggestions |
 | `trip_blog_comments` | on | **off** |  | Phase 4 threaded comments; implies moderation, not separately flagged |
+| `trip_blog_day_editor` | off | **off** |  | Edit one trip blog day at a time with its story and media |
 | `trip_blog_day_facts` | on | on |  | C1, C3, C5 — the day fact strip and timeline rail; C2 (day map) additionally requires the existing trip_day_map flag |
 | `trip_blog_day_map_render` | off | **off** |  | Retired legacy blog map renderer; retained as a disabled compatibility tombstone. New readers use authorized mapPoints. |
 | `trip_blog_day_starter` | on | on |  | A1/A6 — deterministic day-starter template (Use/Rewrite/Not now), never an LLM call itself |

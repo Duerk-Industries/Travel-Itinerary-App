@@ -13,6 +13,8 @@ import Icon from './Icon';
 interface Props {
   onPress: () => void;
   unreadCount: number;
+  /** Set on a phone's blog page, where a floating button would cover what is being read. */
+  dockedTop?: number | null;
 }
 
 // A narrow browser window with a mouse uses the phone layout, where a page that scrolls inside itself puts its
@@ -21,7 +23,7 @@ interface Props {
 const hasMouseScrollbar = (): boolean =>
   Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
 
-const ChatButton: React.FC<Props> = ({ onPress, unreadCount }) => {
+const ChatButton: React.FC<Props> = ({ onPress, unreadCount, dockedTop = null }) => {
   const _styleTheme = useStyleTheme();
   const floatingInset = useFloatingInset();
   const accessibilityLabel =
@@ -31,7 +33,7 @@ const ChatButton: React.FC<Props> = ({ onPress, unreadCount }) => {
   return (
     <TouchableOpacity
       onPress={onPress}
-      style={[styles(_styleTheme).fab, floatingInset ? themeStyle('components_ChatButton_2', { floatingInset: floatingInset }, _styleTheme) : null, floatingInset && hasMouseScrollbar() ? themeStyle('components_ChatButton_4', {}, _styleTheme) : null]}
+      style={[styles(_styleTheme).fab, floatingInset ? themeStyle('components_ChatButton_2', { floatingInset: floatingInset }, _styleTheme) : null, floatingInset && hasMouseScrollbar() ? themeStyle('components_ChatButton_4', {}, _styleTheme) : null, dockedTop != null ? themeStyle('chatButtonDocked', { dockedTop }, _styleTheme) : null]}
       testID="chat-fab"
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}

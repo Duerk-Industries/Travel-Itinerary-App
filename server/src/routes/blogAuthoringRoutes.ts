@@ -3,7 +3,7 @@ import { authenticate } from '../auth';
 import { isFeatureEnabled } from '../services/entitlementService';
 import { blogRepository } from '../blog/repository';
 import { reserveApiUsageOrThrow, ApiLimitExceededError } from '../apis/usageLimiter';
-import { getCompletedDayStarter, getDayStarter, acceptDayStarter, dismissDayStarter } from '../services/blogDayStarterService';
+import { getCompletedDayStarter, getDayStarter, getStoryDayStarter, acceptDayStarter, dismissDayStarter } from '../services/blogDayStarterService';
 import { groupMediaByDay } from '../services/blogMediaGroupingService';
 import { BlogTargetNotFoundError } from '../services/blogEngagementErrors';
 import { logError } from '../logger';
@@ -42,7 +42,7 @@ router.patch('/:tripId/blog/days/:dayDate', async (req, res) => {
     }
     const headline = req.body?.headline === undefined ? undefined : (req.body.headline === null ? null : String(req.body.headline));
     const summary = req.body?.summary === undefined ? undefined : (req.body.summary === null ? null : String(req.body.summary));
-    const result = await blogRepository().updateBlogDayMeta(userIdOf(req), req.params.tripId, req.params.dayDate, { headline, summary, updateVersion });
+    const result = await blogRepository().updateBlogDayMeta(userIdOf(req), req.params.tripId, req.params.dayDate, { headline, summary, updateVersion, convertSummary: await isFeatureEnabled('trip_blog_day_editor') });
     if (!result) {
       res.status(404).json({ error: 'That day was not found on this trip' });
       return;
@@ -121,7 +121,7 @@ router.get('/:tripId/blog/days/:dayDate/starter', async (req, res) => {
   try {
     if (!(await requireDayStarterEnabled(res))) return;
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
-    const starter = req.query.completed === '1' ? getCompletedDayStarter : getDayStarter;
+    const starter = req.query.story === '1' ? getStoryDayStarter : req.query.completed === '1' ? getCompletedDayStarter : getDayStarter;
     const suggestion = await starter(req.params.tripId, userIdOf(req), req.params.dayDate);
     if (!suggestion) {
       res.status(204).end();

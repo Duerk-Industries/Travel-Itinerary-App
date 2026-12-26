@@ -114,7 +114,7 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
     // The traveler no longer sees the owner's photo at all.
     await travelerPage.reload();
     await openTab(travelerPage, 'blog');
-    await expect(travelerPage.getByText('Blog tools')).toBeVisible();
+    await expect(travelerPage.getByTestId('blog-masthead-layout')).toBeVisible();
     await expect(travelerPage.locator('[data-testid^="day-media-grid-tile-"]')).toHaveCount(0);
     const media = await (await request.get(`${API_BASE}/api/trips/${tripId}/blog/media`, { headers: travelerHeaders })).json();
     expect(media.media.map((row: any) => row.id)).not.toContain(assetId);
@@ -144,6 +144,8 @@ test('two mosaics on one day keep their own captions and reactions, also on the 
     const chooser = page.waitForEvent('filechooser');
     await page.getByText('+ Photo/Video', { exact: true }).click();
     await (await chooser).setFiles(files(count));
+    // These photos carry no capture date, so each one waits for the traveler to choose its day.
+    for (let index = 0; index < count; index += 1) await page.getByTestId(`photo-composer-file-f${index}-day-${day}`).click();
     await page.getByTestId(`photo-composer-day-${day}-mosaic`).click();
     await page.getByTestId(`photo-composer-day-${day}-mosaic-caption`).fill(caption);
     await page.getByTestId('photo-composer-audience-public').click();

@@ -214,7 +214,7 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const blogItemId = input.galleryItemId ?? randomUUID();
   let dayDate = input.tripCover ? '' : galleryDayDate ?? input.dayDate;
   if (input.mediaKind === 'photo' && !input.tripCover) {
-    const captureDay = photoCaptureDay(input.capturedAt);
+    const captureDay = input.useSelectedDay ? null : photoCaptureDay(input.capturedAt);
     const isTripDay = async (date: string): Promise<boolean> => {
       if (photoCaptureDay(date) !== date) return false;
       if (await getBlogDayByDate(input.tripId, date)) return true;
@@ -326,7 +326,7 @@ export const listMedia = async (userId: string, tripId: string, known?: BlogView
     const item = items.get(asset.blogItemId);
     if (!item || !canViewItem(viewer, item, asset.uploaderUserId)) return [];
     if (viewer.membership !== 'traveler' && (asset.state !== 'ready' || moderated.has(asset.id))) return [];
-    return [{ ...asset, audience: item.audience ?? 'public', audienceListIds: listIdsOf(item), authorUserId: item.authorUserId ? String(item.authorUserId) : null }];
+    return [{ ...asset, sortKey: item.sortKey, audience: item.audience ?? 'public', audienceListIds: listIdsOf(item), authorUserId: item.authorUserId ? String(item.authorUserId) : null }];
   });
 };
 // Removes a single asset from a gallery (not for standalone media.photo/media.video items — those

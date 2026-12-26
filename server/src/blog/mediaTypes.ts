@@ -43,6 +43,7 @@ export interface BlogMediaAsset {
   altText: string | null;
   isDecorative?: boolean;
   createdAt?: string;
+  sortKey?: string;
   primaryUrl?: string | null;
   thumbnailUrl?: string | null;
   isHighlight?: boolean;
@@ -70,6 +71,7 @@ export interface BlogUploadInitInput {
   mimeType: string;
   byteSize: number;
   capturedAt?: string | null;
+  useSelectedDay?: boolean;
   // Only ever persisted by the repository when the trip's photo_location_enabled toggle is on at
   // upload time — the route/repository, not the caller, enforces that gate (see initUpload).
   capturedLat?: number | null;

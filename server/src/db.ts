@@ -1069,3 +1069,5 @@ export const claimTripReviewSchedule = async (...args: Parameters<ReturnType<typ
 export const finishTripReviewSchedule = async (...args: Parameters<ReturnType<typeof adapter>['finishTripReviewSchedule']>) => adapter().finishTripReviewSchedule(...args);
 
 export const listTripReviewSchedulesForUser = async (...args: Parameters<ReturnType<typeof adapter>['listTripReviewSchedulesForUser']>) => adapter().listTripReviewSchedulesForUser(...args);
+
+export const migrateBlogSummaries = async (dryRun: boolean) => adapter().migrateBlogSummaries(dryRun);

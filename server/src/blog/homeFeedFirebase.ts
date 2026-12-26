@@ -85,7 +85,7 @@ const readEntries = async (day: { tripId: string; localDate: string }, tx?: Fire
   const entries: DayEntry[] = [];
   const items = new Map(itemSnap.docs.filter((doc) => doc.data().deletedAt == null).map((doc) => [doc.id, doc.data()]));
   const base = (itemId: string, item: any) => ({
-    itemId, audience: item.audience ?? null, audienceListIds: listIdsOf(item), authorUserId: item.authorUserId ? String(item.authorUserId) : null, sortKey: String(item.sortKey ?? ''),
+    itemId, audience: item.audience ?? null, audienceListIds: listIdsOf(item), authorUserId: item.authorUserId && item.sourceType !== 'legacy_summary' ? String(item.authorUserId) : null, sortKey: String(item.sortKey ?? ''),
   });
   for (const [itemId, item] of items) {
     if (item.kindKey !== 'core.text') continue;

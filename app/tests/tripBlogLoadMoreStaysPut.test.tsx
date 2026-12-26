@@ -9,6 +9,7 @@
 // in since. These tests replay that late callback.
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { chooseBlogAction } from './blogActions';
 import TripBlogTab from '../tabs/tripBlog';
 import { screenFetch } from '../cache/screenFetch';
 
@@ -73,8 +74,8 @@ describe('TripBlogTab keeps days paged in with "Load more days"', () => {
 
   it('ignores a late cached first page while editing', async () => {
     const view = await renderPaged();
-    fireEvent.press(view.getByText('Edit blog'));
-    await view.findByText('Done editing');
+    await chooseBlogAction(view);
+    await view.findByTestId('blog-masthead-title-input');
     act(() => firstLoadOnCached!(blog(firstPage)));
     expect(shownDays(view)).toBe(14);
   });

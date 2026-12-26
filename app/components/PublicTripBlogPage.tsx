@@ -42,7 +42,7 @@ import { readPublicSelections, savePublicSelections, sendPublicReaction } from '
 type PublicBlogItem = {
   id: string;
   kindKey: string;
-  /** Only ever 'ai_draft': the entry started as an AI draft a traveler posted. */
+  /** 'ai_draft': started as an AI draft a traveler posted. 'place_rating': a traveler's rating of a place. */
   sourceType?: string | null;
   assetId?: string | null;
   body?: string | null;
@@ -73,6 +73,10 @@ type PublicBlogDay = {
   headline: string | null;
   summary: string | null;
   items: PublicBlogItem[];
+  /** The quieter day layout, sent while trip_blog_day_editor is on. */
+  simplified?: boolean;
+  /** Set only when the chosen cover is itself public. */
+  coverAssetId?: string | null;
 };
 
 type PublicBlogPayload = {
@@ -310,7 +314,7 @@ const DayEngagementFooter: React.FC<{
                     {comment.deletedAt || comment.body == null ? 'This comment was removed.' : comment.body}
                   </Text>
                   {access?.canModerate && comment.deletedAt == null ? (
-                    <Pressable onPress={() => hideComment(comment.id)} accessibilityRole="button" accessibilityLabel="Hide this comment" testID={`public-comment-hide-${comment.id}`}>
+                    <Pressable onPress={() => hideComment(comment.id)} accessibilityRole="button" accessibilityLabel="Hide this comment" testID={`public-comment-hide-${comment.id}`} style={themeStyle('publicBlogTapTarget', {}, _styleTheme)}>
                       <Text style={themeStyle('components_PublicTripBlogPage_60', { bodyFont: bodyFont }, _styleTheme)}>Hide</Text>
                     </Pressable>
                   ) : null}
@@ -322,7 +326,7 @@ const DayEngagementFooter: React.FC<{
                 </View>
               ))}
               {hasMore ? (
-                <Pressable onPress={() => loadPage(comments[comments.length - 1]?.id)} accessibilityRole="button" disabled={loading}>
+                <Pressable onPress={() => loadPage(comments[comments.length - 1]?.id)} accessibilityRole="button" disabled={loading} style={themeStyle('publicBlogTapTarget', {}, _styleTheme)}>
                   <Text style={themeStyle('components_PublicTripBlogPage_17', { bodyFont: bodyFont }, _styleTheme)}>
                     {loading ? 'Loading…' : 'Show more comments'}
                   </Text>
@@ -675,13 +679,14 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     }
   };
 
-  const renderPostReactions = (item: PublicBlogItem) => {
+  // `quiet`: the simplified day ends with its own reaction bar, so an entry shows one only once somebody has reacted to it.
+  const renderPostReactions = (item: PublicBlogItem, quiet = false) => {
     const kind = item.kindKey === 'core.text' || item.kindKey === 'core.gallery' ? 'item' : item.assetId ? 'asset' : null;
     const targetId = kind === 'item' ? item.id : item.assetId;
     if (!kind || !targetId || !engagementAvailable || !reactionsEnabled) return null;
     const key = `${kind}:${targetId}`;
     const summary = postEngagement[key];
-    if (!summary) return null;
+    if (!summary || (quiet && !summary.reactionTotal && !selectedReactions[key])) return null;
     return (
       <View style={themeStyle('components_PublicTripBlogPage_27', {  }, _styleTheme)}>
         <PublicReactionChoices data={summary} selectedReaction={selectedReactions[key] ?? null}
@@ -703,17 +708,17 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const halfTile = themeStyle('publicBlogPhotoHalf', {}, _styleTheme);
 
   // Each gallery is its own mosaic, with one caption and one set of reactions.
-  const renderGallery = (day: PublicBlogDay, item: PublicBlogItem) => {
-    const photos = photosOf([item]);
+  const renderGallery = (day: PublicBlogDay, item: PublicBlogItem, coverId: string | null = null) => {
+    const photos = photosOf([item]).filter(photo => photo.id !== coverId);
     const others = (item.assets ?? []).filter(asset => asset.mediaKind !== 'photo');
-    if (!others.length && !photos.length) return null;
+    if (!others.length && !photosOf([item]).length) return null;
     return (
       <View key={item.id} testID={`public-blog-gallery-${item.id}`} style={themeStyle('components_PublicTripBlogPage_35', {  }, _styleTheme)}>
-        <DayMediaGallery items={photos} mosaicId={item.id} theme={_styleTheme} tileTestId={(photo) => `public-blog-photo-${photo.id}`}
+        <DayMediaGallery items={photos} mosaicId={item.id} compactControls={day.simplified} theme={_styleTheme} tileTestId={(photo) => `public-blog-photo-${photo.id}`}
           onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })} />
         {others.map((asset) => renderMedia({ ...asset, id: asset.assetId ?? item.id, kindKey: `media.${asset.mediaKind}` } as PublicBlogItem))}
         {item.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {  }, _styleTheme)}>{item.caption}</Text> : null}
-        {renderPostReactions(item)}
+        {renderPostReactions(item, day.simplified)}
       </View>
     );
   };
@@ -754,8 +759,13 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
   const selectedPhotos = selectedDay ? viewablePhotos(selectedDay) : tripPhotos;
 
   const renderDay = (day: PublicBlogDay) => {
-    const photos = loosePhotos(day);
-    const mosaic = photos.some(photo => !photo.caption?.trim());
+    const viewable = day.simplified ? viewablePhotos(day) : [];
+    const dayCover = viewable.find(photo => photo.id === day.coverAssetId) ?? viewable[0] ?? null;
+    const photos = loosePhotos(day).filter(photo => photo.id !== dayCover?.id);
+    // The quieter layout has one reaction bar, at the end of the day.
+    const mosaic = !day.simplified && photos.some(photo => !photo.caption?.trim());
+    const voiceAndVideo = day.simplified ? day.items.filter(item => item.kindKey !== 'core.text' && item.kindKey !== 'core.gallery' && item.mediaKind !== 'photo') : [];
+    const entries = day.simplified ? [...day.items.filter(item => item.kindKey === 'core.text'), ...day.items.filter(item => item.kindKey === 'core.gallery'), ...voiceAndVideo] : day.items;
     const daySummary = engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 };
     return (
       <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
@@ -767,8 +777,14 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
             setTimeout(() => jumpToDay(day.localDate, focus), 0);
           }
         }}>
+        {dayCover ? (
+          <Pressable testID={`public-blog-day-cover-${day.localDate}`} accessibilityRole="imagebutton" accessibilityLabel={dayCover.altText || dayCover.caption || `Open the cover photo of day ${dayNumber(day.localDate)}`}
+            onPress={() => setPhotoSelection({ dayDate: day.localDate, id: dayCover.id })} style={themeStyle('publicBlogDayCover', {}, _styleTheme)}>
+            <Image source={{ uri: (dayCover.primaryUrl || dayCover.thumbnailUrl)! }} accessibilityIgnoresInvertColors style={themeStyle('publicBlogPhotoImage', {}, _styleTheme)} resizeMode="cover" />
+          </Pressable>
+        ) : null}
         <Text nativeID={day.headline ? undefined : `public-blog-day-heading-${day.localDate}`}
-          accessibilityRole={day.headline ? undefined : 'header'} style={themeStyle('components_PublicTripBlogPage_30', {}, _styleTheme)}>
+          accessibilityRole={day.headline ? undefined : 'header'} style={[themeStyle('components_PublicTripBlogPage_30', {}, _styleTheme), day.simplified && !dayCover ? themeStyle('blogDayFallback', {}, _styleTheme) : null]}>
           {`Day ${dayNumber(day.localDate)}  ·  ${formatDateLong(day.localDate)}`}
         </Text>
         {day.headline ? (
@@ -777,7 +793,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
         {day.summary ? (
           <Text style={themeStyle('publicBlogDaySummary', { displayFontItalic: displayFontItalic }, _styleTheme)}>{day.summary}</Text>
         ) : null}
-        {day.items.map((item) => {
+        {entries.map((item) => {
           if (item.kindKey === 'core.text') {
             if (!stripHtml(item.body || '')) return null;
             return (
@@ -785,21 +801,21 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                 <BlogRichTextView html={item.body || ''} />
                 {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, _styleTheme)}>Written with AI help</Text> : null}
                 <BlogJournalFacts facts={item.journalFacts} />
-                {renderPostReactions(item)}
+                {renderPostReactions(item, day.simplified)}
                 {item.placeName && viewer?.canSavePlaces && sessionToken ? (
                   <SaveToTripButton testID={`public-blog-save-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }} placeName={item.placeName} source={{ itemId: item.id }} />
                 ) : null}
               </View>
             );
           }
-          if (item.kindKey === 'core.gallery') return renderGallery(day, item);
+          if (item.kindKey === 'core.gallery') return renderGallery(day, item, dayCover?.id);
           return item.mediaKind === 'photo' ? null : renderMedia(item);
         })}
         {photos.length ? (
-          <DayMediaGallery items={photos} dayDate={day.localDate} theme={_styleTheme}
+          <DayMediaGallery items={photos} dayDate={day.localDate} compactControls={day.simplified} theme={_styleTheme}
             tileTestId={(photo) => `public-blog-photo-${photo.id}`}
             onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })}
-            mosaicFooter={engagementAvailable && reactionsEnabled ? (
+            mosaicFooter={!day.simplified && engagementAvailable && reactionsEnabled ? (
               <View>
                 <PublicReactionChoices data={daySummary} selectedReaction={selectedReactions[day.localDate] ?? null}
                   targetLabel="the photo mosaic" bodyFont={bodyDisplayFont} reacting={reactingTarget === day.localDate}
@@ -920,7 +936,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                       style={themeStyle('publicBlogPhotoImage', {}, _styleTheme)} resizeMode="cover" />
                   </Pressable>
                   {photo.caption ? <Text style={themeStyle('components_PublicTripBlogPage_37', {}, _styleTheme)}>{photo.caption}</Text> : null}
-                  {day ? <Pressable accessibilityRole="button" onPress={() => openJournalDay(day.localDate)}><Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text></Pressable> : null}
+                  {day ? <Pressable accessibilityRole="button" onPress={() => openJournalDay(day.localDate)} style={themeStyle('publicBlogTapTarget', {}, _styleTheme)}><Text style={themeStyle('publicBlogDayChipText', {}, _styleTheme)}>{dayLabel(day)}</Text></Pressable> : null}
                 </View>
               ))}
             </View>

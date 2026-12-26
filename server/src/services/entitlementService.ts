@@ -177,6 +177,7 @@ const FAIL_CLOSED_FLAGS = new Set([
   'trip_stories',
   // Sends photos to an AI provider and costs money: never on without a row.
   'trip_blog_ai_drafts',
+  'trip_blog_day_editor',
   'planning_optimize_order',
   // External geocoding contacts a provider and the native renderer needs a compatible binary;
   // a missing row must never turn either on (planning_geocoding still also needs reviewed config).

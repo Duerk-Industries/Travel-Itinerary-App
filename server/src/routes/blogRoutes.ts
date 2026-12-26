@@ -1,3 +1,6 @@
+import { orderBlogDayItems } from '../blog/dayOrder';
+import { MAX_REVIEW_NOTE, PlaceReviewError, reviewPlace } from '../services/blogPlaceReviewService';
+import { dayExcerpt } from '../blog/legacySummary';
 import { getFeatureFlag } from '../db';
 import { Router } from 'express';
 import multer from 'multer';
@@ -34,7 +37,7 @@ import { notifyBlogPhotoFollowers } from '../services/blogPhotoNotificationServi
 import { isAiDraftEnabled } from '../services/blogAiDraftService';
 import { isDraftProviderReady } from '../services/blogAiDraftWriter';
 import { HttpRateLimitExceededError } from '../services/httpRateLimitService';
-import { assertCanPost, UserSafetyError } from '../services/userBlockService';
+import { assertCanPost, displayNameForUserId, UserSafetyError } from '../services/userBlockService';
 import { AudienceListError, changeItemAudience, resolveAudienceEdit, resolveRequestedAudience } from '../services/audienceListService';
 
 const router = Router();
@@ -142,7 +145,7 @@ router.get('/:tripId/blog/capabilities', async (req, res) => {
     const kinds = await Promise.all(descriptors.map(async (descriptor) => ({ ...descriptor, enabled: master && await isFeatureEnabled(descriptor.featureFlag) })));
     const limits = tripBlogLimits();
     const writable = Boolean(await ensureUserInTrip(req.params.tripId, userIdOf(req)));
-    const featureKeys = ['planning_native_map', 'trip_blog_authoring_assist', 'trip_blog_day_starter', 'trip_blog_photo_composer', 'trip_blog_galleries', 'trip_blog_ai_highlights', 'trip_blog_ai_drafts', 'trip_blog_reactions', 'trip_blog_spend_summary', 'trip_blog_recap', 'trip_blog_alt_text', 'trip_blog_caption_ai', 'trip_blog_audio', 'trip_blog_audio_transcription', 'trip_blog_search', 'trip_blog_places', 'trip_blog_offline_queue', 'trip_blog_trip_awards', 'trip_blog_keepsake_export', 'trip_blog_mobile_share_ios', 'trip_blog_mobile_share_android', 'activity_recap', 'blog_audience_lists', 'save_to_trip'] as const;
+    const featureKeys = ['planning_native_map', 'trip_blog_authoring_assist', 'trip_blog_day_starter', 'trip_blog_day_editor', 'trip_blog_photo_composer', 'trip_blog_galleries', 'trip_blog_ai_highlights', 'trip_blog_ai_drafts', 'trip_blog_reactions', 'trip_blog_spend_summary', 'trip_blog_recap', 'trip_blog_alt_text', 'trip_blog_caption_ai', 'trip_blog_audio', 'trip_blog_audio_transcription', 'trip_blog_search', 'trip_blog_places', 'trip_blog_offline_queue', 'trip_blog_trip_awards', 'trip_blog_keepsake_export', 'trip_blog_mobile_share_ios', 'trip_blog_mobile_share_android', 'activity_recap', 'blog_audience_lists', 'save_to_trip'] as const;
     const featureValues = await Promise.all(featureKeys.map((key) => isFeatureEnabled(key)));
     const features = Object.fromEntries(featureKeys.map((key, index) => [key, master && featureValues[index]]));
     features.agent_blog_photos = writable && await photoAssistantEnabled();
@@ -182,6 +185,7 @@ router.get('/:tripId/blog', async (req, res) => {
     // Only what this reader may see: their access to the trip, the author's lists, and blocks either
     // way (viewerAccess.ts). The trip's plans are not part of this page and stay shared.
     for (const day of blog.days) (day as any).items = (day.items as any[]).filter((item) => canViewItem(viewer, item));
+    for (const day of blog.days) day.excerpt = dayExcerpt(day.items, day.headline);
     blog.visibilityState = visibility.isPublic ? 'public' : 'private';
     blog.publicOptOut = context?.members.find(m => m.userId === userIdOf(req))?.optOut === true;
     // Only media for the days in this page (plus undated trip photos) is ever returned, so don't sign URLs for the rest.
@@ -207,7 +211,7 @@ router.get('/:tripId/blog', async (req, res) => {
         list.push(asset);
         galleryAssetsByItem.set(asset.blogItemId, list);
       } else {
-        mediaItems.push({ ...asset, id: asset.blogItemId, assetId: asset.id, kindKey: `media.${asset.mediaKind}`, version: 1, sortKey: `media-${asset.id}` });
+        mediaItems.push({ ...asset, id: asset.blogItemId, assetId: asset.id, kindKey: `media.${asset.mediaKind}`, version: 1, sortKey: asset.sortKey ?? `media-${asset.id}` });
       }
     }
     if (galleryAssetsByItem.size) {
@@ -238,6 +242,10 @@ router.get('/:tripId/blog', async (req, res) => {
       const flatEntries = item.kindKey === 'core.gallery' ? (item.assets ?? []) : [item];
       mediaByDay.set(day.localDate, [...(mediaByDay.get(day.localDate) ?? []), ...flatEntries]);
     }
+    const dayEditor = await isFeatureEnabled('trip_blog_day_editor');
+    if (dayEditor) {
+      for (const day of blog.days) day.items = orderBlogDayItems(day.items, Boolean(day.manualOrder));
+    }
     // Resolve each day's cover: prefer the traveler's explicit pick (if that asset is still
     // present — a hidden/deleted asset silently falls through to the fallback below, same as an
     // unset cover) else the most-recently-uploaded media item for that day, so a day with photos
@@ -265,6 +273,10 @@ router.get('/:tripId/blog', async (req, res) => {
     // exactly as it did before this phase — the NFR-1 compatibility guarantee in §5.4.
     if (await isFeatureEnabled('trip_blog_social_layer') && await isFeatureEnabled('trip_blog_reactions')) {
       const contributorsByDay = await blogRepository().getContributorsForDays(blog.days.map((day) => (day as any).id));
+      // Credits are read by followers too. The stored name can be missing for web accounts and fall back to the
+      // person's email address, so use the name from their profile, which never does.
+      const contributorIds = [...new Set(Object.values(contributorsByDay).flatMap((people: any) => people.map((person: any) => String(person.userId))))];
+      const contributorNames = new Map(await Promise.all(contributorIds.map(async (id) => [id, (await displayNameForUserId(id)) ?? 'A traveler'] as const)));
 
       const targets: { targetKind: 'day' | 'item' | 'asset'; targetId: string; audience?: string | null }[] = [];
       for (const day of blog.days) {
@@ -282,13 +294,14 @@ router.get('/:tripId/blog', async (req, res) => {
 
       for (const day of blog.days) {
         (day as any).engagement = summaries[`day:${(day as any).id}`] ?? zeroSummary;
-        const contributors = ((contributorsByDay[(day as any).id] ?? []) as any[]).filter((contributor) => !viewer.blockedIds.has(String(contributor.userId)));
+        const contributors = ((contributorsByDay[(day as any).id] ?? []) as any[]).filter((contributor) => !viewer.blockedIds.has(String(contributor.userId)))
+          .map((contributor) => ({ ...contributor, displayName: contributorNames.get(String(contributor.userId)) }));
         // The stored counts cover the whole day. A follower gets counts of what is on their page, so
         // they can't tell that someone posted something they aren't shown.
         (day as any).contributors = viewer.membership === 'traveler' ? contributors : contributors
           .map((contributor) => ({
             ...contributor,
-            itemCount: (day.items as any[]).filter((item) => item.kindKey === 'core.text' && item.authorUserId === contributor.userId).length,
+            itemCount: (day.items as any[]).filter((item) => item.kindKey === 'core.text' && item.sourceType !== 'legacy_summary' && item.authorUserId === contributor.userId).length,
             assetCount: (mediaByDay.get(day.localDate) ?? []).filter((entry) => entry.uploaderUserId === contributor.userId).length,
           }))
           .filter((contributor) => contributor.itemCount + contributor.assetCount > 0);
@@ -313,7 +326,7 @@ router.get('/:tripId/blog', async (req, res) => {
     const engagementDigest = createHash('sha256').update(JSON.stringify([blog.days.map((day: any) => [
       day.engagement,
       day.items?.map((item: any) => [item.id, item.engagement, item.assets?.map((asset: any) => [asset.id, asset.engagement])]),
-    ]), viewerKey(viewer), listsEnabled])).digest('hex').slice(0, 16);
+    ]), viewerKey(viewer), listsEnabled, dayEditor])).digest('hex').slice(0, 16);
     const etag = `W/"blog-${blog.contentRevision}-${blog.visibilityEpoch}-${engagementDigest}"`;
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -396,6 +409,43 @@ router.post('/:tripId/blog/items', async (req, res) => {
     }
     res.status(201).json(await forReader(userIdOf(req), item));
   } catch (err) {
+    errorResponse(res, err);
+  }
+});
+
+// "Rate a place" in the day editor: saves the stars with the activity and the review on the day.
+router.post('/:tripId/blog/days/:dayDate/ratings', async (req, res) => {
+  try {
+    if (!(await isFeatureEnabled('trip_blog')) || !(await isFeatureEnabled('trip_blog_day_editor'))) {
+      res.status(404).json({ error: 'Rating from the blog is not enabled' });
+      return;
+    }
+    const activityId = String(req.body?.activityId ?? '');
+    const stars = Number(req.body?.stars);
+    const note = String(req.body?.note ?? '').replace(/\s+/g, ' ').trim();
+    if (!UUID.test(activityId) || !Number.isInteger(stars) || stars < 1 || stars > 5) {
+      res.status(400).json({ error: 'Choose an activity and a rating of 1 to 5 stars' });
+      return;
+    }
+    if (note.length > MAX_REVIEW_NOTE) {
+      res.status(400).json({ error: `Your opinion must be ${MAX_REVIEW_NOTE} characters or fewer` });
+      return;
+    }
+    if (!(await ensureUserInTrip(req.params.tripId, userIdOf(req)))) {
+      res.status(403).json({ error: 'Not authorized to edit this trip' });
+      return;
+    }
+    await assertCanPost(userIdOf(req));
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_AUTHORING_WRITE', requireConfiguredLimit: true });
+    await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_WRITE_UNIT', units: 4, requireConfiguredLimit: true });
+    const idempotencyKey = String(req.header('Idempotency-Key') ?? '').trim().slice(0, 200) || randomUUID();
+    const item = await reviewPlace(userIdOf(req), req.params.tripId, req.params.dayDate, { activityId, stars, note, idempotencyKey });
+    res.status(201).json(await forReader(userIdOf(req), item));
+  } catch (err) {
+    if (err instanceof PlaceReviewError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     errorResponse(res, err);
   }
 });
@@ -531,6 +581,10 @@ router.post('/:tripId/blog/items/reorder', async (req, res) => {
       return;
     }
     const ids = Array.isArray(req.body?.itemIds) ? req.body.itemIds.map((value: unknown) => String(value)).filter(Boolean) : [];
+    if (new Set(ids).size !== ids.length || ids.some((id: string) => !UUID.test(id))) {
+      res.status(400).json({ error: 'Reordering requires distinct blog item IDs' });
+      return;
+    }
     if (ids.length > 200) {
       res.status(400).json({ error: 'Too many items to reorder in one request' });
       return;
@@ -580,6 +634,7 @@ router.post('/:tripId/blog/media/upload-init', async (req, res) => {
       tripId: req.params.tripId,
       dayDate: String(req.body?.dayDate ?? ''),
       tripCover: req.body?.tripCover === true,
+      useSelectedDay: req.body?.useSelectedDay === true,
       mediaKind,
       mimeType: String(req.body?.mimeType ?? ''),
       byteSize: Number(req.body?.byteSize),

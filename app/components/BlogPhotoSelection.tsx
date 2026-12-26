@@ -5,6 +5,7 @@ import { sameBlogAudience, type BlogAudienceChoice } from '../tabs/audienceLists
 import { themeStyle, type AppTheme } from '../theme/theme';
 import DateField from './DateField';
 import DialogShell from './DialogShell';
+import IconText from './IconText';
 import { ThemedText as Text } from './ThemedText';
 
 export type SelectableBlogPhoto = {
@@ -102,7 +103,7 @@ function PhotoSelectionDialog({ date, firstDay, lastDay, photos, mosaics, canGro
                 setSelection((current) => checked ? current.filter((id) => id !== photo.id) : [...current, photo.id]);
               }}>
               {photo.thumbnailUrl ? <Image source={{ uri: photo.thumbnailUrl }} resizeMode="cover" style={themeStyle('blogPhotoSelectionImage', {}, theme)} /> : null}
-              <Text numberOfLines={1}>{checked ? '✓ ' : ''}{photo.caption || photo.altText || `Photo ${index + 1}`}</Text>
+              <IconText numberOfLines={1}>{`${checked ? '✓ ' : ''}${photo.caption || photo.altText || `Photo ${index + 1}`}`}</IconText>
             </Pressable>;
           })}
         </View>

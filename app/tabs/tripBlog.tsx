@@ -52,9 +52,10 @@ import DayMediaLightbox from '../components/DayMediaLightbox';
 import BlogAudiencePicker from '../components/BlogAudiencePicker';
 import BlogItemAudienceEditor from '../components/BlogItemAudienceEditor';
 import SaveToTripButton from '../components/SaveToTripButton';
-import { PRIVATE_BLOG_AUDIENCE, audienceOf, fetchAudienceLists, sameBlogAudience, saveItemAudience } from './audienceLists';
+import { PRIVATE_BLOG_AUDIENCE, audienceOf, describeAudience, fetchAudienceLists, sameBlogAudience, saveItemAudience } from './audienceLists';
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
+import BlogRatePlaceDialog, { reviewNoteOf } from '../components/BlogRatePlaceDialog';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
 import BlogAiDraftCard, { hasAiDraftToShow } from '../components/BlogAiDraftCard';
 import { blogAiDraftActions, BlogAiDraftDialogs, BlogAiDraftNotice } from '../components/BlogAiDraftControls';
@@ -202,6 +203,28 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [publication, setPublication] = useState<BlogPublicationStatus | null>(null);
   const [showPublicPreview, setShowPublicPreview] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  const [editingDay, setEditingDay] = useState<string | null>(null);
+  const [showBlogDetails, setShowBlogDetails] = useState(false);
+  const [dayPickerOpen, setDayPickerOpen] = useState(false);
+  const [addToDay, setAddToDay] = useState<string | null>(null);
+  const [voiceDay, setVoiceDay] = useState<string | null>(null);
+  const [focusedStoryItem, setFocusedStoryItem] = useState<string | null>(null);
+  const [newNoteAudienceOpen, setNewNoteAudienceOpen] = useState(false);
+  const [audienceItem, setAudienceItem] = useState<string | null>(null);
+  const [orderNotice, setOrderNotice] = useState('');
+  const [ratingDay, setRatingDay] = useState<string | null>(null);
+  // Days whose new story was typed but not added yet; the text itself is kept by blogJournalDraft.
+  const [unfinishedDays, setUnfinishedDays] = useState(new Set<string>());
+  const markUnfinished = (dayDate: string, unfinished: boolean) => setUnfinishedDays((current) => {
+    if (current.has(dayDate) === unfinished) return current;
+    const next = new Set(current);
+    if (unfinished) next.add(dayDate); else next.delete(dayDate);
+    return next;
+  });
+  const [openDayComments, setOpenDayComments] = useState(new Set<string>());
+  const dayEditButtons = useRef(new Map());
+  const readingOffset = useRef(0);
+  const editorReturnOffset = useRef(0);
   // load() hands the cache a callback for cached and background copies of the blog, and the cache keeps calling it long
   // after that load finished. Those late calls must judge against the blog as it is now (days paged in, edit mode),
   // not as it was when the callback was made, or a stale first page replaces everything paged in since.
@@ -249,7 +272,32 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // Item-body conflicts, keyed by item.id — the autosave-era replacement for the single
   // `Alert.alert` the old save() threw on any 409, regardless of which item.
   const [itemConflicts, setItemConflicts] = useState({});
-  const canEdit = !readOnly && editMode;
+  const dayEditor = Boolean(capabilities.trip_blog_day_editor);
+  const defaultBlogAudience = dayEditor ? { audience: 'public', audienceListIds: [] } : PRIVATE_BLOG_AUDIENCE;
+  const ownStories = (day) => (day?.items ?? []).filter(item => item.kindKey === 'core.text' && item.sourceType !== 'place_rating' && item.authorUserId === currentUserId);
+  const canEdit = !readOnly && (dayEditor ? Boolean(editingDay) : editMode);
+  const canEditMasthead = !readOnly && (dayEditor ? showBlogDetails : editMode);
+  const openDayEditor = (dayDate: string) => {
+    if (readOnly || !dayDate || editingDay === dayDate) return;
+    if (!editingDay) editorReturnOffset.current = readingOffset.current;
+    setEditingDay(dayDate);
+  };
+  const closeDayEditor = () => {
+    if (creating || !editingDay) return;
+    const dayDate = editingDay;
+    void autosave.flushAll();
+    if (addingDay === dayDate) markUnfinished(dayDate, !isRichTextEmpty(newBody));
+    setEditingDay(null);
+    setVoiceDay(null);
+    setFocusedStoryItem(null);
+    setAudienceItem(null);
+    setStoryStarter(null);
+    setAddingDay(null);
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: editorReturnOffset.current, animated: false });
+      dayEditButtons.current.get(dayDate)?.focus?.({ preventScroll: true });
+    });
+  };
   const engagement = useBlogEngagement(backendUrl, headers, activeTripId);
   const handleEngagementError = (message) => alertMessage('Trip blog', message || 'Unable to save your reaction');
   // Phase 4 (B2/B11) — day-level comment threads, loaded lazily per day the first time it's
@@ -300,7 +348,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const nextFutureDay = useMemo(() => (blog?.days || []).map((day) => day.localDate)
     .filter((date) => date > currentDay).sort()[0] ?? null, [blog?.days, currentDay]);
   const visibleDays = useMemo(() => (blog?.days || []).filter((day) =>
-    day.localDate <= currentDay || day.localDate === nextFutureDay || day.localDate === addingDay || (day.items || []).length > 0 || hasAiDraftToShow(ai, day.localDate),
+    day.localDate <= currentDay || day.localDate === nextFutureDay || day.localDate === addingDay || day.localDate === editingDay || (day.items || []).length > 0 || hasAiDraftToShow(ai, day.localDate),
   ).map((day) => {
     if (editMode) return day;
     const readableMedia = (item) => !isUnfinishedMedia(item) && !isUnavailableVoiceNote(item);
@@ -311,8 +359,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       ? { ...item, assets: (item.assets || []).filter(readableMedia) }
       : item).filter((item) => item.kindKey !== 'core.gallery' || item.assets.length > 0);
     return { ...day, items: readableItems, activities: publicPreview ? [] : day.activities };
-  }).filter((day) => editMode || (day.items || []).length > 0 || hasAiDraftToShow(ai, day.localDate)),
-  [blog?.days, publicPreview, editMode, currentDay, nextFutureDay, addingDay, ai.available, ai.drafts, ai.runDays]);
+  }).filter((day) => editMode || (!readOnly && dayEditor) || (day.items || []).length > 0 || hasAiDraftToShow(ai, day.localDate)),
+  [blog?.days, publicPreview, editMode, currentDay, nextFutureDay, addingDay, editingDay, dayEditor, readOnly, ai.available, ai.drafts, ai.runDays]);
 
   useEffect(() => { setVoiceUploadFailures({}); }, [activeTripId]);
   const mediaForDay = (day) => (day.items || []).flatMap((item) => {
@@ -390,6 +438,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // traveler asks for it from the note editor, and fills that editor instead of posting directly.
   const [dayStarterBusy, setDayStarterBusy] = useState(null);
   const [dayStarterNotice, setDayStarterNotice] = useState(null);
+  const [storyStarter, setStoryStarter] = useState<{ dayDate: string; body: string } | null>(null);
   // The note editor reads its content only when it opens, so filling it (a draft, a writing prompt)
   // reopens it with the new text.
   const [composerRevision, setComposerRevision] = useState(0);
@@ -397,11 +446,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const draftFromItinerary = async (dayDate) => {
     setDayStarterBusy(dayDate);
     setDayStarterNotice(null);
+    setStoryStarter(null);
+    const scope = blogReadScopeRef.current;
     try {
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter?completed=1`, { headers });
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${dayDate}/starter?${dayEditor ? 'story=1' : 'completed=1'}`, { headers });
       const data = response.ok && response.status !== 204 ? await response.json().catch(() => null) : null;
+      if (scope !== blogReadScopeRef.current) return;
+      if (dayEditor && data?.draft) { setStoryStarter({ dayDate, body: String(data.draft) }); return; }
       if (!data?.draft) {
-        setDayStarterNotice({ dayDate, message: 'Nothing on this day is marked Completed yet, so there is nothing to draft from.' });
+        setDayStarterNotice({ dayDate, message: dayEditor ? 'There are no planned activities to draft from.' : 'Nothing on this day is marked Completed yet, so there is nothing to draft from.' });
         return;
       }
       const paragraphs = String(data.draft).split(/\n+/).map((line) => line.trim()).filter(Boolean)
@@ -425,12 +478,12 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   const openNoteComposer = async (dayDate, recapNote = false) => {
     const scope = blogReadScopeRef.current;
-    if (addingDay) {
+    if (addingDay && (!dayEditor || addingDay === dayDate)) {
       if (recapNote) { setNewJournal(current => ({...current,recap:true})); setShowNewJournal(true); }
       scrollRef.current?.scrollTo({ y: dayPositions.current[addingDay] ?? 0, animated:true });
       return;
     }
-    const saved = currentUserId && activeTripId ? await loadJournalDraft(currentUserId,activeTripId) : null;
+    const saved = currentUserId && activeTripId ? await loadJournalDraft(currentUserId, activeTripId, dayEditor ? dayDate : undefined) : null;
     const draft = saved && !isEmptyJournalDraft(saved) ? saved : null;
     if (scope !== blogReadScopeRef.current) return;
     let draftDay = draft?.dayDate ?? dayDate;
@@ -454,24 +507,37 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       }
     }
     draftOwner.current = currentUserId + ':' + activeTripId;
-    focusedDay.current = draftDay;
+    if (!dayEditor) focusedDay.current = draftDay;
     setDraftId(draft?.idempotencyKey ?? createIdempotencyKey('journal'));
     setNewTags(draft?.tags ?? '');
-    setNewAudience(draft?.audience ?? PRIVATE_BLOG_AUDIENCE);
+    setNewAudience(draft?.audience ?? defaultBlogAudience);
+    setNewNoteAudienceOpen(false);
     const journal = draft?.journalDetails ?? emptyJournalDetails();
     setNewJournal(recapNote ? {...journal,recap:true} : journal);
     setShowNewJournal(Boolean(recapNote || journal.facts.length || journal.recap));
+    if (dayEditor) openDayEditor(draftDay);
     setAddingDay(draftDay);
     fillComposer(draft?.body ?? '');
-    if (dayPositions.current[draftDay] != null) scrollRef.current?.scrollTo({ y:dayPositions.current[draftDay], animated:true });
+    if (!dayEditor && dayPositions.current[draftDay] != null) scrollRef.current?.scrollTo({ y:dayPositions.current[draftDay], animated:true });
   };
 
   useEffect(() => {
     if (!addingDay || !draftId || !currentUserId || !activeTripId || !canEdit || creating || draftOwner.current !== currentUserId + ':' + activeTripId) return;
     const captured = { dayDate:addingDay, body:newBody, tags:newTags, audience:newAudience, journalDetails:newJournal, idempotencyKey:draftId };
-    if (isEmptyJournalDraft(captured)) void removeJournalDraft(currentUserId,activeTripId).catch(() => undefined);
-    else void saveJournalDraft(currentUserId,activeTripId,captured).catch(() => undefined);
+    if (isEmptyJournalDraft(captured)) void removeJournalDraft(currentUserId, activeTripId, dayEditor ? addingDay : undefined).catch(() => undefined);
+    else void saveJournalDraft(currentUserId, activeTripId, captured, dayEditor ? addingDay : undefined).catch(() => undefined);
   }, [addingDay,draftId,currentUserId,activeTripId,canEdit,creating,newBody,newTags,newAudience,newJournal]);
+
+  const beginEditingDay = (day, focusStory = false) => {
+    openDayEditor(day.localDate);
+    const own = ownStories(day);
+    if (own.length) {
+      if (focusStory) setFocusedStoryItem(own[0].id);
+      // Text typed before the traveler had a story here is still theirs to finish.
+      if (currentUserId && activeTripId) void loadJournalDraft(currentUserId, activeTripId, day.localDate)
+        .then(draft => { if (draft && !isEmptyJournalDraft(draft)) return openNoteComposer(day.localDate); }).catch(() => undefined);
+    } else void openNoteComposer(day.localDate);
+  };
 
   const saveExistingJournal = async (item) => {
     if (!editJournal || editJournal.id !== item.id) return;
@@ -766,15 +832,31 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to reorder entries');
       await load();
+      setOrderNotice('Day order updated');
     } catch (error) { alertMessage('Trip blog', error.message || 'Unable to reorder entries'); }
     finally { setReorderBusy(false); }
+  };
+
+  // The day shows its text, mosaics, other media and voice notes as separate groups, so the day editor
+  // moves an entry past the next one in its own group; swapping with anything else would change nothing on screen.
+  const orderGroup = (item) => item.kindKey === 'core.text' ? 'text' : item.kindKey === 'core.gallery' ? 'mosaic'
+    : item.mediaKind === 'audio' || item.kindKey === 'media.audio' ? 'voice' : 'media';
+  const moveTarget = (day, item, offset): number => {
+    const items = day.items || [];
+    const from = items.findIndex((entry) => entry.id === item.id);
+    if (from < 0) return -1;
+    if (!dayEditor) return from + offset;
+    for (let index = from + offset; index >= 0 && index < items.length; index += offset) {
+      if (orderGroup(items[index]) === orderGroup(items[from])) return index;
+    }
+    return -1;
   };
 
   const moveItem = async (day, item, offset) => {
     if (reorderBusy) return;
     const ids = (day.items || []).map((entry) => entry.id);
     const from = ids.indexOf(item.id);
-    const to = from + offset;
+    const to = moveTarget(day, item, offset);
     if (from < 0 || to < 0 || to >= ids.length) return;
     [ids[from], ids[to]] = [ids[to], ids[from]];
     await persistItemOrder(ids);
@@ -930,7 +1012,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   // Offered when a day couldn't be drafted: the same note composer, filled from its Completed items.
   const writeFromItinerary = async (dayDate) => {
-    setEditMode(true);
+    if (dayEditor) openDayEditor(dayDate);
+    else setEditMode(true);
     await openNoteComposer(dayDate);
     await draftFromItinerary(dayDate);
   };
@@ -1093,30 +1176,38 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   // Add actions enter authoring before the photo effect waits for editable days.
   useEffect(() => {
-    if (!readOnly && (autoOpenAddPhotos || autoOpenActivityCapture?.date)) setEditMode(true);
-  }, [readOnly, autoOpenAddPhotos, autoOpenActivityCapture?.date]);
+    if (readOnly || !blog?.days?.length || (!autoOpenAddPhotos && !autoOpenActivityCapture?.date)) return;
+    if (!dayEditor) setEditMode(true);
+  }, [readOnly, dayEditor, blog?.days?.length, autoOpenAddPhotos, autoOpenActivityCapture?.date]);
 
   // Deep-link target for the evening trip reminder notification (see tripReminderNotifications.ts
   // / App.tsx's notification response listener) — opens the same picker the "+ Add photos" button
   // does, defaulted to today, once this tab has finished loading enough to edit.
   useEffect(() => {
-    if (!autoOpenAddPhotos) return;
-    if (!canEdit || !capabilities.trip_blog_photo_composer || visibleDays.length === 0 || composerFiles) return;
+    if (!autoOpenAddPhotos || readOnly || visibleDays.length === 0 || composerFiles) return;
+    if (dayEditor) {
+      onAutoOpenHandled();
+      const first = blog?.days?.[0]?.localDate;
+      if (first && first <= currentDay && (!finalTripDay || currentDay <= finalTripDay)) setAddToDay(currentDay);
+      else setDayPickerOpen(true);
+      return;
+    }
+    if (!canEdit || !capabilities.trip_blog_photo_composer) return;
     onAutoOpenHandled();
     openPhotoComposer(localDateString(), [], uploadTripId || activeTripId);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOpenAddPhotos, canEdit, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
+  }, [autoOpenAddPhotos, canEdit, dayEditor, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
 
   // The activity recap prompt routes here after the traveler chooses photos/videos. It uses the
   // same photo-first composer as every other blog upload, with the activity name stamped as a
   // searchable association tag.
   useEffect(() => {
     if (!autoOpenActivityCapture?.date) return;
-    if (!canEdit || !capabilities.trip_blog_photo_composer || visibleDays.length === 0 || composerFiles) return;
+    if (readOnly || (!dayEditor && !canEdit) || !capabilities.trip_blog_photo_composer || visibleDays.length === 0 || composerFiles) return;
     onAutoOpenActivityCaptureHandled();
     openPhotoComposer(autoOpenActivityCapture.date, autoOpenActivityCapture.tags ?? []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOpenActivityCapture, canEdit, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
+  }, [autoOpenActivityCapture, canEdit, dayEditor, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
 
   const handleComposerCommitted = async ({ succeeded, failed, quotaBlocked, tripId, photoAssetIds }) => {
     // The upload finished, so its saved copy goes, even if the traveler has since opened another trip.
@@ -1143,7 +1234,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   };
 
   const handleUpload = async (dayDate) => {
-    if (!canEdit) return;
+    if (readOnly || (!dayEditor && !canEdit)) return;
     const picked = await pickMediaFiles();
     if (!picked.length) return; // user cancelled the picker
 
@@ -1160,7 +1251,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         { backendUrl, headers, tripId: activeTripId },
         dayDate,
         supported,
-        { audience: PRIVATE_BLOG_AUDIENCE, onProgress: (current, total) => setUploadProgress({ current, total }) }
+        { audience: defaultBlogAudience, onProgress: (current, total) => setUploadProgress({ current, total }) }
       );
       if (result.succeeded > 0 && noPhotoLocations(supported)) ai.setNotice(NO_LOCATION_NOTICE);
       const photoIds = result.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
@@ -1192,7 +1283,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // mode -- the whole point is to skip the edit-mode/day-picker/composer detour for the common
   // "snap one photo right now" case. The per-day composer stays as-is for picking several photos
   // or backfilling an earlier day.
-  const quickCapturePhoto = async () => {
+  const quickCapturePhoto = async (forDay: string | null = null) => {
     if (readOnly || quickCapturing) return;
     setQuickCapturing(true);
     try {
@@ -1227,7 +1318,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         name: name ?? 'photo', previewUri: uri ?? null, ...capture,
       };
       // A newly taken photo has today's local date if the camera omitted EXIF.
-      const dayDate = photoCaptureDay(capture.capturedAt) ?? localDateString();
+      const dayDate = forDay ?? photoCaptureDay(capture.capturedAt) ?? localDateString();
       if (capabilities.trip_blog_photo_composer && isOutsideTripDates(dayDate)) {
         closePhotoComposer();
         setComposerTripId(activeTripId);
@@ -1240,7 +1331,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       }
 
       setUploading(true);
-      const uploadResult = await uploadBlogFiles({ backendUrl, headers, tripId: activeTripId }, dayDate, [pickedFile], { audience: PRIVATE_BLOG_AUDIENCE });
+      const uploadResult = await uploadBlogFiles({ backendUrl, headers, tripId: activeTripId }, dayDate, [forDay ? { ...pickedFile, useSelectedDay: true } : pickedFile], { audience: defaultBlogAudience });
       setUploading(false);
       const capturedPhotoIds = uploadResult.assets?.filter(asset => asset.mediaKind === 'photo' && asset.state === 'ready').map(asset => asset.id) ?? [];
       if (capturedPhotoIds.length && blogReadScopeRef.current === blogReadScope) setPhotoUpdate({ tripId: activeTripId, assetIds: capturedPhotoIds, scope: blogReadScope });
@@ -1259,7 +1350,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       setQuickCaptureAsset({
         assetId: uploadedAsset.id,
         blogItemId: uploadedAsset.blogItemId,
-        audience: 'travelers',
+        ...defaultBlogAudience,
         caption: uploadedAsset.caption ?? '',
         altText: uploadedAsset.altText ?? '',
         isDecorative: Boolean(uploadedAsset.isDecorative),
@@ -1281,7 +1372,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // won't come back as a verbatim paragraph -- a real limitation, not a bug, if this is later used
   // for longer dictated notes.
   const handleRecordedVoiceNote = async (dayDate, recording) => {
-    if (!canEdit || uploading) return;
+    if (readOnly || (!dayEditor && !canEdit) || uploading) return;
     setUploading(true);
     setVoiceUploadFailures((current) => ({ ...current, [dayDate]: null }));
     try {
@@ -1299,7 +1390,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         { backendUrl, headers, tripId: activeTripId },
         dayDate,
         [{ blob, mimeType, size: blob.size, name: recording.name }],
-        { audience: PRIVATE_BLOG_AUDIENCE }
+        { audience: defaultBlogAudience }
       );
       if (!uploaded.succeeded || !uploaded.assets[0]) {
         throw new Error(uploaded.quotaBlocked ? 'Your blog storage is full.' : uploaded.errors?.[0] || 'Unable to add the voice note.');
@@ -1357,6 +1448,17 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     setItemConflicts({});
     setCursor(null);
     setEditMode(false);
+    setEditingDay(null);
+    setShowBlogDetails(false);
+    setDayPickerOpen(false);
+    setAddToDay(null);
+    setVoiceDay(null);
+    setFocusedStoryItem(null);
+    setAudienceItem(null);
+    setOrderNotice('');
+    setRatingDay(null);
+    setUnfinishedDays(new Set());
+    setOpenDayComments(new Set());
     setLightboxDay(null);
     setLightboxAsset(null);
     setNotificationReading(false);
@@ -1478,7 +1580,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const saveDayMeta = async (day, headline, summary, version) => {
     const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${day.localDate}`, {
       method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ headline, summary, updateVersion: version }),
+      body: JSON.stringify({ headline, ...(dayEditor ? {} : { summary }), updateVersion: version }),
     });
     const data = await response.json().catch(() => ({}));
     if (response.status === 409) {
@@ -1560,9 +1662,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     const journalDetails = newJournal.recap || newJournal.facts.length ? newJournal : undefined;
     const key = draftId || createIdempotencyKey('journal');
     const clearDraft = async () => {
-      if (currentUserId) await removeJournalDraft(currentUserId,activeTripId);
+      if (currentUserId) await removeJournalDraft(currentUserId, activeTripId, dayEditor ? dayDate : undefined);
       setDraftId('');
       setNewJournal(emptyJournalDetails());
+      markUnfinished(dayDate, false);
     };
     if (isRichTextEmpty(body)) return;
     setCreating(true);
@@ -1788,18 +1891,23 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const canReviewPhotoSuggestions = !readOnly && capabilities.agent_blog_photos;
   const blogActions: DropdownAction[] = [];
   if (!readOnly) {
-    blogActions.push({ id: 'blog-edit-toggle', label: editMode ? 'Done editing' : 'Edit blog', onSelect: toggleEditMode });
-    if (blog?.days?.length) blogActions.push({
+    if (dayEditor) blogActions.push({ id: 'blog-details-edit', label: showBlogDetails ? 'Done editing blog details' : 'Edit blog details', onSelect: () => {
+      if (showBlogDetails) void autosave.flush('masthead').catch(() => {});
+      setShowBlogDetails(!showBlogDetails);
+    } });
+    else blogActions.push({ id: 'blog-edit-toggle', label: editMode ? 'Done editing' : 'Edit blog', onSelect: toggleEditMode });
+    if (!dayEditor && blog?.days?.length) blogActions.push({
       id: 'blog-new-post', label: 'New post',
       onSelect: () => {
         const first = blog.days[0].localDate;
         const last = finalTripDay || blog.days[blog.days.length - 1].localDate;
         const day = currentDay < first ? first : currentDay > last ? last : currentDay;
-        setEditMode(true);
+        if (dayEditor) openDayEditor(day);
+        else setEditMode(true);
         void openNoteComposer(day);
       },
     });
-    blogActions.push(...blogAiDraftActions(ai, () => setPostingAllAiDrafts(true)));
+    if (!dayEditor) blogActions.push(...blogAiDraftActions(ai, () => setPostingAllAiDrafts(true)));
     if (canReviewPhotoSuggestions) blogActions.push({
       id: 'blog-photo-suggestions', label: photoSuggestionsOpen ? 'Hide photo suggestions' : 'Review photo suggestions',
       onSelect: () => setPhotoSuggestionsOpen((open) => !open),
@@ -1847,13 +1955,914 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         : () => void quickCapturePhoto(),
     });
   }
-  const canAddMastheadPhoto = !readOnly && !editMode && mastheadPhotoActions.length > 0;
+  const canAddMastheadPhoto = !dayEditor && !readOnly && !editMode && mastheadPhotoActions.length > 0;
   // Phase 0 of the visual redesign — the trip blog gets its own page shell (renderBoundedPage in
   // App.tsx) instead of the shared renderSharedPageScroll wrapper every other tab uses, so this is
   // the only ScrollView in the tree (the old nesting put a second ScrollView here inside that
   // shared one). It also stops wrapping the entire page in the generic `styles.card` used by every
   // other tab — the masthead below gets its own quiet surface, and each day becomes its own
   // "chapter" further down, rather than one long bordered form.
+  const readingPublicPreview = publicPreview;
+  const activeEditorDay = !readOnly && dayEditor ? blog?.days?.find(day => day.localDate === editingDay) : null;
+  const renderDay = (day, editing = false) => {
+          const editMode = editing;
+          const canEdit = !readOnly && editing;
+          const publicPreview = !editing && readingPublicPreview;
+          const canReact = !editing;
+          const canEngage = !editing && (dayEditor || !publicPreview);
+          const editDay = dayEditor && !readOnly && !editing ? () => beginEditingDay(day) : null;
+          const canAdd = dayEditor && !readOnly;
+          const authorName = item => item.sourceType !== 'legacy_summary'
+            ? day.contributors?.find(person => person.userId === item.authorUserId)?.displayName : null;
+          const editOptions = (item, extras = []) => {
+            if (!dayEditor || !canEdit) return null;
+            const key = String(item.assetId ?? item.id);
+            const mine = (item.authorUserId ?? item.uploaderUserId) === currentUserId && !item.isGalleryMember;
+            const selected = audienceOf(item);
+            const label = selected.audience === 'travelers' && !selected.audienceListIds?.length
+              ? 'Travelers only' : describeAudience(selected, audienceLists ?? []);
+            const toggleAudience = () => setAudienceItem(audienceItem === key ? null : key);
+            const actions = [...extras, ...(mine ? [{ id: `blog-limit-${key}`, label: 'Limit who sees this', onSelect: toggleAudience }] : [])];
+            return <>
+              {actions.length ? <ActionDropdown testID={`blog-item-menu-${key}`} label="…" accessibilityLabel="Item options"
+                actions={actions} triggerStyle={themeStyle('blogDayTarget', {}, theme)} styles={styles} /> : null}
+              {selected.audience !== 'public' && !item.isGalleryMember ? (
+                mine ? <TouchableOpacity accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)} onPress={toggleAudience}>
+                  <IconText style={styles.helperText}>🔒 {label}</IconText>
+                </TouchableOpacity> : <IconText style={styles.helperText}>🔒 {label}</IconText>
+              ) : null}
+              {mine && audienceItem === key ? <BlogItemAudienceEditor key={key} openOnMount item={item} lists={audienceLists}
+                onSave={async next => { await changeItemAudience(item, next); setAudienceItem(null); }} theme={theme} /> : null}
+            </>;
+          };
+          const moveActions = (item) => [
+            { id: `blog-move-up-${item.id}`, label: 'Move up', disabled: reorderBusy || moveTarget(day, item, -1) < 0, onSelect: () => void moveItem(day, item, -1) },
+            { id: `blog-move-down-${item.id}`, label: 'Move down', disabled: reorderBusy || moveTarget(day, item, 1) < 0, onSelect: () => void moveItem(day, item, 1) },
+          ];
+          const removeAction = (item) => ({ id: `blog-remove-${item.id}`, label: 'Delete', disabled: deleting, onSelect: () => requestRemoval(item) });
+          const photoActions = (item) => [
+            ...(item.mediaKind === 'photo' ? [{ id: `blog-photo-set-cover-${item.assetId ?? item.id}`, label: 'Set as cover',
+              disabled: settingCoverForDay === day.localDate || item.id === day.coverItemId, onSelect: () => void setDayCover(day.localDate, item) }] : []),
+            ...(item.isGalleryMember ? [] : moveActions(item)),
+          ];
+          // Your own text opens ready to type in. Somebody else's keeps the same permission, behind "Edit".
+          const isReview = (item) => dayEditor && item.sourceType === 'place_rating';
+          const canWrite = (item) => canEdit && !isReview(item) && (!dayEditor || item.authorUserId === currentUserId || focusedStoryItem === item.id);
+          const hasActivities = (blog?.days?.find(entry => entry.localDate === day.localDate)?.activities ?? []).length > 0;
+          const emptyDay = (day.items || []).length === 0;
+          const heading = (content) => editDay ? (
+            <TouchableOpacity testID={`blog-day-heading-${day.localDate}`} accessibilityRole="button"
+              accessibilityLabel={`Edit day, ${day.headline || formatDateLong(day.localDate)}`}
+              style={themeStyle('blogDayTarget', {}, theme)} onPress={editDay}>{content}</TouchableOpacity>
+          ) : content;
+          const dayMetaDraft = dayMetaDrafts[day.localDate];
+          const dayMetaConflict = dayMetaConflicts[day.localDate];
+          const dayHeadline = dayMetaDraft?.headline ?? (day.headline ?? '');
+          const daySummary = dayMetaDraft?.summary ?? (day.summary ?? '');
+          // Phase 1 hero-photo day card (redesign proposal §2) — only in reading mode: editing
+          // stays the plain workspace layout below (overlaying text inputs on a photo is bad for
+          // both legibility and hit-testing), so a traveler writing today's entry always sees
+          // clear fields, and everyone else sees the day as a photo with a caption.
+          const dayPhotos = mediaForDay(day);
+          const selectedCover = dayPhotos.find(item => item.id === day.coverItemId);
+          const dayCoverItem = dayEditor
+            ? [selectedCover, ...dayPhotos].find(item => item?.mediaKind === 'photo' && (item.primaryUrl || item.thumbnailUrl))
+            : selectedCover;
+          const dayCoverUrl = dayCoverItem?.primaryUrl || dayCoverItem?.thumbnailUrl || null;
+          const dayWeatherFact = (dayFacts[day.localDate] || []).find((f) => f.key === 'weather');
+          const showHeroHeader = !dayEditor && !canEdit && dayCoverUrl;
+          return (
+          <View
+            key={day.id}
+            testID={`blog-day-${day.localDate}`}
+            onLayout={event => {
+              if (dayEditor && editing && compactMasthead) return;
+              dayPositions.current[day.localDate] = event.nativeEvent.layout.y;
+              if ((lightboxAsset && lightboxDay === day.localDate) || focusedDay.current === day.localDate) scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
+            }}
+            style={themeStyle('tabs_tripBlog_50', { canEdit: canEdit, theme: theme, surfaceColor: surfaceColor, borderColor: borderColor }, (theme ?? _styleTheme))}
+          >
+            {dayEditor && editing && orderNotice ? <Text accessibilityLiveRegion="polite" style={styles.helperText}>{orderNotice}</Text> : null}
+            {dayEditor && editing && !compactMasthead ? <TouchableOpacity accessibilityRole="button"
+              testID={`blog-day-editor-done-${day.localDate}`} style={themeStyle('blogDayTarget', {}, theme)} onPress={closeDayEditor}>
+              <Text style={styles.linkText}>Done</Text>
+            </TouchableOpacity> : null}
+            {dayEditor && !canEdit && !emptyDay ? dayCoverUrl ? (
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={dayCoverItem.altText || dayCoverItem.caption || 'Open cover photo'}
+                testID={`blog-day-hero-${day.localDate}`} onPress={() => { setLightboxAsset(dayCoverItem.assetId ?? dayCoverItem.id); setLightboxDay(day.localDate); }}>
+                <Image source={{ uri: dayCoverUrl }} style={themeStyle('blogDayCover', {}, theme)} resizeMode="cover" />
+              </TouchableOpacity>
+            ) : <View testID={`blog-day-fallback-${day.localDate}`} style={themeStyle('blogDayFallback', {}, theme)}>
+              <Text style={themeStyle('blogDayFallbackText', {}, theme)}>{`Day ${(blog?.days ?? []).findIndex(entry => entry.localDate === day.localDate) + 1}${day.headline ? `  ·  ${formatDateLong(day.localDate)}` : ''}`}</Text>
+            </View> : null}
+            {showHeroHeader ? (
+              <ImageBackground
+                testID={`blog-day-hero-${day.localDate}`}
+                source={{ uri: dayCoverUrl }}
+                style={themeStyle('tabs_tripBlog_51', {  }, (theme ?? _styleTheme))}
+                imageStyle={themeStyle('tabs_tripBlog_52', {  }, (theme ?? _styleTheme))}
+              >
+                <LinearGradient
+                  colors={[themeStyle('tabs_tripBlog_194', {  }, (theme ?? _styleTheme)), themeStyle('tabs_tripBlog_195', {  }, (theme ?? _styleTheme)), themeStyle('tabs_tripBlog_196', {  }, (theme ?? _styleTheme))]}
+                  style={themeStyle('tabs_tripBlog_53', {  }, (theme ?? _styleTheme))}
+                >
+                  <Text style={themeStyle('tabs_tripBlog_54', {  }, (theme ?? _styleTheme))}>
+                    {formatDateLong(day.localDate)}{dayWeatherFact ? `  ·  ${formatWeatherFactValue(dayWeatherFact, temperatureUnit)}` : ''}
+                  </Text>
+                  {heading(<Text style={themeStyle('tabs_tripBlog_55', { displayFont: displayFont }, (theme ?? _styleTheme))}>
+                    {day.headline || formatDateLong(day.localDate)}
+                  </Text>)}
+                  {day.summary ? (
+                    <Text style={themeStyle('tabs_tripBlog_56', { displayFontItalic: displayFontItalic }, (theme ?? _styleTheme))}>{day.summary}</Text>
+                  ) : null}
+                </LinearGradient>
+              </ImageBackground>
+            ) : null}
+            {/* On phones the edit buttons don't fit beside the headline: stack them under it and
+                let them wrap, instead of pushing off-screen and squeezing the headline column. */}
+            <View
+              testID={`blog-day-header-${day.localDate}`}
+              style={themeStyle('tabs_tripBlog_57', { compactMasthead: compactMasthead, canEdit: canEdit, showHeroHeader: showHeroHeader }, (theme ?? _styleTheme))}
+            >
+              {canEdit ? (
+                <View style={themeStyle('tabs_tripBlog_58', { compactMasthead: compactMasthead }, (theme ?? _styleTheme))}>
+                  <TextInput
+                    testID={`blog-day-headline-input-${day.localDate}`}
+                    value={dayHeadline}
+                    onChangeText={(text) => scheduleDayMetaSave(day, { headline: text.slice(0, 120) })}
+                    placeholder="Add a headline for this day…"
+                    placeholderTextColor={mutedColor}
+                    style={[styles.sectionTitle, themeStyle('tabs_tripBlog_59', { textColor: textColor }, (theme ?? _styleTheme))]}
+                  />
+                  <Text style={themeStyle('tabs_tripBlog_60', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{formatDateLong(day.localDate)}</Text>
+                  {isOutsideTripDates(day.localDate) ? (
+                    <Text testID={`blog-day-outside-trip-${day.localDate}`} style={themeStyle('tabs_tripBlog_60', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
+                      Outside the trip dates. This day is removed from the blog once its posts are deleted.
+                    </Text>
+                  ) : null}
+                  {!dayEditor ? <TextInput
+                    testID={`blog-day-summary-input-${day.localDate}`}
+                    value={daySummary}
+                    onChangeText={(text) => scheduleDayMetaSave(day, { summary: text.slice(0, 500) })}
+                    placeholder="Add a one-line summary of this day…"
+                    placeholderTextColor={mutedColor}
+                    style={themeStyle('tabs_tripBlog_61', { mutedColor: mutedColor }, (theme ?? _styleTheme))}
+                  /> : null}
+                  {saveStateLabel(`day-meta-${day.localDate}`) ? (
+                    <Text style={themeStyle('tabs_tripBlog_62', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel(`day-meta-${day.localDate}`)}</Text>
+                  ) : null}
+                  {dayMetaConflict ? (
+                    <BlogConflictBanner
+                      testID={`blog-day-meta-conflict-${day.localDate}`}
+                      latest={dayMetaConflict}
+                      onKeepMine={() => keepMineDayMeta(day)}
+                      onUseTheirs={() => useTheirsDayMeta(day)}
+                      textColor={textColor}
+                      mutedColor={mutedColor}
+                      styles={styles}
+                      theme={theme}
+                    />
+                  ) : null}
+                </View>
+              ) : (
+                <View style={themeStyle('tabs_tripBlog_63', {  }, (theme ?? _styleTheme))}>
+                  {!showHeroHeader ? heading(<Text style={styles.sectionTitle}>{day.headline || formatDateLong(day.localDate)}</Text>) : null}
+                  {day.headline && (!dayEditor || dayCoverUrl || emptyDay) ? <Text style={themeStyle('tabs_tripBlog_64', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{formatDateLong(day.localDate)}</Text> : null}
+                  {day.summary ? <Text style={themeStyle('tabs_tripBlog_65', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{day.summary}</Text> : null}
+                </View>
+              )}
+              {editDay && !emptyDay ? <TouchableOpacity testID={`blog-edit-day-${day.localDate}`} accessibilityRole="button"
+                accessibilityLabel={`Edit ${formatDateLong(day.localDate)}`}
+                ref={node => { if (node) dayEditButtons.current.set(day.localDate, node); else dayEditButtons.current.delete(day.localDate); }}
+                onPress={editDay} style={themeStyle('blogDayTarget', {}, theme)}><Text style={styles.linkText}>Edit</Text></TouchableOpacity> : null}
+              <View testID={`blog-day-actions-${day.localDate}`} style={themeStyle('tabs_tripBlog_66', {  }, (theme ?? _styleTheme))}>
+                {canAdd ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Add to ${formatDateLong(day.localDate)}`}
+                  testID={`blog-add-day-${day.localDate}`} style={themeStyle('blogDayTarget', {}, theme)}
+                  ref={emptyDay && !editing ? (node => { if (node) dayEditButtons.current.set(day.localDate, node); }) : undefined}
+                  onPress={() => setAddToDay(day.localDate)}><Text style={styles.linkText}>{emptyDay && !editing ? 'Add a photo or story' : '+ Add'}</Text></TouchableOpacity> : null}
+                {canEdit && !dayEditor && (
+                  <TouchableOpacity
+                    style={[styles.button, themeStyle('tabs_tripBlog_67', {  }, (theme ?? _styleTheme))]}
+                    onPress={() => { void openNoteComposer(day.localDate); }}
+                  >
+                    <IconText style={[styles.buttonText, themeStyle('tabs_tripBlog_68', {  }, (theme ?? _styleTheme))]}>+ Add note</IconText>
+                  </TouchableOpacity>
+                )}
+                {/* Recording only needs voice notes on; handleRecordedVoiceNote skips the transcript when
+                    transcription is off, so the audio is still saved. */}
+                {canEdit && capabilities.trip_blog_audio && (!dayEditor || voiceDay === day.localDate) ? (
+                  <VoiceNoteRecorder
+                    testID={`blog-record-voice-${day.localDate}`}
+                    disabled={uploading}
+                    processingLabel={capabilities.trip_blog_audio_transcription ? 'Transcribing…' : 'Saving…'}
+                    onRecorded={(recording) => handleRecordedVoiceNote(day.localDate, recording)}
+                    onError={(message) => setVoiceUploadFailures((current) => ({ ...current, [day.localDate]: message }))}
+                    style={[styles.button, themeStyle('tabs_tripBlog_71', { theme: theme }, (theme ?? _styleTheme))]}
+                    activeStyle={themeStyle('tabs_tripBlog_72', { theme: theme }, (theme ?? _styleTheme))}
+                    textStyle={[styles.buttonText, themeStyle('tabs_tripBlog_73', {  }, (theme ?? _styleTheme))]}
+                  />
+                ) : null}
+                {canEdit && !dayEditor && (
+                  <TouchableOpacity
+                    style={[styles.button, themeStyle('tabs_tripBlog_74', {  }, (theme ?? _styleTheme))]}
+                    onPress={() => (capabilities.trip_blog_photo_composer ? openPhotoComposer(day.localDate) : handleUpload(day.localDate))}
+                    disabled={uploading}
+                  >
+                    <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_75', {  }, (theme ?? _styleTheme))]}>{uploading ? (uploadProgress ? `${uploadProgress.current}/${uploadProgress.total}…` : '…') : '+ Photo/Video'}</Text>
+                  </TouchableOpacity>
+                )}
+                {!dayEditor && canEdit && ai.available && day.localDate <= currentDay && !ai.runDays.has(day.localDate) && !isReadyDraft(ai.drafts.get(day.localDate)) && !['posted', 'failed', 'writing'].includes(ai.drafts.get(day.localDate)?.state) ? (
+                  <TouchableOpacity testID={`blog-ai-draft-day-${day.localDate}`} accessibilityRole="button" disabled={ai.offline}
+                    style={[styles.button, themeStyle('tabs_tripBlog_74', {  }, (theme ?? _styleTheme))]} onPress={() => { void ai.draftDay(day.localDate); }}>
+                    <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_75', {  }, (theme ?? _styleTheme))]}>AI draft this day</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </View>
+            {canAdd && !editing && unfinishedDays.has(day.localDate) ? (
+              <Text testID={`blog-day-unfinished-${day.localDate}`} style={styles.helperText}>You have a story here that isn’t added to the blog yet. Open the day to finish it.</Text>
+            ) : null}
+            {canEdit && voiceUploadFailures[day.localDate] ? (
+              <View testID={`blog-voice-upload-failure-${day.localDate}`} style={themeStyle('tabs_tripBlog_76', { theme: theme }, (theme ?? _styleTheme))}>
+                <Text style={themeStyle('tabs_tripBlog_77', { theme: theme }, (theme ?? _styleTheme))}>Voice note failed: {voiceUploadFailures[day.localDate]}</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss voice note failure" onPress={() => setVoiceUploadFailures((current) => ({ ...current, [day.localDate]: null }))}>
+                  <Text style={themeStyle('tabs_tripBlog_78', { textColor: textColor }, (theme ?? _styleTheme))}>Dismiss</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            {/* Phase 0 elastic fact strip (docs/trip-blog-social-prd.md §6.2, FR-C1.1) — chips with
+                no data are absent, not greyed out, so a photos-only day still reads as intentional.
+                Weather moved here from the old header pill; distance/places/media are newly
+                surfaced from an endpoint the client never called before this redesign.
+                Phase 2: `dayMap`'s value is a signed image URL (the background render job's
+                static map artifact), not display text — it gets its own thumbnail rather than
+                being stringified into a text chip like every other fact. */}
+            {dayFacts[day.localDate]?.some(fact => fact.key !== 'media' && (dayEditor ? ['weather', 'places', 'distance'].includes(fact.key) : canEdit || (fact.key !== 'places' && fact.key !== 'plannedVsActual'))) ? (
+              <View style={themeStyle('tabs_tripBlog_79', {  }, (theme ?? _styleTheme))}>
+                {dayFacts[day.localDate].filter((fact) => fact.key !== 'dayMap' && fact.key !== 'media' && (dayEditor ? ['weather', 'places', 'distance'].includes(fact.key) : canEdit || (fact.key !== 'places' && fact.key !== 'plannedVsActual'))).map((fact) => (
+                  <View
+                    key={fact.key}
+                    testID={`blog-day-fact-${day.localDate}-${fact.key}`}
+                    style={themeStyle('tabs_tripBlog_80', { theme: theme }, (theme ?? _styleTheme))}
+                  >
+                    <Text style={themeStyle('tabs_tripBlog_81', { theme: theme }, (theme ?? _styleTheme))}>
+                      {fact.key === 'weather' ? formatWeatherFactValue(fact, temperatureUnit) : `${fact.label}: ${fact.value}`}
+                    </Text>
+                  </View>
+                ))}
+                {(() => {
+                  const mapFact = dayFacts[day.localDate].find((fact) => fact.key === 'dayMap');
+                  if (!mapFact) return null;
+                  return (
+                    <Image
+                      testID={`blog-day-fact-${day.localDate}-dayMap`}
+                      source={{ uri: mapFact.value }}
+                      accessibilityLabel="Map of this day's route"
+                      style={themeStyle('tabs_tripBlog_82', { theme: theme }, (theme ?? _styleTheme))}
+                      resizeMode="cover"
+                    />
+                  );
+                })()}
+              </View>
+            ) : null}
+            {!dayEditor && !readOnly && !publicPreview && activeTripId ? (
+              <BlogDayPlaceRatings
+                backendUrl={backendUrl}
+                headers={headers}
+                tripId={activeTripId}
+                activities={(tours as any[]).filter((tour) => String(tour?.date ?? '').slice(0, 10) === day.localDate && tour?.name).map((tour) => ({ id: String(tour.id), name: String(tour.name), date: day.localDate, userStars: tour.userStars ?? null }))}
+                onNoteAdded={() => { void load(); }}
+                theme={theme}
+              />
+            ) : null}
+            {!publicPreview && dayMapPoints[day.localDate] ? (
+              <View style={themeStyle('tabs_tripBlog_83', {  }, (theme ?? _styleTheme))}>
+                <TripMap
+                  nativeEnabled={capabilities.planning_native_map === true}
+                  testID={`blog-day-map-${day.localDate}`}
+                  points={dayMapPoints[day.localDate].points.map((point, index) => ({
+                    id: `blog-map-${day.localDate}-${index}`, kind: 'activity' as const, lat: point.lat, lng: point.lng,
+                    coordinateSource: 'manual' as const,
+                    title: dayMapPoints[day.localDate].precision === 'approximate' ? `Approximate area ${index + 1}` : `Photo location ${index + 1}`,
+                  }))}
+                />
+                {dayMapPoints[day.localDate].precision === 'approximate' ? (
+                  <Text style={themeStyle('tabs_tripBlog_84', { theme: theme }, (theme ?? _styleTheme))}>Locations are approximate (about 1 km) and omit where the travelers stayed.</Text>
+                ) : null}
+              </View>
+            ) : null}
+            {/* Shown in the everyday view of a public blog too: the server sends drafts to travelers only, and BlogPublicPreview never has them. */}
+            <BlogAiDraftCard ai={ai} date={day.localDate} lists={audienceLists} styles={styles} onWriteFromItinerary={capabilities.trip_blog_day_starter ? writeFromItinerary : undefined} />
+            {(day.items || []).filter((item) => item.kindKey !== 'core.gallery' && !(item.kindKey && item.kindKey.startsWith('media.'))).map((item) => (
+              <View
+                key={item.id}
+                style={themeStyle('tabs_tripBlog_85', {  }, (theme ?? _styleTheme))}
+                ref={Platform.OS === 'web' && canEdit && capabilities.trip_blog_authoring_assist ? (node) => {
+                  // react-native-web's View only forwards a fixed prop allowlist onto the
+                  // underlying <div> (modules/forwardedProps) -- draggable/onDragStart/onDragOver/
+                  // onDrop aren't in it, so passing them as JSX props (the old approach here) gets
+                  // silently stripped before the DOM ever sees them, and drag-and-drop never fires.
+                  // `ref` IS forwarded straight to that div, so set the native DOM properties
+                  // directly instead of going through RN's synthetic prop system.
+                  if (!node) return;
+                  node.draggable = true;
+                  node.ondragstart = (event) => {
+                    draggedItemId.current = item.id;
+                    event?.dataTransfer?.setData?.('text/plain', item.id);
+                  };
+                  node.ondragover = (event) => event?.preventDefault?.();
+                  node.ondrop = (event) => { event?.preventDefault?.(); void dropItem(day, item); };
+                } : undefined}
+              >
+                {canEdit && capabilities.trip_blog_authoring_assist ? <Text style={themeStyle('tabs_tripBlog_86', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>⠿ Drag to reorder</Text> : null}
+                {canEdit && item.sourceId ? <Text style={themeStyle('tabs_tripBlog_87', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.sourceDetached ? 'Copied from trip note/location · independent' : 'Linked to trip note/location · editing here disconnects it'}</Text> : null}
+                {dayEditor && authorName(item) ? <Text style={styles.helperText}>{authorName(item)}</Text> : null}
+                {canWrite(item) ? (
+                  <BlogRichTextEditor
+                    key={`${item.id}:${focusedStoryItem === item.id}`}
+                    autoFocus={focusedStoryItem === item.id}
+                    testID={`blog-item-editor-${item.id}`}
+                    value={drafts[item.id] ?? item.body}
+                    onChangeHTML={(html) => scheduleItemSave(item, html)}
+                    borderColor={borderColor}
+                    backgroundColor={inputColor}
+                    textColor={textColor}
+                  />
+                ) : (
+                  <BlogRichTextEditor
+                    key={`view-${item.id}`}
+                    testID={`blog-item-view-${item.id}`}
+                    value={item.body || ''}
+                    editable={false}
+                    onPressText={editDay ?? undefined}
+                    backgroundColor={themeStyle('tabs_tripBlog_197', {  }, (theme ?? _styleTheme))}
+                    textColor={textColor}
+                  />
+                )}
+                {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, theme)}>Written with AI help</Text> : null}
+                <BlogJournalFacts facts={item.journalFacts} />
+                {canWrite(item) && !dayEditor ? (
+                  <TouchableOpacity style={styles.button} onPress={() => setEditJournal({id:item.id,details:item.journalDetails ?? emptyJournalDetails()})}>
+                    <Text style={styles.buttonText}>Edit planning facts and recap</Text>
+                  </TouchableOpacity>
+                ) : null}
+                {canEdit && editJournal?.id === item.id ? <>
+                  <BlogJournalDetailsEditor value={editJournal.details} choices={choices} onChange={details => setEditJournal({id:item.id,details})} />
+                  <TouchableOpacity style={styles.button} disabled={journalBusy || ['pending','saving'].includes(autosave.states?.[`item-${item.id}`]?.status)} onPress={() => void saveExistingJournal(item)}>
+                    <Text style={styles.buttonText}>Save planning facts</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.button} onPress={() => setEditJournal(null)}><Text style={styles.buttonText}>Cancel fact edits</Text></TouchableOpacity>
+                </> : null}
+                {(item.tags || []).length ? <Text style={themeStyle('tabs_tripBlog_88', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Note tags: {(item.tags || []).map((tag) => `#${tag}`).join(' ')}</Text> : null}
+                {!editMode && item.engagement ? (
+                  <View style={themeStyle('tabs_tripBlog_89', {  }, (theme ?? _styleTheme))}>
+                    <BlogReactionBar
+                      testID={`blog-item-reactions-${item.id}`}
+                      targetKind="item"
+                      targetId={item.id}
+                      summary={engagement.getSummary('item', item.id)}
+                      canEngage={canReact}
+                      onToggle={engagement.toggle}
+                      onError={handleEngagementError}
+                      textColor={textColor}
+                      mutedColor={mutedColor}
+                      theme={theme}
+                      size="compact"
+                    />
+                  </View>
+                ) : null}
+                {!editMode && !publicPreview && capabilities.save_to_trip && item.placeName ? (
+                  <SaveToTripButton testID={`blog-item-save-${item.id}`} backendUrl={backendUrl} headers={headers} placeName={item.placeName} source={{ itemId: item.id }} />
+                ) : null}
+                {!editMode && !publicPreview && currentUserId && item.authorUserId && item.authorUserId !== currentUserId ? (
+                  <ReportContentButton
+                    testID={`blog-item-report-${item.id}`}
+                    onReport={(reason) => reportBlogTarget('item', item.id, reason)}
+                    textColor={textColor}
+                    mutedColor={mutedColor}
+                    borderColor={borderColor}
+                    theme={theme}
+                  />
+                ) : null}
+                {canEdit && !dayEditor && currentUserId && item.authorUserId === currentUserId ? (
+                  <BlogItemAudienceEditor testID={`blog-item-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
+                ) : null}
+                {canEdit ? (
+                  <>
+                    <View style={themeStyle('tabs_tripBlog_90', {  }, (theme ?? _styleTheme))}>
+                      {/* FR-A5.1/A5.2: the explicit Save button is gone — edits autosave 1.5s after
+                          the last keystroke, and this text is the only save-state affordance. */}
+                      {saveStateLabel(`item-${item.id}`) ? (
+                        <Text style={themeStyle('tabs_tripBlog_91', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel(`item-${item.id}`)}</Text>
+                      ) : null}
+                      {editOptions(item, [
+                        ...(isReview(item) ? (item.authorUserId === currentUserId && hasActivities
+                          ? [{ id: `blog-change-rating-${item.id}`, label: 'Change rating', onSelect: () => setRatingDay(day.localDate) }] : [])
+                          : canWrite(item) ? [{ id: `blog-planning-facts-${item.id}`, label: 'Planning facts and recap', onSelect: () => setEditJournal({ id: item.id, details: item.journalDetails ?? emptyJournalDetails() }) }]
+                          : [{ id: `blog-edit-entry-${item.id}`, label: 'Edit', onSelect: () => setFocusedStoryItem(item.id) }]),
+                        ...moveActions(item), removeAction(item),
+                      ])}
+                      {!dayEditor && capabilities.trip_blog_authoring_assist ? (
+                        <>
+                          <TouchableOpacity accessibilityLabel="Move entry up" disabled={reorderBusy || (day.items || [])[0]?.id === item.id} onPress={() => moveItem(day, item, -1)} style={themeStyle('tabs_tripBlog_92', {  }, (theme ?? _styleTheme))}><IconText style={themeStyle('tabs_tripBlog_93', { textColor: textColor }, (theme ?? _styleTheme))}>↑</IconText></TouchableOpacity>
+                          <TouchableOpacity accessibilityLabel="Move entry down" disabled={reorderBusy || (day.items || [])[(day.items || []).length - 1]?.id === item.id} onPress={() => moveItem(day, item, 1)} style={themeStyle('tabs_tripBlog_94', {  }, (theme ?? _styleTheme))}><IconText style={themeStyle('tabs_tripBlog_95', { textColor: textColor }, (theme ?? _styleTheme))}>↓</IconText></TouchableOpacity>
+                        </>
+                      ) : null}
+                      {!dayEditor ? <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)} testID={`blog-item-delete-${item.id}`}><Text style={styles.buttonText}>Delete</Text></TouchableOpacity> : null}
+                    </View>
+                    {itemConflicts[item.id] ? (
+                      <BlogConflictBanner
+                        testID={`blog-item-conflict-${item.id}`}
+                        latest={itemConflicts[item.id]}
+                        onKeepMine={() => keepMineItem(item)}
+                        onUseTheirs={() => useTheirsItem(item)}
+                        onShowBoth={() => showBothItem(item)}
+                        textColor={textColor}
+                        mutedColor={mutedColor}
+                        styles={styles}
+                        theme={theme}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
+            ))}
+            {(() => {
+              // Each core.gallery item is its own mosaic, with its own caption, audience and reactions.
+              // Everything else (standalone media.* items) shares the day's mosaic after them. The viewer
+              // steps through all of it in that order. Gallery members are tagged so Remove uses the
+              // per-asset delete endpoint (removeGalleryAsset), not the whole-item delete (deleteItem).
+              const mosaics = (day.items || []).filter((item) => item.kindKey === 'core.gallery');
+              const allMedia = dayEditor ? mediaForDay(day) : mediaForDay({ items: [...mosaics, ...(day.items || []).filter((item) => item.kindKey !== 'core.gallery')] });
+              // Voice notes are pulled out of the photo/video set entirely, not just filtered by
+              // readiness -- DayMediaGallery's mosaic forces every tile into a fixed-height cropped
+              // frame built for images, which mangles an <audio> player (or squishes the native
+              // "Play voice note" button) even once it has a real primaryUrl. A voice note reads
+              // as its own note (transcript first, playback control below), same idea as a plain
+              // text note, never as a mosaic tile.
+              const isAudioMediaItem = (item) => item.mediaKind === 'audio' || item.kindKey === 'media.audio';
+              const audioItems = allMedia.filter(isAudioMediaItem);
+              const visualMedia = allMedia.filter((item) => !isAudioMediaItem(item));
+              const readyMedia = visualMedia.filter((item) => item.thumbnailUrl || item.primaryUrl);
+              const isRemaining = (item) => !dayEditor || canEdit || (item.assetId ?? item.id) !== (dayCoverItem?.assetId ?? dayCoverItem?.id);
+              const looseMedia = readyMedia.filter(item => !item.isGalleryMember && isRemaining(item));
+              const selectablePhotos = canEdit && currentUserId
+                ? visualMedia.filter((item) => item.state === 'ready' && item.mediaKind === 'photo' && item.uploaderUserId === currentUserId)
+                  .map((item) => ({
+                    id: item.assetId ?? item.id, itemId: item.mosaicId ?? item.id, caption: item.caption, altText: item.altText,
+                    thumbnailUrl: item.thumbnailUrl ?? item.primaryUrl, sharing: audienceOf(item),
+                  }))
+                : [];
+              const galleryProps = {
+                dayDate: day.localDate,
+                coverItemId: day.coverItemId,
+                canSetCover: !readOnly && (!dayEditor || canEdit),
+                itemActions: dayEditor && canEdit ? (item) => editOptions(item, [...photoActions(item), removeAction(item)]) : undefined,
+                compactControls: dayEditor,
+                settingCover: settingCoverForDay === day.localDate,
+                onSetCover: (item) => setDayCover(day.localDate, item),
+                onOpenLightbox: (item) => { setLightboxAsset(item.assetId ?? item.id); setLightboxDay(day.localDate); },
+                canRemove: canEdit,
+                removing: deleting,
+                onRemove: (item) => requestRemoval(item),
+                textColor,
+                mutedColor,
+                styles,
+                theme,
+                canEditMetadata: canEdit && capabilities.trip_blog_alt_text,
+                canSuggestMetadata: canEdit && capabilities.trip_blog_caption_ai,
+                canRecordCaption: canEdit && capabilities.trip_blog_audio_transcription,
+                metadataBusy: Boolean(metadataBusyAssetId),
+                onSaveMetadata: saveMediaMetadata,
+                onSuggestMetadata: suggestMediaMetadata,
+                onTranscribeMetadata: transcribeMediaCaption,
+                proposedCoverAssetId: coverProposals[day.localDate]?.assetId,
+              };
+              const processingMedia = visualMedia.filter((item) => !(item.thumbnailUrl || item.primaryUrl));
+              return (
+                <>
+                  {selectablePhotos.length ? (
+                    <BlogPhotoSelection date={day.localDate} firstDay={blog.days[0]?.localDate}
+                      lastDay={finalTripDay || undefined} photos={selectablePhotos} mosaics={ownPhotoMosaics(mosaics)}
+                      canGroup={Boolean(capabilities.trip_blog_galleries)} loadMosaics={loadPhotoMosaics} onApply={applyPhotoBatch}
+                      theme={theme} styles={styles} />
+                  ) : null}
+                  {readyMedia.length ? (
+                    <>
+                      {canEdit && capabilities.trip_blog_reactions && !dayEditor ? (
+                        <TouchableOpacity testID={`blog-cover-proposal-${day.localDate}`} onPress={() => loadCoverProposal(day.localDate)} style={themeStyle('tabs_tripBlog_97', {  }, (theme ?? _styleTheme))}>
+                          <IconText style={themeStyle('tabs_tripBlog_98', { theme: theme }, (theme ?? _styleTheme))}>{coverProposals[day.localDate] ? '♥ Most-loved photo selected below' : 'Find the most-loved photo'}</IconText>
+                        </TouchableOpacity>
+                      ) : null}
+                      {mosaics.map((mosaic) => {
+                        const photos = readyMedia.filter((item) => item.mosaicId === mosaic.id);
+                        if (!photos.length) return null;
+                        const mine = Boolean(currentUserId) && mosaic.authorUserId === currentUserId;
+                        return (
+                          <View key={mosaic.id} testID={`blog-mosaic-${mosaic.id}`} style={themeStyle('blogMosaic', {}, theme)}>
+                            <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={photos.filter(isRemaining)} mosaicId={mosaic.id} />
+                            <BlogMosaicDetails mosaic={mosaic} canEdit={canEdit} onSaveCaption={(caption) => saveMosaicCaption(mosaic, caption)} theme={theme} />
+                            {capabilities.trip_blog_reactions && mosaic.engagement && (!dayEditor || !canEdit) ? (
+                              <BlogReactionBar targetKind="item" targetId={mosaic.id} testID={`blog-mosaic-reactions-${mosaic.id}`}
+                                summary={engagement.getSummary('item', mosaic.id)} canEngage={canReact}
+                                onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
+                            ) : null}
+                            {editOptions(mosaic, moveActions(mosaic))}
+                            {canEdit && mine && !dayEditor ? (
+                              <BlogItemAudienceEditor testID={`blog-mosaic-audience-${mosaic.id}`} item={mosaic} lists={audienceLists} onSave={(next) => changeItemAudience(mosaic, next)} theme={theme} />
+                            ) : null}
+                            {canEdit ? <View style={styles.rowWrap}>
+                              {canEdit && mine && capabilities.trip_blog_photo_composer && !pendingPhotos ? (
+                                <TouchableOpacity testID={`blog-mosaic-add-${mosaic.id}`} accessibilityRole="button" style={styles.button}
+                                  onPress={() => void openPhotoComposer(day.localDate, [], activeTripId, { id: mosaic.id, dayDate: day.localDate, caption: mosaic.caption, photoCount: (mosaic.assets || []).length })}>
+                                  <Text style={styles.buttonText}>Add photos to this mosaic</Text>
+                                </TouchableOpacity>
+                              ) : null}
+                              {canEdit ? (
+                                <TouchableOpacity testID={`blog-mosaic-delete-${mosaic.id}`} accessibilityRole="button" disabled={deleting} onPress={() => requestRemoval(mosaic)}
+                                  style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]}>
+                                  <Text style={styles.buttonText}>Delete mosaic</Text>
+                                </TouchableOpacity>
+                              ) : null}
+                            </View> : null}
+                            {!editMode && !publicPreview && currentUserId && mosaic.authorUserId && !mine ? (
+                              <ReportContentButton testID={`blog-mosaic-report-${mosaic.id}`} label="Report mosaic" onReport={(reason) => reportBlogTarget('item', mosaic.id, reason)}
+                                textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} theme={theme} />
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                      {looseMedia.length ? <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={looseMedia}
+                        mosaicFooter={!dayEditor && canReact && capabilities.trip_blog_reactions && day.engagement ? (
+                          <BlogReactionBar targetKind="day" targetId={day.id} testID={`blog-mosaic-reactions-${day.localDate}`}
+                              summary={engagement.getSummary('day', day.id)} canEngage={canReact}
+                              onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
+                        ) : null} /> : null}
+                    </>
+                  ) : null}
+                  {processingMedia.map((item) => (
+                    <View key={item.id} style={themeStyle('tabs_tripBlog_99', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
+                      <IconText style={themeStyle('tabs_tripBlog_100', { textColor: textColor }, (theme ?? _styleTheme))}>{item.kindKey === 'media.video' ? '🎬 Video' : '📷 Photo'} — {item.state === 'ready' ? 'processed, no preview available' : (isUnfinishedMedia(item) ? 'upload incomplete' : (item.state || 'processing'))}</IconText>
+                      {item.caption ? <Text style={themeStyle('tabs_tripBlog_101', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.caption}</Text> : null}
+                      {canEdit && isUnfinishedMedia(item) && item.uploaderUserId === currentUserId ? (
+                        <TouchableOpacity accessibilityRole="button" style={styles.button} disabled={uploading || deleting || recoveringUpload !== null}
+                          onPress={() => void recoverMediaUpload(item.assetId ?? item.id)}>
+                          <Text style={styles.buttonText}>{recoveringUpload === (item.assetId ?? item.id) ? 'Finishing upload…' : 'Retry finishing upload'}</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {canEdit ? (
+                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_102', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting || recoveringUpload !== null} onPress={() => requestRemoval(item)}>
+                          <Text style={styles.buttonText}>Remove</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  ))}
+                  {audioItems.map((item) => (
+                    <View key={item.id} testID={`blog-voice-note-${item.id}`} style={themeStyle('tabs_tripBlog_103', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
+                      <IconText style={themeStyle('tabs_tripBlog_104', { textColor: textColor }, (theme ?? _styleTheme))}>🎙 Voice note</IconText>
+                      {item.caption ? <Text style={themeStyle('tabs_tripBlog_105', { textColor: textColor }, (theme ?? _styleTheme))}>{item.caption}</Text> : null}
+                      {item.primaryUrl ? (
+                        <View style={themeStyle('tabs_tripBlog_106', {  }, (theme ?? _styleTheme))}>
+                          <BlogMediaPreview item={item} backgroundColor={inputColor} />
+                        </View>
+                      ) : (
+                        <Text style={themeStyle('tabs_tripBlog_107', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
+                          {item.state === 'ready' ? 'Audio unavailable — please add this voice note again.' : 'Upload incomplete — please add this voice note again.'}
+                        </Text>
+                      )}
+                      {editOptions(item, moveActions(item))}
+                      {canEdit && !dayEditor && currentUserId && (item.authorUserId ?? item.uploaderUserId) === currentUserId ? (
+                        <BlogItemAudienceEditor testID={`blog-voice-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
+                      ) : null}
+                      {canEdit ? (
+                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_108', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)}>
+                          <Text style={styles.buttonText}>Remove</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  ))}
+                  <DayMediaLightbox
+                    // On a phone the same day is drawn twice while its editor is open: once in the sheet, once behind it.
+                    visible={lightboxDay === day.localDate && (editing || activeEditorDay?.localDate !== day.localDate)}
+                    initialAssetId={lightboxAsset}
+                    items={readyMedia}
+                    dayDate={day.localDate}
+                    onClose={() => { setLightboxDay(null); setLightboxAsset(null); }}
+                    styles={styles}
+                    textColor={textColor}
+                    mutedColor={mutedColor}
+                    borderColor={borderColor}
+                    backgroundColor={inputColor}
+                    canRemove={canEdit}
+                    removing={deleting}
+                    onRemove={(item) => requestRemoval(item)}
+                    canEngage={canEngage}
+                    canReact={canReact}
+                    getEngagementSummary={(assetId) => engagement.getSummary('asset', assetId)}
+                    onToggleReaction={engagement.toggle}
+                    onReactionError={handleEngagementError}
+                    theme={theme}
+                    currentUserId={currentUserId}
+                    canModerate={isTripOwnerOrAdmin || !readOnly}
+                    getComments={dayEditor && canEdit ? undefined : (assetId) => comments.getCommentsForTarget(day.localDate, 'asset', assetId)}
+                    onPostComment={(assetId, body, parentCommentId) => comments.postComment(day.localDate, 'asset', assetId, body, parentCommentId)}
+                    onEditComment={(commentId, body) => comments.editComment(day.localDate, commentId, body)}
+                    onDeleteComment={(commentId) => comments.deleteComment(day.localDate, commentId)}
+                    onReportComment={(commentId, reason) => comments.reportComment(commentId, reason)}
+                    onBlockCommentAuthor={blockCommentAuthor}
+                    onReportAsset={(assetId, reason) => reportBlogTarget('asset', assetId, reason)}
+                    onHideComment={(commentId) => comments.hideComment(day.localDate, commentId)}
+                    onUnhideComment={(commentId) => comments.unhideComment(day.localDate, commentId)}
+                    onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
+                    onCommentError={handleCommentError}
+                    audienceLists={audienceLists}
+                    onChangeAudience={dayEditor || readOnly || publicPreview ? undefined : changeItemAudience}
+                    renderEditor={canEdit ? (item) => (
+                      <>
+                        {editOptions(item, photoActions(item))}
+                        {capabilities.trip_blog_alt_text ? (
+                          <BlogMediaMetadataEditor item={item} canSuggest={Boolean(capabilities.trip_blog_caption_ai)} canRecord={Boolean(capabilities.trip_blog_audio_transcription)}
+                            busy={Boolean(metadataBusyAssetId)} onSave={(patch) => saveMediaMetadata(item, patch)} onSuggest={() => suggestMediaMetadata(item)}
+                            onTranscribe={(recording) => transcribeMediaCaption(item, recording)} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor}
+                            backgroundColor={inputColor} styles={styles} theme={theme} />
+                        ) : null}
+                        {capabilities.trip_blog_galleries && currentUserId && item.uploaderUserId === currentUserId ? (
+                          <BlogMosaicMover theme={theme} onMove={(id) => movePhotoToMosaic(item, day.localDate, id)}
+                            mosaics={mosaics.filter((mosaic) => mosaic.id !== item.mosaicId && mosaic.authorUserId === currentUserId && sameBlogAudience(audienceOf(mosaic), audienceOf(item)))} />
+                        ) : null}
+                      </>
+                    ) : undefined}
+                  />
+                </>
+              );
+            })()}
+            {/* Phase 0 reorder (docs/trip-blog-social-prd.md §6.2 / redesign notes §2) — contributor
+                attribution, the day's own reaction bar, and the comment thread now come after the
+                story and its media, not before it, so a reader meets the day before its metadata. */}
+            {!publicPreview && (day.contributors || []).length > 0 ? (
+              <BlogContributorStrip
+                testID={`blog-day-contributors-${day.localDate}`}
+                contributors={day.contributors}
+                reactionTotal={editMode ? 0 : day.engagement?.reactionTotal}
+                spotlightUserId={editMode ? null : spotlightForDay(day)}
+                mutedColor={mutedColor}
+              />
+            ) : null}
+            {dayEditor && !canEdit && day.engagement && (day.items || []).length > 0 ? <>
+              <BlogReactionBar targetKind="day" targetId={day.id} summary={engagement.getSummary('day', day.id)} canEngage={canReact}
+                onToggle={engagement.toggle} onError={handleEngagementError} textColor={textColor} mutedColor={mutedColor} theme={theme} />
+              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: openDayComments.has(day.localDate) }}
+                testID={`blog-day-comment-count-${day.localDate}`} style={themeStyle('blogDayTarget', {}, theme)} onPress={() => setOpenDayComments(previous => {
+                  const next = new Set(previous);
+                  if (next.has(day.localDate)) next.delete(day.localDate); else next.add(day.localDate);
+                  return next;
+                })}><Text style={styles.linkText}>{day.engagement.commentCount || 0} {day.engagement.commentCount === 1 ? 'comment' : 'comments'}</Text></TouchableOpacity>
+            </> : null}
+            {(dayEditor ? !canEdit && openDayComments.has(day.localDate) : !publicPreview) && day.engagement && (day.items || []).length > 0 ? (
+              <View style={themeStyle('tabs_tripBlog_109', { borderColor: borderColor }, (theme ?? _styleTheme))}>
+                <BlogCommentThread
+                  testID={`blog-day-comments-${day.localDate}`}
+                  comments={comments.getDayState(day.localDate).comments.filter((c) => c.targetKind === 'day' && c.targetId === day.id)}
+                  targetKind="day"
+                  targetId={day.id}
+                  currentUserId={currentUserId}
+                  canModerate={isTripOwnerOrAdmin || !readOnly}
+                  canEngage={canEngage}
+                  onPostTopLevel={(body) => comments.postComment(day.localDate, 'day', day.id, body)}
+                  onReply={(parentCommentId, body) => comments.postComment(day.localDate, 'day', day.id, body, parentCommentId)}
+                  onEdit={(commentId, body) => comments.editComment(day.localDate, commentId, body)}
+                  onDelete={(commentId) => comments.deleteComment(day.localDate, commentId)}
+                  onReport={(commentId, reason) => comments.reportComment(commentId, reason)}
+                  onBlock={blockCommentAuthor}
+                  onHide={(commentId) => comments.hideComment(day.localDate, commentId)}
+                  onUnhide={(commentId) => comments.unhideComment(day.localDate, commentId)}
+                  onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
+                  onError={handleCommentError}
+                  textColor={textColor}
+                  mutedColor={mutedColor}
+                  borderColor={borderColor}
+                  backgroundColor={inputColor}
+                  styles={styles}
+                  theme={theme}
+                />
+              </View>
+            ) : null}
+            {canEdit && !dayEditor && (day.activities || []).length > 0 ? (
+              <View style={themeStyle('tabs_tripBlog_110', {  }, (theme ?? _styleTheme))}>
+                <Text style={themeStyle('tabs_tripBlog_111', { textColor: textColor }, (theme ?? _styleTheme))}>Planned activities</Text>
+                {(day.activities || []).map((activity) => (
+                  <View key={activity.id} style={themeStyle('tabs_tripBlog_112', { theme: theme }, (theme ?? _styleTheme))}>
+                    <Text style={themeStyle('tabs_tripBlog_113', { textColor: textColor }, (theme ?? _styleTheme))}>{activity.name}</Text>
+                    <Text style={themeStyle('tabs_tripBlog_114', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{activity.activityType}{activity.startTime ? ` · ${formatClockTime(activity.startTime)}` : ''}{activity.startLocation ? ` · ${activity.startLocation}` : ''}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {canEdit && addingDay === day.localDate ? (
+              <View style={themeStyle('tabs_tripBlog_115', {  }, (theme ?? _styleTheme))}>
+                {capabilities.trip_blog_day_starter && (!dayEditor || (isRichTextEmpty(newBody) && !ownStories(day).length)) ? (
+                  <View style={themeStyle('tabs_tripBlog_starterRow', {  }, (theme ?? _styleTheme))}>
+                    <TouchableOpacity testID={`blog-draft-from-itinerary-${day.localDate}`} accessibilityRole="button" disabled={dayStarterBusy === day.localDate}
+                      onPress={() => draftFromItinerary(day.localDate)}>
+                      <Text style={styles.linkText}>{dayStarterBusy === day.localDate ? 'Drafting…' : dayEditor ? 'Start with a draft' : 'Draft from itinerary'}</Text>
+                    </TouchableOpacity>
+                    {storyStarter?.dayDate === day.localDate ? <>
+                      <Text style={styles.helperText}>{storyStarter.body}</Text>
+                      <TouchableOpacity accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)} onPress={() => {
+                        if (isRichTextEmpty(newBody)) {
+                          fillComposer(storyStarter.body.split('\n').map(line => '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join(''));
+                        }
+                        setStoryStarter(null);
+                      }}><Text style={styles.linkText}>Use this draft</Text></TouchableOpacity>
+                      <TouchableOpacity accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)} onPress={() => setStoryStarter(null)}><Text style={styles.linkText}>Dismiss</Text></TouchableOpacity>
+                    </> : null}
+                    {dayStarterNotice?.dayDate === day.localDate ? <Text style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{dayStarterNotice.message}</Text> : null}
+                  </View>
+                ) : null}
+                <BlogRichTextEditor
+                  key={`new-${day.localDate}-${composerRevision}`}
+                  testID={`blog-new-note-editor-${day.localDate}`}
+                  autoFocus={dayEditor}
+                  value={newBody}
+                  onChangeHTML={setNewBody}
+                  borderColor={borderColor}
+                  backgroundColor={inputColor}
+                  textColor={textColor}
+                />
+                <TextInput
+                  testID={`blog-new-note-tags-${day.localDate}`}
+                  value={newTags}
+                  onChangeText={setNewTags}
+                  placeholder="Tags (optional, comma-separated)"
+                  placeholderTextColor={mutedColor}
+                  style={themeStyle('tabs_tripBlog_119', { textColor: textColor, borderColor: borderColor }, (theme ?? _styleTheme))}
+                />
+                {dayEditor ? <ActionDropdown testID={`blog-new-note-menu-${day.localDate}`} label="…" accessibilityLabel="Story options"
+                  styles={styles} triggerStyle={themeStyle('blogDayTarget', {}, theme)}
+                  actions={[{ id: 'blog-new-note-limit', label: 'Limit who sees this', onSelect: () => setNewNoteAudienceOpen(!newNoteAudienceOpen) }]} /> : null}
+                {!dayEditor || newNoteAudienceOpen ? <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists} disabled={creating} theme={theme} /> : null}
+                <TouchableOpacity style={styles.button} onPress={() => setShowNewJournal(!showNewJournal)}>
+                  <Text style={styles.buttonText}>{showNewJournal ? 'Hide planning facts and recap' : 'Add planning facts or recap'}</Text>
+                </TouchableOpacity>
+                {showNewJournal ? <BlogJournalDetailsEditor value={newJournal} choices={choices} onChange={setNewJournal} /> : null}
+                {!dayEditor && capabilities.trip_blog_photo_composer && !pendingPhotos ? <TouchableOpacity style={styles.button} onPress={() => void openPhotoComposer(day.localDate)}>
+                  <Text style={styles.buttonText}>Add photos to this day</Text>
+                </TouchableOpacity> : null}
+                <View style={themeStyle('tabs_tripBlog_120', {  }, (theme ?? _styleTheme))}>
+                  <TouchableOpacity style={styles.button} disabled={creating || isRichTextEmpty(newBody)} onPress={() => createTextItem(day.localDate)}><Text style={styles.buttonText}>{creating ? 'Adding…' : 'Add to blog'}</Text></TouchableOpacity>
+                  <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_121', { theme: theme }, (theme ?? _styleTheme))]} disabled={creating} onPress={() => { markUnfinished(day.localDate, !isRichTextEmpty(newBody)); setAddingDay(null); }}><Text style={themeStyle('tabs_tripBlog_122', { textColor: textColor }, (theme ?? _styleTheme))}>Keep draft</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.button} disabled={creating} onPress={() => {
+                    setAddingDay(null);
+                    setDraftId('');
+                    setNewBody('');
+                    setNewJournal(emptyJournalDetails());
+                    markUnfinished(day.localDate, false);
+                    if (currentUserId && activeTripId) void removeJournalDraft(currentUserId, activeTripId, dayEditor ? day.localDate : undefined);
+                  }}><Text style={styles.buttonText}>Discard draft</Text></TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+            {!dayEditor && canEdit && (day.items || []).length === 0 && addingDay !== day.localDate ? (
+              <Text testID={`blog-day-empty-${day.localDate}`} style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No posts yet for this day.</Text>
+            ) : null}
+          </View>
+          );
+  };
+
+  // iOS cannot open a dialog behind the phone editor's full-screen sheet, so while it is open these are drawn inside it.
+  const editorDialogs = <>
+      {addToDay && !readOnly && dayEditor && <DialogShell visible title={`Add to ${formatDateLong(addToDay)}`} styles={styles} onClose={() => setAddToDay(null)} testID="blog-day-add-menu">
+        {[
+          { label: 'Photo or video', action: () => capabilities.trip_blog_photo_composer ? openPhotoComposer(addToDay) : handleUpload(addToDay) },
+          ...(capabilities.trip_blog_photo_composer ? [{ label: 'Take a photo', action: () => Platform.OS === 'web'
+            ? openPhotoComposer(addToDay, [], activeTripId, null, { takeBrowserPhoto: true }) : quickCapturePhoto(addToDay) }] : []),
+          { label: 'Story', action: () => {
+            const day = blog?.days?.find(day => day.localDate === addToDay);
+            if (day) beginEditingDay(day, true);
+            else void openNoteComposer(addToDay);
+          } },
+          ...(capabilities.trip_blog_audio ? [{ label: 'Voice note', action: () => { openDayEditor(addToDay); setVoiceDay(addToDay); } }] : []),
+          ...(blog?.days?.find(day => day.localDate === addToDay)?.activities?.length ? [{ label: 'Rate a place', action: () => setRatingDay(addToDay) }] : []),
+          { label: 'Cancel', action: () => {} },
+        ].map(({ label, action }) => <TouchableOpacity key={label} accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)}
+          onPress={() => { setAddToDay(null); void action(); }}><Text style={styles.linkText}>{label}</Text></TouchableOpacity>)}
+      </DialogShell>}
+      {ratingDay && !readOnly && dayEditor && activeTripId ? (
+        <BlogRatePlaceDialog key={ratingDay} backendUrl={backendUrl} headers={headers} tripId={activeTripId} dayDate={ratingDay} styles={styles}
+          places={(blog?.days?.find(day => day.localDate === ratingDay)?.activities ?? []).filter(activity => activity.status !== 'Cancelled')
+            .map(activity => ({ id: activity.id, name: activity.name, status: activity.status, userStars: tours.find(tour => String(tour.id) === activity.id)?.userStars ?? null }))}
+          notes={Object.fromEntries((blog?.days?.find(day => day.localDate === ratingDay)?.items ?? [])
+            .filter(item => item.sourceType === 'place_rating' && item.authorUserId === currentUserId && item.plannedActivityRef)
+            .map(item => [item.plannedActivityRef, reviewNoteOf(item.body)]))}
+          onClose={() => setRatingDay(null)} onSaved={() => load()} />
+      ) : null}
+      <PhotoFirstComposer
+        simplified={dayEditor}
+        visible={!!composerFiles}
+        files={composerFiles || []}
+        dayDates={(composerTripId ?? activeTripId) === activeTripId ? (blog?.days ?? []).map((day) => day.localDate) : []}
+        defaultDayDate={composerDefaultDay}
+        defaultTags={composerDefaultTags}
+        audienceLists={audienceLists}
+        resume={resumePhotos}
+        mosaicsEnabled={Boolean(capabilities.trip_blog_galleries)}
+        existingMosaic={composerMosaic}
+        maxPerMosaic={capabilities.limits?.maxAssetsPerGallery ?? 30}
+        offline={connection.status === 'offline'}
+        notice={noPhotoLocations(composerFiles || []) ? NO_LOCATION_NOTICE : null}
+        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId && (composerTripId ?? activeTripId) === activeTripId ? async (selections,audience,mosaics) => {
+          await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags,mosaics);
+          setPendingPhotos(true);
+        } : undefined}
+        context={{ backendUrl, headers, tripId: composerTripId ?? activeTripId }}
+        onClose={closePhotoComposer}
+        onCommitted={handleComposerCommitted}
+        styles={styles}
+        theme={theme}
+        textColor={textColor}
+        mutedColor={mutedColor}
+        borderColor={borderColor}
+        backgroundColor={surfaceColor}
+      />
+      <Modal visible={!!quickCaptureAsset} transparent animationType="slide" onRequestClose={() => setQuickCaptureAsset(null)}>
+        <View style={themeStyle('tabs_tripBlog_175', {  }, (theme ?? _styleTheme))}>
+          <View style={themeStyle('tabs_tripBlog_176', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
+            <ScrollView scrollPolicy="dialog">
+              <Text style={themeStyle('tabs_tripBlog_177', { textColor: textColor }, (theme ?? _styleTheme))}>Photo added</Text>
+              <Text style={themeStyle('tabs_tripBlog_178', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Add a caption now, or tap Done to add one later.</Text>
+              {quickCaptureAsset ? (
+                <BlogMediaMetadataEditor
+                  item={quickCaptureAsset}
+                  canSuggest={Boolean(capabilities.trip_blog_caption_ai)}
+                  canRecord={Boolean(capabilities.trip_blog_audio_transcription)}
+                  busy={metadataBusyAssetId === quickCaptureAsset.assetId}
+                  onSave={(patch) => saveMediaMetadata(quickCaptureAsset, patch)}
+                  onSuggest={() => suggestMediaMetadata(quickCaptureAsset)}
+                  onTranscribe={(recording) => transcribeMediaCaption(quickCaptureAsset, recording)}
+                  textColor={textColor}
+                  mutedColor={mutedColor}
+                  borderColor={borderColor}
+                  backgroundColor={inputColor}
+                  styles={styles}
+                  theme={theme}
+                />
+              ) : null}
+              {quickCaptureAsset?.blogItemId ? (
+                <BlogItemAudienceEditor testID="blog-quick-capture-audience" item={quickCaptureAsset} lists={audienceLists} theme={theme}
+                  onSave={async (next) => {
+                    await changeItemAudience(quickCaptureAsset, next);
+                    setQuickCaptureAsset((current) => current && { ...current, ...next });
+                  }} />
+              ) : null}
+              <TouchableOpacity
+                testID="blog-quick-capture-done"
+                style={[styles.button, themeStyle('tabs_tripBlog_179', { theme: theme }, (theme ?? _styleTheme))]}
+                onPress={() => setQuickCaptureAsset(null)}
+              >
+                <Text style={themeStyle('tabs_tripBlog_180', { textColor: textColor }, (theme ?? _styleTheme))}>Done</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={showQuotaModal} transparent animationType="slide" onRequestClose={() => setShowQuotaModal(false)}>
+        <View style={themeStyle('tabs_tripBlog_181', {  }, (theme ?? _styleTheme))}>
+          <View style={themeStyle('tabs_tripBlog_182', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
+            <Text style={themeStyle('tabs_tripBlog_183', { textColor: textColor }, (theme ?? _styleTheme))}>Storage quota exceeded</Text>
+            <Text style={themeStyle('tabs_tripBlog_184', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>You don't have enough storage to upload this photo. Upgrade your storage to continue.</Text>
+            {storagePlans.map(plan => (
+              <TouchableOpacity
+                key={plan.planKey}
+                style={[styles.button, themeStyle('tabs_tripBlog_185', {  }, (theme ?? _styleTheme))]}
+                onPress={() => purchaseStorage(plan.planKey)}
+              >
+                <Text style={styles.buttonText}>Add {plan.planKey.split('_')[1].toUpperCase()} Storage</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              style={[styles.button, themeStyle('tabs_tripBlog_187', { theme: theme }, (theme ?? _styleTheme))]}
+              onPress={() => setShowQuotaModal(false)}
+            >
+              <Text style={themeStyle('tabs_tripBlog_188', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      <ConfirmDialog
+        visible={Boolean(pendingRemoval)}
+        title={`Delete this ${removalKind(pendingRemoval)}?`}
+        message={removalKind(pendingRemoval) === 'post' ? 'The post is removed from the trip blog for everyone.' : removalKind(pendingRemoval) === 'mosaic' ? 'The mosaic and every photo in it are removed from the trip blog for everyone.' : `The ${removalKind(pendingRemoval)} is removed from the trip blog for everyone.`}
+        confirmLabel="Delete"
+        busy={deleting}
+        busyLabel="Deleting…"
+        errorMessage={removalError}
+        onConfirm={() => { void confirmRemoval(); }}
+        onCancel={() => { if (!deleting) setPendingRemoval(null); }}
+        styles={styles}
+        testID="blog-delete-confirm"
+      />
+  </>;
+
   return (
     <View style={themeStyle('tabs_tripBlog_3', {  }, (theme ?? _styleTheme))}>
       {loading && blog ? (
@@ -1869,6 +2878,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={(theme ?? _styleTheme).colors.textMuted} testID="blog-pull-refresh" />}
         scrollEventThrottle={100}
         onScroll={({ nativeEvent: { layoutMeasurement, contentOffset, contentSize } }) => {
+          readingOffset.current = contentOffset.y;
           if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 300) loadMore(true);
         }}
         style={themeStyle('tabs_tripBlog_6', {  }, (theme ?? _styleTheme))}
@@ -1877,7 +2887,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         <View style={themeStyle('tabs_tripBlog_8', {  }, (theme ?? _styleTheme))}>
       <View style={themeStyle('tabs_tripBlog_9', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
         <View testID="blog-masthead-layout" style={themeStyle('tabs_tripBlog_10', { compactMasthead: compactMasthead }, (theme ?? _styleTheme))}>
-          {canEdit ? (
+          {canEditMasthead ? (
             <View style={themeStyle('tabs_tripBlog_11', { compactMasthead: compactMasthead }, (theme ?? _styleTheme))}>
               <TextInput
                 testID="blog-masthead-title-input"
@@ -2001,20 +3011,20 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         {tripMapPoints.length ? (
           <TripDayMap points={tripMapPoints} backendUrl={backendUrl} requestHeaders={headers} testID="trip-blog-route-map" />
         ) : null}
-        <Text style={themeStyle('tabs_tripBlog_41', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
+        {dayEditor ? null : <Text style={themeStyle('tabs_tripBlog_41', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
           {editMode
             ? 'Editing mode — changes are saved to the trip blog.'
             : publicPreview
               ? `Public preview — only content intended for public sharing is shown${visibleDays.some((day) => hasAiDraftToShow(ai, day.localDate)) ? ', plus your trip’s AI drafts, which only travelers see' : ''}.`
               : 'Traveler/follower view — all shared trip blog content is shown.'}
-        </Text>
+        </Text>}
         {capabilities.trip_blog_offline_queue && offlineQueueCount > 0 ? (
           <View testID="blog-offline-queue-status" style={themeStyle('tabs_tripBlog_42', {  }, (theme ?? _styleTheme))}>
             <Text style={themeStyle('tabs_tripBlog_43', {  }, (theme ?? _styleTheme))}>{offlineQueueCount} {offlineQueueCount === 1 ? 'entry is' : 'entries are'} saved on this device</Text>
             <Text style={themeStyle('tabs_tripBlog_44', {  }, (theme ?? _styleTheme))}>{connection.status === 'online' ? 'Syncing now…' : 'They will publish when this device reconnects.'}</Text>
           </View>
         ) : null}
-        {canEdit ? (
+        {canEditMasthead ? (
           <AutoGrowTextInput
             testID="blog-masthead-introduction-input"
             value={mastheadDraft?.introduction ?? (blog?.introduction ?? '')}
@@ -2028,7 +3038,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           />
         ) : (blog?.introduction ? <Text style={themeStyle('tabs_tripBlog_46', { textColor: textColor }, (theme ?? _styleTheme))}>{blog.introduction}</Text> : null)}
       </View>
-        {canEdit && capabilities.trip_blog_photo_composer && visibleDays.length > 0 ? (
+        {!dayEditor && canEditMasthead && capabilities.trip_blog_photo_composer && visibleDays.length > 0 ? (
           <View style={[styles.row, themeStyle('tabs_tripBlog_47', {  }, (theme ?? _styleTheme))]}>
             {trips.length > 1 ? (
               <View style={[styles.input, styles.dropdown, themeStyle('tabs_tripBlog_48', {  }, (theme ?? _styleTheme))]}>
@@ -2066,655 +3076,16 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             </TouchableOpacity> : null}
           </View>
         ) : null}
-        <BlogMainPicture tripId={activeTripId} backendUrl={backendUrl} headers={headers} styles={styles} canEdit={canEdit}
+        <BlogMainPicture tripId={activeTripId} backendUrl={backendUrl} headers={headers} styles={styles} canEdit={canEditMasthead}
           cover={blog?.cover} photos={[...(blog?.tripPhotos ?? []), ...visibleDays.flatMap(day => mediaForDay(day))]} onChanged={() => void load()} />
         {(blog?.tripPhotos?.length ?? 0) > 0 ? <>
           <DayMediaGallery items={blog.tripPhotos} onOpenLightbox={() => { setLightboxAsset(null); setLightboxDay('trip'); }} styles={styles} theme={theme} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} backgroundColor={inputColor} />
           <DayMediaLightbox visible={lightboxDay === 'trip' || Boolean(lightboxAsset && !lightboxDay)} initialAssetId={lightboxAsset} items={blog.tripPhotos} onClose={() => { setLightboxDay(null); setLightboxAsset(null); }} styles={styles} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} backgroundColor={inputColor} />
         </> : null}
         {!readOnly && photoUpdate?.scope === blogReadScope ? <BlogPhotoUpdateNotice key={photoUpdate.assetIds.join(',')} backendUrl={backendUrl} headers={headers} tripId={photoUpdate.tripId} assetIds={photoUpdate.assetIds} onDismiss={() => setPhotoUpdate(null)} /> : null}
-        {visibleDays.map((day) => {
-          const dayMetaDraft = dayMetaDrafts[day.localDate];
-          const dayMetaConflict = dayMetaConflicts[day.localDate];
-          const dayHeadline = dayMetaDraft?.headline ?? (day.headline ?? '');
-          const daySummary = dayMetaDraft?.summary ?? (day.summary ?? '');
-          // Phase 1 hero-photo day card (redesign proposal §2) — only in reading mode: editing
-          // stays the plain workspace layout below (overlaying text inputs on a photo is bad for
-          // both legibility and hit-testing), so a traveler writing today's entry always sees
-          // clear fields, and everyone else sees the day as a photo with a caption.
-          const dayCoverItem = day.coverItemId ? mediaForDay(day).find((item) => item.id === day.coverItemId) : null;
-          const dayCoverUrl = dayCoverItem?.primaryUrl || dayCoverItem?.thumbnailUrl || null;
-          const dayWeatherFact = (dayFacts[day.localDate] || []).find((f) => f.key === 'weather');
-          const showHeroHeader = !canEdit && dayCoverUrl;
-          return (
-          <View
-            key={day.id}
-            testID={`blog-day-${day.localDate}`}
-            onLayout={event => {
-              dayPositions.current[day.localDate] = event.nativeEvent.layout.y;
-              if ((lightboxAsset && lightboxDay === day.localDate) || focusedDay.current === day.localDate) scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
-            }}
-            style={themeStyle('tabs_tripBlog_50', { canEdit: canEdit, theme: theme, surfaceColor: surfaceColor, borderColor: borderColor }, (theme ?? _styleTheme))}
-          >
-            {showHeroHeader ? (
-              <ImageBackground
-                testID={`blog-day-hero-${day.localDate}`}
-                source={{ uri: dayCoverUrl }}
-                style={themeStyle('tabs_tripBlog_51', {  }, (theme ?? _styleTheme))}
-                imageStyle={themeStyle('tabs_tripBlog_52', {  }, (theme ?? _styleTheme))}
-              >
-                <LinearGradient
-                  colors={[themeStyle('tabs_tripBlog_194', {  }, (theme ?? _styleTheme)), themeStyle('tabs_tripBlog_195', {  }, (theme ?? _styleTheme)), themeStyle('tabs_tripBlog_196', {  }, (theme ?? _styleTheme))]}
-                  style={themeStyle('tabs_tripBlog_53', {  }, (theme ?? _styleTheme))}
-                >
-                  <Text style={themeStyle('tabs_tripBlog_54', {  }, (theme ?? _styleTheme))}>
-                    {formatDateLong(day.localDate)}{dayWeatherFact ? `  ·  ${formatWeatherFactValue(dayWeatherFact, temperatureUnit)}` : ''}
-                  </Text>
-                  <Text style={themeStyle('tabs_tripBlog_55', { displayFont: displayFont }, (theme ?? _styleTheme))}>
-                    {day.headline || formatDateLong(day.localDate)}
-                  </Text>
-                  {day.summary ? (
-                    <Text style={themeStyle('tabs_tripBlog_56', { displayFontItalic: displayFontItalic }, (theme ?? _styleTheme))}>{day.summary}</Text>
-                  ) : null}
-                </LinearGradient>
-              </ImageBackground>
-            ) : null}
-            {/* On phones the edit buttons don't fit beside the headline: stack them under it and
-                let them wrap, instead of pushing off-screen and squeezing the headline column. */}
-            <View
-              testID={`blog-day-header-${day.localDate}`}
-              style={themeStyle('tabs_tripBlog_57', { compactMasthead: compactMasthead, canEdit: canEdit, showHeroHeader: showHeroHeader }, (theme ?? _styleTheme))}
-            >
-              {canEdit ? (
-                <View style={themeStyle('tabs_tripBlog_58', { compactMasthead: compactMasthead }, (theme ?? _styleTheme))}>
-                  <TextInput
-                    testID={`blog-day-headline-input-${day.localDate}`}
-                    value={dayHeadline}
-                    onChangeText={(text) => scheduleDayMetaSave(day, { headline: text.slice(0, 120) })}
-                    placeholder="Add a headline for this day…"
-                    placeholderTextColor={mutedColor}
-                    style={[styles.sectionTitle, themeStyle('tabs_tripBlog_59', { textColor: textColor }, (theme ?? _styleTheme))]}
-                  />
-                  <Text style={themeStyle('tabs_tripBlog_60', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{formatDateLong(day.localDate)}</Text>
-                  {isOutsideTripDates(day.localDate) ? (
-                    <Text testID={`blog-day-outside-trip-${day.localDate}`} style={themeStyle('tabs_tripBlog_60', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
-                      Outside the trip dates. This day is removed from the blog once its posts are deleted.
-                    </Text>
-                  ) : null}
-                  <TextInput
-                    testID={`blog-day-summary-input-${day.localDate}`}
-                    value={daySummary}
-                    onChangeText={(text) => scheduleDayMetaSave(day, { summary: text.slice(0, 500) })}
-                    placeholder="Add a one-line summary of this day…"
-                    placeholderTextColor={mutedColor}
-                    style={themeStyle('tabs_tripBlog_61', { mutedColor: mutedColor }, (theme ?? _styleTheme))}
-                  />
-                  {saveStateLabel(`day-meta-${day.localDate}`) ? (
-                    <Text style={themeStyle('tabs_tripBlog_62', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel(`day-meta-${day.localDate}`)}</Text>
-                  ) : null}
-                  {dayMetaConflict ? (
-                    <BlogConflictBanner
-                      testID={`blog-day-meta-conflict-${day.localDate}`}
-                      latest={dayMetaConflict}
-                      onKeepMine={() => keepMineDayMeta(day)}
-                      onUseTheirs={() => useTheirsDayMeta(day)}
-                      textColor={textColor}
-                      mutedColor={mutedColor}
-                      styles={styles}
-                      theme={theme}
-                    />
-                  ) : null}
-                </View>
-              ) : (
-                <View style={themeStyle('tabs_tripBlog_63', {  }, (theme ?? _styleTheme))}>
-                  <Text style={styles.sectionTitle}>{day.headline || formatDateLong(day.localDate)}</Text>
-                  {day.headline ? <Text style={themeStyle('tabs_tripBlog_64', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{formatDateLong(day.localDate)}</Text> : null}
-                  {day.summary ? <Text style={themeStyle('tabs_tripBlog_65', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{day.summary}</Text> : null}
-                </View>
-              )}
-              <View testID={`blog-day-actions-${day.localDate}`} style={themeStyle('tabs_tripBlog_66', {  }, (theme ?? _styleTheme))}>
-                {canEdit && (
-                  <TouchableOpacity
-                    style={[styles.button, themeStyle('tabs_tripBlog_67', {  }, (theme ?? _styleTheme))]}
-                    onPress={() => { void openNoteComposer(day.localDate); }}
-                  >
-                    <IconText style={[styles.buttonText, themeStyle('tabs_tripBlog_68', {  }, (theme ?? _styleTheme))]}>+ Add note</IconText>
-                  </TouchableOpacity>
-                )}
-                {/* Recording only needs voice notes on; handleRecordedVoiceNote skips the transcript when
-                    transcription is off, so the audio is still saved. */}
-                {canEdit && capabilities.trip_blog_audio ? (
-                  <VoiceNoteRecorder
-                    testID={`blog-record-voice-${day.localDate}`}
-                    disabled={uploading}
-                    processingLabel={capabilities.trip_blog_audio_transcription ? 'Transcribing…' : 'Saving…'}
-                    onRecorded={(recording) => handleRecordedVoiceNote(day.localDate, recording)}
-                    onError={(message) => setVoiceUploadFailures((current) => ({ ...current, [day.localDate]: message }))}
-                    style={[styles.button, themeStyle('tabs_tripBlog_71', { theme: theme }, (theme ?? _styleTheme))]}
-                    activeStyle={themeStyle('tabs_tripBlog_72', { theme: theme }, (theme ?? _styleTheme))}
-                    textStyle={[styles.buttonText, themeStyle('tabs_tripBlog_73', {  }, (theme ?? _styleTheme))]}
-                  />
-                ) : null}
-                {canEdit && (
-                  <TouchableOpacity
-                    style={[styles.button, themeStyle('tabs_tripBlog_74', {  }, (theme ?? _styleTheme))]}
-                    onPress={() => (capabilities.trip_blog_photo_composer ? openPhotoComposer(day.localDate) : handleUpload(day.localDate))}
-                    disabled={uploading}
-                  >
-                    <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_75', {  }, (theme ?? _styleTheme))]}>{uploading ? (uploadProgress ? `${uploadProgress.current}/${uploadProgress.total}…` : '…') : '+ Photo/Video'}</Text>
-                  </TouchableOpacity>
-                )}
-                {canEdit && ai.available && day.localDate <= currentDay && !ai.runDays.has(day.localDate) && !isReadyDraft(ai.drafts.get(day.localDate)) && !['posted', 'failed', 'writing'].includes(ai.drafts.get(day.localDate)?.state) ? (
-                  <TouchableOpacity testID={`blog-ai-draft-day-${day.localDate}`} accessibilityRole="button" disabled={ai.offline}
-                    style={[styles.button, themeStyle('tabs_tripBlog_74', {  }, (theme ?? _styleTheme))]} onPress={() => { void ai.draftDay(day.localDate); }}>
-                    <Text style={[styles.buttonText, themeStyle('tabs_tripBlog_75', {  }, (theme ?? _styleTheme))]}>AI draft this day</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            </View>
-            {canEdit && voiceUploadFailures[day.localDate] ? (
-              <View testID={`blog-voice-upload-failure-${day.localDate}`} style={themeStyle('tabs_tripBlog_76', { theme: theme }, (theme ?? _styleTheme))}>
-                <Text style={themeStyle('tabs_tripBlog_77', { theme: theme }, (theme ?? _styleTheme))}>Voice note failed: {voiceUploadFailures[day.localDate]}</Text>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss voice note failure" onPress={() => setVoiceUploadFailures((current) => ({ ...current, [day.localDate]: null }))}>
-                  <Text style={themeStyle('tabs_tripBlog_78', { textColor: textColor }, (theme ?? _styleTheme))}>Dismiss</Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
-            {/* Phase 0 elastic fact strip (docs/trip-blog-social-prd.md §6.2, FR-C1.1) — chips with
-                no data are absent, not greyed out, so a photos-only day still reads as intentional.
-                Weather moved here from the old header pill; distance/places/media are newly
-                surfaced from an endpoint the client never called before this redesign.
-                Phase 2: `dayMap`'s value is a signed image URL (the background render job's
-                static map artifact), not display text — it gets its own thumbnail rather than
-                being stringified into a text chip like every other fact. */}
-            {dayFacts[day.localDate]?.some((fact) => fact.key !== 'media' && (canEdit || (fact.key !== 'places' && fact.key !== 'plannedVsActual'))) ? (
-              <View style={themeStyle('tabs_tripBlog_79', {  }, (theme ?? _styleTheme))}>
-                {dayFacts[day.localDate].filter((fact) => fact.key !== 'dayMap' && fact.key !== 'media' && (canEdit || (fact.key !== 'places' && fact.key !== 'plannedVsActual'))).map((fact) => (
-                  <View
-                    key={fact.key}
-                    testID={`blog-day-fact-${day.localDate}-${fact.key}`}
-                    style={themeStyle('tabs_tripBlog_80', { theme: theme }, (theme ?? _styleTheme))}
-                  >
-                    <Text style={themeStyle('tabs_tripBlog_81', { theme: theme }, (theme ?? _styleTheme))}>
-                      {fact.key === 'weather' ? formatWeatherFactValue(fact, temperatureUnit) : `${fact.label}: ${fact.value}`}
-                    </Text>
-                  </View>
-                ))}
-                {(() => {
-                  const mapFact = dayFacts[day.localDate].find((fact) => fact.key === 'dayMap');
-                  if (!mapFact) return null;
-                  return (
-                    <Image
-                      testID={`blog-day-fact-${day.localDate}-dayMap`}
-                      source={{ uri: mapFact.value }}
-                      accessibilityLabel="Map of this day's route"
-                      style={themeStyle('tabs_tripBlog_82', { theme: theme }, (theme ?? _styleTheme))}
-                      resizeMode="cover"
-                    />
-                  );
-                })()}
-              </View>
-            ) : null}
-            {!readOnly && !publicPreview && activeTripId ? (
-              <BlogDayPlaceRatings
-                backendUrl={backendUrl}
-                headers={headers}
-                tripId={activeTripId}
-                activities={(tours as any[]).filter((tour) => String(tour?.date ?? '').slice(0, 10) === day.localDate && tour?.name).map((tour) => ({ id: String(tour.id), name: String(tour.name), date: day.localDate, userStars: tour.userStars ?? null }))}
-                onNoteAdded={() => { void load(); }}
-                theme={theme}
-              />
-            ) : null}
-            {!publicPreview && dayMapPoints[day.localDate] ? (
-              <View style={themeStyle('tabs_tripBlog_83', {  }, (theme ?? _styleTheme))}>
-                <TripMap
-                  nativeEnabled={capabilities.planning_native_map === true}
-                  testID={`blog-day-map-${day.localDate}`}
-                  points={dayMapPoints[day.localDate].points.map((point, index) => ({
-                    id: `blog-map-${day.localDate}-${index}`, kind: 'activity' as const, lat: point.lat, lng: point.lng,
-                    coordinateSource: 'manual' as const,
-                    title: dayMapPoints[day.localDate].precision === 'approximate' ? `Approximate area ${index + 1}` : `Photo location ${index + 1}`,
-                  }))}
-                />
-                {dayMapPoints[day.localDate].precision === 'approximate' ? (
-                  <Text style={themeStyle('tabs_tripBlog_84', { theme: theme }, (theme ?? _styleTheme))}>Locations are approximate (about 1 km) and omit where the travelers stayed.</Text>
-                ) : null}
-              </View>
-            ) : null}
-            {/* Shown in the everyday view of a public blog too: the server sends drafts to travelers only, and BlogPublicPreview never has them. */}
-            <BlogAiDraftCard ai={ai} date={day.localDate} lists={audienceLists} styles={styles} onWriteFromItinerary={capabilities.trip_blog_day_starter ? writeFromItinerary : undefined} />
-            {(day.items || []).filter((item) => item.kindKey !== 'core.gallery' && !(item.kindKey && item.kindKey.startsWith('media.'))).map((item) => (
-              <View
-                key={item.id}
-                style={themeStyle('tabs_tripBlog_85', {  }, (theme ?? _styleTheme))}
-                ref={Platform.OS === 'web' && canEdit && capabilities.trip_blog_authoring_assist ? (node) => {
-                  // react-native-web's View only forwards a fixed prop allowlist onto the
-                  // underlying <div> (modules/forwardedProps) -- draggable/onDragStart/onDragOver/
-                  // onDrop aren't in it, so passing them as JSX props (the old approach here) gets
-                  // silently stripped before the DOM ever sees them, and drag-and-drop never fires.
-                  // `ref` IS forwarded straight to that div, so set the native DOM properties
-                  // directly instead of going through RN's synthetic prop system.
-                  if (!node) return;
-                  node.draggable = true;
-                  node.ondragstart = (event) => {
-                    draggedItemId.current = item.id;
-                    event?.dataTransfer?.setData?.('text/plain', item.id);
-                  };
-                  node.ondragover = (event) => event?.preventDefault?.();
-                  node.ondrop = (event) => { event?.preventDefault?.(); void dropItem(day, item); };
-                } : undefined}
-              >
-                {canEdit && capabilities.trip_blog_authoring_assist ? <Text style={themeStyle('tabs_tripBlog_86', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>⠿ Drag to reorder</Text> : null}
-                {canEdit && item.sourceId ? <Text style={themeStyle('tabs_tripBlog_87', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.sourceDetached ? 'Copied from trip note/location · independent' : 'Linked to trip note/location · editing here disconnects it'}</Text> : null}
-                {canEdit ? (
-                  <BlogRichTextEditor
-                    key={item.id}
-                    testID={`blog-item-editor-${item.id}`}
-                    value={drafts[item.id] ?? item.body}
-                    onChangeHTML={(html) => scheduleItemSave(item, html)}
-                    borderColor={borderColor}
-                    backgroundColor={inputColor}
-                    textColor={textColor}
-                  />
-                ) : (
-                  <BlogRichTextEditor
-                    key={`view-${item.id}`}
-                    testID={`blog-item-view-${item.id}`}
-                    value={item.body || ''}
-                    editable={false}
-                    backgroundColor={themeStyle('tabs_tripBlog_197', {  }, (theme ?? _styleTheme))}
-                    textColor={textColor}
-                  />
-                )}
-                {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, theme)}>Written with AI help</Text> : null}
-                <BlogJournalFacts facts={item.journalFacts} />
-                {canEdit ? (
-                  <TouchableOpacity style={styles.button} onPress={() => setEditJournal({id:item.id,details:item.journalDetails ?? emptyJournalDetails()})}>
-                    <Text style={styles.buttonText}>Edit planning facts and recap</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {canEdit && editJournal?.id === item.id ? <>
-                  <BlogJournalDetailsEditor value={editJournal.details} choices={choices} onChange={details => setEditJournal({id:item.id,details})} />
-                  <TouchableOpacity style={styles.button} disabled={journalBusy || ['pending','saving'].includes(autosave.states?.[`item-${item.id}`]?.status)} onPress={() => void saveExistingJournal(item)}>
-                    <Text style={styles.buttonText}>Save planning facts</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.button} onPress={() => setEditJournal(null)}><Text style={styles.buttonText}>Cancel fact edits</Text></TouchableOpacity>
-                </> : null}
-                {(item.tags || []).length ? <Text style={themeStyle('tabs_tripBlog_88', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Note tags: {(item.tags || []).map((tag) => `#${tag}`).join(' ')}</Text> : null}
-                {!editMode && item.engagement ? (
-                  <View style={themeStyle('tabs_tripBlog_89', {  }, (theme ?? _styleTheme))}>
-                    <BlogReactionBar
-                      testID={`blog-item-reactions-${item.id}`}
-                      targetKind="item"
-                      targetId={item.id}
-                      summary={engagement.getSummary('item', item.id)}
-                      canEngage={canReact}
-                      onToggle={engagement.toggle}
-                      onError={handleEngagementError}
-                      textColor={textColor}
-                      mutedColor={mutedColor}
-                      theme={theme}
-                      size="compact"
-                    />
-                  </View>
-                ) : null}
-                {!editMode && !publicPreview && capabilities.save_to_trip && item.placeName ? (
-                  <SaveToTripButton testID={`blog-item-save-${item.id}`} backendUrl={backendUrl} headers={headers} placeName={item.placeName} source={{ itemId: item.id }} />
-                ) : null}
-                {!editMode && !publicPreview && currentUserId && item.authorUserId && item.authorUserId !== currentUserId ? (
-                  <ReportContentButton
-                    testID={`blog-item-report-${item.id}`}
-                    onReport={(reason) => reportBlogTarget('item', item.id, reason)}
-                    textColor={textColor}
-                    mutedColor={mutedColor}
-                    borderColor={borderColor}
-                    theme={theme}
-                  />
-                ) : null}
-                {canEdit && currentUserId && item.authorUserId === currentUserId ? (
-                  <BlogItemAudienceEditor testID={`blog-item-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
-                ) : null}
-                {canEdit ? (
-                  <>
-                    <View style={themeStyle('tabs_tripBlog_90', {  }, (theme ?? _styleTheme))}>
-                      {/* FR-A5.1/A5.2: the explicit Save button is gone — edits autosave 1.5s after
-                          the last keystroke, and this text is the only save-state affordance. */}
-                      {saveStateLabel(`item-${item.id}`) ? (
-                        <Text style={themeStyle('tabs_tripBlog_91', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel(`item-${item.id}`)}</Text>
-                      ) : null}
-                      {capabilities.trip_blog_authoring_assist ? (
-                        <>
-                          <TouchableOpacity accessibilityLabel="Move entry up" disabled={reorderBusy || (day.items || [])[0]?.id === item.id} onPress={() => moveItem(day, item, -1)} style={themeStyle('tabs_tripBlog_92', {  }, (theme ?? _styleTheme))}><IconText style={themeStyle('tabs_tripBlog_93', { textColor: textColor }, (theme ?? _styleTheme))}>↑</IconText></TouchableOpacity>
-                          <TouchableOpacity accessibilityLabel="Move entry down" disabled={reorderBusy || (day.items || [])[(day.items || []).length - 1]?.id === item.id} onPress={() => moveItem(day, item, 1)} style={themeStyle('tabs_tripBlog_94', {  }, (theme ?? _styleTheme))}><IconText style={themeStyle('tabs_tripBlog_95', { textColor: textColor }, (theme ?? _styleTheme))}>↓</IconText></TouchableOpacity>
-                        </>
-                      ) : null}
-                      <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)} testID={`blog-item-delete-${item.id}`}><Text style={styles.buttonText}>Delete</Text></TouchableOpacity>
-                    </View>
-                    {itemConflicts[item.id] ? (
-                      <BlogConflictBanner
-                        testID={`blog-item-conflict-${item.id}`}
-                        latest={itemConflicts[item.id]}
-                        onKeepMine={() => keepMineItem(item)}
-                        onUseTheirs={() => useTheirsItem(item)}
-                        onShowBoth={() => showBothItem(item)}
-                        textColor={textColor}
-                        mutedColor={mutedColor}
-                        styles={styles}
-                        theme={theme}
-                      />
-                    ) : null}
-                  </>
-                ) : null}
-              </View>
-            ))}
-            {(() => {
-              // Each core.gallery item is its own mosaic, with its own caption, audience and reactions.
-              // Everything else (standalone media.* items) shares the day's mosaic after them. The viewer
-              // steps through all of it in that order. Gallery members are tagged so Remove uses the
-              // per-asset delete endpoint (removeGalleryAsset), not the whole-item delete (deleteItem).
-              const mosaics = (day.items || []).filter((item) => item.kindKey === 'core.gallery');
-              const allMedia = mediaForDay({ items: [...mosaics, ...(day.items || []).filter((item) => item.kindKey !== 'core.gallery')] });
-              // Voice notes are pulled out of the photo/video set entirely, not just filtered by
-              // readiness -- DayMediaGallery's mosaic forces every tile into a fixed-height cropped
-              // frame built for images, which mangles an <audio> player (or squishes the native
-              // "Play voice note" button) even once it has a real primaryUrl. A voice note reads
-              // as its own note (transcript first, playback control below), same idea as a plain
-              // text note, never as a mosaic tile.
-              const isAudioMediaItem = (item) => item.mediaKind === 'audio' || item.kindKey === 'media.audio';
-              const audioItems = allMedia.filter(isAudioMediaItem);
-              const visualMedia = allMedia.filter((item) => !isAudioMediaItem(item));
-              const readyMedia = visualMedia.filter((item) => item.thumbnailUrl || item.primaryUrl);
-              const looseMedia = readyMedia.filter((item) => !item.isGalleryMember);
-              const selectablePhotos = canEdit && currentUserId
-                ? visualMedia.filter((item) => item.state === 'ready' && item.mediaKind === 'photo' && item.uploaderUserId === currentUserId)
-                  .map((item) => ({
-                    id: item.assetId ?? item.id, itemId: item.mosaicId ?? item.id, caption: item.caption, altText: item.altText,
-                    thumbnailUrl: item.thumbnailUrl ?? item.primaryUrl, sharing: audienceOf(item),
-                  }))
-                : [];
-              const galleryProps = {
-                dayDate: day.localDate,
-                coverItemId: day.coverItemId,
-                canSetCover: !readOnly,
-                settingCover: settingCoverForDay === day.localDate,
-                onSetCover: (item) => setDayCover(day.localDate, item),
-                onOpenLightbox: (item) => { setLightboxAsset(item.assetId ?? item.id); setLightboxDay(day.localDate); },
-                canRemove: canEdit,
-                removing: deleting,
-                onRemove: (item) => requestRemoval(item),
-                textColor,
-                mutedColor,
-                styles,
-                theme,
-                canEditMetadata: canEdit && capabilities.trip_blog_alt_text,
-                canSuggestMetadata: canEdit && capabilities.trip_blog_caption_ai,
-                canRecordCaption: canEdit && capabilities.trip_blog_audio_transcription,
-                metadataBusy: Boolean(metadataBusyAssetId),
-                onSaveMetadata: saveMediaMetadata,
-                onSuggestMetadata: suggestMediaMetadata,
-                onTranscribeMetadata: transcribeMediaCaption,
-                proposedCoverAssetId: coverProposals[day.localDate]?.assetId,
-              };
-              const processingMedia = visualMedia.filter((item) => !(item.thumbnailUrl || item.primaryUrl));
-              return (
-                <>
-                  {selectablePhotos.length ? (
-                    <BlogPhotoSelection date={day.localDate} firstDay={blog.days[0]?.localDate}
-                      lastDay={finalTripDay || undefined} photos={selectablePhotos} mosaics={ownPhotoMosaics(mosaics)}
-                      canGroup={Boolean(capabilities.trip_blog_galleries)} loadMosaics={loadPhotoMosaics} onApply={applyPhotoBatch}
-                      theme={theme} styles={styles} />
-                  ) : null}
-                  {readyMedia.length ? (
-                    <>
-                      {canEdit && capabilities.trip_blog_reactions ? (
-                        <TouchableOpacity testID={`blog-cover-proposal-${day.localDate}`} onPress={() => loadCoverProposal(day.localDate)} style={themeStyle('tabs_tripBlog_97', {  }, (theme ?? _styleTheme))}>
-                          <IconText style={themeStyle('tabs_tripBlog_98', { theme: theme }, (theme ?? _styleTheme))}>{coverProposals[day.localDate] ? '♥ Most-loved photo selected below' : 'Find the most-loved photo'}</IconText>
-                        </TouchableOpacity>
-                      ) : null}
-                      {mosaics.map((mosaic) => {
-                        const photos = readyMedia.filter((item) => item.mosaicId === mosaic.id);
-                        if (!photos.length) return null;
-                        const mine = Boolean(currentUserId) && mosaic.authorUserId === currentUserId;
-                        return (
-                          <View key={mosaic.id} testID={`blog-mosaic-${mosaic.id}`} style={themeStyle('blogMosaic', {}, theme)}>
-                            <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={photos} mosaicId={mosaic.id} />
-                            <BlogMosaicDetails mosaic={mosaic} canEdit={canEdit} onSaveCaption={(caption) => saveMosaicCaption(mosaic, caption)} theme={theme} />
-                            {capabilities.trip_blog_reactions && mosaic.engagement ? (
-                              <BlogReactionBar targetKind="item" targetId={mosaic.id} testID={`blog-mosaic-reactions-${mosaic.id}`}
-                                summary={engagement.getSummary('item', mosaic.id)} canEngage={canReact}
-                                onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
-                            ) : null}
-                            {canEdit && mine ? (
-                              <BlogItemAudienceEditor testID={`blog-mosaic-audience-${mosaic.id}`} item={mosaic} lists={audienceLists} onSave={(next) => changeItemAudience(mosaic, next)} theme={theme} />
-                            ) : null}
-                            {canEdit ? <View style={styles.rowWrap}>
-                              {canEdit && mine && capabilities.trip_blog_photo_composer && !pendingPhotos ? (
-                                <TouchableOpacity testID={`blog-mosaic-add-${mosaic.id}`} accessibilityRole="button" style={styles.button}
-                                  onPress={() => void openPhotoComposer(day.localDate, [], activeTripId, { id: mosaic.id, dayDate: day.localDate, caption: mosaic.caption, photoCount: (mosaic.assets || []).length })}>
-                                  <Text style={styles.buttonText}>Add photos to this mosaic</Text>
-                                </TouchableOpacity>
-                              ) : null}
-                              {canEdit ? (
-                                <TouchableOpacity testID={`blog-mosaic-delete-${mosaic.id}`} accessibilityRole="button" disabled={deleting} onPress={() => requestRemoval(mosaic)}
-                                  style={[styles.button, themeStyle('tabs_tripBlog_96', { theme: theme }, (theme ?? _styleTheme))]}>
-                                  <Text style={styles.buttonText}>Delete mosaic</Text>
-                                </TouchableOpacity>
-                              ) : null}
-                            </View> : null}
-                            {!editMode && !publicPreview && currentUserId && mosaic.authorUserId && !mine ? (
-                              <ReportContentButton testID={`blog-mosaic-report-${mosaic.id}`} label="Report mosaic" onReport={(reason) => reportBlogTarget('item', mosaic.id, reason)}
-                                textColor={textColor} mutedColor={mutedColor} borderColor={borderColor} theme={theme} />
-                            ) : null}
-                          </View>
-                        );
-                      })}
-                      {looseMedia.length ? <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={looseMedia}
-                        mosaicFooter={canReact && capabilities.trip_blog_reactions && day.engagement ? (
-                          <BlogReactionBar targetKind="day" targetId={day.id} testID={`blog-mosaic-reactions-${day.localDate}`}
-                              summary={engagement.getSummary('day', day.id)} canEngage={canReact}
-                              onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
-                        ) : null} /> : null}
-                    </>
-                  ) : null}
-                  {processingMedia.map((item) => (
-                    <View key={item.id} style={themeStyle('tabs_tripBlog_99', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                      <IconText style={themeStyle('tabs_tripBlog_100', { textColor: textColor }, (theme ?? _styleTheme))}>{item.kindKey === 'media.video' ? '🎬 Video' : '📷 Photo'} — {item.state === 'ready' ? 'processed, no preview available' : (isUnfinishedMedia(item) ? 'upload incomplete' : (item.state || 'processing'))}</IconText>
-                      {item.caption ? <Text style={themeStyle('tabs_tripBlog_101', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{item.caption}</Text> : null}
-                      {canEdit && isUnfinishedMedia(item) && item.uploaderUserId === currentUserId ? (
-                        <TouchableOpacity accessibilityRole="button" style={styles.button} disabled={uploading || deleting || recoveringUpload !== null}
-                          onPress={() => void recoverMediaUpload(item.assetId ?? item.id)}>
-                          <Text style={styles.buttonText}>{recoveringUpload === (item.assetId ?? item.id) ? 'Finishing upload…' : 'Retry finishing upload'}</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {canEdit ? (
-                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_102', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting || recoveringUpload !== null} onPress={() => requestRemoval(item)}>
-                          <Text style={styles.buttonText}>Remove</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  ))}
-                  {audioItems.map((item) => (
-                    <View key={item.id} testID={`blog-voice-note-${item.id}`} style={themeStyle('tabs_tripBlog_103', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                      <IconText style={themeStyle('tabs_tripBlog_104', { textColor: textColor }, (theme ?? _styleTheme))}>🎙 Voice note</IconText>
-                      {item.caption ? <Text style={themeStyle('tabs_tripBlog_105', { textColor: textColor }, (theme ?? _styleTheme))}>{item.caption}</Text> : null}
-                      {item.primaryUrl ? (
-                        <View style={themeStyle('tabs_tripBlog_106', {  }, (theme ?? _styleTheme))}>
-                          <BlogMediaPreview item={item} backgroundColor={inputColor} />
-                        </View>
-                      ) : (
-                        <Text style={themeStyle('tabs_tripBlog_107', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
-                          {item.state === 'ready' ? 'Audio unavailable — please add this voice note again.' : 'Upload incomplete — please add this voice note again.'}
-                        </Text>
-                      )}
-                      {canEdit && currentUserId && (item.authorUserId ?? item.uploaderUserId) === currentUserId ? (
-                        <BlogItemAudienceEditor testID={`blog-voice-audience-${item.id}`} item={item} lists={audienceLists} onSave={(next) => changeItemAudience(item, next)} theme={theme} />
-                      ) : null}
-                      {canEdit ? (
-                        <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_108', { theme: theme }, (theme ?? _styleTheme))]} disabled={deleting} onPress={() => requestRemoval(item)}>
-                          <Text style={styles.buttonText}>Remove</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  ))}
-                  <DayMediaLightbox
-                    visible={lightboxDay === day.localDate}
-                    initialAssetId={lightboxAsset}
-                    items={readyMedia}
-                    dayDate={day.localDate}
-                    onClose={() => { setLightboxDay(null); setLightboxAsset(null); }}
-                    styles={styles}
-                    textColor={textColor}
-                    mutedColor={mutedColor}
-                    borderColor={borderColor}
-                    backgroundColor={inputColor}
-                    canRemove={canEdit}
-                    removing={deleting}
-                    onRemove={(item) => requestRemoval(item)}
-                    canEngage={canEngage}
-                    canReact={canReact}
-                    getEngagementSummary={(assetId) => engagement.getSummary('asset', assetId)}
-                    onToggleReaction={engagement.toggle}
-                    onReactionError={handleEngagementError}
-                    theme={theme}
-                    currentUserId={currentUserId}
-                    canModerate={isTripOwnerOrAdmin || !readOnly}
-                    getComments={(assetId) => comments.getCommentsForTarget(day.localDate, 'asset', assetId)}
-                    onPostComment={(assetId, body, parentCommentId) => comments.postComment(day.localDate, 'asset', assetId, body, parentCommentId)}
-                    onEditComment={(commentId, body) => comments.editComment(day.localDate, commentId, body)}
-                    onDeleteComment={(commentId) => comments.deleteComment(day.localDate, commentId)}
-                    onReportComment={(commentId, reason) => comments.reportComment(commentId, reason)}
-                    onBlockCommentAuthor={blockCommentAuthor}
-                    onReportAsset={(assetId, reason) => reportBlogTarget('asset', assetId, reason)}
-                    onHideComment={(commentId) => comments.hideComment(day.localDate, commentId)}
-                    onUnhideComment={(commentId) => comments.unhideComment(day.localDate, commentId)}
-                    onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
-                    onCommentError={handleCommentError}
-                    audienceLists={audienceLists}
-                    onChangeAudience={readOnly || publicPreview ? undefined : changeItemAudience}
-                    renderEditor={canEdit ? (item) => (
-                      <>
-                        {capabilities.trip_blog_alt_text ? (
-                          <BlogMediaMetadataEditor item={item} canSuggest={Boolean(capabilities.trip_blog_caption_ai)} canRecord={Boolean(capabilities.trip_blog_audio_transcription)}
-                            busy={Boolean(metadataBusyAssetId)} onSave={(patch) => saveMediaMetadata(item, patch)} onSuggest={() => suggestMediaMetadata(item)}
-                            onTranscribe={(recording) => transcribeMediaCaption(item, recording)} textColor={textColor} mutedColor={mutedColor} borderColor={borderColor}
-                            backgroundColor={inputColor} styles={styles} theme={theme} />
-                        ) : null}
-                        {capabilities.trip_blog_galleries && currentUserId && item.uploaderUserId === currentUserId ? (
-                          <BlogMosaicMover theme={theme} onMove={(id) => movePhotoToMosaic(item, day.localDate, id)}
-                            mosaics={mosaics.filter((mosaic) => mosaic.id !== item.mosaicId && mosaic.authorUserId === currentUserId && sameBlogAudience(audienceOf(mosaic), audienceOf(item)))} />
-                        ) : null}
-                      </>
-                    ) : undefined}
-                  />
-                </>
-              );
-            })()}
-            {/* Phase 0 reorder (docs/trip-blog-social-prd.md §6.2 / redesign notes §2) — contributor
-                attribution, the day's own reaction bar, and the comment thread now come after the
-                story and its media, not before it, so a reader meets the day before its metadata. */}
-            {!publicPreview && (day.contributors || []).length > 0 ? (
-              <BlogContributorStrip
-                testID={`blog-day-contributors-${day.localDate}`}
-                contributors={day.contributors}
-                reactionTotal={editMode ? 0 : day.engagement?.reactionTotal}
-                spotlightUserId={editMode ? null : spotlightForDay(day)}
-                mutedColor={mutedColor}
-              />
-            ) : null}
-            {!publicPreview && day.engagement && (day.items || []).length > 0 ? (
-              <View style={themeStyle('tabs_tripBlog_109', { borderColor: borderColor }, (theme ?? _styleTheme))}>
-                <BlogCommentThread
-                  testID={`blog-day-comments-${day.localDate}`}
-                  comments={comments.getDayState(day.localDate).comments.filter((c) => c.targetKind === 'day' && c.targetId === day.id)}
-                  targetKind="day"
-                  targetId={day.id}
-                  currentUserId={currentUserId}
-                  canModerate={isTripOwnerOrAdmin || !readOnly}
-                  canEngage={canEngage}
-                  onPostTopLevel={(body) => comments.postComment(day.localDate, 'day', day.id, body)}
-                  onReply={(parentCommentId, body) => comments.postComment(day.localDate, 'day', day.id, body, parentCommentId)}
-                  onEdit={(commentId, body) => comments.editComment(day.localDate, commentId, body)}
-                  onDelete={(commentId) => comments.deleteComment(day.localDate, commentId)}
-                  onReport={(commentId, reason) => comments.reportComment(commentId, reason)}
-                  onBlock={blockCommentAuthor}
-                  onHide={(commentId) => comments.hideComment(day.localDate, commentId)}
-                  onUnhide={(commentId) => comments.unhideComment(day.localDate, commentId)}
-                  onShowEarlierReplies={(commentId) => comments.loadMoreReplies(day.localDate, commentId)}
-                  onError={handleCommentError}
-                  textColor={textColor}
-                  mutedColor={mutedColor}
-                  borderColor={borderColor}
-                  backgroundColor={inputColor}
-                  styles={styles}
-                  theme={theme}
-                />
-              </View>
-            ) : null}
-            {canEdit && (day.activities || []).length > 0 ? (
-              <View style={themeStyle('tabs_tripBlog_110', {  }, (theme ?? _styleTheme))}>
-                <Text style={themeStyle('tabs_tripBlog_111', { textColor: textColor }, (theme ?? _styleTheme))}>Planned activities</Text>
-                {(day.activities || []).map((activity) => (
-                  <View key={activity.id} style={themeStyle('tabs_tripBlog_112', { theme: theme }, (theme ?? _styleTheme))}>
-                    <Text style={themeStyle('tabs_tripBlog_113', { textColor: textColor }, (theme ?? _styleTheme))}>{activity.name}</Text>
-                    <Text style={themeStyle('tabs_tripBlog_114', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{activity.activityType}{activity.startTime ? ` · ${formatClockTime(activity.startTime)}` : ''}{activity.startLocation ? ` · ${activity.startLocation}` : ''}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : null}
-            {canEdit && addingDay === day.localDate ? (
-              <View style={themeStyle('tabs_tripBlog_115', {  }, (theme ?? _styleTheme))}>
-                {capabilities.trip_blog_day_starter ? (
-                  <View style={themeStyle('tabs_tripBlog_starterRow', {  }, (theme ?? _styleTheme))}>
-                    <TouchableOpacity testID={`blog-draft-from-itinerary-${day.localDate}`} accessibilityRole="button" disabled={dayStarterBusy === day.localDate}
-                      onPress={() => draftFromItinerary(day.localDate)}>
-                      <Text style={styles.linkText}>{dayStarterBusy === day.localDate ? 'Drafting…' : 'Draft from itinerary'}</Text>
-                    </TouchableOpacity>
-                    {dayStarterNotice?.dayDate === day.localDate ? <Text style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{dayStarterNotice.message}</Text> : null}
-                  </View>
-                ) : null}
-                <BlogRichTextEditor
-                  key={`new-${day.localDate}-${composerRevision}`}
-                  testID={`blog-new-note-editor-${day.localDate}`}
-                  value={newBody}
-                  onChangeHTML={setNewBody}
-                  borderColor={borderColor}
-                  backgroundColor={inputColor}
-                  textColor={textColor}
-                />
-                <TextInput
-                  testID={`blog-new-note-tags-${day.localDate}`}
-                  value={newTags}
-                  onChangeText={setNewTags}
-                  placeholder="Tags (optional, comma-separated)"
-                  placeholderTextColor={mutedColor}
-                  style={themeStyle('tabs_tripBlog_119', { textColor: textColor, borderColor: borderColor }, (theme ?? _styleTheme))}
-                />
-                <BlogAudiencePicker testID={`blog-new-note-audience-${day.localDate}`} value={newAudience} onChange={setNewAudience} lists={audienceLists} disabled={creating} theme={theme} />
-                <TouchableOpacity style={styles.button} onPress={() => setShowNewJournal(!showNewJournal)}>
-                  <Text style={styles.buttonText}>{showNewJournal ? 'Hide planning facts and recap' : 'Add planning facts or recap'}</Text>
-                </TouchableOpacity>
-                {showNewJournal ? <BlogJournalDetailsEditor value={newJournal} choices={choices} onChange={setNewJournal} /> : null}
-                {capabilities.trip_blog_photo_composer && !pendingPhotos ? <TouchableOpacity style={styles.button} onPress={() => void openPhotoComposer(day.localDate)}>
-                  <Text style={styles.buttonText}>Add photos to this day</Text>
-                </TouchableOpacity> : null}
-                <View style={themeStyle('tabs_tripBlog_120', {  }, (theme ?? _styleTheme))}>
-                  <TouchableOpacity style={styles.button} disabled={creating || isRichTextEmpty(newBody)} onPress={() => createTextItem(day.localDate)}><Text style={styles.buttonText}>{creating ? 'Adding…' : 'Add to blog'}</Text></TouchableOpacity>
-                  <TouchableOpacity style={[styles.button, themeStyle('tabs_tripBlog_121', { theme: theme }, (theme ?? _styleTheme))]} disabled={creating} onPress={() => setAddingDay(null)}><Text style={themeStyle('tabs_tripBlog_122', { textColor: textColor }, (theme ?? _styleTheme))}>Keep draft</Text></TouchableOpacity>
-                  <TouchableOpacity style={styles.button} disabled={creating} onPress={() => {
-                    setAddingDay(null);
-                    setDraftId('');
-                    setNewBody('');
-                    setNewJournal(emptyJournalDetails());
-                    if (currentUserId && activeTripId) void removeJournalDraft(currentUserId,activeTripId);
-                  }}><Text style={styles.buttonText}>Discard draft</Text></TouchableOpacity>
-                </View>
-              </View>
-            ) : null}
-            {canEdit && (day.items || []).length === 0 && addingDay !== day.localDate ? (
-              <Text testID={`blog-day-empty-${day.localDate}`} style={themeStyle('tabs_tripBlog_123', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No posts yet for this day.</Text>
-            ) : null}
-          </View>
-          );
+        {visibleDays.map(day => {
+          const inline = dayEditor && !compactMasthead && activeEditorDay?.localDate === day.localDate;
+          return renderDay(inline ? activeEditorDay : day, dayEditor ? inline : canEdit);
         })}
         {cursor ? (
           <TouchableOpacity
@@ -2733,7 +3104,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           <View style={themeStyle('tabs_tripBlog_129', {  }, (theme ?? _styleTheme))} onLayout={(e) => { recapY.current = e.nativeEvent.layout.y; }}>
             {!readOnly && blog?.days?.length ? (
               <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => {
-                setEditMode(true);
+                if (!dayEditor) setEditMode(true);
                 void openNoteComposer(blog.days[blog.days.length - 1].localDate,true);
               }}>
                 <Text style={styles.buttonText}>Write a recap note</Text>
@@ -2768,6 +3139,23 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         ) : null}
         </View>
       </ScrollView>
+      <Modal visible={Boolean(activeEditorDay && compactMasthead)} animationType="slide" presentationStyle="fullScreen" onRequestClose={closeDayEditor}>
+        {activeEditorDay && compactMasthead ? <View testID="blog-day-editor-sheet" style={themeStyle('blogDayEditorSheet', {}, theme)}>
+          <TouchableOpacity accessibilityRole="button" testID={`blog-day-editor-done-${editingDay}`} onPress={closeDayEditor}
+            style={themeStyle('blogDayTarget', {}, theme)}><Text style={styles.linkText}>Done</Text></TouchableOpacity>
+          <ScrollView scrollPolicy="dialog" style={themeStyle('dialogScroll', {}, theme)}>{renderDay(activeEditorDay, true)}</ScrollView>
+          {editorDialogs}
+        </View> : null}
+      </Modal>
+      {dayPickerOpen && dayEditor && <DialogShell visible title="Choose a blog day" styles={styles} onClose={() => setDayPickerOpen(false)}>
+        {(blog?.days ?? []).map(day => <TouchableOpacity key={day.id} accessibilityRole="button"
+          onPress={() => { setDayPickerOpen(false); setAddToDay(day.localDate); }} style={themeStyle('blogDayTarget', {}, theme)}>
+          <Text style={styles.linkText}>{formatDateLong(day.localDate)}</Text>
+        </TouchableOpacity>)}
+        {cursor ? <TouchableOpacity accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)} onPress={() => loadMore()}><Text style={styles.linkText}>Load more days</Text></TouchableOpacity> : null}
+        <TouchableOpacity accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)} onPress={() => setDayPickerOpen(false)}><Text style={styles.linkText}>Cancel</Text></TouchableOpacity>
+      </DialogShell>}
+      {activeEditorDay && compactMasthead ? null : editorDialogs}
       {!readOnly && activeTripId && <BlogPublicPreview visible={showPublicPreview} tripId={activeTripId} headers={headers} onClose={() => setShowPublicPreview(false)} styles={styles} />}
       {blogPanel === 'sharing' && !readOnly && <DialogShell visible title="Sharing settings" styles={styles} onClose={() => setBlogPanel(null)} testID="blog-sharing-settings">
         <ActivitySharingControls tripId={activeTripId} backendUrl={backendUrl} headers={headers} />
@@ -2849,110 +3237,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         />
         <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setBlogPanel(null)}><Text style={styles.buttonText}>Done</Text></TouchableOpacity>
       </DialogShell>}
-      <PhotoFirstComposer
-        visible={!!composerFiles}
-        files={composerFiles || []}
-        dayDates={(composerTripId ?? activeTripId) === activeTripId ? (blog?.days ?? []).map((day) => day.localDate) : []}
-        defaultDayDate={composerDefaultDay}
-        defaultTags={composerDefaultTags}
-        audienceLists={audienceLists}
-        resume={resumePhotos}
-        mosaicsEnabled={Boolean(capabilities.trip_blog_galleries)}
-        existingMosaic={composerMosaic}
-        maxPerMosaic={capabilities.limits?.maxAssetsPerGallery ?? 30}
-        offline={connection.status === 'offline'}
-        notice={noPhotoLocations(composerFiles || []) ? NO_LOCATION_NOTICE : null}
-        onPersist={Platform.OS !== 'web' && currentUserId && activeTripId && (composerTripId ?? activeTripId) === activeTripId ? async (selections,audience,mosaics) => {
-          await persistPendingBlogPhotos(currentUserId,activeTripId,selections,audience,composerDefaultTags,mosaics);
-          setPendingPhotos(true);
-        } : undefined}
-        context={{ backendUrl, headers, tripId: composerTripId ?? activeTripId }}
-        onClose={closePhotoComposer}
-        onCommitted={handleComposerCommitted}
-        styles={styles}
-        theme={theme}
-        textColor={textColor}
-        mutedColor={mutedColor}
-        borderColor={borderColor}
-        backgroundColor={surfaceColor}
-      />
-      <Modal visible={!!quickCaptureAsset} transparent animationType="slide" onRequestClose={() => setQuickCaptureAsset(null)}>
-        <View style={themeStyle('tabs_tripBlog_175', {  }, (theme ?? _styleTheme))}>
-          <View style={themeStyle('tabs_tripBlog_176', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
-            <ScrollView scrollPolicy="dialog">
-              <Text style={themeStyle('tabs_tripBlog_177', { textColor: textColor }, (theme ?? _styleTheme))}>Photo added</Text>
-              <Text style={themeStyle('tabs_tripBlog_178', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Add a caption now, or tap Done to add one later.</Text>
-              {quickCaptureAsset ? (
-                <BlogMediaMetadataEditor
-                  item={quickCaptureAsset}
-                  canSuggest={Boolean(capabilities.trip_blog_caption_ai)}
-                  canRecord={Boolean(capabilities.trip_blog_audio_transcription)}
-                  busy={metadataBusyAssetId === quickCaptureAsset.assetId}
-                  onSave={(patch) => saveMediaMetadata(quickCaptureAsset, patch)}
-                  onSuggest={() => suggestMediaMetadata(quickCaptureAsset)}
-                  onTranscribe={(recording) => transcribeMediaCaption(quickCaptureAsset, recording)}
-                  textColor={textColor}
-                  mutedColor={mutedColor}
-                  borderColor={borderColor}
-                  backgroundColor={inputColor}
-                  styles={styles}
-                  theme={theme}
-                />
-              ) : null}
-              {quickCaptureAsset?.blogItemId ? (
-                <BlogItemAudienceEditor testID="blog-quick-capture-audience" item={quickCaptureAsset} lists={audienceLists} theme={theme}
-                  onSave={async (next) => {
-                    await changeItemAudience(quickCaptureAsset, next);
-                    setQuickCaptureAsset((current) => current && { ...current, ...next });
-                  }} />
-              ) : null}
-              <TouchableOpacity
-                testID="blog-quick-capture-done"
-                style={[styles.button, themeStyle('tabs_tripBlog_179', { theme: theme }, (theme ?? _styleTheme))]}
-                onPress={() => setQuickCaptureAsset(null)}
-              >
-                <Text style={themeStyle('tabs_tripBlog_180', { textColor: textColor }, (theme ?? _styleTheme))}>Done</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-      <Modal visible={showQuotaModal} transparent animationType="slide" onRequestClose={() => setShowQuotaModal(false)}>
-        <View style={themeStyle('tabs_tripBlog_181', {  }, (theme ?? _styleTheme))}>
-          <View style={themeStyle('tabs_tripBlog_182', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
-            <Text style={themeStyle('tabs_tripBlog_183', { textColor: textColor }, (theme ?? _styleTheme))}>Storage quota exceeded</Text>
-            <Text style={themeStyle('tabs_tripBlog_184', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>You don't have enough storage to upload this photo. Upgrade your storage to continue.</Text>
-            {storagePlans.map(plan => (
-              <TouchableOpacity
-                key={plan.planKey}
-                style={[styles.button, themeStyle('tabs_tripBlog_185', {  }, (theme ?? _styleTheme))]}
-                onPress={() => purchaseStorage(plan.planKey)}
-              >
-                <Text style={styles.buttonText}>Add {plan.planKey.split('_')[1].toUpperCase()} Storage</Text>
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity
-              style={[styles.button, themeStyle('tabs_tripBlog_187', { theme: theme }, (theme ?? _styleTheme))]}
-              onPress={() => setShowQuotaModal(false)}
-            >
-              <Text style={themeStyle('tabs_tripBlog_188', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-      <ConfirmDialog
-        visible={Boolean(pendingRemoval)}
-        title={`Delete this ${removalKind(pendingRemoval)}?`}
-        message={removalKind(pendingRemoval) === 'post' ? 'The post is removed from the trip blog for everyone.' : removalKind(pendingRemoval) === 'mosaic' ? 'The mosaic and every photo in it are removed from the trip blog for everyone.' : `The ${removalKind(pendingRemoval)} is removed from the trip blog for everyone.`}
-        confirmLabel="Delete"
-        busy={deleting}
-        busyLabel="Deleting…"
-        errorMessage={removalError}
-        onConfirm={() => { void confirmRemoval(); }}
-        onCancel={() => { if (!deleting) setPendingRemoval(null); }}
-        styles={styles}
-        testID="blog-delete-confirm"
-      />
     </View>
   );
 };

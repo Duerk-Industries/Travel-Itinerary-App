@@ -26,6 +26,8 @@ type Props = {
   backgroundColor?: string;
   textColor?: string;
   testID?: string;
+  onPressText?: () => void;
+  autoFocus?: boolean;
 };
 
 const BlogRichTextEditable = ({
@@ -37,6 +39,7 @@ const BlogRichTextEditable = ({
   backgroundColor: _backgroundColorOverride,
   textColor: _textColorOverride,
   testID,
+  autoFocus = false,
 }: Props) => {
   const _styleTheme = useStyleTheme();
   const borderColor = _borderColorOverride ?? themeStyle('components_BlogRichTextEditor_4', {  }, _styleTheme);
@@ -69,7 +72,7 @@ const BlogRichTextEditable = ({
   // read-only viewer whose underlying data changed) should remount via `key`.
   const editor = useEditorBridge({
     editable,
-    autofocus: false,
+    autofocus: autoFocus,
     avoidIosKeyboard: true,
     dynamicHeight: !editable,
     initialContent: value || '',
@@ -101,7 +104,7 @@ const BlogRichTextEditable = ({
 // one kept a fixed frame with blank space under short notes. Editing still uses the real editor.
 const BlogRichTextEditor = (props: Props) =>
   props.editable === false ? (
-    <BlogRichTextView html={props.value} textColor={props.textColor} testID={props.testID} />
+    <BlogRichTextView html={props.value} textColor={props.textColor} testID={props.testID} onPressText={props.onPressText} />
   ) : (
     <BlogRichTextEditable {...props} />
   );

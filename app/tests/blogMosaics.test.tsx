@@ -124,11 +124,14 @@ describe('several mosaics on one day', () => {
     expect(screen.queryByTestId('blog-mosaic-move-m2')).toBeNull(); // someone else's
     expect(screen.queryByTestId('blog-mosaic-move-m3')).toBeNull(); // shared more widely
     await act(async () => { fireEvent.press(screen.getByTestId('blog-mosaic-move-m1')); });
-    expect(requests).toContainEqual({ method: 'PUT', url: '/media/loose/gallery', body: { galleryItemId: 'm1' } });
+    expect(requests).toContainEqual({ method: 'POST', url: '/media/organize', body: {
+      action: 'move', sourceDate: day, date: day, destination: 'mosaic', mosaicId: 'm1', photos: [{ id: 'loose', itemId: 'item-loose' }],
+    } });
 
     await act(async () => { fireEvent.press(screen.getByTestId('blog-mosaic-move-new')); });
-    expect(requests).toContainEqual({ method: 'POST', url: '/items', body: { kindKey: 'core.gallery', dayDate: day, caption: null, audience: 'travelers', audienceListIds: [] } });
-    expect(requests).toContainEqual({ method: 'PUT', url: '/media/loose/gallery', body: { galleryItemId: 'm-new' } });
+    expect(requests).toContainEqual({ method: 'POST', url: '/media/organize', body: {
+      action: 'move', sourceDate: day, date: day, destination: 'new_mosaic', photos: [{ id: 'loose', itemId: 'item-loose' }],
+    } });
   });
 
   it('groups, moves, and confirms deletion of selected photos from the same day', async () => {

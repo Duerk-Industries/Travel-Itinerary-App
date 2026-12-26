@@ -39,6 +39,7 @@ type Props = {
   onPersist?: (selections: Selection[], audience: BlogAudienceChoice, mosaics: MosaicChoice) => Promise<void>;
   /** Lets each day's photos become their own captioned mosaic. */
   mosaicsEnabled?: boolean;
+  simplified?: boolean;
   /** Adds every picked file to this mosaic, on its day and shared with the same people. */
   existingMosaic?: MosaicChoice['existing'];
   maxPerMosaic?: number;
@@ -69,7 +70,7 @@ const MB = 1024 * 1024;
 const mb = (bytes: number): string => `${(bytes / MB).toFixed(1)} MB`;
 
 const PhotoFirstComposer: React.FC<Props> = ({
-  mosaicsEnabled = false, existingMosaic = null, maxPerMosaic = 30, visible, files, dayDates, context, resume, onPersist, offline, notice, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
+  mosaicsEnabled = false, simplified = false, existingMosaic = null, maxPerMosaic = 30, visible, files, dayDates, context, resume, onPersist, offline, notice, defaultDayDate, defaultTags = [], audienceLists = null, onClose, onCommitted,
   styles, theme: _providedTheme, textColor: _textColorOverride, mutedColor: _mutedColorOverride, borderColor: _borderColorOverride,
   backgroundColor: _backgroundColorOverride, testID = 'photo-composer',
 }) => {
@@ -86,6 +87,8 @@ const PhotoFirstComposer: React.FC<Props> = ({
   );
 
   const [phase, setPhase] = useState<'idle' | 'grouping' | 'ready' | 'error' | 'committing'>('idle');
+  const [captions, setCaptions] = useState<Record<string, string>>({});
+  const [choosingDay, setChoosingDay] = useState<string | null>(null);
   const [assignment, setAssignment] = useState<Record<string, string | null>>({});
   const [captureDays, setCaptureDays] = useState<Record<string, string>>({});
   const [outOfRange, setOutOfRange] = useState<Record<string, string>>({}); // clientId -> capturedAt
@@ -106,7 +109,9 @@ const PhotoFirstComposer: React.FC<Props> = ({
     setPhase('grouping');
     setMessage(null);
     setRemoved(new Set());
-    setAudience(resume?.audience ?? PRIVATE_AUDIENCE);
+    setAudience(resume?.audience ?? (simplified ? { audience: 'public', audienceListIds: [] } : PRIVATE_AUDIENCE));
+    setCaptions(Object.fromEntries(clientFiles.map(file => [file.clientId, file.caption ?? ''])));
+    setChoosingDay(null);
     setMosaics(resume?.mosaics?.newByDay ?? {});
     setAttempted(Boolean(resume));
     setHeadroom(null);
@@ -210,12 +215,17 @@ const PhotoFirstComposer: React.FC<Props> = ({
   const removeFile = (clientId: string) =>
     setRemoved((current) => new Set(current).add(clientId));
 
+  const uploadFile = (file) => ({
+    ...file, caption: captions[file.clientId]?.trim() || undefined,
+    useSelectedDay: file.useSelectedDay || Boolean(captureDays[file.clientId] && captureDays[file.clientId] !== assignment[file.clientId]),
+  });
+
   const commit = async (saveForLater = false) => {
     setPhase('committing');
     setMessage(null);
     if (onPersist && !resume && !attempted) {
       try {
-        await onPersist(included.map(file => ({file,dayDate:assignment[file.clientId]!})),audience,{newByDay:mosaics,existing:existingMosaic});
+        await onPersist(included.map(file => ({file:uploadFile(file),dayDate:assignment[file.clientId]!})),audience,{newByDay:mosaics,existing:existingMosaic});
       } catch (error) {
         // The retry copy is a safety net: a batch too large to keep on the phone can still upload now.
         if (saveForLater) {
@@ -231,7 +241,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
     for (const file of included) {
       const day = assignment[file.clientId];
       if (!day) continue;
-      byDay.set(day, [...(byDay.get(day) ?? []), file]);
+      byDay.set(day, [...(byDay.get(day) ?? []), uploadFile(file)]);
     }
     const photoAssetIds: string[] = [];
     let succeeded = 0;
@@ -329,7 +339,17 @@ const PhotoFirstComposer: React.FC<Props> = ({
         ) : !existingMosaic ? (
           <Text style={themeStyle('components_PhotoFirstComposer_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No capture date. Choose a day.</Text>
         ) : null}
-        {!attempted && !existingMosaic && (!capturedDay || isVideo) ? dayChips(file.clientId) : null}
+        {simplified ? <>
+          <AutoGrowTextInput testID={`${testID}-file-${file.clientId}-caption`} accessibilityLabel="Caption"
+            value={captions[file.clientId] ?? ''} editable={!attempted && phase !== 'committing'} maxLength={500}
+            onChangeText={caption => setCaptions(previous => ({ ...previous, [file.clientId]: caption }))}
+            placeholder="Caption (optional)" placeholderTextColor={theme.colors.textMuted} style={themeStyle('blogJournalInput', {}, theme)} />
+          {!attempted && !existingMosaic && assignment[file.clientId] ? <TouchableOpacity accessibilityRole="button"
+            style={themeStyle('blogDayTarget', {}, theme)} onPress={() => setChoosingDay(file.clientId)}>
+            <Text style={styles.linkText}>Change day</Text>
+          </TouchableOpacity> : null}
+        </> : null}
+        {!attempted && !existingMosaic && (!capturedDay || isVideo || choosingDay === file.clientId) ? dayChips(file.clientId) : null}
         </View>
       </View>
     );
@@ -442,7 +462,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
                 >
                   {phase === 'committing'
                     ? <Text style={styles.buttonText}>{progress ? `${progress.current}/${progress.total}…` : 'Adding…'}</Text>
-                    : <Text style={styles.buttonText}>Add to blog</Text>}
+                    : <Text style={styles.buttonText}>{attempted ? 'Retry' : 'Add to blog'}</Text>}
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.button, themeStyle('components_PhotoFirstComposer_34', { theme: theme }, (theme ?? _styleTheme))]} onPress={onClose} disabled={phase === 'committing'}>
                   <Text style={themeStyle('components_PhotoFirstComposer_35', { textColor: textColor }, (theme ?? _styleTheme))}>Cancel</Text>

@@ -68,6 +68,41 @@ describe('PhotoFirstComposer', () => {
     expect(onCommitted).toHaveBeenCalledWith(expect.objectContaining({ succeeded: 2, quotaBlocked: false }));
   });
 
+  describe('in the day editor', () => {
+    const simple = { ...baseProps, simplified: true, files: [file('a.jpg', '2026-09-01T10:00:00')] };
+    const sent = (call = 0) => { const [, date, [photo], options] = uploadBlogFiles.mock.calls[call]; return { date, photo, options }; };
+    beforeEach(() => mockFetch({ buckets: [{ dayDate: '2026-09-01', clientIds: ['f0'] }], unassigned: [], outOfRange: [] }));
+
+    it('adds a captioned photo that follows the blog\'s own visibility', async () => {
+      const screen = render(<PhotoFirstComposer {...simple} />);
+      fireEvent.changeText(await screen.findByTestId('pc-file-f0-caption'), 'First swim');
+      await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
+      await act(async () => { fireEvent.press(screen.getByTestId('pc-commit')); });
+      expect(sent()).toMatchObject({ date: '2026-09-01', photo: { caption: 'First swim', useSelectedDay: false }, options: { audience: { audience: 'public' } } });
+    });
+
+    it('shows the day a photo went to and keeps a day the traveler picks instead', async () => {
+      const screen = render(<PhotoFirstComposer {...simple} />);
+      expect(await screen.findByTestId('pc-day-2026-09-01-count')).toBeTruthy();
+      fireEvent.press(await screen.findByText('Change day'));
+      await act(async () => { fireEvent.press(await screen.findByTestId('pc-file-f0-day-2026-09-02')); });
+      await act(async () => { fireEvent.press(screen.getByTestId('pc-commit')); });
+      expect(sent()).toMatchObject({ date: '2026-09-02', photo: { useSelectedDay: true } });
+    });
+
+    it('keeps the caption when an upload fails, and sends it again on Retry', async () => {
+      uploadBlogFiles.mockResolvedValueOnce({ succeeded: 0, failed: 1, entitlementSkipped: 0, quotaBlocked: false, assets: [], errors: ['offline'], failedIndexes: [0] });
+      const screen = render(<PhotoFirstComposer {...simple} />);
+      fireEvent.changeText(await screen.findByTestId('pc-file-f0-caption'), 'First swim');
+      await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
+      await act(async () => { fireEvent.press(screen.getByTestId('pc-commit')); });
+      expect(screen.getByTestId('pc-file-f0-caption').props.value).toBe('First swim');
+      await act(async () => { fireEvent.press(await screen.findByText(/Retry|Try again/)); });
+      expect(uploadBlogFiles).toHaveBeenCalledTimes(2);
+      expect(sent(1).photo).toMatchObject({ caption: 'First swim' });
+    });
+  });
+
   it('blocks commit when the batch exceeds available storage', async () => {
     mockFetch(
       { buckets: [{ dayDate: '2026-09-01', clientIds: ['f0'] }], unassigned: [], outOfRange: [] },

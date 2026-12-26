@@ -43,6 +43,21 @@ describe('journal drafts', () => {
     expect(await loadJournalDraft('traveler','different-trip')).toBeNull();
   });
 
+  it('keeps a separate draft for each day, and still opens one saved before days had their own', async () => {
+    const draft = (dayDate: string, body: string) => ({ dayDate, body, tags:'', audience, journalDetails:{facts:[],recap:false}, idempotencyKey:body });
+    await saveJournalDraft(...scope, draft('2026-12-23','Old app'));
+    await saveJournalDraft(...scope, draft('2026-12-24','Christmas Eve'), '2026-12-24');
+    expect((await loadJournalDraft(...scope, '2026-12-23'))?.body).toBe('Old app');
+    expect((await loadJournalDraft(...scope, '2026-12-24'))?.body).toBe('Christmas Eve');
+    expect(await loadJournalDraft(...scope, '2026-12-25')).toBeNull();
+    // Discarding one day's draft leaves the others.
+    await removeJournalDraft(...scope, '2026-12-24');
+    expect(await loadJournalDraft(...scope, '2026-12-24')).toBeNull();
+    expect((await loadJournalDraft(...scope, '2026-12-23'))?.body).toBe('Old app');
+    await removeJournalDraft(...scope, '2026-12-23');
+    expect(await loadJournalDraft(...scope)).toBeNull();
+  });
+
   it('copies a native photo before upload and can reopen it after the picker cache is removed', async () => {
     Object.defineProperty(Platform,'OS',{value:'ios',configurable:true});
     mockFiles.set('file://picker/photo',5);

@@ -13,12 +13,13 @@ type Props = {
   onSave: (next: BlogAudienceChoice) => Promise<void>;
   theme?: AppTheme;
   testID?: string;
+  openOnMount?: boolean;
 };
 
-const BlogItemAudienceEditor: React.FC<Props> = ({ item, lists, onSave, theme: _providedTheme, testID = 'blog-item-audience' }) => {
+const BlogItemAudienceEditor: React.FC<Props> = ({ item, lists, onSave, theme: _providedTheme, testID = 'blog-item-audience', openOnMount = false }) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme) ?? _styleTheme;
-  const [draft, setDraft] = useState<BlogAudienceChoice | null>(null);
+  const [draft, setDraft] = useState<BlogAudienceChoice | null>(() => openOnMount ? audienceOf(item) : null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const current = audienceOf(item);

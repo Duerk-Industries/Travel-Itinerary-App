@@ -14,6 +14,8 @@ type Props = {
   userName: string | null;
   theme?: AppTheme;
   notificationRequest?: { tripId: string; key: number } | null;
+  /** Puts the button in the page's top bar, this far down, instead of floating over the page. */
+  dockedTop?: number | null;
 };
 
 /**
@@ -21,7 +23,7 @@ type Props = {
  * context. Keeping this as a leaf consumer means open/close/unread
  * transitions only re-render this subtree rather than the entire shell.
  */
-const ChatOverlay: React.FC<Props> = ({ userToken, activeTripId, userId, userName, notificationRequest, theme: _providedTheme }) => {
+const ChatOverlay: React.FC<Props> = ({ userToken, activeTripId, userId, userName, notificationRequest, dockedTop, theme: _providedTheme }) => {
   const _styleTheme = useStyleTheme();
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
   const { chatOpen, chatMinimized, chatUnread, openChat, closeChat, minimizeChat, restoreChat, setChatUnread } =
@@ -33,11 +35,11 @@ const ChatOverlay: React.FC<Props> = ({ userToken, activeTripId, userId, userNam
   if (!userToken || !activeTripId) return null;
 
   if (!chatOpen) {
-    return <ChatButton onPress={openChat} unreadCount={chatUnread} />;
+    return <ChatButton onPress={openChat} unreadCount={chatUnread} dockedTop={dockedTop} />;
   }
 
   if (chatMinimized) {
-    return <ChatButton onPress={restoreChat} unreadCount={chatUnread} />;
+    return <ChatButton onPress={restoreChat} unreadCount={chatUnread} dockedTop={dockedTop} />;
   }
 
   return (

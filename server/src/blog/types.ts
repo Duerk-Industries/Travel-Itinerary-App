@@ -62,9 +62,10 @@ export interface BlogTextItem {
   languageTag: string | null;
   createdAt: string;
   updatedAt: string;
-  sourceType?: 'itinerary_detail' | 'day_starter' | 'ai_draft' | null;
+  sourceType?: 'itinerary_detail' | 'day_starter' | 'ai_draft' | 'legacy_summary' | 'summary_story' | 'place_rating' | null;
   sourceId?: string | null;
   sourceDetached?: boolean;
+  plannedActivityRef?: string | null;
   /** The itinerary stop named in this note, which a reader can save to a trip (placeName.ts). */
   placeName?: string | null;
 }
@@ -98,6 +99,8 @@ export interface BlogDay {
   localDate: string;
   headline: string | null;
   summary: string | null;
+  excerpt?: string | null;
+  manualOrder?: boolean;
   items: BlogTextItem[];
   activities?: BlogActivity[];
   weather?: {
@@ -179,6 +182,8 @@ export interface BlogTextInput {
   // suggestion, so its acceptance rate is measurable (architecture §8's stage-2 rollout gate
   // depends on this existing). Unset for every other authoring path.
   sourceType?: string | null;
+  /** The trip activity this entry is about, for a place rating. */
+  plannedActivityRef?: string | null;
   idempotencyKey?: string | null;
 }
 
@@ -214,6 +219,7 @@ export type BlogTextUpdateResult = BlogTextItem | { conflict: true; latest: Blog
 export interface BlogDayMetaPatch {
   headline?: string | null;
   summary?: string | null;
+  convertSummary?: boolean;
   updateVersion: number;
 }
 

@@ -252,7 +252,10 @@ describe('blog follows and public profiles', () => {
       await request(app).delete(`/api/account/blog-follows/${author.handle}`).set(auth(casey)).expect(204);
       await follow(casey, author.handle).expect(201);
       expect(await inbox(author, 'new_follower')).toHaveLength(2);
-      expect((await request(app).get('/api/notifications').set(auth(author)).expect(200)).body.unreadCount).toBe(2);
+      // Publishing the blog sends its own notice, which is unread too.
+      const published = (await notificationRepository().listNotifications(author.userId, { limit: 50 })).filter((row) => row.category !== 'new_follower');
+      expect(published.map((row) => row.body).join(' ')).toMatch(/Anyone can read it at/);
+      expect((await request(app).get('/api/notifications').set(auth(author)).expect(200)).body.unreadCount).toBe(2 + published.length);
       expect((await request(app).get(`/api/notifications/${first.id}/open`).set(auth(author)).expect(200)).body).toEqual({ tripId: null, page: 'account-privacy' });
     });
 

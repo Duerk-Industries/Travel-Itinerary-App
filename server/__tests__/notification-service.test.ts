@@ -67,7 +67,7 @@ describe('notification service', () => {
   it('notify creates an in-app notification and enqueues to outbox', async () => {
     await notify({
       userIds: [userId],
-      category: 'blog_visibility',
+      category: 'activity_recap',
       title: 'Test Title',
       body: 'Test Body',
       dedupeKey: 'test-dedupe-1',
@@ -99,14 +99,14 @@ describe('notification service', () => {
   it('dedupe_key prevents duplicate notifications for the same user', async () => {
     await notify({
       userIds: [userId],
-      category: 'blog_visibility',
+      category: 'import_result',
       title: 'Dedupe Title',
       body: 'Dedupe Body',
       dedupeKey: 'dedupe-123',
     });
     await notify({
       userIds: [userId],
-      category: 'blog_visibility',
+      category: 'import_result',
       title: 'Dedupe Title',
       body: 'Dedupe Body',
       dedupeKey: 'dedupe-123',

@@ -207,3 +207,18 @@ export async function getCompletedDayStarter(tripId: string, actorUserId: string
   const lines = [...done.slice(0,20).map(activity => 'Completed ' + activity.name + '.'), ...(traveled ? ['Completed a transfer.'] : []), ...(stayed ? ['Checked in for a stay.'] : [])];
   return lines.length ? { dayDate, body:lines.join('\n'), sourceTypes:[...(done.length ? ['tours'] : []), ...(traveled ? ['flights'] : []), ...(stayed ? ['lodgings'] : [])] } : null;
 }
+
+// A name can carry a booking reference or a price; such a stop is left out of the draft rather than guessed at.
+const PRIVATE_DETAIL = /[$€£¥]\s?\d|\d\s?(?:usd|eur|gbp)\b|\b(?:confirmation|booking|reservation|ref(?:erence)?|pnr)\b\s*(?:no|number|code|id)?\.?\s*[:#]/i;
+
+/** The day editor's "Start with a draft": what was planned that day, in plain past tense. Never saved until accepted. */
+export async function getStoryDayStarter(tripId: string, actorUserId: string, dayDate: string): Promise<DayStarterSuggestion | null> {
+  if (!(await ensureUserInTrip(tripId, actorUserId))) throw new BlogEngagementUnauthorizedError('Not authorized on this trip');
+  const blog = await blogRepository().getBlog(actorUserId, tripId, { date: dayDate });
+  const day = blog.days[0];
+  if (!day || day.items.some(item => item.kindKey === 'core.text' && item.sourceType !== 'place_rating' && item.authorUserId === actorUserId)) return null;
+  const names = (day.activities ?? []).filter(activity => activity.status !== 'Cancelled' && !PRIVATE_DETAIL.test(activity.name)).slice(0, 6)
+    .map(activity => activity.name.replace(/[\r\n\t]/g, ' ').trim().slice(0, 120)).filter(Boolean);
+  if (!names.length) return null;
+  return { dayDate, body: names.map(name => `The plan included ${name.replace(/[.]+$/, '')}.`).join('\n'), sourceTypes: ['tours'] };
+}

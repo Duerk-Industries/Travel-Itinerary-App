@@ -1,3 +1,7 @@
+import { isFeatureEnabled } from '../services/entitlementService';
+import { isUntouchedFragment } from './generatedFragment';
+import { writeSummaryStory, type LegacySummaryDay } from './legacySummaryPostgres';
+import { storyPlainText, summaryHtml } from './legacySummary';
 import { placeNameOf } from './placeName';
 import { candidateAudiences, canViewItem, listIdsOf, type BlogViewer } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
@@ -136,6 +140,7 @@ const mapItem = (row: any): BlogTextItem => ({
   sourceId: row.source_id == null ? null : String(row.source_id),
   sourceDetached: Boolean(row.source_detached),
   placeName: placeNameOf({ sourceType: row.source_type, placeName: row.source_place_name, body: row.body }),
+  plannedActivityRef: row.planned_activity_ref == null ? null : String(row.planned_activity_ref),
 });
 
 const sourceBody = (row: any): string => buildNarrativeBlogBody({
@@ -187,6 +192,8 @@ const syncOneItineraryDetail = async (
 };
 
 const syncLinkedItineraryItems = (tripId: string, userId: string): Promise<void> => runBlogSyncForTrip(tripId, async () => {
+  // The day editor offers a draft instead of copying the itinerary into the story.
+  if (await isFeatureEnabled('trip_blog_day_editor')) return;
   const [sources, days] = await Promise.all([
     queryBlog<any>(
       `SELECT d.id, d.day, d.activity, d.kind, d.place_id, d.note_body, t.start_date
@@ -273,7 +280,7 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
   else if (options.cursor) filterParams.push(options.cursor);
 
   const daysResult = await queryBlog<any>(
-    `SELECT id, trip_id, local_date, headline, summary, cover_asset_id, update_version
+    `SELECT id, trip_id, local_date, headline, summary, summary_converted_at, manual_order, cover_asset_id, update_version
      FROM blog_days WHERE trip_id = $1 ${dateFilter} ${cursorFilter}
      ORDER BY local_date ASC LIMIT $${filterParams.length + 1}`,
     [...filterParams, limit]
@@ -305,12 +312,15 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
     activitiesByDate.set(date, [...(activitiesByDate.get(date) ?? []), activity]);
   }
 
+  const hideFragments = await isFeatureEnabled('trip_blog_day_editor');
   const byDay = new Map<string, BlogTextItem[]>();
   for (const row of itemsResult.rows) {
     if (row.kind_key !== 'core.text') continue;
     const key = String(row.blog_day_id);
     const list = byDay.get(key) ?? [];
-    list.push(mapItem({ ...row, source_place_name: linkedPlaceName(row.source_snapshot) }));
+    const item = mapItem({ ...row, source_place_name: linkedPlaceName(row.source_snapshot) });
+    if (hideFragments && isUntouchedFragment(item)) continue;
+    list.push(item);
     byDay.set(key, list);
   }
 
@@ -323,7 +333,8 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
       tripId: String(row.trip_id),
       localDate: date,
       headline: row.headline == null ? null : String(row.headline),
-      summary: row.summary == null ? null : String(row.summary),
+      summary: row.summary_converted_at || row.summary == null ? null : String(row.summary),
+      manualOrder: Boolean(row.manual_order) || itemsResult.rows.some(item => String(item.blog_day_id) === String(row.id) && /^\d{12}$/.test(item.sort_key)),
       coverAssetId: row.cover_asset_id == null ? null : String(row.cover_asset_id),
       updateVersion: Number(row.update_version ?? 1),
       items: byDay.get(String(row.id)) ?? [],
@@ -381,9 +392,9 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
     }
     const sortKey = `${Date.now().toString().padStart(16, '0')}-${id}`;
     const inserted = await client.query(
-      `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, origin_source_type, tags, audience_list_ids, journal_details)
-       VALUES ($1, $2, $3, 'core.text', 1, $4, $5, $6, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id`,
-      [id, tripId, dayId, input.audience ?? 'public', sortKey, userId, input.sourceType ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), JSON.stringify(input.audienceListIds ?? []), JSON.stringify(input.journalDetails ?? null)]
+      `INSERT INTO blog_items (id, trip_id, blog_day_id, kind_key, schema_version, audience, sort_key, author_user_id, last_editor_user_id, origin_source_type, tags, audience_list_ids, journal_details, planned_activity_ref)
+       VALUES ($1, $2, $3, 'core.text', 1, $4, $5, $6, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11) ON CONFLICT (id) DO NOTHING RETURNING id`,
+      [id, tripId, dayId, input.audience ?? 'public', sortKey, userId, input.sourceType ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), JSON.stringify(input.audienceListIds ?? []), JSON.stringify(input.journalDetails ?? null), input.plannedActivityRef ?? null]
     );
     if (!inserted.rows.length) {
       const existing = await readExisting();
@@ -666,7 +677,7 @@ const mapDayMeta = (row: any): BlogDay => ({
   tripId: String(row.trip_id),
   localDate: formatDate(row.local_date),
   headline: row.headline == null ? null : String(row.headline),
-  summary: row.summary == null ? null : String(row.summary),
+  summary: row.summary_converted_at || row.summary == null ? null : String(row.summary),
   items: [],
   updateVersion: Number(row.update_version ?? 1),
 });
@@ -691,37 +702,30 @@ export const updateBlogDayMeta = async (
     throw new Error(`Summary must be ${MAX_DAY_SUMMARY_LENGTH} characters or fewer`);
   }
   const { id: dayId } = await getDay(tripId, dayDate);
-  const current = await queryBlog<any>(
-    'SELECT id, trip_id, local_date, headline, summary, update_version FROM blog_days WHERE id = $1',
-    [dayId]
-  );
-  if (!current.rows[0]) return null;
-  const nextVersion = Number(current.rows[0].update_version ?? 1) + 1;
-  const updated = await queryBlog<any>(
-    `UPDATE blog_days
-     SET headline = CASE WHEN $3 THEN $4 ELSE headline END,
-         summary = CASE WHEN $5 THEN $6 ELSE summary END,
-         update_version = $2, updated_at = NOW()
-     WHERE id = $1 AND update_version = $7
-     RETURNING id, trip_id, local_date, headline, summary, update_version`,
-    [
-      dayId, nextVersion,
-      patch.headline !== undefined, patch.headline ?? null,
-      patch.summary !== undefined, patch.summary ?? null,
-      patch.updateVersion,
-    ]
-  );
-  if (!updated.rows[0]) {
-    // Same reasoning as the item-conflict path above: re-select rather than trust `current`,
-    // which is stale by the time the conditional UPDATE has already failed.
-    const latestRow = await queryBlog<any>(
-      'SELECT id, trip_id, local_date, headline, summary, update_version FROM blog_days WHERE id = $1',
-      [dayId]
-    );
-    return { conflict: true, latest: latestRow.rows[0] ? mapDayMeta(latestRow.rows[0]) : null };
-  }
-  await queryBlog('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
-  return mapDayMeta(updated.rows[0]);
+  return withBlogTransaction(async client => {
+    const current = (await client.query<LegacySummaryDay & { update_version: number }>(
+      'SELECT * FROM blog_days WHERE id=$1 FOR UPDATE', [dayId])).rows[0];
+    if (!current) return null;
+    if (current.update_version !== patch.updateVersion) return { conflict: true, latest: mapDayMeta(current) };
+    const convert = patch.convertSummary || Boolean(current.summary_converted_at);
+    if (convert && !current.summary_converted_at) {
+      const outcome = await writeSummaryStory(client, current, current.summary, current.summary_author_user_id ?? null);
+      if (outcome === 'missingAuthor') throw new Error('Trip owner is required to convert the previous summary');
+    }
+    if (convert && patch.summary &&
+        // An older app resends the summary it loaded with every headline edit; only a different one is new text.
+        storyPlainText(summaryHtml(patch.summary)) !== storyPlainText(summaryHtml(current.summary ?? ''))) {
+      await writeSummaryStory(client, current, patch.summary, userId);
+    }
+    const updated = await client.query(
+      `UPDATE blog_days SET headline=CASE WHEN $2 THEN $3 ELSE headline END,
+        summary=CASE WHEN $4 THEN $5 ELSE summary END,
+        summary_converted_at=CASE WHEN $6 THEN COALESCE(summary_converted_at,NOW()) ELSE summary_converted_at END,
+        update_version=update_version+1, updated_at=NOW() WHERE id=$1 RETURNING *`,
+      [dayId, patch.headline !== undefined, patch.headline ?? null, !convert && patch.summary !== undefined, patch.summary ?? null, Boolean(convert)]);
+    await client.query('UPDATE trip_blogs SET content_revision=content_revision+1, updated_at=NOW() WHERE trip_id=$1', [tripId]);
+    return mapDayMeta(updated.rows[0]);
+  });
 };
 
 // A4: blog masthead (title/subtitle/introduction). No optimistic concurrency here — unlike a
@@ -789,10 +793,23 @@ export const updateBlogMeta = async (userId: string, tripId: string, patch: Blog
 export const reorderBlogItems = async (userId: string, tripId: string, itemIds: string[]): Promise<void> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
-  for (let index = 0; index < itemIds.length; index += 1) {
-    await queryBlog('UPDATE blog_items SET sort_key = $3, updated_at = NOW(), last_editor_user_id = $4 WHERE id = $1 AND trip_id = $2 AND deleted_at IS NULL', [itemIds[index], tripId, String(index).padStart(12, '0'), userId]);
-  }
-  await queryBlog('UPDATE trip_blogs SET content_revision = content_revision + 1, updated_at = NOW() WHERE trip_id = $1', [tripId]);
+  if (!itemIds.length) return;
+  await withBlogTransaction(async client => {
+    const params = itemIds.map((_, index) => '$' + (index + 2)).join(',');
+    const rows = (await client.query<{ id: string; blog_day_id: string }>(
+      `SELECT id,blog_day_id FROM blog_items WHERE trip_id=$1 AND id IN (${params}) AND deleted_at IS NULL FOR UPDATE`,
+      [tripId, ...itemIds])).rows;
+    const dayId = rows[0]?.blog_day_id;
+    if (!dayId || rows.length !== itemIds.length || rows.some(row => row.blog_day_id !== dayId)) {
+      throw new Error('All items must belong to the same blog day');
+    }
+    for (const [index, id] of itemIds.entries()) {
+      await client.query('UPDATE blog_items SET sort_key=$2,updated_at=NOW(),last_editor_user_id=$3 WHERE id=$1',
+        [id, String(index).padStart(12, '0'), userId]);
+    }
+    await client.query('UPDATE blog_days SET manual_order=TRUE WHERE id=$1', [dayId]);
+    await client.query('UPDATE trip_blogs SET content_revision=content_revision+1, updated_at=NOW() WHERE trip_id=$1', [tripId]);
+  });
 };
 
 // Phase 3 of docs/trip-blog-social-implementation-plan.md (B5 contributor strip): distinct
@@ -809,7 +826,7 @@ export const getContributorsForDays = async (dayIds: string[]): Promise<Record<s
   const itemCounts = await queryBlog<{ blog_day_id: string; author_user_id: string; count: number }>(
     `SELECT blog_day_id, author_user_id, COUNT(*)::int AS count
      FROM blog_items
-     WHERE blog_day_id IN (${placeholders}) AND deleted_at IS NULL AND kind_key = 'core.text'
+     WHERE blog_day_id IN (${placeholders}) AND deleted_at IS NULL AND kind_key = 'core.text' AND COALESCE(origin_source_type, '') <> 'legacy_summary'
      GROUP BY blog_day_id, author_user_id`,
     dayIds
   );

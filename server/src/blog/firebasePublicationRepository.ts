@@ -1,3 +1,7 @@
+import { orderBlogDayItems, publicDayOrder } from './dayOrder';
+import { isUntouchedFragment } from './generatedFragment';
+import { isFeatureEnabled } from '../services/entitlementService';
+import { dayExcerpt } from './legacySummary';
 import { projectJournalDetails } from '../services/blogJournalService';
 import { placeNameOf } from './placeName';
 import { canViewItem, PUBLIC_VIEWER } from './viewerAccess';
@@ -85,12 +89,14 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
     if (asset.parentKindKey !== 'core.gallery' || asset.state !== 'ready' || asset.moderationState === 'blocked') return;
     galleryAssets.set(String(asset.blogItemId), [...(galleryAssets.get(String(asset.blogItemId)) ?? []), asset]);
   });
-  const publicAsset = (media: any) => ({ assetId: media.assetId, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null });
+  const publicAsset = (media: any) => ({ id: media.assetId, assetId: media.assetId, capturedAt: media.capturedAt, createdAt: media.createdAt, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null });
+  const simplified = await isFeatureEnabled('trip_blog_day_editor');
   const itemsByDay = new Map<string, any[]>();
   itemsSnap.docs.forEach((doc) => {
     const item = doc.data() as any;
     if (item.deletedAt != null || item.audience == null || !canViewItem(PUBLIC_VIEWER, item)) return;
-    const base = { id: doc.id, kindKey: item.kindKey, schemaVersion: Number(item.schemaVersion ?? 1), audience: item.audience, sortKey: item.sortKey };
+    if (simplified && isUntouchedFragment(item)) return;
+    const base = { id: doc.id, createdAt: item.createdAt, kindKey: item.kindKey, schemaVersion: Number(item.schemaVersion ?? 1), audience: item.audience, sortKey: item.sortKey };
     if (item.kindKey === 'core.gallery') {
       const assets = (galleryAssets.get(doc.id) ?? []).sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0)).map(publicAsset);
       if (!assets.length) return;
@@ -101,7 +107,7 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
     const isMedia = String(item.kindKey ?? '').startsWith('media.');
     const media = isMedia ? mediaByItem.get(doc.id) : null;
     if (isMedia && (media?.state !== 'ready' || media.moderationState === 'blocked')) return;
-    const output = media ? { ...base, assetId: media.assetId, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null } : { ...base, body: String(item.body ?? ''), languageTag: item.languageTag ?? null, placeName: placeNameOf(item), ...(item.sourceType === 'ai_draft' ? { sourceType: 'ai_draft' } : {}), ...(item.journalDetails ? { journalDetails: item.journalDetails } : {}) };
+    const output = media ? { ...base, assetId: media.assetId, capturedAt: media.capturedAt, createdAt: media.createdAt, mediaKind: media.mediaKind, caption: media.caption ?? null, altText: media.altText ?? null, objectKey: media.objectKey ?? null, uploaderUserId: media.uploaderUserId ?? null } : { ...base, body: String(item.body ?? ''), languageTag: item.languageTag ?? null, placeName: placeNameOf(item), ...(item.sourceType === 'ai_draft' || item.sourceType === 'place_rating' ? { sourceType: item.sourceType } : {}), ...(item.journalDetails ? { journalDetails: item.journalDetails } : {}) };
     // Text items use the blog day document id; Firebase media items use the day date. These are
     // two different keys into the same map — a day with both kinds of item needs entries under
     // both to be found below, not an either/or fallback (that silently dropped every media item
@@ -111,11 +117,15 @@ export const loadPublicBlogDocumentFirebase = async (tripId: string): Promise<an
   });
   const days = daysSnap.docs.map((doc) => {
     const day = doc.data() as any;
-    const items = [...(itemsByDay.get(doc.id) ?? []), ...(itemsByDay.get(String(day.localDate)) ?? [])]
+    const entries = [...(itemsByDay.get(doc.id) ?? []), ...(itemsByDay.get(String(day.localDate)) ?? [])]
       .sort((a, b) => String(a.sortKey ?? '').localeCompare(String(b.sortKey ?? '')));
-    return { localDate: String(day.localDate), headline: day.headline ?? null, summary: day.summary ?? null, items };
+    const items = publicDayOrder(simplified ? orderBlogDayItems(entries, Boolean(day.manualOrder)) : entries);
+    return { localDate: String(day.localDate), simplified, headline: day.headline ?? null,
+      summary: day.summaryConvertedAt ? null : day.summary ?? null, excerpt: dayExcerpt(items, day.headline),
+      coverAssetId: items.some(item => item.assetId === day.coverAssetId || item.assets?.some((asset: any) => asset.assetId === day.coverAssetId))
+        ? day.coverAssetId : null, items };
   }).sort((a, b) => a.localDate.localeCompare(b.localDate));
-  const tripPhotos = (itemsByDay.get('') ?? []).filter((item) => item.mediaKind === 'photo').sort((a, b) => String(b.sortKey).localeCompare(String(a.sortKey)));
+  const tripPhotos = publicDayOrder((itemsByDay.get('') ?? []).filter((item) => item.mediaKind === 'photo').sort((a, b) => String(b.sortKey).localeCompare(String(a.sortKey))));
   await projectJournalDetails(tripId, days.flatMap(day => day.items));
   return { tripPhotos, title: blogData.title ?? '', subtitle: blogData.subtitle ?? null, introduction: blogData.introduction ?? null, contentRevision: Number(blogData.contentRevision ?? 0), visibilityEpoch: Number(blogData.visibilityEpoch ?? 0), indexingEnabled: blogData.indexingEnabled !== false, days };
 };

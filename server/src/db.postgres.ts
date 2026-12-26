@@ -14826,3 +14826,5 @@ export const finishTripReviewSchedule = async (schedule: import('./types').TripR
 
 export const listTripReviewSchedulesForUser = async (userId: string): Promise<import('./types').TripReviewSchedule[]> =>
   (await queryBlog('SELECT data FROM trip_review_schedules WHERE user_id=$1', [userId])).rows.map(row => row.data);
+
+export { migrateBlogSummaries } from './blog/legacySummaryPostgres';

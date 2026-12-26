@@ -47,3 +47,28 @@ Visibility is evaluated in `blogVisibilityService` at authenticated, public, fee
 ## Phase 1 operation
 
 The application checks trip-local date changes on the minute boundary and refreshes its trip list and time zones hourly. On request-billed hosts that suspend idle timers, schedule a one-minute POST to `/api/internal/blog/blog-visibility-clock` using the existing `X-Ingestion-Worker-Secret` header. Keep the existing hourly job for reconciliation and Story expiry. Public reads evaluate eligibility independently of both jobs.
+
+## Phases 2 to 4
+
+Built behind `trip_blog_day_editor`, which ships off. To turn it on, follow the [activation guide](../operations/feature-activation.md). The assessment table above is the Phase 0 baseline; this table is the current state.
+
+| Requirement | State | Evidence |
+| --- | --- | --- |
+| B5 Edit a day | Built | `tripBlogDayEditor.test.tsx`, `e2e/blog-day-editor.test.ts` (keyboard, focus returns to Edit) |
+| B6 Summary to story | Built; the migration has not been run on real data | `blog-day-editor.test.ts` on both databases |
+| B7 One + Add | Built | `tripBlogDayEditor.test.tsx`, `photoFirstComposer.test.tsx` |
+| B8 Day Starter only | Built. Copied itinerary text nobody touched is hidden, not deleted | `blog-day-editor.test.ts` |
+| B9 Audience in the menu | Built | `tripBlogDayEditor.test.tsx`, `blog-day-editor.test.ts` |
+| B10 Ordering | Built | `blog-day-editor.test.ts`, `tripBlogDayEditor.test.tsx` |
+| B11 Day cards | Built in the app and on the public page | `tripBlogDayEditor.test.tsx`, `publicTripBlogSimplified.test.tsx` |
+| B12 Phone and public page | Built. On a phone's blog page the chat button sits in the top bar | `e2e/blog-day-editor.test.ts`, `touchTargets.test.ts` |
+| B13 Rate a place | Built, with the differences below | `blog-day-editor.test.ts`, `tripBlogDayEditor.test.tsx` |
+
+Differences from the plan:
+
+- **Stars, not thumbs.** The itinerary replaced thumbs with 1 to 5 stars, and the plan asks for the itinerary's own record. As on the itinerary, only a Completed activity can be rated.
+- **Move up and Move down stay within a kind.** A day shows its text, then mosaics, other photos and videos, and voice notes, so an entry moves past the next one of its own kind.
+- **Hidden itinerary text takes its "Save to my trip" button with it.** It comes back if the flag is turned off.
+- **Future empty days stay hidden except the next one,** as before. The phone's Add > Blog post can pick any day.
+
+After one stable release: remove the old editor, the flag and the `summary` field, in a separate change.

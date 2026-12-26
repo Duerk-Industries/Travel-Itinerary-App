@@ -63,7 +63,7 @@ export const listFeedDays = async (tripIds: string[], scope: ActivityScope, befo
 export const loadDayEntries = (day: { tripId: string; localDate: string }) => readEntries(day, queryBlog);
 const readEntries = async (day: { tripId: string; localDate: string }, query: (sql: string, params: string[]) => Promise<{rows: import('pg').QueryResultRow[]}>): Promise<DayEntry[]> => {
   const { rows } = await query(
-    `SELECT i.id, i.kind_key, i.audience, i.audience_list_ids, i.author_user_id, i.sort_key, i.created_at, t.body,
+    `SELECT i.id, i.kind_key, i.audience, i.audience_list_ids, i.author_user_id, i.sort_key, i.created_at, i.origin_source_type, t.body,
             l.item_id AS linked_item_id, l.detached, ia.position,
             a.id AS asset_id, a.state, a.moderation_state, a.media_kind_key, a.alt_text, a.uploader_user_id, a.created_at AS asset_created_at
      FROM blog_items i
@@ -76,7 +76,7 @@ const readEntries = async (day: { tripId: string; localDate: string }, query: (s
      ORDER BY i.sort_key, ia.position`, [day.tripId, day.localDate]);
   const entries: DayEntry[] = [];
   for (const row of rows) {
-    const base = { itemId: String(row.id), audience: row.audience ?? null, audienceListIds: listIdsOf({ audienceListIds: row.audience_list_ids }), authorUserId: row.author_user_id ? String(row.author_user_id) : null, sortKey: String(row.sort_key ?? '') };
+    const base = { itemId: String(row.id), audience: row.audience ?? null, audienceListIds: listIdsOf({ audienceListIds: row.audience_list_ids }), authorUserId: row.author_user_id && row.origin_source_type !== 'legacy_summary' ? String(row.author_user_id) : null, sortKey: String(row.sort_key ?? '') };
     if (row.kind_key === 'core.text') {
       entries.push({ ...base, kind: 'text', uploaderUserId: null, postedAt: iso(row.created_at)!, body: String(row.body ?? ''), assetId: null, mediaKind: null, altText: null, fromItinerary: Boolean(row.linked_item_id) && row.detached !== true });
     } else if (row.asset_id && row.state === 'ready' && row.moderation_state !== 'blocked') {

@@ -35,6 +35,8 @@ export const guessMimeTypeFromName = (name?: string | null): string | null => {
 };
 
 export type PickedMediaFile = {
+  caption?: string;
+  useSelectedDay?: boolean;
   blob: unknown;
   mimeType: string | null;
   size: number;
@@ -106,6 +108,7 @@ export const uploadOneBlogFile = async (
         dayDate: typeof dayDate === 'string' ? dayDate : String(dayDate ?? ''),
         mediaKind,
         tripCover,
+        ...(pickedFile.useSelectedDay ? { useSelectedDay: true } : {}),
         mimeType: pickedFile.mimeType == null ? null : String(pickedFile.mimeType),
         byteSize: Number.isFinite(Number(pickedFile.size)) ? Number(pickedFile.size) : 0,
         caption: caption == null ? null : String(caption),
@@ -205,7 +208,7 @@ export const uploadBlogFiles = async (
     try {
       // A caption only ever applies to a lone shared item (see planShareUpload in
       // incomingShare.ts) — a multi-file batch never sets one here.
-      const result = await uploadOneBlogFile(context, dayDate, files[index], files.length === 1 ? options.caption ?? null : null, options.tags, false, options.audience, options.galleryItemId);
+      const result = await uploadOneBlogFile(context, dayDate, files[index], files[index].caption ?? (files.length === 1 ? options.caption ?? null : null), options.tags, false, options.audience, options.galleryItemId);
       if (result.outcome === 'quota_exceeded') { quotaBlocked = true; break; }
       if (result.outcome === 'entitlement_required') { entitlementSkipped += 1; continue; }
       if (result.outcome === 'error') { failed += 1; if (result.error) errors.push(result.error); continue; }

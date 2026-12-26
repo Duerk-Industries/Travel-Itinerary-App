@@ -1,3 +1,7 @@
+import { isFeatureEnabled } from '../services/entitlementService';
+import { isUntouchedFragment } from './generatedFragment';
+import { planSummaryStory } from './legacySummaryFirebase';
+import { storyPlainText, summaryHtml } from './legacySummary';
 import { placeNameOf } from './placeName';
 import { canViewItem, listIdsOf, type BlogViewer } from './viewerAccess';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
@@ -72,7 +76,7 @@ const ensureDays = async (tripId: string): Promise<void> => {
 
 const mapItem = (doc: any): BlogTextItem => {
   const data = doc.data ? doc.data() : doc;
-  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), journalDetails: data.journalDetails ?? null, sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached), placeName: placeNameOf(data) };
+  return { id: String(doc.id ?? data.id), tripId: String(data.tripId), blogDayId: String(data.blogDayId), localDate: String(data.localDate), kindKey: 'core.text', schemaVersion: Number(data.schemaVersion ?? 1), audience: data.audience ?? 'public', audienceListIds: listIdsOf(data), sortKey: String(data.sortKey), authorUserId: String(data.authorUserId), lastEditorUserId: String(data.lastEditorUserId), version: Number(data.version ?? 1), body: String(data.body ?? ''), tags: normalizeBlogTags(data.tags ?? []), languageTag: data.languageTag ?? null, createdAt: String(data.createdAt), updatedAt: String(data.updatedAt), journalDetails: data.journalDetails ?? null, sourceType: data.sourceType ?? null, sourceId: data.sourceId ?? null, sourceDetached: Boolean(data.sourceDetached), placeName: placeNameOf(data), plannedActivityRef: data.plannedActivityRef ?? null };
 };
 
 const linkedSourceBody = (data: any): string => buildNarrativeBlogBody({
@@ -134,6 +138,8 @@ const syncOneItineraryDetail = async (
 };
 
 const syncLinkedItineraryItems = (tripId: string, userId: string): Promise<void> => runBlogSyncForTrip(tripId, async () => {
+  // The day editor offers a draft instead of copying the itinerary into the story.
+  if (await isFeatureEnabled('trip_blog_day_editor')) return;
   const db = getDb();
   const [itinerarySnap, daySnap] = await Promise.all([
     db.collection('itineraries').where('tripId', '==', tripId).get(),
@@ -218,12 +224,14 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
     db.collection('blog_items').where('tripId', '==', tripId).get(),
     db.collection('tours').where('tripId', '==', tripId).get(),
   ]);
+  const hideFragments = await isFeatureEnabled('trip_blog_day_editor');
   const items = itemSnap.docs
     .filter((doc) => {
       const data = doc.data() as any;
       return data.deletedAt == null && data.kindKey === 'core.text';
     })
     .map(mapItem)
+    .filter((item) => !hideFragments || !isUntouchedFragment(item))
     .sort((a, b) => a.sortKey.localeCompare(b.sortKey));
   const activitiesByDate = new Map<string, BlogActivity[]>();
   activitySnap.docs.forEach((doc) => {
@@ -244,7 +252,8 @@ export const getBlog = async (userId: string, tripId: string, options: { date?: 
       tripId,
       localDate: date,
       headline: data.headline ?? null,
-      summary: data.summary ?? null,
+      manualOrder: Boolean(data.manualOrder),
+      summary: data.summaryConvertedAt ? null : data.summary ?? null,
       coverAssetId: data.coverAssetId ?? null,
       // Existing docs written before this column existed have no `updateVersion` field at all;
       // treat that as version 1, same starting point as a freshly created day (see ensureDays).
@@ -279,7 +288,7 @@ export const createBlogTextItem = async (userId: string, tripId: string, input: 
   await ensureBlog(tripId);
   const day = await getDay(tripId, input.dayDate);
   const id = hooks?.itemId ?? idForMutation(userId, input.idempotencyKey);
-  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, journalDetails: input.journalDetails ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
+  const data = { id, tripId, blogDayId: day.id, localDate: day.localDate, kindKey: 'core.text', schemaVersion: 1, audience: input.audience ?? 'public', audienceListIds: input.audienceListIds ?? [], sortKey: `${Date.now().toString().padStart(16, '0')}-${id}`, authorUserId: userId, lastEditorUserId: userId, version: 1, body: String(input.body ?? ''), tags: normalizeBlogTags(input.tags ?? []), languageTag: input.languageTag ?? null, sourceType: input.sourceType ?? null, plannedActivityRef: input.plannedActivityRef ?? null, journalDetails: input.journalDetails ?? null, createdAt: nowIso(), updatedAt: nowIso(), deletedAt: null };
   const db = getDb();
   const ref = db.collection('blog_items').doc(id);
   return db.runTransaction(async tx => {
@@ -485,7 +494,7 @@ const mapDayMeta = (id: string, data: any): BlogDay => ({
   tripId: String(data.tripId),
   localDate: String(data.localDate),
   headline: data.headline ?? null,
-  summary: data.summary ?? null,
+  summary: data.summaryConvertedAt ? null : data.summary ?? null,
   items: [],
   updateVersion: Number(data.updateVersion ?? 1),
 });
@@ -497,7 +506,7 @@ export const updateBlogDayMeta = async (
   userId: string,
   tripId: string,
   dayDate: string,
-  patch: { headline?: string | null; summary?: string | null; updateVersion: number }
+  patch: { headline?: string | null; summary?: string | null; updateVersion: number; convertSummary?: boolean }
 ): Promise<BlogDay | { conflict: true; latest: BlogDay | null } | null> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
@@ -521,11 +530,23 @@ export const updateBlogDayMeta = async (
     if (Number(current.updateVersion ?? 1) !== patch.updateVersion) {
       return { conflict: true as const, latest: mapDayMeta(day.id, current) };
     }
+    const convert = patch.convertSummary || Boolean(current.summaryConvertedAt);
+    if (convert) {
+      const original = !current.summaryConvertedAt
+        ? await planSummaryStory(transaction, day.id, current, current.summary, current.summaryAuthorUserId ?? null) : null;
+      if (original?.outcome === 'missingAuthor') throw new Error('Trip owner is required to convert the previous summary');
+      // An older app resends the summary it loaded with every headline edit; only a different one is new text.
+      const changed = patch.summary && (storyPlainText(summaryHtml(patch.summary)) !== storyPlainText(summaryHtml(current.summary ?? '')))
+        ? await planSummaryStory(transaction, day.id, current, patch.summary, userId) : null;
+      original?.write();
+      changed?.write();
+    }
     const now = nowIso();
     const next = {
       ...current,
       headline: patch.headline !== undefined ? patch.headline : current.headline ?? null,
-      summary: patch.summary !== undefined ? patch.summary : current.summary ?? null,
+      summary: !convert && patch.summary !== undefined ? patch.summary : current.summary ?? null,
+      ...(convert ? { summaryConvertedAt: current.summaryConvertedAt ?? now } : {}),
       updateVersion: Number(current.updateVersion ?? 1) + 1,
       updatedAt: now,
     };
@@ -586,9 +607,22 @@ export const updateBlogMeta = async (
 export const reorderBlogItems = async (userId: string, tripId: string, itemIds: string[]): Promise<void> => {
   const access = await ensureUserInTrip(tripId, userId);
   if (!access) throw new Error('Not authorized to edit this trip');
-  const batch = getDb().batch();
-  itemIds.forEach((itemId, index) => batch.update(getDb().collection('blog_items').doc(itemId), { sortKey: String(index).padStart(12, '0'), lastEditorUserId: userId, updatedAt: nowIso() }));
-  await batch.commit();
+  if (!itemIds.length) return;
+  const db = getDb();
+  await db.runTransaction(async tx => {
+    const items = await tx.getAll(...itemIds.map(id => db.collection('blog_items').doc(id)));
+    const date = items[0]?.get('localDate');
+    if (!date || items.some(doc => !doc.exists || doc.get('tripId') !== tripId || doc.get('deletedAt') != null || doc.get('localDate') !== date)) {
+      throw new Error('All items must belong to the same blog day');
+    }
+    const days = await tx.get(db.collection('blog_days').where('tripId', '==', tripId).where('localDate', '==', date).limit(1));
+    if (days.empty) throw new Error('Blog day not found');
+    items.forEach((doc, index) => tx.update(doc.ref, {
+      sortKey: String(index).padStart(12, '0'), lastEditorUserId: userId, updatedAt: nowIso(),
+    }));
+    tx.update(days.docs[0].ref, { manualOrder: true });
+    tx.set(db.collection('trip_blogs').doc(tripId), { contentRevision: FieldValue.increment(1), updatedAt: nowIso() }, { merge: true });
+  });
 };
 
 // Mirrors postgresRepository.ts's getContributorsForDays. Firestore has no per-day FK on
@@ -624,7 +658,7 @@ export const getContributorsForDays = async (dayIds: string[]): Promise<Record<s
   const itemDocs = (await Promise.all(tripChunks.map((chunk) => db.collection('blog_items').where('tripId', 'in', chunk).where('kindKey', '==', 'core.text').get()))).flatMap((snap) => snap.docs);
   for (const doc of itemDocs) {
     const data = doc.data() as any;
-    if (data.deletedAt || !dayIds.includes(data.blogDayId)) continue;
+    if (data.deletedAt || data.sourceType === 'legacy_summary' || !dayIds.includes(data.blogDayId)) continue;
     const bucket = result[data.blogDayId];
     const entry = bucket[data.authorUserId] ?? { itemCount: 0, assetCount: 0 };
     entry.itemCount += 1;

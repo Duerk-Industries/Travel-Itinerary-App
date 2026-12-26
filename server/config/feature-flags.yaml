@@ -315,6 +315,9 @@ flags:
   trip_blog_day_starter:
     enabled: true
     description: "A1/A6 — deterministic day-starter template (Use/Rewrite/Not now), never an LLM call itself"
+  trip_blog_day_editor:
+    enabled: false
+    description: "Edit one trip blog day at a time with its story and media"
   trip_blog_photo_composer:
     enabled: true
     description: "A2 — photo-first composer with day buckets, an Unassigned bucket and pre-commit storage headroom"

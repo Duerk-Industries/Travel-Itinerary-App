@@ -1,3 +1,6 @@
+import { orderBlogDayItems, publicDayOrder } from '../blog/dayOrder';
+import { isUntouchedFragment } from '../blog/generatedFragment';
+import { dayExcerpt } from '../blog/legacySummary';
 import { projectJournalDetails } from '../services/blogJournalService';
 import { isSaveToTripEnabled } from '../services/savedPlaceService';
 import { placeNameOf } from '../blog/placeName';
@@ -376,10 +379,10 @@ type PublicBlogMeta = { title: string | null; subtitle: string | null; introduct
 // The public projection of a trip's blog (audience 'public' only). The public page calls it after
 // resolving a published alias; the traveler-only preview calls it for a blog that may not be published.
 const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta): Promise<any> => {
-  const days = await queryBlog<any>('SELECT id, local_date, headline, summary FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC', [tripId]);
+  const days = await queryBlog<any>('SELECT id, local_date, headline, summary, summary_converted_at, manual_order, cover_asset_id FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC', [tripId]);
   const items = await queryBlog<any>(
-    `SELECT i.id, i.blog_day_id, i.kind_key, i.schema_version, i.audience, i.sort_key, i.journal_details, t.body, t.language_tag,
-            a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.object_key, a.uploader_user_id,
+    `SELECT i.id, i.blog_day_id, i.kind_key, i.schema_version, i.audience, i.sort_key, i.journal_details, i.tags, sl.detached, t.body, t.language_tag,
+            a.id AS asset_id, a.media_kind_key, a.caption, a.alt_text, a.object_key, a.uploader_user_id, a.captured_at, COALESCE(a.created_at,i.created_at) AS created_at,
             p.payload ->> 'caption' AS gallery_caption,
             i.origin_source_type, sl.source_type, sl.source_snapshot ->> 'activity' AS place_name, sl.source_snapshot ->> 'kind' AS place_kind
      FROM blog_items i
@@ -392,14 +395,16 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
      ORDER BY i.sort_key, ia.position`,
     [tripId]
   );
+  const simplified = await isFeatureEnabled('trip_blog_day_editor');
   const byDay = new Map<string, any[]>();
   const galleries = new Map<string, any>();
   for (const item of items.rows) {
+    if (simplified && isUntouchedFragment({ sourceType: item.source_type, sourceDetached: item.detached, audience: item.audience, tags: item.tags, journalDetails: item.journal_details })) continue;
     const list = byDay.get(String(item.blog_day_id)) ?? [];
-    const base = { id: item.id, kindKey: item.kind_key, schemaVersion: item.schema_version, audience: item.audience, sortKey: item.sort_key };
-    const asset = item.asset_id ? { assetId: item.asset_id, mediaKind: item.media_kind_key, caption: item.caption, altText: item.alt_text, objectKey: item.object_key, uploaderUserId: item.uploader_user_id } : null;
+    const base = { id: item.id, createdAt: item.created_at, kindKey: item.kind_key, schemaVersion: item.schema_version, audience: item.audience, sortKey: item.sort_key };
+    const asset = item.asset_id ? { id: item.asset_id, assetId: item.asset_id, capturedAt: item.captured_at, createdAt: item.created_at, mediaKind: item.media_kind_key, caption: item.caption, altText: item.alt_text, objectKey: item.object_key, uploaderUserId: item.uploader_user_id } : null;
     if (item.kind_key === 'core.text') {
-      list.push({ ...base, ...(item.journal_details ? { journalDetails: item.journal_details } : {}), ...(item.origin_source_type === 'ai_draft' ? { sourceType: 'ai_draft' } : {}), body: item.body ?? '', languageTag: item.language_tag ?? null,
+      list.push({ ...base, ...(item.journal_details ? { journalDetails: item.journal_details } : {}), ...(['ai_draft', 'place_rating'].includes(item.origin_source_type) ? { sourceType: item.origin_source_type } : {}), body: item.body ?? '', languageTag: item.language_tag ?? null,
         placeName: item.place_kind === 'place' ? placeNameOf({ sourceType: item.source_type, placeName: item.place_name, body: item.body }) : null });
     } else if (item.kind_key === 'core.gallery') {
       // A gallery is one post holding several photos, one row per photo here.
@@ -416,9 +421,16 @@ const loadPostgresPublicDocument = async (tripId: string, meta: PublicBlogMeta):
     byDay.set(String(item.blog_day_id), list);
   }
   for (const [day, list] of byDay) byDay.set(day, list.filter((entry) => entry.kindKey !== 'core.gallery' || entry.assets.length > 0));
-  const responseDays = days.rows.map((d) => ({ localDate: new Date(d.local_date).toISOString().slice(0, 10), headline: d.headline, summary: d.summary, items: byDay.get(String(d.id)) ?? [] }));
+  const responseDays = days.rows.map((d) => {
+    const entries = byDay.get(String(d.id)) ?? [];
+    const items = publicDayOrder(simplified ? orderBlogDayItems(entries, Boolean(d.manual_order)) : entries);
+    return { localDate: new Date(d.local_date).toISOString().slice(0, 10), headline: d.headline,
+      simplified, summary: d.summary_converted_at ? null : d.summary, excerpt: dayExcerpt(items, d.headline),
+      coverAssetId: items.some(item => item.assetId === d.cover_asset_id || item.assets?.some((asset: any) => asset.assetId === d.cover_asset_id))
+        ? d.cover_asset_id : null, items };
+  });
   await projectJournalDetails(tripId, responseDays.flatMap(day => day.items));
-  const tripPhotos = (byDay.get('null') ?? []).filter((item) => item.mediaKind === 'photo').reverse();
+  const tripPhotos = publicDayOrder((byDay.get('null') ?? []).filter((item) => item.mediaKind === 'photo').reverse());
   await attachPublicMediaUrls([...responseDays, { items: tripPhotos }]);
   return attachPublicBlogMainPicture(tripId, { tripPhotos, title: meta.title, subtitle: meta.subtitle, introduction: meta.introduction, contentRevision: Number(meta.contentRevision ?? 0), visibilityEpoch: Number(meta.visibilityEpoch ?? 0), days: responseDays });
 };

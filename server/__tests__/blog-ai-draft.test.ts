@@ -326,7 +326,8 @@ describe('AI Draft', () => {
   });
 
   it('does not use location clues for a photo whose capture date disagrees with the blog day', async () => {
-    await photo(owner, D[0], { capturedAt: `${D[1]}T10:00:00`, capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: 'Belém Tower' });
+    // A photo goes to the day it was taken unless the traveler picks another day for it.
+    await photo(owner, D[0], { useSelectedDay: true, capturedAt: `${D[1]}T10:00:00`, capturedLat: LANDMARK.lat, capturedLng: LANDMARK.lng, caption: 'Belém Tower' });
     await pressAndFinish();
     expect(lookups()).toEqual([]);
     expect(lastText()).not.toContain('Belém Tower');
