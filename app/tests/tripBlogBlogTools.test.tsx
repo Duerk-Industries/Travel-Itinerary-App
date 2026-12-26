@@ -9,6 +9,7 @@ import { chooseBlogAction, openBlogActions } from './blogActions';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
 import { getAppTheme } from '../theme/theme';
+import type { BlogPublicationStatus } from '../../server/src/blog/visibilityTypes';
 
 const styles: Record<string, any> = { card: {}, sectionTitle: {}, button: {}, buttonText: {} };
 const backendUrl = 'https://wanderbunnies.test';
@@ -27,10 +28,14 @@ const blogBody = {
     items: [{ id: 'item-1', kindKey: 'core.text', body: 'A day worth reading', audience: 'travelers', updateVersion: 1 }] }],
 };
 
-const mount = (readOnly: boolean, features: Record<string, boolean>, options: { theme?: any; blog?: any; facts?: any[]; tripEndDate?: string | null } = {}) => {
+const mount = (readOnly: boolean, features: Record<string, boolean>, options: {
+  theme?: any; blog?: any; facts?: any[]; tripEndDate?: string | null; publication?: BlogPublicationStatus;
+} = {}) => {
   (global as any).fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
+    if (url.includes('/blog/publication/status')) {
+      return options.publication ? jsonResponse(options.publication) : jsonResponse({}, 404);
+    }
     if (url.includes('/blog/capabilities')) return jsonResponse({ features, limits: {} });
     if (url.includes('/blog/days/') && url.includes('/facts')) return jsonResponse({ facts: options.facts ?? [] });
     if ((init?.method ?? 'GET') === 'GET' && url.includes(`/api/trips/${tripId}/blog?`)) return jsonResponse(options.blog ?? blogBody);
@@ -40,30 +45,52 @@ const mount = (readOnly: boolean, features: Record<string, boolean>, options: { 
 };
 
 describe('TripBlogTab — blog menus', () => {
-  it('puts the header actions in a right-aligned menu and keeps Add photo visible at phone width', async () => {
+  it('shows Add photo and groups publishing and keepsake actions in More at phone width', async () => {
     const native = require('react-native') as typeof import('react-native');
     const viewport = jest.spyOn(native, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
     try {
-      const screen = mount(false, { trip_blog_keepsake_export: true, agent_blog_photos: true },
-        { blog: { ...blogBody, publicPath: '/ada/trip' } });
-      await screen.findByTestId('blog-camera-capture');
+      const publicPath = '/ada/trip';
+      const screen = mount(false, {
+        trip_blog_day_editor: true, trip_blog_photo_composer: true, trip_blog_keepsake_export: true, agent_blog_photos: true,
+      }, {
+        blog: { ...blogBody, publicPath },
+        publication: { state: 'public', isPublic: true, date: null, publicPath, actions: ['view', 'copy_link', 'make_private'] },
+      });
+      await screen.findByText('Public');
+      fireEvent.press(await screen.findByTestId('blog-camera-capture'));
+      expect(screen.getByText('Choose existing photos')).toBeTruthy();
+      expect(screen.getByText('Take a photo')).toBeTruthy();
+      expect(screen.queryByTestId('blog-share-menu')).toBeNull();
+      expect(screen.queryByTestId('blog-publication-view')).toBeNull();
       expect(screen.queryByTestId('blog-edit-toggle')).toBeNull();
       expect(screen.getByTestId('blog-masthead-layout').props.style.flexDirection).toBe('column');
       expect(screen.getByTestId('blog-masthead-actions').props.style.justifyContent).toBe('flex-end');
       await openBlogActions(screen);
       expect(screen.getByTestId('blog-actions-menu-panel')).toBeTruthy();
-      expect(screen.getByText('Edit blog')).toBeTruthy();
-      expect(screen.getByText('New post')).toBeTruthy();
+      expect(screen.getByText('Edit blog details')).toBeTruthy();
+      expect(screen.getByText('View Public')).toBeTruthy();
+      expect(screen.getByText('Copy Link')).toBeTruthy();
+      expect(screen.getByText('Make Private')).toBeTruthy();
       expect(screen.getByText('Review photo suggestions')).toBeTruthy();
       expect(screen.getByText('Sharing settings')).toBeTruthy();
-      fireEvent.press(screen.getByTestId('blog-actions-menu'));
-      fireEvent.press(await screen.findByTestId('blog-share-menu'));
       fireEvent.press(await screen.findByTestId('blog-keepsake-export'));
       expect(await screen.findByTestId('keepsake-theme-picker')).toBeTruthy();
       expect(screen.getByText('Blog')).toBeTruthy();
     } finally {
       viewport.mockRestore();
     }
+  });
+
+  it('offers Make Public in More for a scheduled blog and keeps Preview next to the status', async () => {
+    const screen = mount(false, {}, {
+      publication: { state: 'scheduled', isPublic: false, date: '2026-09-01', publicPath: null, actions: ['preview', 'make_public_now', 'make_private'] },
+    });
+    expect(await screen.findByTestId('blog-publication-preview')).toBeTruthy();
+    expect(screen.queryByText('Make Public')).toBeNull();
+    await openBlogActions(screen);
+    expect(screen.getByText('Make Public')).toBeTruthy();
+    expect(screen.getByText('New post')).toBeTruthy();
+    expect(screen.queryByText('View Public')).toBeNull();
   });
 
   it('is hidden for a follower who has nothing in it', async () => {

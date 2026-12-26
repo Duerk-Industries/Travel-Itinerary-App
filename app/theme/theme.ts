@@ -4669,7 +4669,6 @@ const styleFactories = {
   blogHeaderButton: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ ...ctaGradientStyle(_theme), minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center', opacity: dimmed ? 0.6 : 1 }),
   blogPublicationLine: (theme: AppTheme): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.colors.border }),
   blogPublicationText: (theme: AppTheme): any => ({ color: theme.colors.text, flexShrink: 1, minWidth: 0, fontWeight: '600' }),
-  blogPublicationActions: (): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }),
   blogDayTarget: (): any => ({ minHeight: 44, minWidth: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 8 }),
   blogDayEditorSheet: (theme: AppTheme): any => ({ flex: 1, backgroundColor: theme.colors.background, padding: 12 }),
   blogPhotoGrid: (_theme: AppTheme, { arranging }: ThemeStyleValues): any => ({ flexDirection: 'row', gap: 6, ...(arranging ? { flexWrap: 'wrap' } : {}) }),

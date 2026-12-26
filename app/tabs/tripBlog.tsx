@@ -1911,6 +1911,20 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const canReviewPhotoSuggestions = !readOnly && capabilities.agent_blog_photos;
   const blogActions: DropdownAction[] = [];
   if (!readOnly) {
+    const publicationLabels = {
+      view: 'View Public',
+      copy_link: 'Copy Link',
+      make_private: 'Make Private',
+      make_public_now: 'Make Public',
+      allow_public: 'Allow public viewing',
+    };
+    for (const action of publication?.actions ?? []) {
+      if (action === 'preview') continue;
+      blogActions.push({
+        id: `blog-publication-${action}`, label: publicationLabels[action], disabled: publicationBusy,
+        onSelect: () => void publicationAction(action),
+      });
+    }
     if (dayEditor) blogActions.push({ id: 'blog-details-edit', label: showBlogDetails ? 'Done editing blog details' : 'Edit blog details', onSelect: () => {
       if (showBlogDetails) void autosave.flush('masthead').catch(() => {});
       setShowBlogDetails(!showBlogDetails);
@@ -1953,8 +1967,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       },
     });
   }
-  const renderBlogActions = () => {
-    const actions = blogActions;
+  const renderBlogActions = (keepsake?: DropdownAction) => {
+    const actions = keepsake ? [...blogActions, keepsake] : blogActions;
     return actions.length ? (
       <ActionDropdown key={activeTripId} testID="blog-actions-menu" label="More" accessibilityLabel="Blog actions" actions={actions} styles={styles}
         triggerStyle={themeStyle('blogHeaderButton', {}, theme)} triggerTextStyle={themeStyle('blogHeaderButtonText', {}, theme)} />
@@ -1975,7 +1989,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         : () => void quickCapturePhoto(),
     });
   }
-  const canAddMastheadPhoto = !dayEditor && !readOnly && !editMode && mastheadPhotoActions.length > 0;
+  const canAddMastheadPhoto = !readOnly && !editMode && mastheadPhotoActions.length > 0;
   // Phase 0 of the visual redesign — the trip blog gets its own page shell (renderBoundedPage in
   // App.tsx) instead of the shared renderSharedPageScroll wrapper every other tab uses, so this is
   // the only ScrollView in the tree (the old nesting put a second ScrollView here inside that
@@ -2940,19 +2954,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 </IconText>
               </TouchableOpacity>
             ) : null}
-            {renderBlogActions()}
             {capabilities.trip_blog_keepsake_export ? (
               <BlogKeepsakeButton nativeEnabled={capabilities.planning_native_map === true} backendUrl={backendUrl}
-                headers={headers} tripId={activeTripId} renderTrigger={keepsake => (
-                  <ActionDropdown testID="blog-share-menu" label="Share" accessibilityLabel="Share blog" actions={[keepsake]} styles={styles}
-                    triggerStyle={themeStyle('blogHeaderButton', {}, theme)} triggerTextStyle={themeStyle('blogHeaderButtonText', {}, theme)} />
-                )} />
-            ) : null}
+                headers={headers} tripId={activeTripId} renderTrigger={renderBlogActions} />
+            ) : renderBlogActions()}
           </View>
         </View>
         {!readOnly && publication?.actions && (
-          <BlogPublicationStatusLine status={publication} compact={compactMasthead} busy={publicationBusy}
-            onAction={(action) => void publicationAction(action)} styles={styles} theme={theme} />
+          <BlogPublicationStatusLine status={publication} busy={publicationBusy}
+            onPreview={() => void publicationAction('preview')} theme={theme} />
         )}
         {canAddMastheadPhoto && showPhotoSources ? (
           <View style={[styles.row, themeStyle('tabs_tripBlog_47', {}, theme)]}>

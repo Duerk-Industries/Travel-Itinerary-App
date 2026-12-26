@@ -40,7 +40,7 @@ for (const width of [390, 1280]) {
     await openTab(page, 'blog');
     const status = page.getByTestId('blog-publication-line');
     const publishingAction = async (action: string) => {
-      if (width === 390) await page.getByTestId('blog-publication-more').click();
+      await page.getByTestId('blog-actions-menu').click();
       await page.getByTestId(`blog-publication-${action}`).click();
     };
     await expect(status).toContainText('Private: you turned off public viewing');
