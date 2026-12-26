@@ -65,6 +65,14 @@ const reserveActivityUsage = async (caller: string, res: Response): Promise<bool
   }
 };
 
+// An edit that leaves the attendees alone, such as moving an activity to another day, must keep the
+// cost split between the people already going rather than spread it over the whole group.
+const expenseTravelers = (sent: string[] | undefined, updated: any, everyone: string[]): string[] => {
+  if (sent?.length) return sent;
+  const stored = Array.isArray(updated.travelerIds) ? updated.travelerIds.map(String) : [];
+  return sent === undefined && stored.length ? stored : everyone;
+};
+
 // A completion event is the durable signal for the recap prompt. It intentionally fires only on
 // a transition (not every subsequent edit of an already-completed activity), and honors the
 // master rollout flag before creating any notification work.
@@ -327,7 +335,7 @@ router.patch('/bulk', async (req, res) => {
       if (membership) {
         const members = await listGroupMembers(membership.groupId, userId).catch(() => []);
         const defaultTravelers = members.map((m) => String((m as any).id));
-        const forIds = people.travelerIds && people.travelerIds.length ? people.travelerIds : defaultTravelers;
+        const forIds = expenseTravelers(people.travelerIds, updated, defaultTravelers);
         if (!updated.date) await deleteExpenseForSource('activity', updated.id, userId);
         else await upsertExpenseForSource({
           userId,
@@ -465,7 +473,7 @@ router.put('/:id', async (req, res) => {
   if (membership) {
     const members = await listGroupMembers(membership.groupId, userId).catch(() => []);
     const defaultTravelers = members.map((m) => String((m as any).id));
-    const forIds = people.travelerIds && people.travelerIds.length ? people.travelerIds : defaultTravelers;
+    const forIds = expenseTravelers(people.travelerIds, updated, defaultTravelers);
     if (!updated.date) await deleteExpenseForSource('activity', updated.id, userId);
     else await upsertExpenseForSource({
       userId,
@@ -550,7 +558,7 @@ router.patch('/:id', async (req, res) => {
   if (membership) {
     const members = await listGroupMembers(membership.groupId, userId).catch(() => []);
     const defaultTravelers = members.map((m) => String((m as any).id));
-    const forIds = people.travelerIds && people.travelerIds.length ? people.travelerIds : defaultTravelers;
+    const forIds = expenseTravelers(people.travelerIds, updated, defaultTravelers);
     if (!updated.date) await deleteExpenseForSource('activity', updated.id, userId);
     else await upsertExpenseForSource({
       userId,

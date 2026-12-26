@@ -2824,6 +2824,18 @@ const styleFactories = {
   components_DayOrderRow_2: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }),
   // components/DayOrderRow.web.tsx
   components_DayOrderRow_web_1: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'grab', paddingInline: 12, color: 'inherit' }),
+  // components/DayDropBar.tsx, components/ItineraryDayBar.tsx, tabs/activities.tsx
+  itineraryDayDropBar: (theme: AppTheme, { atBottom }: ThemeStyleValues): any => ({
+    position: 'absolute', left: 8, right: 8, ...(atBottom ? { bottom: 8 } : { top: 8 }), zIndex: 20, elevation: 8,
+    padding: 10, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface,
+  }),
+  itineraryDayDropRow: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }),
+  itineraryDayDropPill: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minHeight: 44, marginRight: 0, paddingHorizontal: 10 }),
+  itineraryDayDropOver: (theme: AppTheme, {  }: ThemeStyleValues): any => ({ outlineWidth: 2, outlineStyle: 'solid', outlineColor: theme.colors.link, opacity: 0.8 }),
+  activityRowDropOver: (theme: AppTheme, {  }: ThemeStyleValues): any => ({ backgroundColor: theme.colors.surfaceMuted, borderBottomWidth: 3, borderColor: theme.colors.link }),
+  activityDateCell: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 4 }),
+  activityDateText: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexShrink: 1 }),
+  activityMoveNotice: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }),
   // components/DestinationPlaceholderCard.tsx
   components_DestinationPlaceholderCard_1: (_theme: AppTheme, { start }: ThemeStyleValues): any => ({ overflow: 'hidden', backgroundColor: start }),
   // components/DestinationPlaceholderCard.tsx

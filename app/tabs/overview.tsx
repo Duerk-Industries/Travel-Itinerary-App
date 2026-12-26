@@ -41,6 +41,10 @@ import {
 } from '../utils/tripDates';
 import { buildMemberDisplayLookup, dedupeMembersByIdentity, formatMemberDisplayName } from '../utils/memberDisplay';
 import { normalizeDateString } from '../utils/normalizeDateString';
+import DayDropBar from '../components/DayDropBar';
+import ItineraryDayBar from '../components/ItineraryDayBar';
+import { useDropDrag } from '../hooks/useDropDrag';
+import { formatDateLong } from '../utils/formatDateLong';
 import { dayToOpen, localIsoDate } from '../utils/tripDayFocus';
 import {
   buildFlightPayload,
@@ -65,6 +69,8 @@ import {
   createInitialActivityState,
   createActivityForTrip,
   fetchActivitySuggestions,
+  moveActivityToDay,
+  type ActivityMoveNotice,
   type ActivityMedia,
   type ActivitySuggestion,
   type TourDraft,
@@ -568,7 +574,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   useEffect(() => { setAssistantTool(null); setLocalDraftLink(null); }, [trip?.id, assistantScope]);
 
   const theme = resolveStyleTheme(_providedTheme, _styleTheme);
-  const { width: viewportWidth } = useWindowDimensions();
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const isPhoneLayout = viewportWidth < 700;
   const tripDateCellStyle = themeStyle('tabs_overview_98', { isPhoneLayout: isPhoneLayout }, (theme ?? _styleTheme));
   const isTabletLayout = viewportWidth >= 700 && viewportWidth < 1100;
@@ -756,6 +762,29 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   useEffect(() => {
     setIsEditingDayItems(false);
   }, [selectedDay]);
+
+  // Dragging an activity from its day onto another day's button.
+  const [moveNotice, setMoveNotice] = useState<ActivityMoveNotice | null>(null);
+  const [dropBarAtBottom, setDropBarAtBottom] = useState(false);
+  const movingActivityRef = useRef(false);
+  const shownDayRef = useRef('');
+  shownDayRef.current = `${trip?.id}:${selectedDay}`;
+  useEffect(() => { setMoveNotice(null); }, [selectedDay, trip?.id]);
+  const moveActivity = async (id: string, date: string, isUndo = false) => {
+    const activity = tours.find((tour) => tour.id === id);
+    if (readOnly || movingActivityRef.current || !activity || (!isUndo && activity.date === date)) return;
+    const shownDay = shownDayRef.current;
+    movingActivityRef.current = true;
+    setMoveNotice(null);
+    const result = await moveActivityToDay({ backendUrl, jsonHeaders, activityId: id, date });
+    movingActivityRef.current = false;
+    if (result.ok) onTourDataChanged();
+    if (shownDayRef.current !== shownDay) return;
+    setMoveNotice(result.ok
+      ? { text: `Moved ${activity.name || 'activity'} to ${formatDateLong(date)}.`, undo: isUndo ? undefined : { id, date: activity.date } }
+      : { text: result.error! });
+  };
+  const { drag: dayDrop, draggingId: draggingActivityId } = useDropDrag((id, date) => void moveActivity(id, date));
 
   useEffect(() => {
     if (!selectedDay) {
@@ -1408,7 +1437,8 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
   const allDates = useMemo(() => {
     const parseDateUtc = (value?: string | null): Date | null => {
       if (!value) return null;
-      const parts = String(value).split('-').map((v) => Number(v));
+      // Postgres sends a trip date with a midnight UTC time on it; read in local time, that is the day before.
+      const parts = String(value).replace(/^(\d{4}-\d{2}-\d{2})T.*$/, '$1').split('-').map((v) => Number(v));
       if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
         const d = new Date(value);
         return Number.isNaN(d.valueOf()) ? null : new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -2972,45 +3002,23 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
     );
   };
 
+  const itineraryDays = dayCards.map((card) => ({ date: card.date, label: formatShortDayLabel(card.date) }));
+  // Days of an undated trip have no date to move an activity to.
+  const canMoveActivities = !readOnly && !isUnscheduled && dayCards.length > 1;
   const renderDayBar = (activeDate: string | null) => (
-    <ScrollView scrollPolicy="table"
-      horizontal
+    <ItineraryDayBar
+      days={itineraryDays}
+      activeDate={activeDate}
+      wholeTrip={wholeTripView}
+      onOverview={() => { setWholeTripView(false); setSelectedDay(null); }}
+      onWholeTrip={() => { setWholeTripView(true); setSelectedDay(null); }}
+      onSelectDay={setSelectedDay}
+      drag={canMoveActivities ? dayDrop : null}
       // Swipe scrolling stays; a desktop-style scrollbar under the day tabs does not belong on a phone.
-      showsHorizontalScrollIndicator={!isPhoneLayout}
-      style={themeStyle('tabs_overview_14', {  }, (theme ?? _styleTheme))}
-      contentContainerStyle={themeStyle('tabs_overview_15', {  }, (theme ?? _styleTheme))}
-      testID="overview-day-bar-scroll"
-    >
-      <TouchableOpacity
-        testID="overview-day-pill-overview"
-        style={[styles.dayPill, !activeDate && !wholeTripView && styles.dayPillActive]}
-        onPress={() => { setWholeTripView(false); setSelectedDay(null); }}
-      >
-        <Text style={[styles.dayPillText, !activeDate && !wholeTripView && styles.dayPillActiveText]}>Overview</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        testID="overview-day-pill-whole-trip"
-        accessibilityRole="button"
-        style={[styles.dayPill, !activeDate && wholeTripView && styles.dayPillActive]}
-        onPress={() => { setWholeTripView(true); setSelectedDay(null); }}
-      >
-        <Text style={[styles.dayPillText, !activeDate && wholeTripView && styles.dayPillActiveText]}>Whole trip</Text>
-      </TouchableOpacity>
-      {dayCards.map((card, idx) => {
-        const isActive = activeDate === card.date;
-        return (
-          <TouchableOpacity
-            key={card.date}
-            testID={`overview-day-pill-${idx + 1}`}
-            style={[styles.dayPill, isActive && styles.dayPillActive]}
-            onPress={() => setSelectedDay(card.date)}
-          >
-            <Text style={[styles.dayPillNumber, isActive && styles.dayPillActiveText]}>{idx + 1}</Text>
-            <Text style={[styles.dayPillDate, isActive && styles.dayPillActiveText]}>{formatShortDayLabel(card.date)}</Text>
-          </TouchableOpacity>
-        );
-      })}
-    </ScrollView>
+      showScrollbar={!isPhoneLayout}
+      styles={styles}
+      theme={theme ?? _styleTheme}
+    />
   );
 
   const renderContent = () => {
@@ -3242,6 +3250,7 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
             <TouchableOpacity testID="day-details-back" style={styles.dayDetailsBackButton} onPress={() => setSelectedDay(null)}>
               <IconText style={styles.dayDetailsBackText}>← Back</IconText>
             </TouchableOpacity>
+            {draggingActivityId ? <DayDropBar drag={dayDrop} days={itineraryDays} currentDate={activeDayCard.date} atBottom={dropBarAtBottom} styles={styles} theme={theme ?? _styleTheme} /> : null}
             <ScrollView
               ref={scrollRef}
               style={themeStyle('tabs_overview_23', {  }, (theme ?? _styleTheme))}
@@ -3336,6 +3345,17 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
                 </View>
               ) : null}
 
+              {moveNotice ? (
+                <View style={themeStyle('activityMoveNotice', {}, theme ?? _styleTheme)}>
+                  <Text testID="day-move-notice" accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.helperText}>{moveNotice.text}</Text>
+                  {moveNotice.undo ? (
+                    <TouchableOpacity testID="day-move-undo" accessibilityRole="button" accessibilityLabel="Undo the move" style={styles.dayInfoButton}
+                      onPress={() => void moveActivity(moveNotice.undo!.id, moveNotice.undo!.date, true)}>
+                      <Text style={styles.dayInfoButtonText}>Undo</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
               {toursForDay.length || locationDetails.length ? (
                 <View style={styles.dayInfoCard} testID="day-details-locations-activities">
                   <View style={styles.sectionHeaderRow}>
@@ -3354,6 +3374,12 @@ const OverviewTabView: React.FC<OverviewTabProps> = ({
                     lodgingAnchor={dayLodgingAnchor}
                     readOnly={readOnly}
                     onChanged={onTourDataChanged ?? (() => undefined)}
+                    dayDrag={canMoveActivities ? {
+                      // The days appear in the half of the screen the finger did not start in.
+                      start: (id, y) => { setDropBarAtBottom(y !== undefined && y < viewportHeight / 2); dayDrop.start(id); },
+                      move: dayDrop.move,
+                      end: dayDrop.end,
+                    } : null}
                     styles={styles}
                     renderRow={(tour, controls) => {
                     const participants =

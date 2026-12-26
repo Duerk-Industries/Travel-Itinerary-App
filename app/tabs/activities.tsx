@@ -1,6 +1,9 @@
 import { visiblePlanningDetails } from '../utils/planningPrivacy';
 import { screenFetch as fetch } from '../cache/screenFetch';
 import { formatMoney } from '../../packages/domain/src/money';
+import DragHandle from '../components/DragHandle';
+import DropTarget from '../components/DropTarget';
+import { useDropDrag } from '../hooks/useDropDrag';
 import ActivitySummaryCard from '../components/ActivitySummaryCard';
 import IconText from '../components/IconText';
 import { useLayoutBreakpoints } from '../hooks/useLayoutBreakpoints';
@@ -11,7 +14,7 @@ import { singlePayerIds } from '../utils/payerSelection';
 import AddToCalendarButton from '../components/AddToCalendarButton';
 import { activityCalendarEvent } from '../utils/calendarEvents';
 import type { Activity, PlanningCoordinates } from '../../server/src/types';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
@@ -271,6 +274,29 @@ export const updateActivityStatus = async (params: {
   if (result && !result.ok) return { ok: false, error: result.error || 'Unable to update status' };
   return { ok: true };
 };
+
+/** Changes only an activity's day. An empty date makes it an optional activity again. */
+export const moveActivityToDay = async (params: {
+  backendUrl: string;
+  jsonHeaders: Record<string, string>;
+  activityId: string;
+  date: string;
+}): Promise<{ ok: boolean; error?: string }> => {
+  try {
+    const res = await fetch(`${params.backendUrl}/api/activities/${params.activityId}`, {
+      method: 'PATCH',
+      headers: { ...params.jsonHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: params.date || null }),
+    });
+    if (res.ok) return { ok: true };
+    const data = await res.json().catch(() => ({}));
+    return { ok: false, error: data.error || 'The activity could not be moved. Please try again.' };
+  } catch {
+    return { ok: false, error: 'No connection. The move could not be confirmed. Refresh before trying again.' };
+  }
+};
+
+export type ActivityMoveNotice = { text: string; undo?: { id: string; date: string } };
 
 export const removeActivityApi = async (
   backendUrl: string,
@@ -711,6 +737,43 @@ export const ActivityTab: React.FC<TourTabProps> = ({
       .catch((err) => Alert.alert(err.message));
   };
 
+  const [moveNotice, setMoveNotice] = useState<ActivityMoveNotice | null>(null);
+  const movingRef = useRef(false);
+  const tripIdRef = useRef(activeTripId);
+  tripIdRef.current = activeTripId;
+  useEffect(() => { setMoveNotice(null); }, [activeTripId]);
+  const moveTour = async (id: string, date: string, isUndo = false) => {
+    const tour = tours.find((item) => item.id === id);
+    if (readOnly || movingRef.current || !tour || tour.date === date) return;
+    const from = tour.date;
+    const setDate = (value: string) => setTours((prev) => prev.map((item) => (item.id === id ? { ...item, date: value } : item)));
+    setDate(date);
+    setMoveNotice(null);
+    if (mode !== 'wizard') {
+      movingRef.current = true;
+      const result = await moveActivityToDay({ backendUrl, jsonHeaders, activityId: id, date });
+      movingRef.current = false;
+      if (tripIdRef.current !== activeTripId) return;
+      if (!result.ok) {
+        setDate(from);
+        setMoveNotice({ text: result.error! });
+        return;
+      }
+      onDataChanged ? onDataChanged() : void fetchTours();
+    }
+    setMoveNotice({
+      text: `Moved ${tour.name || 'activity'} ${date ? `to ${formatDateLong(date)}` : 'back to optional'}.`,
+      undo: isUndo ? undefined : { id, date: from },
+    });
+  };
+  // Dropped on a row, an activity lands after it and joins its day.
+  const { drag: rowDrag } = useDropDrag((id, targetId) => {
+    const date = tours.find((item) => item.id === targetId)?.date;
+    if (date) void moveTour(id, date);
+  });
+  // Any other sort order says nothing about days, so rows can only be dragged in date order.
+  const canDragRows = !readOnly && !tableEditing && (activitySort.key === null || activitySort.key === 'date');
+
   const rateTour = async (id: string, stars: number) => {
     if (readOnly) return;
     try {
@@ -1133,6 +1196,17 @@ export const ActivityTab: React.FC<TourTabProps> = ({
         ) : null}
       </View>
       {gridMessage ? <Text style={styles.helperText}>{gridMessage}</Text> : null}
+      {moveNotice ? (
+        <View style={themeStyle('activityMoveNotice', {}, theme)}>
+          <Text testID="activity-move-notice" accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.helperText}>{moveNotice.text}</Text>
+          {moveNotice.undo ? (
+            <TouchableOpacity testID="activity-move-undo" accessibilityRole="button" accessibilityLabel="Undo the move" style={[styles.button, styles.smallButton]}
+              onPress={() => void moveTour(moveNotice.undo!.id, moveNotice.undo!.date, true)}>
+              <Text style={styles.buttonText}>Undo</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
       {tableEditing && !compactActivityCards ? (
         <>
           <HorizontalTableScroll style={styles.tableScroll} contentContainerStyle={styles.tableScrollContent}>
@@ -1203,9 +1277,14 @@ export const ActivityTab: React.FC<TourTabProps> = ({
             ))}
           </View>
           {sortedTours.map((t) => (
-            <TouchableOpacity key={t.id} style={styles.tableRow} testID={`activity-row-${t.id}`} onPress={() => { if (Platform.OS === 'web') setSelectedTourId(t.id); else if (!readOnly && featureTapToEditTables) openTourEditor(t); }} activeOpacity={0.8}>
-              <View style={[styles.cell, fixedColumnStyle(140)]}>
-                <Text style={styles.cellText}>{t.date ? formatDateLong(t.date) : 'Optional'}</Text>
+            <DropTarget key={t.id} drag={rowDrag} dropKey={t.id}>{(over) => (
+            <TouchableOpacity style={[styles.tableRow, over && t.date ? themeStyle('activityRowDropOver', {}, theme) : null]} testID={`activity-row-${t.id}`} onPress={() => { if (Platform.OS === 'web') setSelectedTourId(t.id); else if (!readOnly && featureTapToEditTables) openTourEditor(t); }} activeOpacity={0.8}>
+              <View style={[styles.cell, fixedColumnStyle(140), canDragRows ? themeStyle('activityDateCell', {}, theme) : null]}>
+                {canDragRows ? (
+                  <DragHandle testID={`activity-drag-${t.id}`} label={`Drag ${t.name || 'activity'} onto an activity on another day to move it to that day. You can also change its date by editing it.`}
+                    onStart={() => rowDrag.start(t.id)} onMove={rowDrag.move} onEnd={rowDrag.end} />
+                ) : null}
+                <Text style={[styles.cellText, canDragRows ? themeStyle('activityDateText', {}, theme) : null]}>{t.date ? formatDateLong(t.date) : 'Optional'}</Text>
               </View>
               <View style={[styles.cell, fixedColumnStyle(180)]}>
                 <Text style={styles.cellText}>{t.activityType || 'Tour'}</Text>
@@ -1246,6 +1325,7 @@ export const ActivityTab: React.FC<TourTabProps> = ({
                 <ItemRating status={t.status} averageRating={t.averageRating} ratingCount={t.ratingCount} userStars={t.userStars} readOnly={readOnly} onRate={(stars) => rateTour(t.id, stars)} name={t.name || 'this activity'} testID={`activity-table-rating-${t.id}`} theme={theme} />
               </View>
             </TouchableOpacity>
+            )}</DropTarget>
           ))}
         </View>
         </HorizontalTableScroll>

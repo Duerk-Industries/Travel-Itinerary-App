@@ -72,6 +72,28 @@ describe('PUT /api/activities/day-order', () => {
     expect((await listDay(date)).find(row => row.id === a).dayOrderPinned).toBe(false);
   });
 
+  it('moves an activity to another day on its own, keeping who shares its cost', async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const trips = (await request(app).get('/api/trips').set(auth).expect(200)).body as any[];
+    const groupId = trips.find((trip) => trip.id === tripId).groupId ?? trips.find((trip) => trip.id === tripId).group_id;
+    await request(app).post(`/api/groups/${groupId}/members`).set(auth).send({ guestName: 'Not Going' }).expect(201);
+    const members = (await request(app).get(`/api/groups/${groupId}/members`).set(auth).expect(200)).body as any[];
+    expect(members.length).toBeGreaterThan(1);
+    const going = String(members.find((member) => member.guestName !== 'Not Going' && member.guest_name !== 'Not Going').id);
+    const created = await request(app).post('/api/activities').set(auth)
+      .send({ tripId, date: DAY, name: 'Shared stop', startLocation: 'Pier', startTime: '15:00', duration: '1h', cost: '40', paidBy: [going], travelerIds: [going] }).expect(201);
+    const expense = async () => ((await request(app).get(`/api/expenses?tripId=${tripId}`).set(auth).expect(200)).body as any[])
+      .find((item) => (item.sourceId ?? item.source_id) === created.body.id);
+    expect((await expense()).forIds).toEqual([going]);
+
+    const moved = await request(app).patch(`/api/activities/${created.body.id}`).set(auth).send({ date: OTHER_DAY }).expect(200);
+    expect(moved.body).toMatchObject({ date: OTHER_DAY, name: 'Shared stop', startTime: '15:00', travelerIds: [going] });
+    const after = await expense();
+    expect(after.forIds).toEqual([going]);
+    expect(String(after.expenseDate ?? after.expense_date).slice(0, 10)).toBe(OTHER_DAY);
+    await request(app).delete(`/api/activities/${created.body.id}`).set(auth).expect(204);
+  });
+
   it('rejects a stale expected order with 409 and the current order, writing nothing', async () => {
     const x = await create('X-ray', '09:00', OTHER_DAY);
     const y = await create('Yankee', '10:00', OTHER_DAY);

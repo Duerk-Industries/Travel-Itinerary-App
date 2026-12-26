@@ -600,6 +600,10 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const offlineDownloadsRef = useRef<Record<string, Promise<OfflineTripSnapshot>>>({});
   const offlineSnapshotPrefetchRef = useRef<Record<string, number>>({});
   const refreshInFlightRef = useRef(false);
+  // What the running refresh is for, and whether another page or trip was opened while it ran.
+  const refreshingViewRef = useRef('');
+  const refreshAgainRef = useRef(false);
+  const latestRefreshRef = useRef<() => void>(() => undefined);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isAppIdle, setIsAppIdle] = useState(false);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -2456,8 +2460,18 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
 
   const refreshPageData = useCallback(async (tokenOverride?: string, pageOverride?: Page) => {
     const authToken = tokenOverride ?? userToken;
-    if (!authToken || offlineReadOnly || refreshInFlightRef.current || requirePasswordSetup || areScreenReadsPaused(backendUrl, authToken)) return;
+    if (!authToken || offlineReadOnly || requirePasswordSetup || areScreenReadsPaused(backendUrl, authToken)) return;
+    const refreshPage = pageOverride ?? activePage;
+    // Home and the trip list read nothing that belongs to one trip.
+    const view = ['home', 'trips'].includes(refreshPage) ? refreshPage : `${refreshPage}:${activeTripId}`;
+    if (refreshInFlightRef.current) {
+      // Opening a page while another one loads must not leave it empty until the next timed refresh.
+      refreshAgainRef.current = view !== refreshingViewRef.current;
+      return;
+    }
     refreshInFlightRef.current = true;
+    refreshAgainRef.current = false;
+    refreshingViewRef.current = view;
     setIsRefreshing(true);
     try {
       // Cached content can paint while the account/entitlement check runs. Reuse the
@@ -2587,9 +2601,15 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
       refreshInFlightRef.current = false;
       setIsRefreshing(false);
       setLastRefreshAt(Date.now());
+      if (refreshAgainRef.current) {
+        refreshAgainRef.current = false;
+        latestRefreshRef.current();
+      }
     }
   }, [
     userToken,
+    activeTripId,
+    backendUrl,
     loadAccountProfile,
     fetchFlights,
     fetchLodgings,
@@ -2611,6 +2631,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     featureAiItineraryGeneration,
     requirePasswordSetup
   ]);
+  latestRefreshRef.current = () => { void refreshPageData(); };
 
   useEffect(() => {
     if (!userToken) return;

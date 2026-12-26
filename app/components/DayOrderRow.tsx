@@ -13,16 +13,16 @@ export default function DayOrderRow(props: DayOrderRowProps) {
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => !latest.current.disabled,
     onMoveShouldSetPanResponder: () => !latest.current.disabled,
-    onPanResponderGrant: () => latest.current.onStart(latest.current.id),
-    onPanResponderMove: (_event, gesture) => setOffset(gesture.dy),
-    onPanResponderRelease: (_event, gesture) => { setOffset(0); latest.current.onEnd(gesture.dy); },
+    onPanResponderGrant: (event) => latest.current.onStart(latest.current.id, event?.nativeEvent?.pageY),
+    onPanResponderMove: (_event, gesture) => { setOffset(gesture.dy); latest.current.onMove?.({ x: gesture.moveX, y: gesture.moveY }); },
+    onPanResponderRelease: (_event, gesture) => { setOffset(0); latest.current.onEnd(gesture.dy, { x: gesture.moveX, y: gesture.moveY }); },
     onPanResponderTerminate: () => { setOffset(0); latest.current.onEnd(); },
     onPanResponderTerminationRequest: () => false,
   }), []);
   return <View testID={`day-order-row-${props.id}`} style={offset ? themeStyle('components_DayOrderRow_1', { offset: offset }, _styleTheme) : undefined}
     onLayout={event => props.onLayout(props.id, event.nativeEvent.layout.y, event.nativeEvent.layout.height)}>
     {!props.disabled && <View {...responder.panHandlers} testID={`day-order-drag-${props.id}`}
-      accessible accessibilityLabel={`Drag ${props.name} to reorder. Move up and down buttons are also available.`}
+      accessible accessibilityLabel={props.label}
       style={themeStyle('components_DayOrderRow_2', {  }, _styleTheme)}>
       <Text>⠿</Text>
     </View>}

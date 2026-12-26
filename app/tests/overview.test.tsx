@@ -360,6 +360,13 @@ describe('Overview UI (nested itinerary)', () => {
       expect(await findByTestId('day-details-back')).toBeTruthy();
     });
 
+    test('counts days from the trip’s own first day when its dates carry a time', async () => {
+      const trip = { ...underway.trip, startDate: `${isoOffset(-1)}T00:00:00.000Z`, endDate: `${isoOffset(1)}T00:00:00.000Z` };
+      const { findByTestId, queryByTestId } = await renderOverview(<OverviewTab {...underway} trip={trip} />);
+      expect((await findByTestId('overview-day-pill-2')).props['aria-selected']).toBe(true);
+      expect(queryByTestId('overview-day-pill-4')).toBeNull();
+    });
+
     test('opens today when dates arrive or change for the same trip', async () => {
       const screen = await renderOverview(<OverviewTab {...baseProps} trip={{ ...baseProps.trip, startDate: null, endDate: null }} />);
       expect(screen.queryByTestId('day-details-back')).toBeNull();

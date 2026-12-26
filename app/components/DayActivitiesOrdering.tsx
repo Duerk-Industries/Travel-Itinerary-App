@@ -7,6 +7,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import { orderDayActivities } from '../../packages/domain/src/dayOrder';
 import { MAX_OPTIMIZE_STOPS, moveStop, optimizeDayOrder, type LatLng, type OptimizeResult } from '../../packages/domain/src/dayRouteOptimizer';
 import DayOrderRow from './DayOrderRow';
+import type { DropPoint } from '../hooks/useDropDrag';
 
 export type OrderableActivity = {
   id: string;
@@ -32,6 +33,8 @@ type Props<T extends OrderableActivity> = {
   /** Called after any change is saved or a conflict is detected, so the parent can refetch. */
   onChanged: () => void;
   styles: Record<string, any>;
+  /** Set when an activity can also be dragged to another day. `end` returns true when it landed on one. */
+  dayDrag?: { start: (id: string, y?: number) => void; move: (point: DropPoint) => void; end: (point?: DropPoint) => boolean } | null;
   /** Renders one activity row. `controls` holds the Move up / Move down buttons (null when not available). */
   renderRow: (activity: T, controls: React.ReactNode) => React.ReactNode;
 };
@@ -53,7 +56,7 @@ const OPTIMIZE_REASON_COPY: Record<string, string> = {
  * every change goes through a server check that the day hasn't changed underneath this screen.
  */
 export default function DayActivitiesOrdering<T extends OrderableActivity>({
-  tripId, date, backendUrl, headers, activities, lodgingAnchor, readOnly, onChanged, styles, renderRow,
+  tripId, date, backendUrl, headers, activities, lodgingAnchor, readOnly, onChanged, styles, renderRow, dayDrag,
 }: Props<T>) {
   const _styleTheme = useStyleTheme();
   const [enabled, setEnabled] = useState(false);
@@ -150,7 +153,8 @@ export default function DayActivitiesOrdering<T extends OrderableActivity>({
       setNotice({ kind: 'info', text: `Moved ${nameById.get(source.id) ?? 'activity'}.` });
     }
   };
-  const endDrag = (offset?: number) => {
+  const endDrag = (offset?: number, point?: DropPoint) => {
+    if (dayDrag?.end(point)) { drag.current = null; return; }
     const source = drag.current;
     if (source && offset !== undefined && layouts.current.has(source.id)) {
       const start = layouts.current.get(source.id)!;
@@ -223,6 +227,11 @@ export default function DayActivitiesOrdering<T extends OrderableActivity>({
   };
 
   const canReorder = enabled && !readOnly && ordered.length > 1;
+  const dragLabel = (name: string) => [
+    `Drag ${name} ${[canReorder ? 'to reorder' : '', dayDrag ? 'onto another day to move it' : ''].filter(Boolean).join(', or ')}.`,
+    canReorder ? 'Move up and down buttons are also available.' : '',
+    dayDrag ? 'You can also change its date by editing it.' : '',
+  ].filter(Boolean).join(' ');
   const hasCoordinates = ordered.filter((a) => typeof a.lat === 'number' && typeof a.lng === 'number').length;
   const touch = themeStyle('components_DayActivitiesOrdering_1', {  }, _styleTheme);
 
@@ -323,7 +332,10 @@ export default function DayActivitiesOrdering<T extends OrderableActivity>({
       ) : null}
 
       {ordered.map((activity, index) => <DayOrderRow key={activity.id} id={activity.id} name={activity.name}
-        disabled={!canReorder || busy} onStart={id => { drag.current = { id, ids: orderedIds, pins: pinnedIds, scope }; }}
+        disabled={!(canReorder || (dayDrag && !readOnly)) || busy}
+        label={dragLabel(activity.name)}
+        onStart={(id, y) => { if (canReorder) drag.current = { id, ids: orderedIds, pins: pinnedIds, scope }; dayDrag?.start(id, y); }}
+        onMove={dayDrag?.move}
         onDrop={id => void drop(id)} onEnd={endDrag}
         onLayout={(id, y, height) => { layouts.current.set(id, themeStyle('components_DayActivitiesOrdering_9', { y: y, height: height }, _styleTheme)); }}>
         {

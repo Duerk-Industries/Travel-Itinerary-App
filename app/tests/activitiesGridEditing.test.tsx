@@ -14,6 +14,7 @@ jest.mock('react-native', () => {
   return {
     Platform: { OS: 'ios' },
     useWindowDimensions: jest.fn(() => ({ width: 1024, height: 768, scale: 1, fontScale: 1 })),
+    PanResponder: { create: (handlers: Record<string, unknown>) => ({ panHandlers: handlers }) },
     ScrollView: 'ScrollView',
     Text: 'Text',
     TextInput: 'TextInput',

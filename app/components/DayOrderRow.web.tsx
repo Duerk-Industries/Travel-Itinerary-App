@@ -9,9 +9,9 @@ export default function DayOrderRow(props: DayOrderRowProps) {
   return <div onDragOver={event => { if (!props.disabled) event.preventDefault(); }}
     onDrop={event => { event.preventDefault(); if (!props.disabled) props.onDrop(props.id); }}>
     {!props.disabled && <div draggable data-testid={`day-order-drag-${props.id}`}
-      aria-label={`Drag ${props.name} to reorder. Move up and down buttons are also available.`}
+      aria-label={props.label}
       style={themeStyle('components_DayOrderRow_web_1', {  }, _styleTheme)}
-      onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', props.id); props.onStart(props.id); }}
+      onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', props.id); props.onStart(props.id, event.clientY); }}
       onDragEnd={() => props.onEnd()}>
       <span aria-hidden="true">⠿</span>
     </div>}
