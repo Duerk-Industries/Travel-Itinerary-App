@@ -1970,6 +1970,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           const publicPreview = !editing && readingPublicPreview;
           const canReact = !editing;
           const canEngage = !editing && (dayEditor || !publicPreview);
+          const showDayEngagement = !editing && day.engagement && Boolean(day.headline || day.summary || day.items?.length);
           const editDay = dayEditor && !readOnly && !editing ? () => beginEditingDay(day) : null;
           const canAdd = dayEditor && !readOnly;
           const authorName = item => item.sourceType !== 'legacy_summary'
@@ -2314,23 +2315,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   <TouchableOpacity style={styles.button} onPress={() => setEditJournal(null)}><Text style={styles.buttonText}>Cancel fact edits</Text></TouchableOpacity>
                 </> : null}
                 {(item.tags || []).length ? <Text style={themeStyle('tabs_tripBlog_88', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Note tags: {(item.tags || []).map((tag) => `#${tag}`).join(' ')}</Text> : null}
-                {!editMode && item.engagement ? (
-                  <View style={themeStyle('tabs_tripBlog_89', {  }, (theme ?? _styleTheme))}>
-                    <BlogReactionBar
-                      testID={`blog-item-reactions-${item.id}`}
-                      targetKind="item"
-                      targetId={item.id}
-                      summary={engagement.getSummary('item', item.id)}
-                      canEngage={canReact}
-                      onToggle={engagement.toggle}
-                      onError={handleEngagementError}
-                      textColor={textColor}
-                      mutedColor={mutedColor}
-                      theme={theme}
-                      size="compact"
-                    />
-                  </View>
-                ) : null}
                 {!editMode && !publicPreview && capabilities.save_to_trip && item.placeName ? (
                   <SaveToTripButton testID={`blog-item-save-${item.id}`} backendUrl={backendUrl} headers={headers} placeName={item.placeName} source={{ itemId: item.id }} />
                 ) : null}
@@ -2492,12 +2476,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                           </View>
                         );
                       })}
-                      {looseMedia.length ? <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={looseMedia}
-                        mosaicFooter={!dayEditor && canReact && capabilities.trip_blog_reactions && day.engagement ? (
-                          <BlogReactionBar targetKind="day" targetId={day.id} testID={`blog-mosaic-reactions-${day.localDate}`}
-                              summary={engagement.getSummary('day', day.id)} canEngage={canReact}
-                              onToggle={engagement.toggle} onError={handleEngagementError} theme={theme} size="compact" />
-                        ) : null} /> : null}
+                      {looseMedia.length ? <DayMediaGallery {...galleryProps} borderColor={borderColor} backgroundColor={inputColor} items={looseMedia} /> : null}
                     </>
                   ) : null}
                   {processingMedia.map((item) => (
@@ -2608,17 +2587,24 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 mutedColor={mutedColor}
               />
             ) : null}
-            {dayEditor && !canEdit && day.engagement && (day.items || []).length > 0 ? <>
-              <BlogReactionBar targetKind="day" targetId={day.id} summary={engagement.getSummary('day', day.id)} canEngage={canReact}
-                onToggle={engagement.toggle} onError={handleEngagementError} textColor={textColor} mutedColor={mutedColor} theme={theme} />
-              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: openDayComments.has(day.localDate) }}
-                testID={`blog-day-comment-count-${day.localDate}`} style={themeStyle('blogDayTarget', {}, theme)} onPress={() => setOpenDayComments(previous => {
-                  const next = new Set(previous);
-                  if (next.has(day.localDate)) next.delete(day.localDate); else next.add(day.localDate);
-                  return next;
-                })}><Text style={styles.linkText}>{day.engagement.commentCount || 0} {day.engagement.commentCount === 1 ? 'comment' : 'comments'}</Text></TouchableOpacity>
-            </> : null}
-            {(dayEditor ? !canEdit && openDayComments.has(day.localDate) : !publicPreview) && day.engagement && (day.items || []).length > 0 ? (
+            {showDayEngagement && (capabilities.trip_blog_reactions !== false || dayEditor) ? (
+              <View style={themeStyle('tabs_tripBlog_66', {}, theme)}>
+                {capabilities.trip_blog_reactions !== false ? (
+                  <BlogReactionBar testID={`blog-day-reactions-${day.localDate}`} targetKind="day" targetId={day.id}
+                    summary={engagement.getSummary('day', day.id)} canEngage={canReact}
+                    onToggle={engagement.toggle} onError={handleEngagementError} textColor={textColor} mutedColor={mutedColor} theme={theme} />
+                ) : null}
+                {dayEditor ? (
+                  <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: openDayComments.has(day.localDate) }}
+                    testID={`blog-day-comment-count-${day.localDate}`} style={themeStyle('blogDayTarget', {}, theme)} onPress={() => setOpenDayComments(previous => {
+                      const next = new Set(previous);
+                      if (next.has(day.localDate)) next.delete(day.localDate); else next.add(day.localDate);
+                      return next;
+                    })}><Text style={styles.linkText}>{day.engagement.commentCount || 0} {day.engagement.commentCount === 1 ? 'comment' : 'comments'}</Text></TouchableOpacity>
+                ) : null}
+              </View>
+            ) : null}
+            {showDayEngagement && (dayEditor ? openDayComments.has(day.localDate) : !publicPreview) ? (
               <View style={themeStyle('tabs_tripBlog_109', { borderColor: borderColor }, (theme ?? _styleTheme))}>
                 <BlogCommentThread
                   testID={`blog-day-comments-${day.localDate}`}

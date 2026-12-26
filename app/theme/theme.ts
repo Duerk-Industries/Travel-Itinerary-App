@@ -7663,8 +7663,6 @@ const styleFactories = {
   // tabs/tripBlog.tsx
   tabs_tripBlog_88: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 12, marginTop: 6 }),
   // tabs/tripBlog.tsx
-  tabs_tripBlog_89: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 6 }),
-  // tabs/tripBlog.tsx
   tabs_tripBlog_90: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_91: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 12 }),

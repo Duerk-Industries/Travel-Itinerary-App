@@ -62,7 +62,7 @@ describe('PublicTripBlogPage — public engagement', () => {
     expect(screen.getByText(/2 comments/)).toBeTruthy();
   });
 
-  it('shows a set reaction on the mosaic and an asset reaction only in the photo viewer', async () => {
+  it('keeps the day reaction in the footer and the asset reaction in the photo viewer', async () => {
     const date = '2026-05-14';
     const photo = (id: string, caption: string | null) => ({ id, assetId: id, mediaKind: 'photo', kindKey: 'media.photo',
       primaryUrl: 'https://img.test/' + id, altText: 'Photo ' + id, caption });
@@ -73,7 +73,8 @@ describe('PublicTripBlogPage — public engagement', () => {
         posts: [{ ...zero, targetKind: 'asset', targetId: 'one' }] }],
     ]);
     const screen = render(<PublicTripBlogPage username="ada" tripSlug="iceland" />);
-    expect(await screen.findByLabelText('React with heart on the photo mosaic')).toBeTruthy();
+    expect(await screen.findByLabelText('React with heart')).toBeTruthy();
+    expect(screen.queryByLabelText('React with heart on the photo mosaic')).toBeNull();
     expect(screen.queryByLabelText('React with heart on photo or video')).toBeNull();
     fireEvent.press(screen.getByTestId('public-blog-photo-one'));
     expect(await screen.findByLabelText('React with heart on photo or video')).toBeTruthy();
@@ -129,17 +130,15 @@ describe('PublicTripBlogPage — public engagement', () => {
       crypto: { getRandomValues: (bytes: Uint8Array) => { bytes.fill(7); return bytes; } },
     };
     const mutation = (url: string) => url.includes('/engagement/day/2026-05-14/reaction');
-    const noteMutation = (url: string) => url.includes('/engagement/item/i1/reaction');
     const fetchMock = installFetch([
-      [noteMutation, { reactionCounts: { heart: 1 }, reactionTotal: 1, userReaction: 'heart' }],
       [(url, options) => mutation(url) && String(options?.body).includes('action=clear'), { reactionCounts: {}, reactionTotal: 0, commentCount: 0, userReaction: null }],
       [mutation, { reactionCounts: { heart: 1 }, reactionTotal: 1, commentCount: 0, userReaction: 'heart' }],
       [isDocument, DOC],
-      [isEngagementList, { reactionsEnabled: true, days: [{ localDate: '2026-05-14', reactionCounts: {}, reactionTotal: 0, commentCount: 0 }], posts: [{ targetKind: 'item', targetId: 'i1', reactionCounts: {}, reactionTotal: 0 }] }],
+      [isEngagementList, { reactionsEnabled: true, days: [{ localDate: '2026-05-14', reactionCounts: {}, reactionTotal: 0, commentCount: 0 }], posts: [{ targetKind: 'item', targetId: 'i1', reactionCounts: { heart: 1 }, reactionTotal: 1 }] }],
     ]);
     const screen = render(<PublicTripBlogPage username="ada" tripSlug="iceland" />);
     await waitFor(() => expect(screen.getByLabelText('React with heart')).toBeTruthy());
-    expect(screen.getByLabelText('React with heart on note')).toBeTruthy();
+    expect(screen.queryByLabelText('React with heart on note')).toBeNull();
     await act(async () => { fireEvent.press(screen.getByLabelText('React with heart')); });
     await waitFor(() => expect(screen.getByLabelText('Remove heart')).toBeTruthy());
     expect(screen.getByText('1')).toBeTruthy();
@@ -149,8 +148,5 @@ describe('PublicTripBlogPage — public engagement', () => {
     await waitFor(() => expect(screen.getByLabelText('React with heart')).toBeTruthy());
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/engagement/day/2026-05-14/reaction'), expect.objectContaining({ method: 'POST', body: expect.stringContaining('action=clear') }));
     expect(stored.has('wanderbunnies:public-reaction:ada:iceland:id')).toBe(false);
-    await act(async () => { fireEvent.press(screen.getByLabelText('React with heart on note')); });
-    await waitFor(() => expect(screen.getByLabelText('Remove heart on note')).toBeTruthy());
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/engagement/item/i1/reaction'), expect.objectContaining({ method: 'POST', body: expect.stringContaining('action=set') }));
   });
 });

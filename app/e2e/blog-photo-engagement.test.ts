@@ -66,9 +66,9 @@ test('travelers react to and comment on a photo, and blocking hides it both ways
     const mosaic = travelerPage.getByTestId(`day-photo-mosaic-${day}`);
     await expect(mosaic.getByRole('button', { name: 'First lookout photo' })).toBeVisible();
     await expect(mosaic.getByText('The path to the second lookout', { exact: true })).toHaveCount(0);
-    await travelerPage.getByTestId(`blog-mosaic-reactions-${day}-add`).click();
-    await travelerPage.getByTestId(`blog-mosaic-reactions-${day}-pick-heart`).click();
-    await expect(travelerPage.getByTestId(`blog-mosaic-reactions-${day}-chip-heart`)).toBeVisible();
+    await travelerPage.getByTestId(`blog-day-reactions-${day}-add`).click();
+    await travelerPage.getByTestId(`blog-day-reactions-${day}-pick-heart`).click();
+    await expect(travelerPage.getByTestId(`blog-day-reactions-${day}-chip-heart`)).toBeVisible();
     await openFirstPhoto(travelerPage);
     await expect(travelerPage.getByTestId('day-media-full-photo')).toBeVisible();
     await expect(travelerPage.getByTestId(`lightbox-reactions-${assetId}-chip-heart`)).toHaveCount(0);

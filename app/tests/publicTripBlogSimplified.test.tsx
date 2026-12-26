@@ -86,9 +86,10 @@ describe('PublicTripBlogPage with the simplified day', () => {
     expect(screen.queryByText(/🔒/)).toBeNull();
   });
 
-  it('shows reactions under an entry only once somebody has reacted to it', async () => {
+  it('keeps one day reaction bar even when a story entry already has reactions', async () => {
     const screen = await open({ items: [note, review] });
-    await waitFor(() => expect(screen.getAllByLabelText(/^React with heart/)).toHaveLength(2)); // the review's and the day's
+    await waitFor(() => expect(screen.getAllByLabelText(/^React with heart/)).toHaveLength(1));
+    expect(screen.getAllByText(/3 comments/)).toHaveLength(1);
   });
 
   it('keeps the earlier layout while the flag is off', async () => {

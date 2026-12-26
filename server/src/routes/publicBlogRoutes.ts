@@ -146,10 +146,11 @@ const publicReactionRequest = async (req: any, res: any, clear: boolean, targetK
       res.status(404).json({ error: 'Public blog not found' });
       return;
     }
+    // The public page also renders days that have only a headline or legacy summary.
     const visible = targetKind === 'day'
-      ? getCurrentDbProvider() === 'firebase'
+      ? day?.hasPublicText || (getCurrentDbProvider() === 'firebase'
         ? Boolean((await getPublicBlogFirebase(username, tripSlug))?.days.find((candidate: any) => candidate.localDate === dayDate && candidate.items?.length))
-        : Boolean((await queryBlog('SELECT id FROM blog_items WHERE blog_day_id = $1 AND audience = $2 AND deleted_at IS NULL LIMIT 1', [targetId, 'public'])).rows[0])
+        : Boolean((await queryBlog('SELECT id FROM blog_items WHERE blog_day_id = $1 AND audience = $2 AND deleted_at IS NULL LIMIT 1', [targetId, 'public'])).rows[0]))
       : (await publicPostTargets(resolved.tripId, username, tripSlug)).some((target) => target.targetKind === targetKind && target.targetId === targetId);
     if (!visible) {
       res.status(404).json({ error: 'Public blog not found' });
@@ -276,7 +277,7 @@ router.get('/:username/:tripSlug/engagement', async (req, res) => {
 const resolvePublicTripIdPostgres = async (
   username: string,
   tripSlug: string
-): Promise<{ tripId: string; days: Array<{ id: string; localDate: string }> } | null> => {
+): Promise<{ tripId: string; days: Array<{ id: string; localDate: string; hasPublicText: boolean }> } | null> => {
   const alias = await queryBlog<{ trip_id: string }>(
     `SELECT a.trip_id FROM blog_public_aliases a
      WHERE a.username_slug = $1 AND a.trip_slug = $2 AND (a.redirect_until IS NULL OR a.redirect_until > NOW()::timestamp)
@@ -285,11 +286,15 @@ const resolvePublicTripIdPostgres = async (
   );
   if (!alias.rows[0]) return null;
   const tripId = String(alias.rows[0].trip_id);
-  const days = await queryBlog<{ id: string; local_date: string }>(
-    'SELECT id, local_date FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC',
+  const days = await queryBlog<{ id: string; local_date: string; has_public_text: boolean }>(
+    `SELECT id, local_date,
+       (COALESCE(headline, '') <> '' OR (summary_converted_at IS NULL AND COALESCE(summary, '') <> '')) AS has_public_text
+     FROM blog_days WHERE trip_id = $1 ORDER BY local_date ASC`,
     [tripId]
   );
-  return { tripId, days: days.rows.map((d) => ({ id: String(d.id), localDate: new Date(d.local_date).toISOString().slice(0, 10) })) };
+  return { tripId, days: days.rows.map((d) => ({
+    id: String(d.id), localDate: new Date(d.local_date).toISOString().slice(0, 10), hasPublicText: d.has_public_text,
+  })) };
 };
 
 // Who is looking, for the public page to offer comments to signed-in followers and moderation to

@@ -31,7 +31,6 @@ type DayMediaGalleryProps = {
   onSetCover?: (item: any) => void;
   onOpenLightbox?: (item: any) => void;
   tileTestId?: (item: any) => string;
-  mosaicFooter?: React.ReactNode;
   canRemove?: boolean;
   removing?: boolean;
   onRemove?: (item: any) => void;
@@ -70,7 +69,6 @@ const DayMediaGallery = ({
   onSetCover = () => {},
   onOpenLightbox = () => {},
   tileTestId = item => `day-media-grid-tile-${item.id}`,
-  mosaicFooter,
   canRemove = false,
   removing = false,
   onRemove = () => {},
@@ -225,7 +223,7 @@ const DayMediaGallery = ({
 
   return (
     <View style={themeStyle('components_DayMediaGallery_23', {  }, (theme ?? _styleTheme))}>
-      {mosaic ? <View testID={`day-photo-mosaic-${mosaicId ?? dayDate ?? 'trip'}`}>{mosaic}{onlyCaption ? <Text testID={`day-media-caption-${onlyCaption.id}`} style={themeStyle('components_DayMediaGallery_25', { mutedColor }, theme)}>{onlyCaption.caption}</Text> : null}{mosaicFooter}</View> : null}
+      {mosaic ? <View testID={`day-photo-mosaic-${mosaicId ?? dayDate ?? 'trip'}`}>{mosaic}{onlyCaption ? <Text testID={`day-media-caption-${onlyCaption.id}`} style={themeStyle('components_DayMediaGallery_25', { mutedColor }, theme)}>{onlyCaption.caption}</Text> : null}</View> : null}
       {standalone.map(item => (
         <View key={item.id} style={themeStyle('components_DayMediaGallery_24', {  }, (theme ?? _styleTheme))}>
           {tile(item, MOSAIC_HEIGHT, false)}

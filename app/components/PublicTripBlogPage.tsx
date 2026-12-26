@@ -679,9 +679,9 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     }
   };
 
-  // `quiet`: the simplified day ends with its own reaction bar, so an entry shows one only once somebody has reacted to it.
+  // Photo and mosaic reactions are separate from the day thread.
   const renderPostReactions = (item: PublicBlogItem, quiet = false) => {
-    const kind = item.kindKey === 'core.text' || item.kindKey === 'core.gallery' ? 'item' : item.assetId ? 'asset' : null;
+    const kind = item.kindKey === 'core.gallery' ? 'item' : item.assetId ? 'asset' : null;
     const targetId = kind === 'item' ? item.id : item.assetId;
     if (!kind || !targetId || !engagementAvailable || !reactionsEnabled) return null;
     const key = `${kind}:${targetId}`;
@@ -691,7 +691,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
       <View style={themeStyle('components_PublicTripBlogPage_27', {  }, _styleTheme)}>
         <PublicReactionChoices data={summary} selectedReaction={selectedReactions[key] ?? null}
           onReact={(emoji) => reactToTarget(kind, targetId, key, emoji)} reacting={reactingTarget === key}
-          bodyFont={bodyDisplayFont} targetLabel={item.kindKey === 'core.gallery' ? `the mosaic${item.caption ? ` “${item.caption}”` : ''}` : kind === 'item' ? 'note' : 'photo or video'} />
+          bodyFont={bodyDisplayFont} targetLabel={item.kindKey === 'core.gallery' ? `the mosaic${item.caption ? ` “${item.caption}”` : ''}` : 'photo or video'} />
         {reactionError[key] ? <Text style={themeStyle('components_PublicTripBlogPage_28', {  }, _styleTheme)}>{reactionError[key]}</Text> : null}
       </View>
     );
@@ -762,11 +762,8 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
     const viewable = day.simplified ? viewablePhotos(day) : [];
     const dayCover = viewable.find(photo => photo.id === day.coverAssetId) ?? viewable[0] ?? null;
     const photos = loosePhotos(day).filter(photo => photo.id !== dayCover?.id);
-    // The quieter layout has one reaction bar, at the end of the day.
-    const mosaic = !day.simplified && photos.some(photo => !photo.caption?.trim());
     const voiceAndVideo = day.simplified ? day.items.filter(item => item.kindKey !== 'core.text' && item.kindKey !== 'core.gallery' && item.mediaKind !== 'photo') : [];
     const entries = day.simplified ? [...day.items.filter(item => item.kindKey === 'core.text'), ...day.items.filter(item => item.kindKey === 'core.gallery'), ...voiceAndVideo] : day.items;
-    const daySummary = engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 };
     return (
       <View key={day.localDate} testID={`public-blog-day-${day.localDate}`} style={themeStyle('components_PublicTripBlogPage_29', {  }, _styleTheme)}
         onLayout={(event) => { dayOffsets.current[day.localDate] = event.nativeEvent.layout.y + contentTop.current;
@@ -801,7 +798,6 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
                 <BlogRichTextView html={item.body || ''} />
                 {item.sourceType === 'ai_draft' ? <Text style={themeStyle('blogAiDraftLabel', {}, _styleTheme)}>Written with AI help</Text> : null}
                 <BlogJournalFacts facts={item.journalFacts} />
-                {renderPostReactions(item, day.simplified)}
                 {item.placeName && viewer?.canSavePlaces && sessionToken ? (
                   <SaveToTripButton testID={`public-blog-save-${item.id}`} backendUrl={backendUrl} headers={{ Authorization: `Bearer ${sessionToken}` }} placeName={item.placeName} source={{ itemId: item.id }} />
                 ) : null}
@@ -814,15 +810,7 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
         {photos.length ? (
           <DayMediaGallery items={photos} dayDate={day.localDate} compactControls={day.simplified} theme={_styleTheme}
             tileTestId={(photo) => `public-blog-photo-${photo.id}`}
-            onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })}
-            mosaicFooter={!day.simplified && engagementAvailable && reactionsEnabled ? (
-              <View>
-                <PublicReactionChoices data={daySummary} selectedReaction={selectedReactions[day.localDate] ?? null}
-                  targetLabel="the photo mosaic" bodyFont={bodyDisplayFont} reacting={reactingTarget === day.localDate}
-                  onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)} />
-                {reactionError[day.localDate] ? <Text accessibilityLiveRegion="polite" style={themeStyle('publicBlogMeta', {}, _styleTheme)}>{reactionError[day.localDate]}</Text> : null}
-              </View>
-            ) : null} />
+            onOpenLightbox={(photo) => setPhotoSelection({ dayDate: day.localDate, id: photo.id })} />
         ) : null}
         <DayEngagementFooter
           data={engagementAvailable ? (engagement[day.localDate] ?? { reactionCounts: {}, reactionTotal: 0, commentCount: 0 }) : undefined}
@@ -834,8 +822,8 @@ const PublicTripBlogPage: React.FC<Props> = ({ username, tripSlug, preview }) =>
           selectedReaction={selectedReactions[day.localDate] ?? null}
           onReact={(emoji) => reactToTarget('day', day.localDate, day.localDate, emoji)}
           reacting={reactingTarget === day.localDate}
-          reactionError={mosaic ? null : reactionError[day.localDate] ?? null}
-          reactionsEnabled={reactionsEnabled && !mosaic}
+          reactionError={reactionError[day.localDate] ?? null}
+          reactionsEnabled={reactionsEnabled}
           access={commentAccessFor(day.localDate)}
         />
       </View>

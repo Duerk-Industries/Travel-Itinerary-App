@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { app } from '../src/app';
-import { initDb, setFeatureFlag } from '../src/db';
+import { initDb, migrateBlogSummaries, setFeatureFlag } from '../src/db';
 import { followTripAs, insertPublicAlias, insertPublicEpoch, publishUploadedAsset, setStoredVisibility, softDeleteItemOfAsset, visitorReactionCount } from './providerRows';
 import { cleanupTestUsersByEmail, confirmWebUser, futureDateString, loginWebUser, registerWebUser } from './helpers';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
@@ -21,6 +21,9 @@ describe('public blog engagement endpoint', () => {
   let followerId = '';
   let tripId = '';
   const dayDate = futureDateString();
+  const headlineDate = futureDateString(91);
+  const summaryDate = futureDateString(92);
+  const privateDate = futureDateString(93);
   let publicItemId = '';
   let travelersOnlyItemId = '';
   let usernameSlug = '';
@@ -34,6 +37,7 @@ describe('public blog engagement endpoint', () => {
     await setFeatureFlag('trip_blog_comments', true, null);
     await setFeatureFlag('trip_blog_public_engagement', true, null);
     await setFeatureFlag('trip_blog_photo_uploads', true, null);
+    await setFeatureFlag('trip_blog_day_editor', false, null);
 
     await registerWebUser(owner);
     await confirmWebUser(owner.email);
@@ -50,7 +54,7 @@ describe('public blog engagement endpoint', () => {
     const trip = await request(app)
       .post('/api/trips/wizard')
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ name: 'Public Engagement Trip', startDate: dayDate, endDate: dayDate, participants: [] })
+      .send({ name: 'Public Engagement Trip', startDate: dayDate, endDate: privateDate, participants: [] })
       .expect(201);
     tripId = trip.body.trip?.id ?? trip.body.id;
     await request(app).get(`/api/trips/${tripId}/blog`).set('Authorization', `Bearer ${ownerToken}`).expect(200);
@@ -151,6 +155,32 @@ describe('public blog engagement endpoint', () => {
     await request(app).put(url).set('X-Public-Visitor-Id', randomUUID()).send({ emoji: 'invalid' }).expect(400);
     await request(app).put(`/public/blog/${usernameSlug}/${tripSlug}/engagement/day/2030-01-01/reaction`)
       .set('X-Public-Visitor-Id', randomUUID()).send({ emoji: 'heart' }).expect(404);
+  });
+
+  it('lets readers react to visible day text without exposing a travelers-only day', async () => {
+    const auth = { Authorization: `Bearer ${ownerToken}` };
+    await request(app).patch(`/api/trips/${tripId}/blog/days/${headlineDate}`)
+      .set(auth).send({ headline: 'A day with just a headline', updateVersion: 1 }).expect(200);
+    await request(app).patch(`/api/trips/${tripId}/blog/days/${summaryDate}`)
+      .set(auth).send({ summary: 'A day with just a summary', updateVersion: 1 }).expect(200);
+    await request(app).post(`/api/trips/${tripId}/blog/items`)
+      .set(auth).send({ kindKey: 'core.text', dayDate: privateDate, body: 'For travelers only', audience: 'travelers' }).expect(201);
+
+    const react = (date: string) => request(app)
+      .post(`/public/blog/${usernameSlug}/${tripSlug}/engagement/day/${date}/reaction`)
+      .type('form').send({ visitorId: randomUUID(), action: 'set', emoji: 'heart' });
+    for (const date of [headlineDate, summaryDate]) {
+      const response = await react(date).expect(200);
+      expect(response.body.reactionCounts.heart).toBe(1);
+    }
+    await react(privateDate).expect(404);
+
+    await migrateBlogSummaries(false);
+    const blog = await request(app).get(`/api/trips/${tripId}/blog?date=${summaryDate}`).set(auth).expect(200);
+    const story = blog.body.days[0].items.find((item: { kindKey: string }) => item.kindKey === 'core.text');
+    await request(app).put(`/api/trips/${tripId}/blog/items/${story.id}/audience`)
+      .set(auth).send({ audience: 'travelers' }).expect(200);
+    await react(summaryDate).expect(404);
   });
 
   it('accepts the browser-safe form request used by the public page', async () => {
