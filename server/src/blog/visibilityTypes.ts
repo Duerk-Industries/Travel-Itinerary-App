@@ -14,9 +14,18 @@ export type BlogVisibilityContext = {
   organizerTimezone: string | null;
   destination: { lat: number; lng: number } | null;
   earlyRelease: boolean;
+  pendingPublicNotice?: { epoch: number; userIds: string[] } | null;
   members: BlogVisibilityMember[];
 };
 export type BlogVisibilityReason = 'SHARING_DISABLED' | 'START_DATE_NOT_SET' | 'TRIP_NOT_STARTED' | 'ACCOUNT_AGE_UNKNOWN' | 'ACCOUNT_UNDER_16' | 'TRAVELER_OPT_OUT';
+export type BlogPublicationAction = 'preview' | 'make_public_now' | 'make_private' | 'allow_public' | 'view' | 'copy_link';
+export type BlogPublicationStatus = {
+  state: 'scheduled' | 'public' | 'own_opt_out' | 'traveler_opt_out' | 'age_blocked' | 'no_start_date';
+  isPublic: boolean;
+  date: string | null;
+  publicPath: string | null;
+  actions: BlogPublicationAction[];
+};
 export type BlogVisibilityResult = {
   isPublic: boolean;
   reasons: BlogVisibilityReason[];

@@ -4,6 +4,7 @@ import { app } from '../src/app';
 import * as db from '../src/db';
 import { runBlogVisibilityJob } from '../src/services/blogBackgroundWorker';
 import { ensureBlogPublicNotice } from '../src/services/blogVisibilityNoticeService';
+import { notify } from '../src/services/notificationService';
 import { addTripMember, setDateOfBirth } from './providerRows';
 import { registerAndLoginWebUser, seedTiersForTest } from './helpers';
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
@@ -46,15 +47,40 @@ describe('R5 blog visibility notices', () => {
       expect(sent).toHaveLength(1);
       expect(sent[0].title).toMatch(/goes public tomorrow/);
       expect(sent[0].body).toMatch(/preview it as the public will see it, or make it private/);
+      expect(sent[0].blogActions).toEqual(['preview', 'make_private']);
+      const preview = await request(app).get(`/api/notifications/${sent[0].id}/open?action=preview`).set(auth(user)).expect(200);
+      expect(preview.body).toEqual({ tripId, page: 'blog', blogPreview: true });
     }
 
     await runBlogVisibilityJob(MIDNIGHT);
     await runBlogVisibilityJob(new Date(MIDNIGHT.getTime() + 3_600_000));
     for (const user of [owner, other]) {
-      const titles = (await notices(user)).map(n => n.title);
-      expect(titles).toHaveLength(2);
-      expect(titles.some(t => /is now public/.test(t))).toBe(true);
+      const sent = await notices(user);
+      expect(sent).toHaveLength(2);
+      expect(sent.find(n => /is now public/.test(n.title))).toMatchObject({
+        blogActions: ['view', 'make_private'], body: expect.stringMatching(/Anyone can read it at /),
+      });
     }
+  });
+  it('honors an older tomorrow notice keyed to a previous start date', async () => {
+    await notify({ userIds: [owner.userId], category: 'blog_visibility', tripId, title: 'Earlier notice', body: 'Earlier date',
+      payload: { event: 'public_tomorrow', startDate: '2027-05-01' }, dedupeKey: `blog_public_tomorrow:${tripId}:2027-05-01`, requireDurable: true });
+    await runBlogVisibilityJob(DAY_BEFORE);
+    expect((await notices(owner)).map(notice => notice.title)).toEqual(['Earlier notice']);
+    expect(await notices(other)).toHaveLength(1);
+  });
+
+  it('sends the public notice immediately when a traveler releases the blog early', async () => {
+    await request(app).post(`/api/trips/${tripId}/blog/publication/request`).set(auth(owner)).expect(201);
+    for (const traveler of [owner, other]) {
+      const [notice] = await notices(traveler);
+      expect(notice.title).toMatch(/is now public/);
+      const link = await request(app).get(`/api/notifications/${notice.id}/open?action=view`).set(auth(traveler)).expect(200);
+      expect(link.body).toMatchObject({ page: 'public_blog', publicPath: expect.stringMatching(/^\/.+\/.+/) });
+    }
+    await request(app).patch(`/api/trips/${tripId}/blog/publication/privacy`).set(auth(owner)).send({ optOut: true }).expect(200);
+    const [notice] = await notices(other);
+    await request(app).get(`/api/notifications/${notice.id}/open?action=view`).set(auth(other)).expect(404);
   });
 
   it('sends nothing earlier than the day before', async () => {

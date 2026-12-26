@@ -38,13 +38,22 @@ for (const width of [390, 1280]) {
     expect((await page.request.patch(`${API_BASE}/api/account/blog-defaults`, { headers, data: { publicByDefault: false } })).ok()).toBeTruthy();
     await loginAsUser(page, user);
     await openTab(page, 'blog');
-    await page.getByTestId('blog-tools-toggle').click();
-    await expect(page.getByTestId('blog-publication-check-start')).toContainText('Goes public on');
-    await expect(page.getByTestId('blog-make-public-now')).toBeDisabled();
-    await page.getByTestId('blog-trip-opt-in').click();
-    await expect(page.getByTestId('blog-make-public-now')).toBeEnabled();
-    await page.getByTestId('blog-make-public-now').click();
-    await expect(page.getByText('Public viewing is on', { exact: true })).toBeVisible();
+    const status = page.getByTestId('blog-publication-line');
+    const publishingAction = async (action: string) => {
+      if (width === 390) await page.getByTestId('blog-publication-more').click();
+      await page.getByTestId(`blog-publication-${action}`).click();
+    };
+    await expect(status).toContainText('Private: you turned off public viewing');
+    await page.getByTestId('blog-publication-preview').click();
+    await expect(page.getByTestId('blog-public-preview-banner')).toBeVisible();
+    const preview = page.getByTestId('blog-public-preview-body');
+    await expect(preview.getByText('A public story for the R1 browser check.', { exact: true })).toBeVisible();
+    await expect(preview.getByText('A private middle day.', { exact: true })).toHaveCount(0);
+    await page.getByTestId('blog-public-preview-close').click();
+    await publishingAction('allow_public');
+    await expect(status).toContainText('Goes public');
+    await publishingAction('make_public_now');
+    await expect(status.getByText('Public', { exact: true })).toBeVisible();
     const blog = await (await page.request.get(`${API_BASE}/api/trips/${tripId}/blog`, { headers })).json();
     expect(blog.publicPath).toBeTruthy();
     const publicUrl = `${API_BASE}/public/blog${blog.publicPath}`;
@@ -78,13 +87,13 @@ for (const width of [390, 1280]) {
       await expect(anonymous.locator(`[id="public-blog-day-heading-${laterDay}"]`)).toBeFocused();
       await anonymous.getByTestId(`public-blog-day-link-${day}`).click();
       await expect(anonymous.locator(`[id="public-blog-day-heading-${day}"]`)).toBeFocused();
-      await page.getByTestId('blog-make-private').click();
-      await expect(page.getByTestId('blog-allow-public')).toBeVisible({timeout:15000});
+      await publishingAction('make_private');
+      await expect(status).toContainText('Private: you turned off public viewing', { timeout: 15000 });
       expect((await page.request.get(publicUrl)).status()).toBe(404);
       await anonymous.reload({ waitUntil: 'domcontentloaded' });
       await expect(anonymous.getByText("This trip's story hasn't been shared publicly yet.", { exact: true })).toBeVisible();
-      await page.getByTestId('blog-allow-public').click();
-      await expect(page.getByText('Public viewing is on', { exact: true })).toBeVisible();
+      await publishingAction('allow_public');
+      await expect(status.getByText('Public', { exact: true })).toBeVisible();
       const profile = await (await page.request.get(`${API_BASE}/api/account/blog-defaults`, { headers })).json();
       expect(profile.publicByDefault).toBe(false);
     } finally { await anonymous.close(); }

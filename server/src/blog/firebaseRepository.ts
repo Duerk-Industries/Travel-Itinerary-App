@@ -656,8 +656,8 @@ export const getContributorsForDays = async (dayIds: string[]): Promise<Record<s
   return final;
 };
 
-export const getPublicPath = async (tripId: string): Promise<string | null> => {
-  return getCanonicalPublicPathFirebase(tripId);
+export const getPublicPath = async (tripId: string, now?: Date): Promise<string | null> => {
+  return getCanonicalPublicPathFirebase(tripId, now);
 };
 
 export const isBlogPublic = async (tripId: string): Promise<boolean> => (await evaluateBlogVisibility(tripId)).isPublic;

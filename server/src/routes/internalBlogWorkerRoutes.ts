@@ -4,7 +4,7 @@ import bodyParser from 'body-parser';
 import { getEnvValue } from '../env';
 import { processMediaUpload } from '../services/blogMediaProcessingService';
 import { logError, logInfo } from '../logger';
-import { runBlogVisibilityJob } from '../services/blogBackgroundWorker';
+import { runBlogVisibilityJob, runDueBlogVisibilityChecks } from '../services/blogBackgroundWorker';
 import { runStoryExpiryJob } from '../services/storyService';
 import { secretsEqual } from '../utils/secretCompare';
 import { continueLater, processAiDraftRun, processAiDraftRuns } from '../services/blogAiDraftWorker';
@@ -27,6 +27,12 @@ const authenticateWorker = (req: any, res: any, next: any) => {
   }
   next();
 };
+
+// A minute scheduler calls this for local midnight checks when Cloud Run suspends idle timers.
+router.post('/blog-visibility-clock', authenticateWorker, async (_req, res) => {
+  try { res.setHeader('Cache-Control', 'no-store'); res.json({ published: await runDueBlogVisibilityChecks() }); }
+  catch { res.status(503).json({ error: 'Blog visibility worker unavailable' }); }
+});
 
 // An external hourly scheduler can invoke this when Cloud Run suspends idle timers. It also removes
 // expired Stories, so no second schedule is needed; /story-expiry does only that.

@@ -10829,7 +10829,7 @@ export const setAnalyticsSubjectTimezone = async (subjectId: string, timezone: s
   if (!snap.empty) await snap.docs[0].ref.update({ lastDeviceTimezone: timezone });
 };
 
-export { loadBlogVisibilityContext, writeBlogPrivacyChoice, persistBlogVisibility, writeBlogEarlyRelease, listTripsForBlogVisibility } from './blog/visibilityFirebase';
+export { loadBlogVisibilityContext, writeBlogPrivacyChoice, persistBlogVisibility, writeBlogEarlyRelease, listTripsForBlogVisibility, clearBlogPublicNotice } from './blog/visibilityFirebase';
 
 export const getTripTimezone = async (tripId: string): Promise<string | null> => {
   const doc = await getDb().collection('trips').doc(tripId).get();

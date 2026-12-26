@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { authenticate } from '../auth';
 import { ensureUserInTrip, loadBlogVisibilityContext } from '../db';
 import { isFeatureEnabled } from '../services/entitlementService';
-import { blogMediaRepository } from '../blog/repository';
+import { blogMediaRepository, blogRepository } from '../blog/repository';
+import type { BlogPublicationStatus, BlogVisibilityResult } from '../blog/visibilityTypes';
 import { BlogVisibilityError, changeBlogPrivacy, evaluateBlogVisibility, releaseBlogEarly, synchronizeBlogVisibility } from '../services/blogVisibilityService';
 import { ensureBlogPublicNotice } from '../services/blogVisibilityNoticeService';
 import { loadPublicBlogDocument } from './publicBlogRoutes';
@@ -10,6 +11,9 @@ import { ApiLimitExceededError, reserveApiUsageOrThrow } from '../apis/usageLimi
 import { logError } from '../logger';
 
 const router = Router();
+const visibilityResponse = ({ optedOutTravelers, ...result }: BlogVisibilityResult) => ({
+  ...result, optedOut: optedOutTravelers.length > 0,
+});
 const errorResponse = (res: import('express').Response, error: unknown) => {
   if (error instanceof BlogVisibilityError) {
     res.status(error.status).json({ error: error.message, code: error.code });
@@ -45,7 +49,8 @@ router.use('/:tripId/blog/publication', authenticate, async (req: any, res, next
 router.get('/:tripId/blog/publication/readiness', async (req: any, res) => {
   try {
     const tripId = String(req.params.tripId), userId = String(req.user.userId);
-    const [result, context] = await Promise.all([evaluateBlogVisibility(tripId), loadBlogVisibilityContext(tripId)]);
+    const context = await loadBlogVisibilityContext(tripId);
+    const result = await evaluateBlogVisibility(tripId, new Date(), context ?? undefined);
     const self = context?.members.find(m => m.userId === userId);
     let issues: Array<{ assetId: string; dayDate: string }> = [];
     if (await isFeatureEnabled('trip_blog_alt_text')) {
@@ -56,7 +61,7 @@ router.get('/:tripId/blog/publication/readiness', async (req: any, res) => {
         issues = await blogMediaRepository().listPublicationAccessibilityIssues(userId, tripId);
       } catch { /* optional reminder; never a publication gate */ }
     }
-    res.json({ ...result, state: result.isPublic ? 'public' : 'private', optedOut: result.optedOutTravelers.length > 0,
+    res.json({ ...visibilityResponse(result), state: result.isPublic ? 'public' : 'private',
       selfOptedOut: self?.optOut === true, selfPrivateDefault: self?.publicByDefault === false, selfOptedIn: self?.optIn === true,
       selfMissingBirthDate: !self?.dateOfBirth, goLiveDate: result.startDate,
       privateDefaultCount: context?.members.filter(m => !m.publicByDefault && !m.optIn).length ?? 0,
@@ -66,8 +71,27 @@ router.get('/:tripId/blog/publication/readiness', async (req: any, res) => {
 });
 
 router.get('/:tripId/blog/publication/status', async (req: any, res) => {
-  try { const result = await evaluateBlogVisibility(req.params.tripId); res.json({ ...result, epoch: null, state: result.isPublic ? 'public' : 'private', userDecision: null, pendingCount: 0 }); }
-  catch (error) { errorResponse(res, error); }
+  try {
+    const tripId = String(req.params.tripId);
+    const result = await evaluateBlogVisibility(tripId);
+    const ownOptOut = result.optedOutTravelers.some(({ userId }) => userId === String(req.user.userId));
+    let publicPath = result.isPublic ? await blogRepository().getPublicPath(tripId) : null;
+    if (result.isPublic && !publicPath) {
+      await synchronizeBlogVisibility(tripId);
+      publicPath = await blogRepository().getPublicPath(tripId);
+    }
+    const state: BlogPublicationStatus['state'] = result.isPublic ? 'public'
+      : result.underAge || result.missingBirthDate ? 'age_blocked'
+      : ownOptOut ? 'own_opt_out'
+      : result.optedOutTravelers.length ? 'traveler_opt_out'
+      : result.startDate ? 'scheduled' : 'no_start_date';
+    const actions: BlogPublicationStatus['actions'] = result.isPublic && publicPath ? ['view', 'copy_link'] : ['preview'];
+    if (state === 'public') actions.push('make_private');
+    if (state === 'scheduled' || state === 'no_start_date') actions.push('make_public_now', 'make_private');
+    if (ownOptOut) actions.push('allow_public');
+    const status: BlogPublicationStatus = { state, isPublic: result.isPublic, date: result.goesPublicOn, publicPath, actions };
+    res.json(status);
+  } catch (error) { errorResponse(res, error); }
 });
 
 // Opening the blog calls this. A traveler who joined after the blog went public gets the "now public" notice once.
@@ -82,13 +106,13 @@ router.patch('/:tripId/blog/publication/privacy', async (req: any, res) => {
     if (Object.keys(body).some(k => !['optOut', 'optIn'].includes(k)) || !Object.keys(body).length || Object.values(body).some(v => typeof v !== 'boolean')) {
       return void res.status(400).json({ error: 'Send optOut and/or optIn booleans for your own account only.' });
     }
-    res.json(await changeBlogPrivacy(req.params.tripId, String(req.user.userId), body));
+    res.json(visibilityResponse(await changeBlogPrivacy(req.params.tripId, String(req.user.userId), body)));
   } catch (error) { errorResponse(res, error); }
 });
 
 // The former request endpoint now performs early release without creating a consent request.
 router.post('/:tripId/blog/publication/request', async (req: any, res) => {
-  try { const result = await releaseBlogEarly(req.params.tripId, String(req.user.userId)); res.status(201).json({ ...result, state: 'public', pendingCount: 0 }); }
+  try { const result = await releaseBlogEarly(req.params.tripId, String(req.user.userId)); res.status(201).json({ ...visibilityResponse(result), state: result.isPublic ? 'public' : 'private', pendingCount: 0 }); }
   catch (error) { errorResponse(res, error); }
 });
 router.post('/:tripId/blog/publication/:epoch/consent', (_req, res) => { res.status(410).json({ error: 'Publication consent requests have been retired. Use your trip privacy settings.' }); });

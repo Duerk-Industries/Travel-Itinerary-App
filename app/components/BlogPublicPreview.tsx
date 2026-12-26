@@ -33,7 +33,7 @@ const BlogPublicPreview: React.FC<Props> = ({ visible, tripId, headers, onClose,
       </TouchableOpacity>
     </View>
     {/* The page scrolls itself; this only gives it the rest of the screen below the banner. */}
-    <View style={themeStyle('publicBlogPreviewBody', {}, theme)}>
+    <View testID="blog-public-preview-body" style={themeStyle('publicBlogPreviewBody', {}, theme)}>
       {visible ? <PublicPage preview={{ tripId, headers }} /> : null}
     </View>
   </Modal>

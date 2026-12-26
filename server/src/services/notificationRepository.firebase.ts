@@ -197,6 +197,12 @@ export const updateOutboxState = async (id: string, state: string, options: any 
   });
 };
 
+export const getBlogTomorrowRecipients = async (tripId: string): Promise<string[]> => {
+  const snapshot = await getDb().collection('notifications').where('tripId', '==', tripId)
+    .where('category', '==', 'blog_visibility').select('userId', 'payload.event').get();
+  return snapshot.docs.map(doc => doc.data()).filter(row => row.payload?.event === 'public_tomorrow').map(row => row.userId);
+};
+
 export const pruneNotifications = async (retentionDays: number, maxPerRow: number): Promise<void> => {
   // Pruning logic for Firestore can be implemented here.
 };

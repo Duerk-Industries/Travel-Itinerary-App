@@ -22,14 +22,13 @@ describe('TripRecapCards', () => {
     mostCommentedDay: { dayDate: '2027-07-07', commentCount: 41 },
   };
 
-  it('renders the date range, stats and spend without persisting spend into the payload', () => {
-    const view = render(<TripRecapCards recap={baseRecap} topPhotoUrl="https://cdn.test/photo.jpg" spendTotal={1234.5} currency="USD" />);
+  it('renders the date range and stats without showing trip spend', () => {
+    const view = render(<TripRecapCards recap={baseRecap} topPhotoUrl="https://cdn.test/photo.jpg" />);
     expect(view.getByText('12 days · 4 places · 612 km · 384 photos · 6 videos')).toBeTruthy();
     expect(view.getByText(/Jul 1.*Jul 12/)).toBeTruthy(); // formatted date range
     expect(view.getByLabelText('The group overlooking Florence')).toBeTruthy();
     expect(view.getByText('Traveler spotlight: Maya')).toBeTruthy();
-    expect(view.getByTestId('trip-recap-spend')).toBeTruthy();
-    expect(baseRecap).not.toHaveProperty('spendTotal');
+    expect(view.queryByText(/trip spend/i)).toBeNull();
   });
 
   it('uses fallbackPhotoUrl for the hero when no photo has reactions, without the "most-loved" label', () => {

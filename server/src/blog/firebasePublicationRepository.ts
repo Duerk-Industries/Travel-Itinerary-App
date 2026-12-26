@@ -11,9 +11,9 @@ const asIso = (value: unknown): string | null => {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 };
 
-export const getCanonicalPublicPathFirebase = async (tripId: string): Promise<string | null> => {
+export const getCanonicalPublicPathFirebase = async (tripId: string, now = new Date()): Promise<string | null> => {
   const blog = await getDb().collection('trip_blogs').doc(tripId).get();
-  if (!blog.exists || !(await evaluateBlogVisibility(tripId)).isPublic) return null;
+  if (!blog.exists || !(await evaluateBlogVisibility(tripId, now)).isPublic) return null;
   const aliases = await getDb().collection('blog_public_aliases').where('tripId', '==', tripId).get();
   const alias = aliases.docs.filter((doc) => (doc.data() as any).canonical === true).sort((a, b) => String((b.data() as any).createdAt ?? '').localeCompare(String((a.data() as any).createdAt ?? '')))[0];
   return alias ? `/${(alias.data() as any).usernameSlug}/${(alias.data() as any).tripSlug}` : null;

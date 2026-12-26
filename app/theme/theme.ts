@@ -4649,6 +4649,9 @@ const styleFactories = {
   blogMosaicCaption: (_theme: AppTheme): any => ({ color: _theme.colors.text, fontSize: 15, lineHeight: 21, marginVertical: 6 }),
   // Every button in the trip blog header, so they share one size and look.
   blogHeaderButton: (_theme: AppTheme, { dimmed }: ThemeStyleValues): any => ({ ...ctaGradientStyle(_theme), minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center', opacity: dimmed ? 0.6 : 1 }),
+  blogPublicationLine: (theme: AppTheme): any => ({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: theme.colors.border }),
+  blogPublicationText: (theme: AppTheme): any => ({ color: theme.colors.text, flexShrink: 1, minWidth: 0, fontWeight: '600' }),
+  blogPublicationActions: (): any => ({ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }),
   blogHeaderButtonText: (_theme: AppTheme): any => ({ color: _theme.colors.onCta, fontSize: 14, fontWeight: '700' }),
   // AI Draft on the trip blog. A dashed edge marks a draft apart from posted entries.
   blogAiDraftCard: (_theme: AppTheme): any => ({ borderWidth: 1, borderStyle: 'dashed', borderColor: _theme.colors.border, borderRadius: 8, padding: 12, gap: 8, marginVertical: 8 }),
@@ -5243,8 +5246,6 @@ const styleFactories = {
   components_TripRecapCards_28: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, marginTop: 4 }),
   // components/TripRecapCards.tsx
   components_TripRecapCards_29: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, marginTop: 4 }),
-  // components/TripRecapCards.tsx
-  components_TripRecapCards_30: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, marginTop: 10, fontWeight: '700' }),
   // components/TripRecapCards.tsx
   components_TripRecapCards_31: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 12 }),
   // components/TripRecapCards.tsx
@@ -7708,16 +7709,6 @@ const styleFactories = {
   // tabs/tripBlog.tsx
   tabs_tripBlog_131: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 12, marginTop: 6 }),
   // tabs/tripBlog.tsx
-  tabs_tripBlog_132: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ marginTop: 12 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_133: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ alignSelf: 'flex-start', paddingVertical: 6 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_134: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontWeight: '700', fontSize: 13 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_135: (_theme: AppTheme, { surfaceColor }: ThemeStyleValues): any => ({ backgroundColor: surfaceColor, borderRadius: 16, padding: 18, marginTop: 6, gap: 14 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_136: (_theme: AppTheme, { borderColor, inputColor }: ThemeStyleValues): any => ({ padding: 10, borderWidth: 1, borderColor, borderRadius: 8, backgroundColor: inputColor }),
-  // tabs/tripBlog.tsx
   tabs_tripBlog_137: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_138: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontWeight: '700' }),
@@ -7743,8 +7734,6 @@ const styleFactories = {
   tabs_tripBlog_148: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, marginTop: 8 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_149: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.dangerText, marginTop: 8, fontSize: 12 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_150: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, marginTop: 6, fontSize: 12 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_151: (_theme: AppTheme, { borderColor, inputColor }: ThemeStyleValues): any => ({ padding: 10, borderWidth: 1, borderColor, borderRadius: 8, backgroundColor: inputColor }),
   // tabs/tripBlog.tsx
@@ -7787,12 +7776,6 @@ const styleFactories = {
   tabs_tripBlog_170: (_theme: AppTheme, { mapPreview }: ThemeStyleValues): any => ({ alignSelf: 'flex-start', paddingVertical: 5, paddingHorizontal: 10, opacity: mapPreview.length === 0 ? 0.5 : 1 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_171: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, marginTop: 8, fontSize: 12 }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_172: (_theme: AppTheme, { borderColor, inputColor }: ThemeStyleValues): any => ({ borderWidth: 1, borderColor, borderRadius: 8, padding: 10, backgroundColor: inputColor }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_173: (_theme: AppTheme, { textColor }: ThemeStyleValues): any => ({ color: textColor, fontWeight: '700' }),
-  // tabs/tripBlog.tsx
-  tabs_tripBlog_174: (_theme: AppTheme, { mutedColor }: ThemeStyleValues): any => ({ color: mutedColor, fontSize: 11, marginTop: 2 }),
   // tabs/tripBlog.tsx
   tabs_tripBlog_175: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ flex: 1, justifyContent: 'flex-end', backgroundColor: _theme.colors.scrim }),
   // tabs/tripBlog.tsx

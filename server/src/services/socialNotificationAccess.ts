@@ -1,4 +1,4 @@
-import { ensureUserCanReadTrip } from '../db';
+import { ensureUserCanReadTrip, ensureUserInTrip } from '../db';
 import { resolveBlogPhotoNotification } from './blogPhotoNotificationService';
 import { getBlockedUserIds } from './userBlockService';
 import { isFeatureEnabled } from './entitlementService';
@@ -16,6 +16,16 @@ export async function canReadNotification(row: Record<string, any>, userId: stri
   const trip = row.tripId ?? row.trip_id;
   const actor = row.actorUserId ?? row.actor_user_id;
   if (trip && !(await ensureUserCanReadTrip(trip, userId))) return false;
+  if (row.category === 'blog_visibility') {
+    if (!trip || !(await ensureUserInTrip(trip, userId))) return false;
+    if (!fresh) return true;
+    const { evaluateBlogVisibility } = await import('./blogVisibilityService');
+    const status = await evaluateBlogVisibility(trip);
+    if (row.payload?.event === 'now_public') return status.isPublic;
+    const tomorrow = new Date(Date.parse(`${status.localDate}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    return status.startDate === tomorrow && status.startDate === row.payload?.startDate
+      && status.reasons.length === 1 && status.reasons[0] === 'TRIP_NOT_STARTED';
+  }
   if (actor || row.category === 'feed_digest' || (fresh && ['blog_photos_added','blog_comment','blog_comment_reply','blog_mention'].includes(row.category))) {
     const blocks = await getBlockedUserIds(userId, fresh);
     if (actor && blocks.has(actor)) return false;

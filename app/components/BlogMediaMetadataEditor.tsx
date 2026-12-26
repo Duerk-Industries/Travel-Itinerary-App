@@ -134,6 +134,11 @@ const BlogMediaMetadataEditor: React.FC<Props> = ({
         lineHeight={20}
         style={themeStyle('components_BlogMediaMetadataEditor_3', { textColor: textColor, borderColor: borderColor }, (theme ?? _styleTheme))}
       />
+      {item?.mediaKind !== 'video' && !caption.trim() && !item?.altText?.trim() && !item?.isDecorative ? (
+        <Text style={themeStyle('components_BlogMediaMetadataEditor_13', { mutedColor }, theme)}>
+          Optional: A descriptive caption helps people understand the photo.
+        </Text>
+      ) : null}
       <TextInput
         testID="blog-media-tags-input"
         accessibilityLabel="Tags (optional)"

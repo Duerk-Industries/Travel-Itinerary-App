@@ -1,5 +1,5 @@
-import { listTripsForBlogVisibility } from '../db';
-import { synchronizeBlogVisibility } from './blogVisibilityService';
+import { listTripsForBlogVisibility, loadBlogVisibilityContext } from '../db';
+import { blogLocalDay, evaluateBlogVisibility, synchronizeBlogVisibility } from './blogVisibilityService';
 import { runStoryExpiryJob } from './storyService';
 import { sendBlogVisibilityNotices } from './blogVisibilityNoticeService';
 import { queryBlog, withBlogTransaction } from '../db.postgres';
@@ -37,23 +37,67 @@ const isEndOfDayWindow = (): boolean => {
   return hour >= 20 || hour < 2;
 };
 
-// R1: scan all trips, including ended and not-yet-opened blogs. Public reads evaluate
-// independently; this worker persists transitions for notifications and compatibility projections.
-export const runBlogVisibilityJob = async (now = new Date()): Promise<number> => {
+const blogClock = new Map<string, { timezone: string; localDate: string }>();
+let lastVisibilityScan: number | null = null;
+
+const checkBlogVisibility = async (tripIds: string[], now: Date): Promise<number> => {
   let published = 0;
-  const tripIds = await listTripsForBlogVisibility();
   for (const tripId of tripIds) {
     try {
-      const becamePublic = await synchronizeBlogVisibility(tripId, now);
+      const context = await loadBlogVisibilityContext(tripId);
+      if (!context) { blogClock.delete(tripId); continue; }
+      const result = await evaluateBlogVisibility(tripId, now, context);
+      const becamePublic = await synchronizeBlogVisibility(tripId, now, context, result);
       if (becamePublic) published += 1;
-      await sendBlogVisibilityNotices(tripId, now, becamePublic);
+      await sendBlogVisibilityNotices(tripId, now, becamePublic || context.pendingPublicNotice ? undefined : context);
+      blogClock.set(tripId, { timezone: result.timezone, localDate: result.localDate });
     } catch (error) { logError('[blog] visibility check failed', error); }
   }
+  return published;
+};
+
+const scanBlogVisibility = async (now: Date): Promise<{ published: number; tripIds: string[] }> => {
+  const tripIds = await listTripsForBlogVisibility();
+  const existing = new Set(tripIds);
+  for (const id of blogClock.keys()) if (!existing.has(id)) blogClock.delete(id);
+  const published = await checkBlogVisibility(tripIds, now);
+  lastVisibilityScan = now.getTime();
+  return { published, tripIds };
+};
+
+// Public reads have their own fresh policy check. The clock handles dates changing
+// without a visit and the periodic scan discovers new trips and changed trip settings.
+export const runBlogVisibilityJob = async (now = new Date()): Promise<number> => {
+  const { published, tripIds } = await scanBlogVisibility(now);
   try {
     const { reconcileFeedActivity } = await import('./feedReconciliation');
     await reconcileFeedActivity(tripIds, now, WORKER_ID);
   } catch (err) { logError('[home-feed] daily reconciliation failed', err); }
   return published;
+};
+
+let dueCheck: Promise<number> | null = null;
+export const runDueBlogVisibilityChecks = (now = new Date()): Promise<number> => {
+  if (dueCheck) return dueCheck;
+  dueCheck = (async () => {
+    if (lastVisibilityScan === null || now.getTime() - lastVisibilityScan >= 3_600_000) {
+      return (await scanBlogVisibility(now)).published;
+    }
+    const due = [...blogClock].filter(([, clock]) => blogLocalDay(now, clock.timezone) !== clock.localDate).map(([id]) => id);
+    // Include trips created since the full scan so a new trip starting at the next
+    // local midnight can publish and be announced without waiting an extra hour.
+    const newTrips = await listTripsForBlogVisibility(new Date(lastVisibilityScan));
+    return checkBlogVisibility([...due, ...newTrips.filter(id => !blogClock.has(id))], now);
+  })().finally(() => { dueCheck = null; });
+  return dueCheck;
+};
+
+export const startBlogVisibilityClock = (): void => {
+  const tick = () => {
+    void runDueBlogVisibilityChecks().catch(error => logError('[blog] visibility clock failed', error));
+    setTimeout(tick, 60_000 - Date.now() % 60_000).unref();
+  };
+  tick();
 };
 const runGoLiveJob = async () => {
   if (!await claimLease('blog:go_live')) return;

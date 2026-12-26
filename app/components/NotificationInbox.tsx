@@ -12,10 +12,12 @@ import { getSocket } from '../utils/socket';
 import { registerForPushNotificationsAsync } from '../utils/pushNotifications';
 import { useAccountScopeKey } from '../hooks/useAccountScopeKey';
 
-type InboxRow = Pick<Notification, 'id' | 'category' | 'title' | 'body' | 'createdAt' | 'readAt'>;
+const BLOG_ACTION_LABELS = { preview: 'Preview', view: 'View public blog', make_private: 'Make private' } as const;
+type BlogAction = keyof typeof BLOG_ACTION_LABELS;
+type InboxRow = Pick<Notification, 'id' | 'category' | 'title' | 'body' | 'createdAt' | 'readAt'> & { blogActions?: BlogAction[] };
 const LABELS: Record<string, string> = { import_result: 'Imported bookings', cancellation_deadline: 'Cancellation deadlines', ai_finished: 'Itinerary ready', trip_digest: 'Daily summary', feed_digest: 'Daily summary of trips and people you follow', new_follower: 'New blog followers', person_posted: 'New posts from people you chose', activity_recap: 'Activity recap', blog_photos_added: 'New trip photos', blog_comment: 'Comments on your photos and posts', blog_visibility: 'Blog going public', itinerary_draft_shared: 'Itinerary drafts shared', itinerary_draft_applied: 'Itinerary drafts applied', itinerary_draft_revised: 'Itinerary draft revisions (in app only)' };
 type Props = {
-  backendUrl: string; token: string; openNotificationId?: string | null; onOpenHandled?: () => void; onOpen: (target: { tripId: string | null; page: 'ingest' | 'blog' | 'overview' | 'feed' | 'account-privacy' | 'public_blog'; publicPath?: string; activityId?: string; openChat?: boolean; draftId?: string | null; blogPhoto?: BlogPhotoFocus }) => void;
+  backendUrl: string; token: string; openNotificationId?: string | null; onOpenHandled?: () => void; onOpen: (target: { tripId: string | null; page: 'ingest' | 'blog' | 'overview' | 'feed' | 'account-privacy' | 'public_blog'; publicPath?: string; activityId?: string; openChat?: boolean; draftId?: string | null; blogPhoto?: BlogPhotoFocus; blogPreview?: boolean; blogPrivacyChanged?: boolean }) => void;
 };
 function Inbox({ backendUrl, token, onOpen, openNotificationId, onOpenHandled }: Props) {
   const _styleTheme = useStyleTheme();
@@ -70,12 +72,22 @@ function Inbox({ backendUrl, token, onOpen, openNotificationId, onOpenHandled }:
     const response = await fetch(`${backendUrl}/api/notifications/read`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(ids === 'all' ? { all: true } : { ids }) });
     if (!response.ok) throw new Error('Updates could not be marked read.');
   };
-  const visit = async (row: Pick<InboxRow, 'id'>) => {
+  const visit = async (row: Pick<InboxRow, 'id'>, blogAction?: BlogAction) => {
     const current = epoch.current;
     try {
-      const response = await fetch(`${backendUrl}/api/notifications/${encodeURIComponent(row.id)}/open`, { headers });
+      const actionQuery = blogAction ? `?action=${blogAction}` : '';
+      const response = await fetch(`${backendUrl}/api/notifications/${encodeURIComponent(row.id)}/open${actionQuery}`, { headers });
       const target = await response.json(); if (!response.ok) throw new Error(target.error || 'This update is no longer available.');
       if (current !== epoch.current) return;
+      if (blogAction === 'make_private') {
+        if (!target.tripId) throw new Error('This trip is no longer available.');
+        const privacy = await fetch(`${backendUrl}/api/trips/${encodeURIComponent(target.tripId)}/blog/publication/privacy`, {
+          method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ optOut: true }),
+        });
+        if (!privacy.ok) throw new Error('Public viewing could not be turned off.');
+        if (current !== epoch.current) return;
+        target.blogPrivacyChanged = true;
+      }
       await read([row.id]); if (current !== epoch.current) return;
       await load(); if (current !== epoch.current) return; setOpen(false); onOpen(target);
     } catch (error) { if (current === epoch.current) { setOpen(true); setError((error as Error).message); } }
@@ -193,9 +205,14 @@ function Inbox({ backendUrl, token, onOpen, openNotificationId, onOpenHandled }:
             </> : <>
               {loading && <Text accessibilityLiveRegion="polite">Loading updates…</Text>}
               {!loading && !error && !rows.length && <Text>You’re all caught up.</Text>}
-              {rows.map(row => <TouchableOpacity key={row.id} style={themeStyle('components_NotificationInbox_13', { buttonStyle: buttonStyle }, _styleTheme)} accessibilityRole="button" onPress={() => void visit(row)}>
-                <Text style={themeStyle('components_NotificationInbox_14', { row: row }, _styleTheme)}>{row.readAt ? '' : 'Unread · '}{row.title}</Text><Text>{row.body}</Text><Text>{new Date(row.createdAt).toLocaleString()}</Text>
-              </TouchableOpacity>)}
+              {rows.map(row => <View key={row.id} style={themeStyle('components_NotificationInbox_13', { buttonStyle }, _styleTheme)}>
+                <TouchableOpacity accessibilityRole="button" onPress={() => void visit(row)}>
+                  <Text style={themeStyle('components_NotificationInbox_14', { row }, _styleTheme)}>{row.readAt ? '' : 'Unread · '}{row.title}</Text><Text>{row.body}</Text><Text>{new Date(row.createdAt).toLocaleString()}</Text>
+                </TouchableOpacity>
+                {!!row.blogActions?.length && <View style={themeStyle('components_NotificationInbox_5', {}, _styleTheme)}>
+                  {row.blogActions.map(action => <TouchableOpacity key={action} style={buttonStyle} accessibilityRole="button" onPress={() => void visit(row, action)}><Text>{BLOG_ACTION_LABELS[action]}</Text></TouchableOpacity>)}
+                </View>}
+              </View>)}
               {cursor && <TouchableOpacity style={[buttonStyle, loading && themeStyle('settingsControlDisabled', {}, _styleTheme)]} disabled={loading} accessibilityState={{ disabled: loading }} accessibilityRole="button" onPress={() => void load(cursor)}><Text>Older updates</Text></TouchableOpacity>}
             </>}
           </ScrollView>

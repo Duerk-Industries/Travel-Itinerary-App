@@ -14,7 +14,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ImageBackground, Linking, Platform, RefreshControl, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SharedScrollView as ScrollView } from '../components/SharedScrollView';
 import Modal from '../components/KeyboardAwareModal';
-import BlogPublicationChecklist from '../components/BlogPublicationChecklist';
+import BlogPublicationStatusLine from '../components/BlogPublicationStatusLine';
+import type { BlogPublicationAction, BlogPublicationStatus } from '../../server/src/blog/visibilityTypes';
+import DialogShell from '../components/DialogShell';
+import { copyToClipboard } from '../utils/clipboard';
 import BlogPublicPreview from '../components/BlogPublicPreview';
 import { useBlogMediaUrlRefresh } from '../hooks/useBlogMediaUrlRefresh';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -107,7 +110,7 @@ const isUnavailableVoiceNote = (item) =>
 
 const isUnfinishedMedia = (item) => item?.state === 'uploading' || item?.state === 'quarantined';
 
-const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null as string | null, isTripOwnerOrAdmin = false, allExpenses = [] as any[], tripCurrency = 'USD', flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
+const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null as string | null, isTripOwnerOrAdmin = false, flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, publicationRequest = null as { tripId: string; preview: boolean } | null, onPublicationRequestHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
   const finalTripDay = String(tripEndDate ?? trips.find((trip) => trip.id === activeTripId)?.endDate ?? '').slice(0, 10);
   const canReliveTrip = /^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && currentDay > finalTripDay;
@@ -196,7 +199,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [newTags, setNewTags] = useState('');
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [publication, setPublication] = useState(null);
+  const [publication, setPublication] = useState<BlogPublicationStatus | null>(null);
   const [showPublicPreview, setShowPublicPreview] = useState(false);
   const [editMode, setEditMode] = useState(false);
   // load() hands the cache a callback for cached and background copies of the blog, and the cache keeps calling it long
@@ -224,10 +227,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [coverProposals, setCoverProposals] = useState({});
   const [reorderBusy, setReorderBusy] = useState(false);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
-  // Phase 0 reorder — search/places/privacy/export/storage move out from in front of the story
-  // into a collapsed "Blog tools" section below the days (redesign notes §1/§4), so they no longer
-  // compete with the narrative for the first thing a reader sees.
-  const [showBlogTools, setShowBlogTools] = useState(false);
+  const [blogPanel, setBlogPanel] = useState<'sharing' | 'discovery' | null>(null);
+  const [publicationBusy, setPublicationBusy] = useState(false);
   const draggedItemId = useRef(null);
   // Phase 1 authoring (A3/A4/A5): headline/summary editing, blog masthead editing, and the
   // autosave + conflict-banner replacement for the old Save-button/Alert flow. `drafts` above
@@ -276,13 +277,14 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const inputColor = theme?.colors?.input ?? surfaceColor;
   const borderColor = theme?.colors?.border ?? themeStyle('tabs_tripBlog_192', {  }, (theme ?? _styleTheme));
   const publicPageUrl = useMemo(() => {
-    const publicPath = typeof blog?.publicPath === 'string' ? blog.publicPath.trim() : '';
+    const path = publication ? (publication.isPublic ? publication.publicPath : null) : blog?.publicPath;
+    const publicPath = typeof path === 'string' ? path.trim() : '';
     if (!publicPath) return null;
     const origin = Platform.OS === 'web' && typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
       : 'https://wander-bunnies.com';
     return `${origin.replace(/\/$/, '')}/${publicPath.replace(/^\//, '')}`;
-  }, [blog?.publicPath]);
+  }, [blog?.publicPath, publication]);
   // A read-only view inside the app is still an authenticated traveler/follower view. It should
   // include the complete shared blog (including linked planned activities and non-public items).
   // Only a genuinely public blog gets the public-only projection. Keeping this distinction here
@@ -293,14 +295,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // including the authenticated public preview; the server enforces each target's audience.
   const canEngage = !publicPreview;
   const canReact = !editMode;
-  // The "Blog tools" drawer is entirely traveler-facing (publish/unpublish, the private spend
-  // figure, the traveler-only places index, search). A follower has nothing in it — don't show an
-  // empty collapsible.
-  const blogToolsHasContent =
-    !readOnly ||
-    Boolean(capabilities.trip_blog_search) ||
-    Boolean(capabilities.trip_blog_places && !readOnly) ||
-    Boolean(capabilities.trip_blog_spend_summary && !readOnly);
   // Days that haven't happened yet stay hidden, except the next one, so the traveler can get it
   // ready. A future day that already has posts always shows.
   const nextFutureDay = useMemo(() => (blog?.days || []).map((day) => day.localDate)
@@ -325,11 +319,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (item.kindKey === 'core.gallery') return (item.assets || []).map((asset) => ({ ...asset, audience: asset.audience ?? item.audience, isGalleryMember: true, mosaicId: item.id }));
     return item.kindKey && item.kindKey.startsWith('media.') ? [item] : [];
   });
-
-  const spendTotal = useMemo(() => allExpenses.reduce((sum, expense) => sum + (Number.isFinite(Number(expense?.amount)) ? Number(expense.amount) : 0), 0), [allExpenses]);
-  const missingAccessibilityCount = useMemo(() => visibleDays.flatMap((day) => mediaForDay(day)).filter((item) =>
-    item.mediaKind === 'photo' && item.audience === 'public' && !String(item.altText || '').trim() && !String(item.caption || '').trim() && !item.isDecorative
-  ).length, [visibleDays]);
 
   const spotlightForDay = (day) => {
     const ranked = mediaForDay(day).map((item) => ({
@@ -807,19 +796,26 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // R5: a traveler who joined after the blog went public gets the "now public" notice on their first visit (once per trip).
   const noticedTripRef = useRef<string | null>(null);
   const loadPublicationStatus = async () => {
-    if (!activeTripId) return;
+    if (!activeTripId || readOnly) return;
     try {
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/status`, { headers });
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/status`, { headers, cache: 'no-store', isCurrent: () => blogReadScopeRef.current === blogReadScope });
+      if (blogReadScopeRef.current !== blogReadScope) return;
       if (response.status === 404) {
         setPublication(null);
         return;
       }
       if (!response.ok) return;
       const status = await response.json();
+      if (blogReadScopeRef.current !== blogReadScope) return;
       setPublication(status);
       if (!readOnly && status?.isPublic && noticedTripRef.current !== activeTripId) {
         noticedTripRef.current = activeTripId;
-        void fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/notice`, { method: 'POST', headers }).catch(() => undefined);
+        void fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/notice`, { method: 'POST', headers })
+          .then(async response => {
+            if (!response.ok || !(await response.json()).sent) throw new Error('Notice not recorded');
+          }).catch(() => {
+            if (noticedTripRef.current === activeTripId) noticedTripRef.current = null;
+          });
       }
     } catch {
       // Publication controls are supplementary; keep the blog usable if status is unavailable.
@@ -828,6 +824,33 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   const refreshBlogAndPublication = async () => {
     await Promise.all([load(), loadPublicationStatus()]);
+  };
+
+  const publicationAction = async (action: BlogPublicationAction) => {
+    if (readOnly || !publication?.actions?.includes(action) || publicationBusy) return;
+    if (action === 'preview') { setShowPublicPreview(true); return; }
+    if (action === 'view') { if (publicPageUrl) await Linking.openURL(publicPageUrl).catch(() => alertMessage('Trip blog', 'Unable to open the public blog.')); return; }
+    if (action === 'copy_link') {
+      if (publicPageUrl) {
+        const copied = await copyToClipboard(publicPageUrl);
+        alertMessage('Public blog link', copied === 'copied' ? 'Link copied.' : publicPageUrl);
+      }
+      return;
+    }
+    setPublicationBusy(true);
+    try {
+      const publish = action === 'make_public_now';
+      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/${publish ? 'request' : 'privacy'}`, {
+        method: publish ? 'POST' : 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(publish ? {} : action === 'make_private' ? { optOut: true } : { optOut: false, optIn: true }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to update public viewing.');
+      if (blogReadScopeRef.current === blogReadScope) await refreshBlogAndPublication();
+    } catch (error) {
+      if (blogReadScopeRef.current === blogReadScope) { alertMessage('Trip blog', error.message); void loadPublicationStatus(); }
+    } finally {
+      if (blogReadScopeRef.current === blogReadScope) setPublicationBusy(false);
+    }
   };
 
   // Pull-to-refresh: the blog keeps its bounce even when the days fit the screen, so a pull always reloads.
@@ -858,7 +881,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     }
   };
   const setSharedMap = async (enabled) => {
-    if (!activeTripId || !canEdit || mapShareBusy) return;
+    if (!activeTripId || readOnly || mapShareBusy) return;
     // Consent is informed: turning sharing on requires a preview that actually shows something.
     if (enabled && !mapPreview?.length) return;
     setMapShareBusy(true);
@@ -885,7 +908,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [photoLocationBusy, setPhotoLocationBusy] = useState(false);
   const [photoLocationNotice, setPhotoLocationNotice] = useState('');
   const setPhotoLocation = async (enabled) => {
-    if (!activeTripId || !canEdit || photoLocationBusy) return;
+    if (!activeTripId || readOnly || photoLocationBusy) return;
     setPhotoLocationBusy(true);
     setPhotoLocationNotice('');
     try {
@@ -1342,6 +1365,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     dayPositions.current = {};
     setAddingDay(null);
     setCapabilities({});
+    setPublication(null);
+    setPublicationBusy(false);
+    setBlogPanel(null);
+    setShowPublicPreview(false);
     setRecap(null);
     setRecapNotice(null);
     setCoverProposals({});
@@ -1351,6 +1378,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     void refreshBlogAndPublication();
     void loadCapabilities();
   }, [activeTripId]);
+
+  useEffect(() => {
+    if (!publicationRequest || publicationRequest.tripId !== activeTripId || readOnly) return;
+    if (publicationRequest.preview) setShowPublicPreview(true);
+    else void refreshBlogAndPublication();
+    onPublicationRequestHandled();
+  }, [publicationRequest, activeTripId, readOnly]);
 
   const pageRequest = useRef(false);
   const automaticPage = useRef<string | null>(null);
@@ -1741,7 +1775,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // mutation that calls load() — keeps the existing content mounted so the ScrollView doesn't
   // unmount and snap back to the top. A slim "Updating…" bar (below) signals the refresh.
   if (loading && !blog) return <View style={themeStyle('tabs_tripBlog_2', {  }, (theme ?? _styleTheme))}><ActivityIndicator color={(theme ?? _styleTheme).colors.textMuted} /></View>;
-  const publicationState = publication?.state ?? blog?.visibilityState ?? 'private';
   // FR-A5.2: a visible Saving…/Saved/Not saved state for any autosaved field, shared by the
   // masthead, every day's headline/summary, and every item body.
   const saveStateLabel = (key) => {
@@ -1776,8 +1809,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       { id: 'blog-photo-upload-discard', label: 'Discard saved upload', onSelect: () => void discardPhotos() },
     );
   }
-  if (publicPageUrl) blogActions.push({
-    id: 'blog-view-public', label: 'View public page', onSelect: () => { void Linking.openURL(publicPageUrl).catch(() => {}); },
+  if (capabilities.trip_blog_search || (capabilities.trip_blog_places && !readOnly)) blogActions.push({
+    id: 'blog-open-discovery', label: 'Search and places', onSelect: () => setBlogPanel('discovery'),
+  });
+  if (!readOnly) blogActions.push({
+    id: 'blog-open-sharing-settings', label: 'Sharing settings', onSelect: () => setBlogPanel('sharing'),
   });
   if (canEdit && ((Platform.OS === 'ios' && capabilities.trip_blog_mobile_share_ios) || (Platform.OS === 'android' && capabilities.trip_blog_mobile_share_android))) {
     blogActions.push({
@@ -1789,8 +1825,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       },
     });
   }
-  const renderBlogActions = (keepsake?: DropdownAction) => {
-    const actions = keepsake ? [...blogActions, keepsake] : blogActions;
+  const renderBlogActions = () => {
+    const actions = blogActions;
     return actions.length ? (
       <ActionDropdown key={activeTripId} testID="blog-actions-menu" label="More" accessibilityLabel="Blog actions" actions={actions} styles={styles}
         triggerStyle={themeStyle('blogHeaderButton', {}, theme)} triggerTextStyle={themeStyle('blogHeaderButtonText', {}, theme)} />
@@ -1883,12 +1919,20 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 </IconText>
               </TouchableOpacity>
             ) : null}
+            {renderBlogActions()}
             {capabilities.trip_blog_keepsake_export ? (
               <BlogKeepsakeButton nativeEnabled={capabilities.planning_native_map === true} backendUrl={backendUrl}
-                headers={headers} tripId={activeTripId} renderTrigger={renderBlogActions} />
-            ) : renderBlogActions()}
+                headers={headers} tripId={activeTripId} renderTrigger={keepsake => (
+                  <ActionDropdown testID="blog-share-menu" label="Share" accessibilityLabel="Share blog" actions={[keepsake]} styles={styles}
+                    triggerStyle={themeStyle('blogHeaderButton', {}, theme)} triggerTextStyle={themeStyle('blogHeaderButtonText', {}, theme)} />
+                )} />
+            ) : null}
           </View>
         </View>
+        {!readOnly && publication?.actions && (
+          <BlogPublicationStatusLine status={publication} compact={compactMasthead} busy={publicationBusy}
+            onAction={(action) => void publicationAction(action)} styles={styles} theme={theme} />
+        )}
         {canAddMastheadPhoto && showPhotoSources ? (
           <View style={[styles.row, themeStyle('tabs_tripBlog_47', {}, theme)]}>
             {mastheadPhotoActions.map(action => (
@@ -2703,8 +2747,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 topPhotoUrl={visibleDays.flatMap(mediaForDay).find((item) => item.assetId === recap?.topPhoto?.assetId)?.primaryUrl}
                 fallbackPhotoUrl={visibleDays.flatMap(mediaForDay).find((item) => item.mediaKind === 'photo' && (item.primaryUrl || item.thumbnailUrl))?.primaryUrl}
                 shareUrl={publicPageUrl}
-                spendTotal={capabilities.trip_blog_spend_summary && !readOnly ? spendTotal : null}
-                currency={tripCurrency}
                 textColor={textColor}
                 mutedColor={mutedColor}
                 borderColor={borderColor}
@@ -2724,135 +2766,89 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             )}
           </View>
         ) : null}
-        {/* Phase 0 reorder — search, places, privacy/publication, and the spend figure are utility
-            controls, not story — collapsed here instead of crowding the masthead (redesign notes
-            §1/§4's "Blog tools" drawer). Hidden entirely when the current viewer (e.g. a follower)
-            has nothing in it. */}
-        {blogToolsHasContent ? (
-        <View style={themeStyle('tabs_tripBlog_132', {  }, (theme ?? _styleTheme))}>
+        </View>
+      </ScrollView>
+      {!readOnly && activeTripId && <BlogPublicPreview visible={showPublicPreview} tripId={activeTripId} headers={headers} onClose={() => setShowPublicPreview(false)} styles={styles} />}
+      {blogPanel === 'sharing' && !readOnly && <DialogShell visible title="Sharing settings" styles={styles} onClose={() => setBlogPanel(null)} testID="blog-sharing-settings">
+        <ActivitySharingControls tripId={activeTripId} backendUrl={backendUrl} headers={headers} />
+        <View testID="blog-photo-location-settings" style={themeStyle('tabs_tripBlog_151', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
+          <Text style={themeStyle('tabs_tripBlog_152', { textColor: textColor }, (theme ?? _styleTheme))}>Keep photo locations: {blog?.photoLocationEnabled ? 'On' : 'Off'}</Text>
+          <Text style={themeStyle('tabs_tripBlog_153', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
+            Off by default. When on, photos added from now on keep where they were taken, which lets this trip draw a map of each day. Photos already added are not changed, and turning this off does not remove locations already saved. Only travelers see exact locations; followers see a map only if you also share day maps below.
+          </Text>
           <TouchableOpacity
-            testID="blog-tools-toggle"
-            accessibilityRole="button"
-            onPress={() => setShowBlogTools((current) => !current)}
-            style={themeStyle('tabs_tripBlog_133', {  }, (theme ?? _styleTheme))}
+            testID="blog-photo-location-toggle"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: Boolean(blog?.photoLocationEnabled), disabled: photoLocationBusy }}
+            disabled={photoLocationBusy}
+            onPress={() => setPhotoLocation(!blog?.photoLocationEnabled)}
+            style={[styles.button, themeStyle('tabs_tripBlog_154', { blog: blog, theme: theme }, (theme ?? _styleTheme))]}
           >
-            <IconText style={themeStyle('tabs_tripBlog_134', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{showBlogTools ? '▾' : '▸'} Blog tools</IconText>
+            <Text style={blog?.photoLocationEnabled ? themeStyle('tabs_tripBlog_155', { textColor: textColor }, (theme ?? _styleTheme)) : styles.buttonText}>{photoLocationBusy ? 'Updating…' : blog?.photoLocationEnabled ? 'Stop keeping locations' : 'Keep photo locations'}</Text>
           </TouchableOpacity>
-          {showBlogTools ? (
-            <View testID="blog-tools-panel" style={themeStyle('tabs_tripBlog_135', { surfaceColor: surfaceColor }, (theme ?? _styleTheme))}>
-              {!readOnly && activeTripId ? (
-                <>
-                  <TouchableOpacity testID="blog-public-preview-open" accessibilityRole="button" style={styles.button} onPress={() => setShowPublicPreview(true)}>
-                    <Text style={styles.buttonText}>Preview as public</Text>
-                  </TouchableOpacity>
-                  <BlogPublicPreview visible={showPublicPreview} tripId={activeTripId} headers={headers} onClose={() => setShowPublicPreview(false)} styles={styles} />
-                </>
-              ) : null}
-              {!readOnly ? (
-                <View style={themeStyle('tabs_tripBlog_136', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                  {activeTripId ? <BlogPublicationChecklist tripId={activeTripId} backendUrl={backendUrl} headers={headers}
-                    refreshKey={`${publicationState}:${blog?.publicOptOut ? 1 : 0}:${missingAccessibilityCount}`}
-                    styles={styles} onChanged={refreshBlogAndPublication} /> : null}
-                  <Text style={themeStyle('tabs_tripBlog_150', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
-                    {publicationState === 'public'
-                      ? 'Anyone can view this blog on the web. Any traveler can make it private.'
-                      : blog?.publicOptOut
-                        ? 'A traveler made this blog private for public viewing.'
-                        : 'The blog goes public from the trip’s first local day when no account traveler is under 16 or missing a date of birth and no traveler has an active opt-out. Photo alt text is optional.'}
-                    {' '}Travelers and followers can always see this blog.
-                  </Text>
-                </View>
-              ) : null}
-              {canEdit && !readOnly && <ActivitySharingControls tripId={activeTripId} backendUrl={backendUrl} headers={headers} />}
-              {canEdit && !readOnly ? (
-                <View testID="blog-photo-location-settings" style={themeStyle('tabs_tripBlog_151', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                  <Text style={themeStyle('tabs_tripBlog_152', { textColor: textColor }, (theme ?? _styleTheme))}>Keep photo locations: {blog?.photoLocationEnabled ? 'On' : 'Off'}</Text>
-                  <Text style={themeStyle('tabs_tripBlog_153', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
-                    Off by default. When on, photos added from now on keep where they were taken, which lets this trip draw a map of each day. Photos already added are not changed, and turning this off does not remove locations already saved. Only travelers see exact locations; followers see a map only if you also share day maps below.
-                  </Text>
-                  <TouchableOpacity
-                    testID="blog-photo-location-toggle"
-                    accessibilityRole="switch"
-                    accessibilityState={{ checked: Boolean(blog?.photoLocationEnabled), disabled: photoLocationBusy }}
-                    disabled={photoLocationBusy}
-                    onPress={() => setPhotoLocation(!blog?.photoLocationEnabled)}
-                    style={[styles.button, themeStyle('tabs_tripBlog_154', { blog: blog, theme: theme }, (theme ?? _styleTheme))]}
-                  >
-                    <Text style={blog?.photoLocationEnabled ? themeStyle('tabs_tripBlog_155', { textColor: textColor }, (theme ?? _styleTheme)) : styles.buttonText}>{photoLocationBusy ? 'Updating…' : blog?.photoLocationEnabled ? 'Stop keeping locations' : 'Keep photo locations'}</Text>
-                  </TouchableOpacity>
-                  {photoLocationNotice ? <Text style={themeStyle('tabs_tripBlog_156', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{photoLocationNotice}</Text> : null}
-                </View>
-              ) : null}
-              {canEdit && !readOnly ? (
-                <View testID="blog-shared-map-settings" style={themeStyle('tabs_tripBlog_157', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                  <Text style={themeStyle('tabs_tripBlog_158', { textColor: textColor }, (theme ?? _styleTheme))}>Follower day maps: {blog?.sharedMapEnabled ? 'On' : 'Off'}</Text>
-                  <Text style={themeStyle('tabs_tripBlog_159', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
-                    Off by default. When on, followers see a map of each day built from your photo locations, rounded to about 1 km, without places near where you stayed. Any traveler can change this. Travelers always see their own exact locations.
-                  </Text>
-                  {blog?.sharedMapEnabled ? (
-                    <TouchableOpacity testID="blog-shared-map-off" accessibilityRole="button" disabled={mapShareBusy} onPress={() => setSharedMap(false)} style={[styles.button, themeStyle('tabs_tripBlog_160', { theme: theme }, (theme ?? _styleTheme))]}>
-                      <Text style={themeStyle('tabs_tripBlog_161', { textColor: textColor }, (theme ?? _styleTheme))}>{mapShareBusy ? 'Updating…' : 'Stop sharing maps'}</Text>
-                    </TouchableOpacity>
+          {photoLocationNotice ? <Text style={themeStyle('tabs_tripBlog_156', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{photoLocationNotice}</Text> : null}
+        </View>
+        <View testID="blog-shared-map-settings" style={themeStyle('tabs_tripBlog_157', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
+          <Text style={themeStyle('tabs_tripBlog_158', { textColor: textColor }, (theme ?? _styleTheme))}>Follower day maps: {blog?.sharedMapEnabled ? 'On' : 'Off'}</Text>
+          <Text style={themeStyle('tabs_tripBlog_159', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>
+            Off by default. When on, followers see a map of each day built from your photo locations, rounded to about 1 km, without places near where you stayed. Any traveler can change this. Travelers always see their own exact locations.
+          </Text>
+          {blog?.sharedMapEnabled ? (
+            <TouchableOpacity testID="blog-shared-map-off" accessibilityRole="button" disabled={mapShareBusy} onPress={() => setSharedMap(false)} style={[styles.button, themeStyle('tabs_tripBlog_160', { theme: theme }, (theme ?? _styleTheme))]}>
+              <Text style={themeStyle('tabs_tripBlog_161', { textColor: textColor }, (theme ?? _styleTheme))}>{mapShareBusy ? 'Updating…' : 'Stop sharing maps'}</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={themeStyle('tabs_tripBlog_162', {  }, (theme ?? _styleTheme))}>
+              <TouchableOpacity testID="blog-shared-map-preview" accessibilityRole="button" disabled={mapShareBusy} onPress={loadMapPreview} style={[styles.button, themeStyle('tabs_tripBlog_163', { theme: theme }, (theme ?? _styleTheme))]}>
+                <Text style={themeStyle('tabs_tripBlog_164', { textColor: textColor }, (theme ?? _styleTheme))}>{mapShareBusy && !mapPreview ? 'Building preview…' : 'Preview what followers would see'}</Text>
+              </TouchableOpacity>
+              {mapPreview ? (
+                <View testID="blog-shared-map-preview-result" style={themeStyle('tabs_tripBlog_165', {  }, (theme ?? _styleTheme))}>
+                  {mapPreview.length === 0 ? (
+                    <Text style={themeStyle('tabs_tripBlog_166', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No day has enough photo locations to show a map, so followers would see none.</Text>
                   ) : (
-                    <View style={themeStyle('tabs_tripBlog_162', {  }, (theme ?? _styleTheme))}>
-                      <TouchableOpacity testID="blog-shared-map-preview" accessibilityRole="button" disabled={mapShareBusy} onPress={loadMapPreview} style={[styles.button, themeStyle('tabs_tripBlog_163', { theme: theme }, (theme ?? _styleTheme))]}>
-                        <Text style={themeStyle('tabs_tripBlog_164', { textColor: textColor }, (theme ?? _styleTheme))}>{mapShareBusy && !mapPreview ? 'Building preview…' : 'Preview what followers would see'}</Text>
-                      </TouchableOpacity>
-                      {mapPreview ? (
-                        <View testID="blog-shared-map-preview-result" style={themeStyle('tabs_tripBlog_165', {  }, (theme ?? _styleTheme))}>
-                          {mapPreview.length === 0 ? (
-                            <Text style={themeStyle('tabs_tripBlog_166', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No day has enough photo locations to show a map, so followers would see none.</Text>
-                          ) : (
-                            <>
-                              <Text style={themeStyle('tabs_tripBlog_167', { textColor: textColor }, (theme ?? _styleTheme))}>Followers would see a map on {mapPreview.length} {mapPreview.length === 1 ? 'day' : 'days'}:</Text>
-                              {mapPreview.map((day) => (
-                                <View key={day.dayDate} style={themeStyle('tabs_tripBlog_168', {  }, (theme ?? _styleTheme))}>
-                                  <Text style={themeStyle('tabs_tripBlog_169', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{day.dayDate} · {day.points.length} approximate areas</Text>
-                                  {Platform.OS === 'web' ? (
-                                    <TripMap
-                                      testID={`blog-shared-map-preview-${day.dayDate}`}
-                                      points={day.points.map((point, index) => ({ id: `preview-${day.dayDate}-${index}`, kind: 'activity' as const, lat: point.lat, lng: point.lng, coordinateSource: 'manual' as const, title: `Approximate area ${index + 1}` }))}
-                                    />
-                                  ) : null}
-                                </View>
-                              ))}
-                            </>
-                          )}
-                          <TouchableOpacity testID="blog-shared-map-on" accessibilityRole="button" disabled={mapShareBusy || mapPreview.length === 0} onPress={() => setSharedMap(true)} style={[styles.button, themeStyle('tabs_tripBlog_170', { mapPreview: mapPreview }, (theme ?? _styleTheme))]}>
-                            <Text style={styles.buttonText}>{mapShareBusy ? 'Updating…' : 'Share these maps with followers'}</Text>
-                          </TouchableOpacity>
+                    <>
+                      <Text style={themeStyle('tabs_tripBlog_167', { textColor: textColor }, (theme ?? _styleTheme))}>Followers would see a map on {mapPreview.length} {mapPreview.length === 1 ? 'day' : 'days'}:</Text>
+                      {mapPreview.map((day) => (
+                        <View key={day.dayDate} style={themeStyle('tabs_tripBlog_168', {  }, (theme ?? _styleTheme))}>
+                          <Text style={themeStyle('tabs_tripBlog_169', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{day.dayDate} · {day.points.length} approximate areas</Text>
+                          {Platform.OS === 'web' ? (
+                            <TripMap
+                              testID={`blog-shared-map-preview-${day.dayDate}`}
+                              points={day.points.map((point, index) => ({ id: `preview-${day.dayDate}-${index}`, kind: 'activity' as const, lat: point.lat, lng: point.lng, coordinateSource: 'manual' as const, title: `Approximate area ${index + 1}` }))}
+                            />
+                          ) : null}
                         </View>
-                      ) : null}
-                    </View>
+                      ))}
+                    </>
                   )}
-                  {mapShareNotice ? <Text style={themeStyle('tabs_tripBlog_171', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{mapShareNotice}</Text> : null}
-                </View>
-              ) : null}
-              <BlogDiscoveryPanel
-                backendUrl={backendUrl}
-                headers={headers}
-                tripId={activeTripId}
-                searchEnabled={Boolean(capabilities.trip_blog_search)}
-                placesEnabled={Boolean(capabilities.trip_blog_places && !readOnly)}
-                textColor={textColor}
-                mutedColor={mutedColor}
-                borderColor={borderColor}
-                backgroundColor={inputColor}
-                theme={theme}
-                onRated={() => { void load(); }}
-              />
-              {capabilities.trip_blog_spend_summary && !readOnly ? (
-                <View testID="trip-blog-spend-summary" style={themeStyle('tabs_tripBlog_172', { borderColor: borderColor, inputColor: inputColor }, (theme ?? _styleTheme))}>
-                  <Text style={themeStyle('tabs_tripBlog_173', { textColor: textColor }, (theme ?? _styleTheme))}>Trip spend: {new Intl.NumberFormat(undefined, { style: 'currency', currency: tripCurrency }).format(spendTotal)}{allExpenses.some(e => e.conversionStatus === 'unresolved') ? ' · Incomplete: conversion unavailable' : ''}</Text>
-                  <Text style={themeStyle('tabs_tripBlog_174', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Calculated on this device from the trip's expenses.</Text>
+                  <TouchableOpacity testID="blog-shared-map-on" accessibilityRole="button" disabled={mapShareBusy || mapPreview.length === 0} onPress={() => setSharedMap(true)} style={[styles.button, themeStyle('tabs_tripBlog_170', { mapPreview: mapPreview }, (theme ?? _styleTheme))]}>
+                    <Text style={styles.buttonText}>{mapShareBusy ? 'Updating…' : 'Share these maps with followers'}</Text>
+                  </TouchableOpacity>
                 </View>
               ) : null}
             </View>
-          ) : null}
+          )}
+          {mapShareNotice ? <Text style={themeStyle('tabs_tripBlog_171', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{mapShareNotice}</Text> : null}
         </View>
-        ) : null}
-        </View>
-      </ScrollView>
+        <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setBlogPanel(null)}><Text style={styles.buttonText}>Done</Text></TouchableOpacity>
+      </DialogShell>}
+      {blogPanel === 'discovery' && <DialogShell visible title="Search and places" styles={styles} onClose={() => setBlogPanel(null)} testID="blog-search-and-places">
+        <BlogDiscoveryPanel
+          backendUrl={backendUrl}
+          headers={headers}
+          tripId={activeTripId}
+          searchEnabled={Boolean(capabilities.trip_blog_search)}
+          placesEnabled={Boolean(capabilities.trip_blog_places && !readOnly)}
+          textColor={textColor}
+          mutedColor={mutedColor}
+          borderColor={borderColor}
+          backgroundColor={inputColor}
+          theme={theme}
+          onRated={() => { void load(); }}
+        />
+        <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setBlogPanel(null)}><Text style={styles.buttonText}>Done</Text></TouchableOpacity>
+      </DialogShell>}
       <PhotoFirstComposer
         visible={!!composerFiles}
         files={composerFiles || []}

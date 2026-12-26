@@ -133,6 +133,12 @@ export const updateOutboxState = async (id: string, state: string, options: any 
   await queryBlog(`UPDATE notification_outbox SET ${sets.join(', ')} WHERE id = $1${fence}`, params);
 };
 
+export const getBlogTomorrowRecipients = async (tripId: string): Promise<string[]> => {
+  const result = await queryBlog<{ user_id: string }>(
+    "SELECT DISTINCT user_id FROM notifications WHERE trip_id=$1 AND category='blog_visibility' AND payload->>'event'='public_tomorrow'", [tripId]);
+  return result.rows.map(row => row.user_id);
+};
+
 export const pruneNotifications = async (retentionDays: number, maxPerRow: number): Promise<void> => {
   await queryBlog('DELETE FROM notifications WHERE created_at < NOW() - $1 * INTERVAL \'1 day\'', [retentionDays]);
   // Additional row-based pruning can be added here if needed.

@@ -4,7 +4,9 @@ import { Router, type Request, type Response, type RequestHandler } from 'expres
 import { z } from 'zod';
 import { authenticate } from '../auth';
 import { canReadNotification } from '../services/socialNotificationAccess';
-import { ensureUserCanReadTrip, getActivityById } from '../db';
+import { ensureUserCanReadTrip, ensureUserInTrip, getActivityById } from '../db';
+import { blogRepository } from '../blog/repository';
+import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { notificationRepository } from '../services/notificationRepository';
 import { DEFAULT_PREFERENCES, getNotificationPreference } from '../services/notificationService';
 import { notificationCursor, parseNotificationCursor } from '../services/notificationCursor';
@@ -27,6 +29,10 @@ const normalize = (row: Record<string, any>) => ({
   title: String(row.title), body: String(row.body), readAt: row.readAt ?? row.read_at ?? null,
   createdAt: new Date(row.createdAt ?? row.created_at).toISOString(),
 });
+const blogActions = (row: Record<string, any>) => row.category === 'blog_visibility'
+  ? row.payload?.event === 'public_tomorrow' ? ['preview', 'make_private']
+    : row.payload?.event === 'now_public' ? ['view', 'make_private'] : []
+  : [];
 router.get('/', safe(async (req, res) => {
   const query = z.object({ limit: z.coerce.number().int().min(1).max(50).default(20), cursor: z.string().max(2048).optional(), unreadOnly: z.enum(['true', 'false']).optional() }).safeParse(req.query);
   if (!query.success) { res.status(400).json({ error: 'Invalid notification page.' }); return; }
@@ -36,7 +42,8 @@ router.get('/', safe(async (req, res) => {
   const notifications = await Promise.all(rows.map(async row => {
     const notification = normalize(row);
     if (!(await canReadNotification(row, owner(req), 'list'))) return { ...notification, title: 'Update unavailable', body: 'This update is no longer available.', tripId: null };
-    return notification;
+    const actions = blogActions(row);
+    return actions.length ? { ...notification, blogActions: actions } : notification;
   }));
   res.json({ notifications, unreadCount: await repository.getUnreadCount(owner(req)),
     nextCursor: rows.length === query.data.limit ? notificationCursor(normalize(rows[rows.length - 1])) : null });
@@ -74,6 +81,19 @@ router.get('/:id/open', safe(async (req, res) => {
   const tripId = row.tripId ?? row.trip_id;
   if (tripId && !(await ensureUserCanReadTrip(String(tripId), owner(req)))) { res.status(403).json({ error: 'You no longer have access to this trip.' }); return; }
   if (!(await canReadNotification(row, owner(req), 'open'))) { res.status(404).json({ error: 'Update unavailable.' }); return; }
+  if (row.category === 'blog_visibility' && req.query.action !== undefined) {
+    const action = String(req.query.action);
+    if (!tripId || !blogActions(row).includes(action) || !(await ensureUserInTrip(String(tripId), owner(req)))) {
+      res.status(403).json({ error: 'This action is no longer available.' }); return;
+    }
+    if (action === 'view') {
+      const visibility = await evaluateBlogVisibility(String(tripId));
+      const publicPath = visibility.isPublic && await blogRepository().getPublicPath(String(tripId));
+      if (!publicPath) { res.status(404).json({ error: 'This blog is no longer public.' }); return; }
+      res.json({ tripId: null, page: 'public_blog', publicPath }); return;
+    }
+    res.json({ tripId, page: 'blog', blogPreview: action === 'preview' }); return;
+  }
   if (row.category === 'blog_photos_added') {
     const ids = Array.isArray(row.payload?.photoAssetIds) ? row.payload.photoAssetIds.filter((value: unknown): value is string => typeof value === 'string') : [];
     const target = tripId ? await resolveBlogPhotoNotification(owner(req), String(tripId), ids) : null;

@@ -699,6 +699,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   const offlineReadOnly = offlineMode || connection.status === 'offline';
   // userEmail / userId / userRole are owned by useAuthSession (declared above).
   const [blogPhotoFocus, setBlogPhotoFocus] = useState<(Omit<BlogPhotoFocus, 'assetId'> & { assetId: string | null }) | null>(null);
+  const [blogPublicationRequest, setBlogPublicationRequest] = useState<{ tripId: string; preview: boolean } | null>(null);
   const [pendingNotificationId, setPendingNotificationId] = useState<string | null>(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
     const id = new URLSearchParams(window.location.search).get('notificationId');
@@ -3717,6 +3718,9 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                 if (target.page === 'public_blog') { if (target.publicPath) openPublicPath(target.publicPath); return; }
                 if (target.tripId) { setActiveTripId(target.tripId); setSelectedFollowedTripId(followedTripById.has(target.tripId) ? target.tripId : null); }
                 if (target.blogPhoto) setBlogPhotoFocus(target.blogPhoto);
+                if (target.tripId && (target.blogPreview || target.blogPrivacyChanged)) {
+                  setBlogPublicationRequest({ tripId: target.tripId, preview: target.blogPreview === true });
+                }
                 if (target.openChat && target.tripId) setChatNotificationRequest({ tripId: target.tripId, key: Date.now() });
                 if (target.draftId && target.tripId) setOpenDraftLink({ tripId: target.tripId, draftId: target.draftId, revision: null });
                 requestPageChange(target.page);
@@ -3881,6 +3885,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           {activePage === 'blog'
             ? renderBoundedPage(
                 <TripBlogTab
+                  publicationRequest={blogPublicationRequest?.tripId === activeTripId ? blogPublicationRequest : null}
+                  onPublicationRequestHandled={() => setBlogPublicationRequest(null)}
                   focusPhoto={blogPhotoFocus?.tripId === activeTripId ? blogPhotoFocus : null}
                   onPhotoFocusHandled={() => setBlogPhotoFocus(null)}
                   backendUrl={backendUrl}
@@ -3893,8 +3899,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   readOnly={isFollowingMode || offlineReadOnly}
                   currentUserId={(userId ?? null) as any}
                   isTripOwnerOrAdmin={userRole === 'admin'}
-                  allExpenses={allExpenses}
-                  tripCurrency={activeTrip?.currency ?? 'USD'}
                   flights={flights}
                   lodgings={lodgings}
                   tours={tours}

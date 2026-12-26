@@ -24,6 +24,7 @@ import { startFailedRetryScheduler } from './services/failedRetryScheduler';
 import { startBillingReconciliationScheduler } from './billing/subscriptionReconciliationService';
 import { startBlogStorageReconciliationScheduler } from './services/blogStorageReconciliationService';
 import { startBlogCounterReconciliationScheduler } from './services/blogCounterReconciliationService';
+import { startBlogVisibilityClock } from './services/blogBackgroundWorker';
 import { startNotificationOutboxWorker } from './services/notificationOutboxWorker';
 import { startAiDraftSweep } from './services/blogAiDraftWorker';
 import { startDraftOutboxSweep } from './agents/core/draftOutboxDispatcher';
@@ -169,6 +170,7 @@ export const startServer = async (portOverride?: number): Promise<Server> => {
   startDraftOutboxSweep();
   startDraftRetentionJob();
   if (process.env.NODE_ENV !== 'test') {
+    startBlogVisibilityClock();
     startScheduledAggregation();
   }
 

@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { app } from '../src/app';
 import * as db from '../src/db';
 import { evaluateBlogVisibility, evaluateBlogVisibilityContext } from '../src/services/blogVisibilityService';
-import { runBlogVisibilityJob } from '../src/services/blogBackgroundWorker';
+import { runBlogVisibilityJob, runDueBlogVisibilityChecks } from '../src/services/blogBackgroundWorker';
 import type { BlogVisibilityContext } from '../src/blog/visibilityTypes';
 import { addTripGuests, addTripMember, canonicalAlias, setDateOfBirth } from './providerRows';
 import { registerAndLoginWebUser, seedTiersForTest } from './helpers';
@@ -21,6 +21,13 @@ describe('R1 pure visibility policy', () => {
   });
   it('stays public after a trip has ended', () => {
     expect(evaluateBlogVisibilityContext(base, new Date('2028-05-02T04:00:00Z')).isPublic).toBe(true);
+  });
+  it('prefers the first destination, then the organizer, over a stored trip timezone', () => {
+    const now = new Date('2027-05-02T02:00:00Z');
+    const context = { ...base, organizerTimezone: 'Europe/London' };
+    expect(evaluateBlogVisibilityContext(context, now)).toMatchObject({ timezone: 'Europe/London', isPublic: true });
+    expect(evaluateBlogVisibilityContext({ ...context, destination: { lat: 34.0522, lng: -118.2437 } }, now))
+      .toMatchObject({ timezone: 'America/Los_Angeles', isPublic: false });
   });
   it('uses the local calendar for the sixteenth birthday', () => {
     const child = { ...base, members: [{ ...base.members[0], dateOfBirth: '2011-05-02' }] };
@@ -76,9 +83,19 @@ describe('R1 public-read and personal privacy contracts', () => {
       jest.setSystemTime(new Date('2027-05-02T04:00:00Z'));
       expect((await publicRead()).status).toBe(200);
     } finally { jest.useRealTimers(); }
-    await runBlogVisibilityJob(new Date('2027-05-02T04:00:00Z'));
+    expect(await runDueBlogVisibilityChecks(new Date('2027-05-02T04:00:00Z'))).toBeGreaterThanOrEqual(1);
     expect(await canonicalAlias(tripId)).toBeDefined();
     expect((await evaluateBlogVisibility(tripId, new Date('2028-05-02T04:00:00Z'))).isPublic).toBe(true);
+  });
+  it('returns actor-specific publishing controls without identifying travelers', async () => {
+    const status = (user = owner) => request(app).get(`/api/trips/${tripId}/blog/publication/status`).set(auth(user)).expect(200);
+    await privacy({ optOut: true }).expect(200);
+    expect((await status()).body).toMatchObject({ state: 'own_opt_out', actions: ['preview', 'allow_public'] });
+    expect((await status(other)).body).toMatchObject({ state: 'traveler_opt_out', actions: ['preview'] });
+    await setDateOfBirth(other.userId, null);
+    expect((await status()).body).toEqual({
+      state: 'age_blocked', isPublic: false, date: '2027-05-02', publicPath: null, actions: ['preview', 'allow_public'],
+    });
   });
   it('keeps opt-outs personal and rejects attempts to target another traveler', async () => {
     await request(app).post(`/api/trips/${tripId}/blog/publication/request`).set(auth()).expect(201);

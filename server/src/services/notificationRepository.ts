@@ -15,6 +15,7 @@ export interface NotificationRepository {
   listDevices(userId: string): Promise<any[]>;
   deleteDevice(userId: string, deviceId: string): Promise<void>;
   getNotificationById(id: string): Promise<any | null>;
+  getBlogTomorrowRecipients(tripId: string): Promise<string[]>;
   // Unlike listDevices (the public GET /devices response, deliberately scrubbed of the raw
   // token), this carries push_token_ciphertext — for internal delivery use only
   // (notificationOutboxWorker.ts's deliverPush). Mobile-only (ios/android): web never has an

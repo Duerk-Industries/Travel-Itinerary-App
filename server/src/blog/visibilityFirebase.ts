@@ -33,17 +33,21 @@ export const loadBlogVisibilityContext = async (tripId: string): Promise<BlogVis
     db.collection('group_members').where('groupId', '==', t.groupId).get(),
     db.collection('trip_blog_privacy_choices').where('tripId', '==', tripId).get(),
     t.locationIds?.[0] ? db.collection('locations').doc(String(t.locationIds[0])).get() : Promise.resolve(null),
-    t.createdBy ? db.collection('notification_preferences').where('userId', '==', t.createdBy).limit(1).get() : Promise.resolve(null),
+    t.createdBy ? db.collection('notification_preferences').where('userId', '==', t.createdBy).get() : Promise.resolve(null),
     db.collection('trip_removals').where('tripId', '==', tripId).get(),
   ]);
   const removedIds = new Set(removals.docs.map(d => String(d.data().userId)));
   const ids = [...new Set(members.docs.map(d => d.data()).filter(m => m.removedAt == null && m.userId && !removedIds.has(String(m.userId))).map(m => String(m.userId)))];
   const users = ids.length ? await db.getAll(...ids.map(id => db.collection('users').doc(id))) : [];
   const byUser = new Map(choices.docs.map(d => [String(d.data().userId), d.data()]));
-  const pref = preferences?.docs[0]?.data();
+  const timings = (preferences?.docs ?? []).map(doc => doc.data()).sort((a, b) => String(a.category).localeCompare(String(b.category)));
+  const blogData = blog.data();
   return { tripId, startDate: blogDateOnly(t.startDate), timezone: t.timezone ?? null,
-    organizerTimezone: pref?.digestTiming?.timezone ?? pref?.quietTiming?.timezone ?? null,
-    destination: blogDestinationCoordinates(destination?.data()?.payload), earlyRelease: blog.data()?.earlyRelease === true,
+    organizerTimezone: timings.find(row => row.digestTiming?.timezone)?.digestTiming?.timezone
+      ?? timings.find(row => row.quietTiming?.timezone)?.quietTiming?.timezone ?? null,
+    destination: blogDestinationCoordinates(destination?.data()?.payload), earlyRelease: blogData?.earlyRelease === true,
+    pendingPublicNotice: Array.isArray(blogData?.pendingPublicNoticeUserIds)
+      ? { epoch: Number(blogData.visibilityEpoch), userIds: blogData.pendingPublicNoticeUserIds } : null,
     members: users.map(u => { const data = u.data(), choice = byUser.get(u.id); return { userId: u.id,
       firstName: data?.firstName ?? 'Traveler', dateOfBirth: blogDateOnly(data?.dateOfBirth ?? data?.date_of_birth),
       publicByDefault: data?.blogDefaultPublic !== false, optOut: choice?.optOut === true, optIn: choice?.optIn === true }; }) };
@@ -81,6 +85,7 @@ export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisi
     }
     tx.set(ref, { ...(!blog.exists ? { tripId, title: trip.data()?.name || 'Trip Blog', contentRevision: 0, createdAt: now } : {}),
       visibilityState: state, visibilityEpoch: epoch, r1VisibilityPublic: evaluation.isPublic, updatedAt: now,
+      ...(changed ? { pendingPublicNoticeUserIds: evaluation.isPublic ? travelerIds : null } : {}),
       // Finds public blogs by traveller for the Home feed. Empty while private; the feed checks again when it reads.
       publicTravelerIds: evaluation.isPublic ? travelerIds : [] }, { merge: true });
     if (changed || previous === undefined) tx.create(db.collection('blog_visibility_transitions').doc(randomUUID()), { tripId, isPublic: evaluation.isPublic, reasons: evaluation.reasons, occurredAt: now });
@@ -95,4 +100,15 @@ export const persistBlogVisibility = async (tripId: string, evaluation: BlogVisi
 };
 
 export const writeBlogEarlyRelease = async (tripId: string): Promise<void> => { await getDb().collection('trip_blogs').doc(tripId).set({ earlyRelease: true }, { merge: true }); };
-export const listTripsForBlogVisibility = async (): Promise<string[]> => (await getDb().collection('trips').get()).docs.map(d => d.id);
+export const clearBlogPublicNotice = async (tripId: string, epoch: number): Promise<void> => {
+  const db = getDb(), ref = db.collection('trip_blogs').doc(tripId);
+  await db.runTransaction(async tx => {
+    const row = (await tx.get(ref)).data();
+    if (row?.visibilityEpoch === epoch) tx.update(ref, { pendingPublicNoticeUserIds: null });
+  });
+};
+export const listTripsForBlogVisibility = async (createdSince?: Date): Promise<string[]> => {
+  const trips = getDb().collection('trips');
+  const query = createdSince ? trips.where('createdAt', '>=', createdSince.toISOString()) : trips;
+  return (await query.select().get()).docs.map(doc => doc.id);
+};

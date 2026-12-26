@@ -46,8 +46,7 @@ const mount = (preview: Array<{ dayDate: string; points: Array<{ lat: number; ln
 };
 
 const openSettings = async (screen: ReturnType<typeof render>) => {
-  await chooseBlogAction(screen);
-  fireEvent.press(await screen.findByTestId('blog-tools-toggle'));
+  await chooseBlogAction(screen, 'blog-open-sharing-settings');
   return screen.findByTestId('blog-shared-map-settings');
 };
 

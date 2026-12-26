@@ -20,8 +20,6 @@ type Props = {
   // The public blog URL, when the blog is published — makes the recap link somewhere and gives
   // Share something worth sharing.
   shareUrl?: string | null;
-  spendTotal?: number | null;
-  currency?: string;
   textColor?: string;
   mutedColor?: string;
   borderColor?: string;
@@ -42,7 +40,7 @@ const dateRange = (start?: string | null, end?: string | null): string | null =>
 // hero-photo + Fraunces language as the day cards from Phase 1, so the recap and the daily story
 // read as one product instead of the recap looking like a settings summary bolted onto the end.
 const TripRecapCards: React.FC<Props> = ({
-  recap, mapDays = [], nativeEnabled, topPhotoUrl, fallbackPhotoUrl = null, shareUrl = null, spendTotal = null, currency = 'USD',
+  recap, mapDays = [], nativeEnabled, topPhotoUrl, fallbackPhotoUrl = null, shareUrl = null,
   textColor: _textColorOverride, mutedColor: _mutedColorOverride, borderColor: _borderColorOverride, backgroundColor: _backgroundColorOverride,
   showAwards = false, theme: _providedTheme, displayFont, displayFontItalic,
 }) => {
@@ -146,7 +144,6 @@ const TripRecapCards: React.FC<Props> = ({
             {recap?.mostCommentedDay ? <IconText style={themeStyle('components_TripRecapCards_29', { textColor: textColor }, (theme ?? _styleTheme))}>💬 Conversation starter · {formatDateLong(recap.mostCommentedDay.dayDate)}</IconText> : null}
           </View>
         ) : null}
-        {spendTotal != null ? <Text testID="trip-recap-spend" style={themeStyle('components_TripRecapCards_30', { textColor: textColor }, (theme ?? _styleTheme))}>Trip spend: {new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(spendTotal)}</Text> : null}
         {shareUrl ? (
           <TouchableOpacity accessibilityRole="link" testID="trip-recap-open-public" onPress={() => { void Linking.openURL(shareUrl).catch(() => {}); }} style={themeStyle('components_TripRecapCards_31', {  }, (theme ?? _styleTheme))}>
             <IconText style={themeStyle('components_TripRecapCards_32', { accentColor: accentColor }, (theme ?? _styleTheme))}>Read the full story ↗</IconText>

@@ -39,7 +39,7 @@ const mount = (readOnly: boolean, features: Record<string, boolean>, options: { 
   return render(<TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} tripEndDate={options.tripEndDate ?? null} styles={styles} theme={options.theme ?? { colors: {} }} readOnly={readOnly} />);
 };
 
-describe('TripBlogTab — "Blog tools" drawer visibility', () => {
+describe('TripBlogTab — blog menus', () => {
   it('puts the header actions in a right-aligned menu and keeps Add photo visible at phone width', async () => {
     const native = require('react-native') as typeof import('react-native');
     const viewport = jest.spyOn(native, 'useWindowDimensions').mockReturnValue({ width: 390, height: 844, scale: 1, fontScale: 1 });
@@ -54,10 +54,11 @@ describe('TripBlogTab — "Blog tools" drawer visibility', () => {
       expect(screen.getByTestId('blog-actions-menu-panel')).toBeTruthy();
       expect(screen.getByText('Edit blog')).toBeTruthy();
       expect(screen.getByText('New post')).toBeTruthy();
-      expect(screen.getByText('View public page')).toBeTruthy();
       expect(screen.getByText('Review photo suggestions')).toBeTruthy();
-      await chooseBlogAction(screen, 'blog-keepsake-export');
-      expect(screen.queryByTestId('blog-actions-menu-panel')).toBeNull();
+      expect(screen.getByText('Sharing settings')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('blog-actions-menu'));
+      fireEvent.press(await screen.findByTestId('blog-share-menu'));
+      fireEvent.press(await screen.findByTestId('blog-keepsake-export'));
       expect(await screen.findByTestId('keepsake-theme-picker')).toBeTruthy();
       expect(screen.getByText('Blog')).toBeTruthy();
     } finally {
@@ -71,9 +72,12 @@ describe('TripBlogTab — "Blog tools" drawer visibility', () => {
     expect(screen.queryByTestId('blog-tools-toggle')).toBeNull();
   });
 
-  it('shows for a traveler when at least the spend figure applies', async () => {
+  it('keeps spend out of the blog and retains sharing settings in More', async () => {
     const screen = mount(false, { trip_blog_spend_summary: true });
-    await waitFor(() => expect(screen.getByTestId('blog-tools-toggle')).toBeTruthy());
+    await chooseBlogAction(screen, 'blog-open-sharing-settings');
+    expect(screen.getByTestId('blog-shared-map-settings')).toBeTruthy();
+    expect(screen.queryByTestId('blog-tools-toggle')).toBeNull();
+    expect(screen.queryByText(/trip spend/i)).toBeNull();
   });
 
   it('hides media counts, places, and planned comparisons when leaving edit mode', async () => {
