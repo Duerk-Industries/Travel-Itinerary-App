@@ -11,6 +11,7 @@ export type AutosaveState = {
 type PendingEntry = {
   timer: ReturnType<typeof setTimeout> | null;
   run: (() => Promise<void>) | null;
+  saving?: Promise<void>;
 };
 
 const DEFAULT_DELAY_MS = 1500;
@@ -42,21 +43,32 @@ export function useAutosave(delayMs: number = DEFAULT_DELAY_MS) {
     const entry = pending.current.get(key);
     if (!entry || !entry.run) return;
     const run = entry.run;
+    if (entry.saving) {
+      await entry.saving.catch(() => {});
+      if (pending.current.get(key) !== entry || entry.run !== run) return;
+    }
     entry.run = null;
     if (entry.timer) {
       clearTimeout(entry.timer);
       entry.timer = null;
     }
     setState(key, { status: 'saving', error: null });
+    entry.saving = Promise.resolve().then(run);
     try {
-      await run();
-      setState(key, { status: 'saved', savedAt: Date.now(), error: null });
+      await entry.saving;
+      if (pending.current.get(key) === entry && !entry.run) {
+        setState(key, { status: 'saved', savedAt: Date.now(), error: null });
+      }
     } catch (error: any) {
       // A conflict (409) is still a caught error at this layer — the caller's `run` is expected
       // to have already recorded whatever conflict payload it needs before rejecting, since this
       // hook has no opinion on what a conflict looks like for a given field type.
-      setState(key, { status: 'error', error: error?.message || 'Not saved — retrying' });
+      if (pending.current.get(key) === entry && !entry.run) {
+        setState(key, { status: 'error', error: error?.message || 'Not saved' });
+      }
       throw error;
+    } finally {
+      entry.saving = undefined;
     }
   }, [setState]);
 

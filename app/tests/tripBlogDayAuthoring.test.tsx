@@ -13,6 +13,7 @@ import React from 'react';
 import { chooseBlogAction } from './blogActions';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import TripBlogTab from '../tabs/tripBlog';
+import BlogRichTextEditor from '../components/BlogRichTextEditor';
 
 const styles: Record<string, any> = {
   card: {},
@@ -37,7 +38,8 @@ const baseDay = {
   coverItemId: null, coverIsExplicit: false, updateVersion: 1, items: [], activities: [],
 };
 
-const blogBody = (day: typeof baseDay) => ({
+const story = { id: 'story-1', kindKey: 'core.text', audience: 'public', body: '<p>Original story</p>', version: 1 };
+const blogBody = (day: Omit<typeof baseDay, 'items'> & { items: (typeof story)[] }) => ({
   id: 'blog-1', tripId, title: 'Our Trip', subtitle: null, introduction: null, contentRevision: 1,
   visibilityState: 'private', visibilityEpoch: 0, publicPath: null,
   days: [day],
@@ -166,46 +168,72 @@ describe('TripBlogTab — headline/summary and masthead autosave (Phase 1: A3/A4
     expect(patchBody.title).toBe('Italy 2026');
   }, 10000);
 
-  // Regression: a post-edit reload (load()) used to flip `loading` true and the tab returned a
-  // bare <ActivityIndicator/>, unmounting the whole ScrollView — so every save/accept/"load more"
-  // snapped the user back to the top and lost their place. The reload must now keep the content
-  // mounted and only show a slim "Updating…" bar.
-  it('keeps the day content mounted during a post-edit refetch instead of collapsing to a spinner', async () => {
-    let currentDay: any = { ...baseDay };
+  it('keeps the day in place while queued edits save from the last acknowledged version', async () => {
+    let currentDay = { ...baseDay, items: [story] };
     let getCount = 0;
-    let releaseReload: () => void = () => {};
-    (global as any).fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    let releaseFirstSave = () => {};
+    const writes: Array<{ updateVersion: number; headline: string }> = [];
+    global.fetch = jest.fn(async (input, init) => {
       const url = String(input);
-      const method = init?.method ?? 'GET';
       if (url.includes('/blog/publication/status')) return jsonResponse({}, 404);
-      if (method === 'GET' && url.includes(`/api/trips/${tripId}/blog?`)) {
+      if (url.includes(`/api/trips/${tripId}/blog?`)) {
         getCount += 1;
-        if (getCount === 1) return jsonResponse(blogBody(currentDay));
-        // The post-save reload: hang until the test releases it, so we can observe the
-        // in-flight state.
-        return new Promise<Response>((resolve) => {
-          releaseReload = () => resolve({ ok: true, status: 200, json: async () => blogBody(currentDay) } as Response);
-        });
+        return jsonResponse(blogBody(currentDay));
       }
-      if (method === 'PATCH' && url.endsWith('/blog/days/2026-09-10')) {
-        currentDay = { ...currentDay, headline: 'Edited headline', updateVersion: currentDay.updateVersion + 1 };
-        return jsonResponse({ ...currentDay });
+      if (init?.method === 'PATCH' && url.endsWith('/blog/days/2026-09-10')) {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        if (writes.length === 1) await new Promise<void>(resolve => { releaseFirstSave = resolve; });
+        if (body.updateVersion !== currentDay.updateVersion) return jsonResponse({ error: 'conflict' }, 409);
+        currentDay = { ...currentDay, headline: body.headline, updateVersion: currentDay.updateVersion + 1 };
+        return jsonResponse({ ...currentDay, items: [] });
       }
-      throw new Error(`Unhandled fetch: ${method} ${url}`);
+      return jsonResponse({}, 404);
     });
 
-    const { findByText, findByTestId, queryByTestId, queryByText } = renderTab();
-    await chooseBlogAction({ findByTestId });
-    const headlineInput = await findByTestId('blog-day-headline-input-2026-09-10');
+    const view = renderTab();
+    await chooseBlogAction(view);
+    const input = await view.findByTestId('blog-day-headline-input-2026-09-10');
+    fireEvent.changeText(input, 'Edited headline');
+    await waitFor(() => expect(writes).toHaveLength(1), { timeout: 3000 });
+    fireEvent.changeText(input, 'Final headline');
+    await act(async () => { releaseFirstSave(); });
+    await waitFor(() => expect(currentDay.headline).toBe('Final headline'), { timeout: 3000 });
 
-    fireEvent.changeText(headlineInput, 'Edited headline');
-    await waitFor(() => expect(getCount).toBe(2), { timeout: 4000 }); // autosave -> PATCH -> reload in flight
+    expect(writes.map(write => write.updateVersion)).toEqual([1, 2]);
+    expect(getCount).toBe(1);
+    expect(view.queryByText('Updating…')).toBeNull();
+    expect(view.getByTestId('blog-day-headline-input-2026-09-10')).toBe(input);
+    await chooseBlogAction(view);
+    expect(await view.findByText('Final headline')).toBeTruthy();
+    expect(view.getByText('Original story')).toBeTruthy();
+  }, 12000);
 
-    // The tab must NOT have collapsed to the bare spinner — the day's editor is still there.
-    expect(queryByTestId('blog-day-headline-input-2026-09-10')).not.toBeNull();
-    expect(queryByText('Updating…')).not.toBeNull();
+  it('updates a saved story in place without fetching the blog again', async () => {
+    let reads = 0;
+    let saved = story;
+    global.fetch = jest.fn(async (input, init) => {
+      const url = String(input);
+      if (url.includes(`/api/trips/${tripId}/blog?`)) {
+        reads += 1;
+        return jsonResponse(blogBody({ ...baseDay, items: [saved] }));
+      }
+      if (init?.method === 'PATCH' && url.endsWith(`/blog/items/${story.id}`)) {
+        saved = { ...saved, body: JSON.parse(String(init.body)).body, version: saved.version + 1 };
+        return jsonResponse(saved);
+      }
+      return jsonResponse({}, 404);
+    });
 
-    await act(async () => { releaseReload(); });
-    await waitFor(() => expect(queryByText('Updating…')).not.toBeOnTheScreen());
-  }, 15000);
+    const view = renderTab();
+    await chooseBlogAction(view);
+    await view.findByTestId(`blog-item-editor-${story.id}`);
+    const editor = view.UNSAFE_getByType(BlogRichTextEditor);
+    act(() => { editor.props.onChangeHTML('<p>Edited story</p>'); });
+    await waitFor(() => expect(saved.body).toBe('<p>Edited story</p>'), { timeout: 3000 });
+    expect(reads).toBe(1);
+    expect(view.getByTestId(`blog-item-editor-${story.id}`)).toBeTruthy();
+    await chooseBlogAction(view);
+    expect(await view.findByText('Edited story')).toBeTruthy();
+  }, 10000);
 });

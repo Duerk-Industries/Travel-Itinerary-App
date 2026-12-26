@@ -69,7 +69,21 @@ for (const width of [390, 1280]) {
     await page.keyboard.press('Enter');
     const editor = width === 390 ? page.getByTestId('blog-day-editor-sheet') : card;
     const headline = editor.getByTestId(`blog-day-headline-input-${day}`);
+    const blogReads: string[] = [];
+    const recordRead = (req: import('@playwright/test').Request) => {
+      if (req.method() === 'GET' && req.url().split('?')[0] === base) blogReads.push(req.url());
+    };
+    page.on('request', recordRead);
+    const autosave = page.waitForResponse(response => response.url() === `${base}/days/${day}` && response.request().method() === 'PATCH');
     await headline.fill('Harbour lights');
+    const scrollTop = () => page.getByTestId('blog-scroll').evaluate(node => node.scrollTop);
+    const offset = await scrollTop();
+    expect((await autosave).ok()).toBeTruthy();
+    await expect(editor.getByText(/^Saved /)).toBeVisible();
+    await expect(headline).toBeFocused();
+    expect(await scrollTop()).toBe(offset);
+    expect(blogReads).toEqual([]);
+    page.off('request', recordRead);
     await expect(editor.getByText(/Travelers only/)).toBeVisible();
     await expect(editor.getByLabel('Add a reaction')).toHaveCount(0);
     await noSidewaysScroll(page);

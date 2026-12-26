@@ -69,6 +69,25 @@ describe('useAutosave', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it('waits for a save already in flight before writing the same field again', async () => {
+    const { result } = renderHook(() => useAutosave(1500));
+    let release = () => {};
+    const first = jest.fn(() => new Promise<void>(resolve => { release = resolve; }));
+    const second = jest.fn(async () => {});
+
+    act(() => { result.current.schedule('headline', first); });
+    await act(async () => { jest.advanceTimersByTime(1500); });
+    expect(first).toHaveBeenCalledTimes(1);
+
+    act(() => { result.current.schedule('headline', second); });
+    await act(async () => { jest.advanceTimersByTime(1500); });
+    expect(second).not.toHaveBeenCalled();
+
+    await act(async () => { release(); });
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(result.current.states.headline.status).toBe('saved');
+  });
+
   it('flush() on a key with nothing pending is a no-op, not an error', async () => {
     const { result } = renderHook(() => useAutosave(1500));
     await expect(act(async () => { await result.current.flush('never-scheduled'); })).resolves.not.toThrow();

@@ -54,6 +54,17 @@ describe('useBlogMediaUrlRefresh', () => {
     await act(async () => { tree!.unmount(); });
   });
 
+  it('keeps the media refresh deadline when only the blog text changes', async () => {
+    const refresh = jest.fn();
+    let tree: any;
+    await act(async () => { tree = renderer.create(<Probe data={blog} refresh={refresh} />); });
+    await act(async () => { jest.advanceTimersByTime(44 * 60_000); });
+    await act(async () => { tree.update(<Probe data={{ ...blog }} refresh={refresh} />); });
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => { tree.unmount(); });
+  });
+
   it('does not poll a blog without media URLs', async () => {
     const refresh = jest.fn();
     let tree: any;

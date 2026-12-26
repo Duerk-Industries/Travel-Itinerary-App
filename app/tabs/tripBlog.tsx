@@ -229,7 +229,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // after that load finished. Those late calls must judge against the blog as it is now (days paged in, edit mode),
   // not as it was when the callback was made, or a stale first page replaces everything paged in since.
   const blogRef = useRef(blog); blogRef.current = blog;
-  const editModeRef = useRef(editMode); editModeRef.current = editMode;
+  const isEditingBlog = Boolean(editMode || editingDay || showBlogDetails);
+  const isEditingBlogRef = useRef(isEditingBlog); isEditingBlogRef.current = isEditingBlog;
   const [settingCoverForDay, setSettingCoverForDay] = useState(null);
   const [lightboxDay, setLightboxDay] = useState(null);
   const [lightboxAsset, setLightboxAsset] = useState(null);
@@ -507,7 +508,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       }
     }
     draftOwner.current = currentUserId + ':' + activeTripId;
-    if (!dayEditor) focusedDay.current = draftDay;
+    if (!dayEditor && dayPositions.current[draftDay] == null) focusedDay.current = draftDay;
     setDraftId(draft?.idempotencyKey ?? createIdempotencyKey('journal'));
     setNewTags(draft?.tags ?? '');
     setNewAudience(draft?.audience ?? defaultBlogAudience);
@@ -616,6 +617,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   const blogReadScope = `${backendUrl}:${activeTripId}:${JSON.stringify(headers)}`;
   const blogReadScopeRef = useRef(blogReadScope); blogReadScopeRef.current = blogReadScope;
+  // Only acknowledgements of our own writes may advance a queued edit's version.
+  const savedEditVersions = useMemo(() => new Map<string, number>(), [blogReadScope]);
   const load = async (nextCursor = null, silent = false) => {
     if (!activeTripId) return;
     const isCurrent = () => blogReadScopeRef.current === blogReadScope;
@@ -631,7 +634,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       const reactionEpochAtRequest = engagement.getMutationEpoch();
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog?${params.toString()}`, { headers, isCurrent, onUnavailable: () => { if (isCurrent()) setBlog(null); },
         onCached: data => {
-          if (!isCurrent() || nextCursor || editModeRef.current || !Array.isArray(data?.days)) return;
+          if (!isCurrent() || nextCursor || isEditingBlogRef.current || !Array.isArray(data?.days)) return;
           // Never trade days already on screen for a shorter cached page ("Load more days" then a save).
           if (data.days.length < (blogRef.current?.days?.length ?? 0)) return;
           setBlog(data); engagement.seedFromBlog(data, reactionEpochAtRequest);
@@ -1465,6 +1468,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     setPhotoSuggestionsOpen(false);
     setPostingAllAiDrafts(false);
     dayPositions.current = {};
+    focusedDay.current = null;
     setAddingDay(null);
     setCapabilities({});
     setPublication(null);
@@ -1492,7 +1496,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const automaticPage = useRef<string | null>(null);
   const loadMore = (automatic = false) => {
     const pageKey = `${blogReadScope}:${cursor}`;
-    if (cursor && !loading && !pageRequest.current && (!automatic || automaticPage.current !== pageKey)) {
+    if (cursor && !loading && !pageRequest.current && (!automatic || (!isEditingBlog && automaticPage.current !== pageKey))) {
       pageRequest.current = true;
       automaticPage.current = pageKey;
       void load(cursor).finally(() => { pageRequest.current = false; });
@@ -1507,18 +1511,26 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // piece of state this legitimately reads-then-writes is `itemConflicts`, and only to record a
   // *new* conflict — never to decide what to send.
   const saveItemBody = async (item, html, version) => {
+    const key = `item-${item.id}`;
+    const body = trimBlogNoteEnd(html);
     const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/items/${item.id}`, {
       method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: trimBlogNoteEnd(html), version }),
+      body: JSON.stringify({ body, version: Math.max(version, savedEditVersions.get(key) ?? 0) }),
     });
     const data = await response.json().catch(() => ({}));
+    if (response.ok && Number.isInteger(data.version)) savedEditVersions.set(key, data.version);
+    const isCurrent = blogReadScopeRef.current === blogReadScope;
     if (response.status === 409) {
-      setItemConflicts((current) => ({ ...current, [item.id]: data.latest ?? null }));
+      if (isCurrent) setItemConflicts((current) => ({ ...current, [item.id]: data.latest ?? null }));
       throw new Error(data.error || 'Someone else edited this while you were writing');
     }
     if (!response.ok) throw new Error(data.error || 'Unable to save');
+    if (!isCurrent) return;
     setItemConflicts((current) => ({ ...current, [item.id]: null }));
-    await load();
+    setBlog(current => current && ({ ...current, days: current.days.map(day =>
+      day.items.some(entry => entry.id === item.id)
+        ? { ...day, items: day.items.map(entry => entry.id === item.id ? { ...entry, body, ...data } : entry) }
+        : day) }));
   };
 
   // Called on every keystroke from the rich text editor. Reads `itemConflicts[item.id]`
@@ -1578,21 +1590,28 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // A3/FR-A3.3: day headline/summary autosave, same explicit-parameter shape as the item-body
   // flow above but against PATCH /:tripId/blog/days/:dayDate and blog_days.update_version.
   const saveDayMeta = async (day, headline, summary, version) => {
+    const key = `day-meta-${day.localDate}`;
     const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/days/${day.localDate}`, {
       method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ headline, ...(dayEditor ? {} : { summary }), updateVersion: version }),
+      body: JSON.stringify({ headline, ...(dayEditor ? {} : { summary }), updateVersion: Math.max(version, savedEditVersions.get(key) ?? 0) }),
     });
     const data = await response.json().catch(() => ({}));
+    if (response.ok && Number.isInteger(data.updateVersion)) savedEditVersions.set(key, data.updateVersion);
+    const isCurrent = blogReadScopeRef.current === blogReadScope;
     if (response.status === 409) {
-      setDayMetaConflicts((current) => ({ ...current, [day.localDate]: data.latest ?? null }));
+      if (isCurrent) setDayMetaConflicts((current) => ({ ...current, [day.localDate]: data.latest ?? null }));
       throw new Error(data.error || 'Someone else edited this day while you were writing');
     }
     if (!response.ok) throw new Error(data.error || 'Unable to save');
+    if (!isCurrent) return;
     setDayMetaConflicts((current) => ({ ...current, [day.localDate]: null }));
-    // Sync baseVersion from the server's response immediately rather than waiting on the
-    // in-flight load() below to land — the next keystroke can otherwise race a stale version.
     setDayMetaDrafts((current) => current[day.localDate] ? { ...current, [day.localDate]: { ...current[day.localDate], baseVersion: data.updateVersion } } : current);
-    await load();
+    // The day PATCH returns metadata with an empty items array. Apply only the saved fields.
+    setBlog(current => current && ({ ...current, days: current.days.map(entry => entry.id === day.id
+      ? { ...entry, headline: data.headline ?? headline, summary: data.summary === undefined ? entry.summary : data.summary, updateVersion: data.updateVersion }
+      : entry) }));
+    // An unmigrated day may gain a story entry as a side effect of the first metadata write.
+    if (dayEditor && day.summary && data.summary === null) await load(null, true);
   };
 
   const scheduleDayMetaSave = (day, patch) => {
@@ -1639,7 +1658,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       body: JSON.stringify(patch),
     });
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Unable to save');
-    await load();
+    if (blogReadScopeRef.current !== blogReadScope) return;
+    setBlog(current => current && { ...current, ...patch });
   };
 
   const scheduleMastheadSave = (patch) => {
@@ -1886,7 +1906,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     if (state.status === 'pending') return 'Editing…';
     if (state.status === 'saving') return 'Saving…';
     if (state.status === 'saved') return `Saved ${formatTimeOfDay(new Date(state.savedAt))}`;
-    return 'Not saved — retrying';
+    return 'Not saved';
   };
   const canReviewPhotoSuggestions = !readOnly && capabilities.agent_blog_photos;
   const blogActions: DropdownAction[] = [];
@@ -2039,7 +2059,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             onLayout={event => {
               if (dayEditor && editing && compactMasthead) return;
               dayPositions.current[day.localDate] = event.nativeEvent.layout.y;
-              if ((lightboxAsset && lightboxDay === day.localDate) || focusedDay.current === day.localDate) scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
+              if ((lightboxAsset && lightboxDay === day.localDate) || focusedDay.current === day.localDate) {
+                if (editing && focusedDay.current === day.localDate) focusedDay.current = null;
+                scrollRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 16), animated: true });
+              }
             }}
             style={themeStyle('tabs_tripBlog_50', { canEdit: canEdit, theme: theme, surfaceColor: surfaceColor, borderColor: borderColor }, (theme ?? _styleTheme))}
           >
@@ -2109,9 +2132,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     placeholderTextColor={mutedColor}
                     style={themeStyle('tabs_tripBlog_61', { mutedColor: mutedColor }, (theme ?? _styleTheme))}
                   /> : null}
-                  {saveStateLabel(`day-meta-${day.localDate}`) ? (
-                    <Text style={themeStyle('tabs_tripBlog_62', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel(`day-meta-${day.localDate}`)}</Text>
-                  ) : null}
+                  <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_tripBlog_62', { mutedColor }, theme)}>
+                    {saveStateLabel(`day-meta-${day.localDate}`) ?? '\u00a0'}
+                  </Text>
                   {dayMetaConflict ? (
                     <BlogConflictBanner
                       testID={`blog-day-meta-conflict-${day.localDate}`}
@@ -2336,8 +2359,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     <View style={themeStyle('tabs_tripBlog_90', {  }, (theme ?? _styleTheme))}>
                       {/* FR-A5.1/A5.2: the explicit Save button is gone — edits autosave 1.5s after
                           the last keystroke, and this text is the only save-state affordance. */}
-                      {saveStateLabel(`item-${item.id}`) ? (
-                        <Text style={themeStyle('tabs_tripBlog_91', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel(`item-${item.id}`)}</Text>
+                      {canWrite(item) ? (
+                        <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_tripBlog_91', { mutedColor }, theme)}>
+                          {saveStateLabel(`item-${item.id}`) ?? '\u00a0'}
+                        </Text>
                       ) : null}
                       {editOptions(item, [
                         ...(isReview(item) ? (item.authorUserId === currentUserId && hasActivities
@@ -2851,7 +2876,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   return (
     <View style={themeStyle('tabs_tripBlog_3', {  }, (theme ?? _styleTheme))}>
-      {loading && blog ? (
+      {loading && blog && !isEditingBlog ? (
         <View style={themeStyle('tabs_tripBlog_4', { theme: theme }, (theme ?? _styleTheme))}>
           <ActivityIndicator size="small" color={(theme ?? _styleTheme).colors.textMuted} />
           <Text style={themeStyle('tabs_tripBlog_5', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Updating…</Text>
@@ -2891,7 +2916,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 placeholderTextColor={mutedColor}
                 style={themeStyle('tabs_tripBlog_13', { mutedColor: mutedColor }, (theme ?? _styleTheme))}
               />
-              {saveStateLabel('masthead') ? <Text style={themeStyle('tabs_tripBlog_14', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>{saveStateLabel('masthead')}</Text> : null}
+              <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_tripBlog_14', { mutedColor }, theme)}>{saveStateLabel('masthead') ?? '\u00a0'}</Text>
             </View>
           ) : (
             <View style={themeStyle('tabs_tripBlog_15', { compactMasthead: compactMasthead }, (theme ?? _styleTheme))}>
