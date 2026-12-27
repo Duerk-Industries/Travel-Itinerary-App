@@ -63,7 +63,7 @@ const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: St
 export const getMediaAuthoringContext = async (userId: string, tripId: string, assetId: string): Promise<BlogMediaAuthoringContext | null> => {
   if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
   const result = await queryBlog<any>(
-    `SELECT a.id, a.trip_id, d.local_date, d.headline, a.caption, a.tags, a.alt_text, a.is_decorative
+    `SELECT a.id, a.trip_id, a.media_kind_key, d.local_date, d.headline, a.caption, a.tags, a.alt_text, a.is_decorative
        FROM blog_media_assets a
        JOIN blog_item_assets ia ON ia.asset_id = a.id
        JOIN blog_items i ON i.id = ia.item_id
@@ -72,7 +72,7 @@ export const getMediaAuthoringContext = async (userId: string, tripId: string, a
     [assetId, tripId]
   );
   const row = result.rows[0];
-  return row ? { id: String(row.id), tripId, dayDate: dateString(row.local_date), dayHeadline: row.headline ?? null, caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative) } : null;
+  return row ? { id: String(row.id), tripId, mediaKind: row.media_kind_key, dayDate: dateString(row.local_date), dayHeadline: row.headline ?? null, caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative) } : null;
 };
 
 export const updateMediaMetadata = async (userId: string, tripId: string, assetId: string, patch: BlogMediaMetadataPatch): Promise<BlogMediaAuthoringContext | null> => {

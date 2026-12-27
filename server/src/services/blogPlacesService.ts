@@ -1,5 +1,5 @@
 import { ensureUserInTrip, listActivities, listCarRentals, listFlights, listLodgings } from '../db';
-import { rateItem } from './itemRatingService';
+import { applyStarRatings, rateItem } from './itemRatingService';
 import { normalizeItineraryStatus } from '../utils/itineraryStatus';
 
 export type BlogPlace = {
@@ -65,8 +65,8 @@ export type PlaceRatingResult = {
 
 /**
  * The stars half of "Rate this place". A place is the name the places list shows (an activity's
- * start location or name, a stay's address or name), so the rating lands on the activities and stays
- * that go by that name. It follows the same rule as rating them one at a time: Completed items only.
+ * start location or name, a stay's address or name). Rate one completed record per type and reuse
+ * the traveler's existing rating when they revisit the place.
  */
 export const ratePlace = async (tripId: string, actorUserId: string, placeName: string, stars: number): Promise<PlaceRatingResult> => {
   if (!(await ensureUserInTrip(tripId, actorUserId))) throw new Error('Not authorized to rate trip places');
@@ -80,12 +80,16 @@ export const ratePlace = async (tripId: string, actorUserId: string, placeName: 
   for (const row of lodgings as any[]) {
     if (placeKey(row.address || row.name) === wanted) matches.push({ type: 'lodging', id: String(row.id), item: row, status: row.status, date: /^\d{4}-\d{2}-\d{2}/.test(String(row.check_in_date ?? '')) ? String(row.check_in_date).slice(0, 10) : null });
   }
-  let rated = 0;
-  for (const match of matches) {
-    if (normalizeItineraryStatus(match.status as any) !== 'Completed') continue;
-    await rateItem(actorUserId, tripId, match.type, match.item as { id: string } & Record<string, any>, stars);
-    rated += 1;
-  }
+  const completed = matches.filter(match => normalizeItineraryStatus(match.status as any) === 'Completed');
+  const ratings = await Promise.all((['activity', 'lodging'] as const).map(async type => {
+    const items = completed.filter(match => match.type === type)
+      .sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.id.localeCompare(b.id))
+      .map(match => ({ ...match.item, id: match.id }));
+    if (!items.length) return null;
+    const existing = await applyStarRatings(actorUserId, tripId, type, items);
+    const item = existing.find(candidate => candidate.userStars !== null) ?? items[0];
+    return rateItem(actorUserId, tripId, type, item, stars);
+  }));
   const dates = matches.map((match) => match.date).filter((date): date is string => Boolean(date)).sort();
-  return { matched: matches.length, rated, notCompleted: matches.length - rated, firstDate: dates[0] ?? null };
+  return { matched: matches.length, rated: ratings.filter(Boolean).length, notCompleted: matches.length - completed.length, firstDate: dates[0] ?? null };
 };

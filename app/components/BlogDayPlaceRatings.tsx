@@ -14,7 +14,7 @@ type Props = {
   tripId: string;
   /** The day's planned activities. */
   activities: RateableActivity[];
-  onRated?: () => void;
+  onRated?: (activityId: string, stars: number) => void;
   /** Called after an opinion is filed, so the blog can show the note it added. */
   onNoteAdded?: () => void;
   theme?: any;
@@ -41,10 +41,10 @@ const BlogDayPlaceRatings: React.FC<Props> = ({ backendUrl, headers, tripId, act
     if (busy) return;
     setBusy(activity.id); say(activity.id, '');
     try {
-      const result = await saveBlogPlaceRating({ backendUrl, headers, tripId, place: { name: activity.name, firstDate: activity.date }, stars: value, note: '' });
+      const result = await saveBlogPlaceRating({ backendUrl, headers, tripId, place: { activityId: activity.id, name: activity.name, firstDate: activity.date }, stars: value, note: '' });
       if (result.rated) {
         setSavedRatings(current => new Set(current).add(activity.id));
-        onRated?.();
+        onRated?.(activity.id, value);
       } else say(activity.id, result.message);
     } catch (error: any) {
       say(activity.id, error?.message || 'Unable to save your rating');

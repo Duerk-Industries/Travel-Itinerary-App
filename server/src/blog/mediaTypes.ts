@@ -91,6 +91,7 @@ export interface BlogUploadInitInput {
 export type BlogMediaAuthoringContext = {
   id: string;
   tripId: string;
+  mediaKind: BlogMediaKind;
   dayDate: string;
   dayHeadline: string | null;
   caption: string | null;

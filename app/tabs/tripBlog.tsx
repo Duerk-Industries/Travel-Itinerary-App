@@ -24,6 +24,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts, Fraunces_500Medium, Fraunces_600SemiBold, Fraunces_600SemiBold_Italic } from '@expo-google-fonts/fraunces';
 import * as ImagePicker from 'expo-image-picker';
 import VoiceNoteRecorder from '../components/VoiceNoteRecorder';
+import type { RecordedVoiceNote } from '../hooks/useVoiceRecording';
 import { alertMessage } from '../utils/crossPlatformAlert';
 import { formatDateLong } from '../utils/formatDateLong';
 import { localTodayDateOnly } from '../utils/dateOnly';
@@ -57,7 +58,7 @@ import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
 import BlogRatePlaceDialog, { reviewNoteOf, type RateablePlace } from '../components/BlogRatePlaceDialog';
 import { canRateItem, normalizeStarRating } from '../utils/votes';
-import type { BlogDay } from '../../server/src/blog/types';
+import type { BlogActivity, BlogDay } from '../../server/src/blog/types';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
 import BlogAiDraftCard, { hasAiDraftToShow } from '../components/BlogAiDraftCard';
 import { blogAiDraftActions, BlogAiDraftDialogs, BlogAiDraftNotice } from '../components/BlogAiDraftControls';
@@ -75,7 +76,7 @@ import {
   finishBlogUpload,
 } from '../utils/blogUpload';
 import { convertImageToJpeg, isHeicMimeType, toJpegName } from '../utils/heicToJpeg';
-import { actualAudioType, readLocalBlob } from '../utils/localBlob';
+import { readLocalBlob } from '../utils/localBlob';
 import { defaultTemperatureUnitForRegion, formatWeatherFactValue, type TemperatureUnit } from '../utils/temperatureUnit';
 import { photoCaptureDay, readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
 import { pickBlogBrowserMedia } from '../utils/blogBrowserPicker';
@@ -787,39 +788,29 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     } finally { setMetadataBusyAssetId(null); }
   };
 
-  // Dictated caption (A9 voice-caption feature): the recorded clip is sent straight through for
-  // transcription + AI cleanup and is never persisted as its own blog media asset — it only ever
-  // populates this photo's caption draft, same as suggestMediaMetadata above.
-  const transcribeMediaCaption = async (item, recording) => {
+  const transcribeRecording = async (recording: RecordedVoiceNote, path = 'transcribe'): Promise<{ text?: string; caption?: string }> => {
+    const form = new FormData();
+    if (recording.blob) form.append('audio', recording.blob, recording.name);
+    else form.append('audio', { uri: recording.uri, name: recording.name, type: recording.mimeType } as unknown as Blob);
+    const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/${path}`, { method: 'POST', headers, body: form });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Unable to transcribe the recording');
+    return data;
+  };
+
+  const transcribeMediaCaption = async (item, recording: RecordedVoiceNote) => {
     setMetadataBusyAssetId(item.assetId);
     try {
-      const formData = new FormData();
-      if (Platform.OS === 'web') {
-        // RN's { uri, name, type } FormData file convention (the else branch below) is native-only
-        // -- on web, FormData.append just serializes that plain object into a string field instead
-        // of attaching real file bytes, so the server's multer middleware never sees a file at all
-        // ("An audio recording is required"). Found via manual testing on web, not previously
-        // exercised there. fetch() the blob: URI to get a real Blob, then append(name, blob,
-        // filename) -- that's what actually attaches bytes to the multipart body in a browser.
-        const audioBlob = recording.blob ?? await readLocalBlob(recording.uri);
-        formData.append('audio', audioBlob, recording.name || 'caption-recording.m4a');
-      } else {
-        formData.append('audio', {
-          uri: recording.uri,
-          name: recording.name || 'caption-recording.m4a',
-          type: recording.mimeType || 'audio/m4a',
-        } as any);
-      }
-      const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/media/${item.assetId}/transcribe-caption`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Unable to transcribe the recording');
-      return data;
+      return await transcribeRecording(recording, `media/${item.assetId}/transcribe-caption`);
     } finally { setMetadataBusyAssetId(null); }
   };
+
+  const dictateStory = capabilities.trip_blog_audio_transcription ? async (recording: RecordedVoiceNote) => {
+    const { text } = await transcribeRecording(recording);
+    if (blogReadScopeRef.current !== blogReadScope) return '';
+    if (!text) throw new Error('No speech was detected in the recording');
+    return text;
+  } : undefined;
 
   const loadCoverProposal = async (dayDate) => {
     try {
@@ -1369,55 +1360,38 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     }
   };
 
-  // Records in-app and uploads the clip through the same
-  // path as any voice note, then reuses the transcribe-caption pipeline already built for photo
-  // captions (transcribeMediaCaption / saveMediaMetadata above) to turn the recording into the
-  // new item's caption -- no new server route, no new AI cost path, same Premium/Pro tier gate
-  // and quota as dictating a photo caption. Trade-off, stated plainly: that pipeline cleans the
-  // transcript into one short "natural sentence" (it was built for captions), so a long recording
-  // won't come back as a verbatim paragraph -- a real limitation, not a bug, if this is later used
-  // for longer dictated notes.
-  const handleRecordedVoiceNote = async (dayDate, recording) => {
+  const handleRecordedVoiceNote = async (dayDate, recording: RecordedVoiceNote) => {
     if (readOnly || (!dayEditor && !canEdit) || uploading) return;
     setUploading(true);
     setVoiceUploadFailures((current) => ({ ...current, [dayDate]: null }));
     try {
       let blob;
       try {
-        blob = await readLocalBlob(recording.uri);
+        blob = recording.blob ?? await readLocalBlob(recording.uri);
       } catch (error) {
         throw new Error(`Couldn't read the recording on this device (${error.message || 'unknown error'}). Please try again.`);
       }
-      // Label the audio with the format the browser really recorded (iPhone Safari: audio/mp4,
-      // Chrome: audio/webm), not the "audio/m4a" the recorder assumes, so it plays back elsewhere.
-      const { mimeType, extension } = actualAudioType(blob.type, recording.mimeType);
-      recording = { ...recording, mimeType, name: `voice-note.${extension}`, blob };
+      if (!blob.size) throw new Error('No recording was captured');
       const uploaded = await uploadBlogFiles(
         { backendUrl, headers, tripId: activeTripId },
         dayDate,
-        [{ blob, mimeType, size: blob.size, name: recording.name }],
+        [{ blob, mimeType: recording.mimeType, size: blob.size, name: recording.name }],
         { audience: defaultBlogAudience }
       );
       if (!uploaded.succeeded || !uploaded.assets[0]) {
         throw new Error(uploaded.quotaBlocked ? 'Your blog storage is full.' : uploaded.errors?.[0] || 'Unable to add the voice note.');
       }
-      await load();
+      if (blogReadScopeRef.current !== blogReadScope) return;
       if (capabilities.trip_blog_audio_transcription) {
         try {
-          const result = await transcribeMediaCaption({ assetId: uploaded.assets[0].id }, recording);
-          if (result.caption) {
-            await saveMediaMetadata({ assetId: uploaded.assets[0].id }, { caption: result.caption, altText: '', isDecorative: false });
-            // The upload refresh above happens before transcription. Refresh again after the
-            // caption write so the newly-created voice note immediately renders its transcript
-            // alongside the playback control instead of remaining on the pre-transcription row.
-            await load();
-          }
+          await transcribeRecording(recording, `media/${uploaded.assets[0].id}/transcribe`);
         } catch (error) {
           // The recording itself is already saved at this point -- a failed transcription (no
           // speech detected, quota reached) shouldn't read as if the whole action failed.
-          alertMessage('Voice note', `Saved, but couldn't transcribe it: ${error.message || 'unknown error'}`);
+          if (blogReadScopeRef.current === blogReadScope) alertMessage('Voice note', `Saved, but couldn't transcribe it: ${error.message || 'unknown error'}`);
         }
       }
+      if (blogReadScopeRef.current === blogReadScope) await load(null, true);
     } catch (error) {
       setVoiceUploadFailures((current) => ({ ...current, [dayDate]: error.message || 'Unable to add the voice note.' }));
     } finally {
@@ -1913,23 +1887,43 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     return 'Not saved';
   };
   const canReviewPhotoSuggestions = !readOnly && capabilities.agent_blog_photos;
+  const tourById = new Map(tours.map(tour => [String(tour.id), tour]));
   const starsForActivity = (activityId: string) => normalizeStarRating(
     (savedPlaceRatings?.scope === blogReadScope ? savedPlaceRatings.stars[activityId] : null)
-      ?? tours.find(tour => String(tour.id) === activityId)?.userStars,
+      ?? tourById.get(activityId)?.userStars,
   );
   const ownPlaceReviews = (day: BlogDay | undefined) => (day?.items ?? []).filter(item =>
     item.sourceType === 'place_rating' && item.authorUserId === currentUserId && item.plannedActivityRef,
   );
-  const placesToRate = (day: BlogDay | undefined, activityId?: string): RateablePlace[] => {
-    const reviewed = new Set(ownPlaceReviews(day).map(item => item.plannedActivityRef));
-    return (day?.activities ?? []).filter(activity => canRateItem(activity.status)).flatMap(activity => {
-      const userStars = starsForActivity(activity.id);
-      const include = activityId ? activity.id === activityId : userStars === null && !reviewed.has(activity.id);
-      return include ? [{ id: activity.id, name: activity.name, userStars }] : [];
+  const placeKey = (activity: { id: string; name: string }) => {
+    const catalogId = tourById.get(activity.id)?.catalogId;
+    return catalogId ? `catalog:${catalogId}` : `name:${activity.name.trim().replace(/\s+/g, ' ').toLowerCase()}`;
+  };
+  const reviewedActivityIds = new Set<string>((blog?.days ?? []).flatMap(day => ownPlaceReviews(day).map(item => item.plannedActivityRef)));
+  const ratedPlaces = new Set<string>();
+  for (const activity of [...tours.map(tour => ({ id: String(tour.id), name: String(tour.name ?? '') })),
+    ...((blog?.days ?? []) as BlogDay[]).flatMap(day => day.activities ?? [])]) {
+    if (starsForActivity(activity.id) !== null || reviewedActivityIds.has(activity.id)) ratedPlaces.add(placeKey(activity));
+  }
+  const recordPlaceRating = (activityId: string, stars: number) => {
+    if (blogReadScopeRef.current !== blogReadScope) return;
+    setSavedPlaceRatings(current => ({
+      scope: blogReadScope,
+      stars: { ...(current?.scope === blogReadScope ? current.stars : {}), [activityId]: stars },
+    }));
+    onPlaceRatingSaved?.();
+  };
+  const placesToRate = (activities: Pick<BlogActivity, 'id' | 'name' | 'status'>[] = [], activityId?: string): RateablePlace[] => {
+    const seen = new Set(ratedPlaces);
+    return activities.filter(activity => canRateItem(activity.status)).flatMap(activity => {
+      const key = placeKey(activity);
+      if (activityId ? activity.id !== activityId : seen.has(key)) return [];
+      seen.add(key);
+      return [{ id: activity.id, name: activity.name, userStars: starsForActivity(activity.id) }];
     });
   };
   const ratingDay = ratingTarget ? blog?.days?.find(day => day.localDate === ratingTarget.date) : undefined;
-  const ratingPlaces = ratingTarget ? placesToRate(ratingDay, ratingTarget.activityId) : [];
+  const ratingPlaces = ratingTarget ? placesToRate(ratingDay?.activities, ratingTarget.activityId) : [];
   const blogActions: DropdownAction[] = [];
   if (!readOnly) {
     const publicationLabels = {
@@ -2288,8 +2282,11 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 backendUrl={backendUrl}
                 headers={headers}
                 tripId={activeTripId}
-                activities={(tours as any[]).filter((tour) => String(tour?.date ?? '').slice(0, 10) === day.localDate && tour?.name).map((tour) => ({ id: String(tour.id), name: String(tour.name), date: day.localDate, userStars: tour.userStars ?? null }))}
-                onRated={onPlaceRatingSaved ?? undefined}
+                activities={placesToRate(day.activities?.length ? day.activities : tours
+                  .filter(tour => String(tour.date ?? '').slice(0, 10) === day.localDate && tour.name)
+                  .map(tour => ({ id: String(tour.id), name: tour.name, status: tour.status })))
+                  .map(activity => ({ ...activity, date: day.localDate }))}
+                onRated={recordPlaceRating}
                 onNoteAdded={() => { void load(); }}
                 theme={theme}
               />
@@ -2343,6 +2340,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                     testID={`blog-item-editor-${item.id}`}
                     value={drafts[item.id] ?? item.body}
                     onChangeHTML={(html) => scheduleItemSave(item, html)}
+                    onTranscribe={dictateStory}
                     borderColor={borderColor}
                     backgroundColor={inputColor}
                     textColor={textColor}
@@ -2400,7 +2398,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         </Text>
                       ) : null}
                       {editOptions(item, [
-                        ...(isReview(item) ? (item.authorUserId === currentUserId && item.plannedActivityRef && placesToRate(day, item.plannedActivityRef).length
+                        ...(isReview(item) ? (item.authorUserId === currentUserId && item.plannedActivityRef && placesToRate(day.activities, item.plannedActivityRef).length
                           ? [{ id: `blog-change-rating-${item.id}`, label: 'Change rating', onSelect: () => setRatingTarget({ date: day.localDate, activityId: item.plannedActivityRef }) }] : [])
                           : canWrite(item) ? [{ id: `blog-planning-facts-${item.id}`, label: 'Planning facts and recap', onSelect: () => setEditJournal({ id: item.id, details: item.journalDetails ?? emptyJournalDetails() }) }]
                           : [{ id: `blog-edit-entry-${item.id}`, label: 'Edit', onSelect: () => setFocusedStoryItem(item.id) }]),
@@ -2731,6 +2729,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                   autoFocus={dayEditor}
                   value={newBody}
                   onChangeHTML={setNewBody}
+                  onTranscribe={dictateStory}
                   borderColor={borderColor}
                   backgroundColor={inputColor}
                   textColor={textColor}
@@ -2788,7 +2787,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             else void openNoteComposer(addToDay);
           } },
           ...(capabilities.trip_blog_audio ? [{ label: 'Voice note', action: () => { openDayEditor(addToDay); setVoiceDay(addToDay); } }] : []),
-          ...(placesToRate(blog?.days?.find(day => day.localDate === addToDay)).length ? [{ label: 'Rate a place', action: () => setRatingTarget({ date: addToDay }) }] : []),
+          ...(placesToRate(blog?.days?.find(day => day.localDate === addToDay)?.activities).length ? [{ label: 'Rate a place', action: () => setRatingTarget({ date: addToDay }) }] : []),
           { label: 'Cancel', action: () => {} },
         ].map(({ label, action }) => <TouchableOpacity key={label} accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)}
           onPress={() => { setAddToDay(null); void action(); }}><Text style={styles.linkText}>{label}</Text></TouchableOpacity>)}
@@ -2799,12 +2798,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           notes={Object.fromEntries(ownPlaceReviews(ratingDay).map(item => [item.plannedActivityRef, reviewNoteOf(item.body)]))}
           onClose={() => setRatingTarget(null)} onSaved={(activityId, stars) => {
             if (blogReadScopeRef.current !== blogReadScope) return;
-            setSavedPlaceRatings(current => ({
-              scope: blogReadScope,
-              stars: { ...(current?.scope === blogReadScope ? current.stars : {}), [activityId]: stars },
-            }));
+            recordPlaceRating(activityId, stars);
             setRatingTarget(null);
-            onPlaceRatingSaved?.();
             void load(null, true);
           }} />
       ) : null}

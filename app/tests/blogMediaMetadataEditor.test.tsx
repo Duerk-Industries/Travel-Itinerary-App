@@ -68,7 +68,7 @@ describe('BlogMediaMetadataEditor', () => {
 
     fireEvent.press(view.getByTestId('blog-media-record-caption'));
     await waitFor(() => expect(stop).toHaveBeenCalled());
-    await waitFor(() => expect(onTranscribe).toHaveBeenCalledWith({ uri: 'file:///dictated-caption.m4a', mimeType: 'audio/m4a', name: 'caption-recording.m4a' }));
+    await waitFor(() => expect(onTranscribe).toHaveBeenCalledWith({ uri: 'file:///dictated-caption.m4a', mimeType: 'audio/m4a', name: 'voice-note.m4a' }));
     await waitFor(() => expect(view.getByTestId('blog-media-caption-input').props.value).toBe('A quiet morning by the lake'));
     await waitFor(() => expect(setAudioModeAsync).toHaveBeenNthCalledWith(2, { allowsRecording: false }));
     expect(onSave).not.toHaveBeenCalled();

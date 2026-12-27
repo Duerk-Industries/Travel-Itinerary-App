@@ -1,6 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { API_BASE, loginAsUser, openTab, registerUser, showStandInPhotos, type UserCredentials } from './fixtures';
 
+test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
+
 // The day editor ships off, so start the server with it on:
 //   STARTUP_FORCE_ENABLE_FEATURE_FLAGS=trip_blog_day_editor npx playwright test app/e2e/blog-day-editor.test.ts
 const headersFor = async (request: APIRequestContext, user: UserCredentials): Promise<Record<string, string>> => {
@@ -35,12 +37,18 @@ for (const width of [390, 1280]) {
     expect((await request.get(base, { headers })).ok()).toBeTruthy();
     const activity = await request.post(`${API_BASE}/api/activities`, { headers, data: { tripId, status: 'Completed', activityType: 'Other', name: 'Harbour walk', date: day, paidBy: [], travelerIds: [] } });
     expect(activity.ok()).toBeTruthy();
+    const repeatActivity = await request.post(`${API_BASE}/api/activities`, { headers, data: { tripId, status: 'Completed', activityType: 'Other', name: 'Harbour walk', date: day, startTime: '17:30', paidBy: [], travelerIds: [] } });
+    expect(repeatActivity.ok()).toBeTruthy();
     const ratedActivity = await request.post(`${API_BASE}/api/activities`, { headers, data: { tripId, status: 'Completed', activityType: 'Other', name: 'Market visit', date: day, paidBy: [], travelerIds: [] } });
     expect(ratedActivity.ok()).toBeTruthy();
     const { id: ratedActivityId } = await ratedActivity.json();
     expect((await request.post(`${API_BASE}/api/activities/${ratedActivityId}/rating`, { headers, data: { stars: 3 } })).ok()).toBeTruthy();
-    const post = async (body: string, extra: object = {}) => expect((await request.post(`${base}/items`, { headers, data: { kindKey: 'core.text', dayDate: day, body, audience: 'public', ...extra } })).ok()).toBeTruthy();
-    await post('We walked along the harbour until the lights came on.');
+    const post = async (body: string, extra: object = {}) => {
+      const response = await request.post(`${base}/items`, { headers, data: { kindKey: 'core.text', dayDate: day, body, audience: 'public', ...extra } });
+      expect(response.ok()).toBeTruthy();
+      return response.json();
+    };
+    const story = await post('We walked along the harbour until the lights came on.');
     await post('Only for us: the hotel surprise.', { audience: 'travelers' });
     for (let index = 0; index < 5; index += 1) {
       const init = await request.post(`${base}/media/upload-init`, { headers: { ...headers, 'Idempotency-Key': `day-${width}-${index}-${Date.now()}` },
@@ -92,6 +100,22 @@ for (const width of [390, 1280]) {
     await expect(editor.getByLabel('Add a reaction')).toHaveCount(0);
     await noSidewaysScroll(page);
     await page.screenshot({ path: testInfo.outputPath('editing.png') });
+
+    const spokenText = 'We stopped to watch the boats.';
+    await page.route(`${base}/transcribe`, async route => {
+      const recording = route.request().postDataBuffer();
+      expect(recording?.includes(Buffer.from('Content-Type: audio/webm'))).toBe(true);
+      expect(recording?.includes(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))).toBe(true);
+      await route.fulfill({ json: { text: spokenText } });
+    });
+    const dictate = editor.getByTestId(`blog-item-editor-${story.id}-dictate`);
+    await dictate.click();
+    await expect(dictate).toHaveAccessibleName('Stop recording');
+    await dictate.click();
+    await expect.poll(async () => {
+      const blog = await (await request.get(base, { headers })).json();
+      return blog.days[0].items.find((item: { id: string }) => item.id === story.id)?.body;
+    }).toContain(`We walked along the harbour until the lights came on.</p><p>${spokenText}`);
 
     // Rate a place: + Add, Rate a place, a star, Save.
     await editor.getByTestId(`blog-add-day-${day}`).click();

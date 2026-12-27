@@ -59,6 +59,14 @@ describe('Phase 7 blog discovery and offline replay routes', () => {
     expect(rated.body.find((a: any) => a.name === 'Market walk')).toMatchObject({ userStars: 4, averageRating: 4 });
     expect(rated.body.find((a: any) => a.name === 'Boat tour')).toMatchObject({ userStars: null });
 
+    const repeat = await request(app).post('/api/activities').set(auth())
+      .send({ tripId, date: '2027-04-02', name: 'Market walk', startLocation: 'Pike Place Market', startTime: '17:30', duration: '1 hour', cost: '0', status: 'Completed' }).expect(201);
+    const repeatedPlace = await rate('Pike Place Market', 5).expect(200);
+    expect(repeatedPlace.body).toMatchObject({ matched: 2, rated: 1, notCompleted: 0 });
+    const afterRepeat = await request(app).get(`/api/activities?tripId=${tripId}`).set(auth()).expect(200);
+    expect(afterRepeat.body.find((activity: { id: string }) => activity.id === repeat.body.id)).toMatchObject({ userStars: null });
+    expect(afterRepeat.body.find((activity: { userStars: number | null }) => activity.userStars === 5)).toMatchObject({ name: 'Market walk', ratingCount: 1 });
+
     await rate('', 1).expect(400);
     await rate('Pike Place Market', 0).expect(400);
     await rate('Pike Place Market', 6).expect(400);

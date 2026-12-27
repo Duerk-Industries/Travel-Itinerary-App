@@ -5,7 +5,7 @@ import { formatStarMarks } from './votes';
 
 const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export type RatedPlace = { name: string; firstDate?: string | null };
+export type RatedPlace = { name: string; firstDate?: string | null; activityId?: string };
 
 /** Why a rating cannot be saved as asked, or null. Synchronous, so a form can say so the moment Save is pressed. */
 export const placeRatingProblem = (place: RatedPlace, stars: number | null, note: string): string | null => {
@@ -34,11 +34,12 @@ export const saveBlogPlaceRating = async (params: {
   const parts: string[] = [];
   let rated = false;
   if (stars !== null) {
-    const response = await fetch(`${backendUrl}/api/trips/${tripId}/blog/places/rating`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ place: place.name, stars }) });
+    const path = place.activityId ? `activities/${place.activityId}/rating` : `trips/${tripId}/blog/places/rating`;
+    const response = await fetch(`${backendUrl}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(place.activityId ? { stars } : { place: place.name, stars }) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Unable to save your rating');
-    rated = data.rated > 0;
-    parts.push(data.rated > 0 ? 'Your rating is saved.' : data.matched > 0 ? 'Your rating will count once the activity is marked Completed.' : 'No activity or stay is recorded for this place, so the rating was not kept.');
+    rated = Boolean(place.activityId) || data.rated > 0;
+    parts.push(rated ? 'Your rating is saved.' : data.matched > 0 ? 'Your rating will count once the activity is marked Completed.' : 'No activity or stay is recorded for this place, so the rating was not kept.');
   }
   if (note) {
     const mark = stars !== null ? `${formatStarMarks(stars)} ` : '';

@@ -26,7 +26,7 @@ import { logError, logInfo } from '../logger';
 import { isLocalEnv } from '../env';
 import { evaluateBlogVisibility } from '../services/blogVisibilityService';
 import { suggestBlogMediaCaption } from '../services/blogCaptionSuggestionService';
-import { transcribeAndCleanCaption } from '../services/blogVoiceCaptionService';
+import { transcribeBlogRecording } from '../services/blogVoiceCaptionService';
 import { normalizeBlogTags } from '../blog/tags';
 import { MAX_BLOG_PHOTO_SELECTION, type MoveToGalleryResult } from '../blog/mediaTypes';
 import { PhotoBatchError } from '../blog/photoBatch';
@@ -749,7 +749,11 @@ router.post('/:tripId/blog/media/:assetId/suggest-caption', async (req, res) => 
   }
 });
 
-router.post('/:tripId/blog/media/:assetId/transcribe-caption', voiceCaptionUpload.single('audio'), async (req, res) => {
+router.post([
+  '/:tripId/blog/media/:assetId/transcribe-caption',
+  '/:tripId/blog/media/:assetId/transcribe',
+  '/:tripId/blog/transcribe',
+], voiceCaptionUpload.single('audio'), async (req, res) => {
   try {
     if (!(await isFeatureEnabled('trip_blog_audio_transcription'))) {
       res.status(404).json({ error: 'Voice captions are not enabled' });
@@ -758,25 +762,28 @@ router.post('/:tripId/blog/media/:assetId/transcribe-caption', voiceCaptionUploa
     await assertCanUseFeature(userIdOf(req), 'trip_blog_audio_transcription', (req as any).user.role);
     const file = (req as any).file as Express.Multer.File | undefined;
     if (!file) { res.status(400).json({ error: 'An audio recording is required' }); return; }
-    if (!ALLOWED_VOICE_CAPTION_MIME_TYPES.has(String(file.mimetype).toLowerCase()) || !looksLikeAudio(file.buffer, String(file.mimetype))) {
+    const mimeType = String(file.mimetype).toLowerCase();
+    if (!ALLOWED_VOICE_CAPTION_MIME_TYPES.has(mimeType) || !looksLikeAudio(file.buffer, mimeType)) {
       res.status(400).json({ error: 'Unsupported audio format' });
       return;
     }
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_API', caller: 'BLOG_VOICE_CAPTION_REQUEST', requireConfiguredLimit: true });
     await reserveApiUsageOrThrow({ provider: 'TRIP_BLOG_SOCIAL_STORAGE', caller: 'DATABASE_READ_UNIT', requireConfiguredLimit: true });
-    const result = await transcribeAndCleanCaption({
+    const result = await transcribeBlogRecording({
       userId: userIdOf(req),
       role: (req as any).user.role,
       tripId: req.params.tripId,
       assetId: req.params.assetId,
+      saveVoiceTranscript: Boolean(req.params.assetId) && req.path.endsWith('/transcribe'),
       audio: file.buffer,
-      mimeType: file.mimetype,
+      mimeType,
     });
     res.json(result);
   } catch (err) {
     const message = String((err as any)?.message ?? 'Unable to transcribe the recording');
     if (/premium|daily|monthly|limit reached/i.test(message)) return res.status(402).json({ error: message, code: 'VOICE_CAPTION_QUOTA_OR_TIER' });
     if (/not found/i.test(message)) return res.status(404).json({ error: message });
+    if (message === 'No speech was detected in the recording') return res.status(422).json({ error: message });
     errorResponse(res, err);
   }
 });

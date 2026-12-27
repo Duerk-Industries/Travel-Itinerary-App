@@ -99,7 +99,7 @@ export const getMediaAuthoringContext = async (userId: string, tripId: string, a
   if (String(data.tripId) !== tripId || data.state === 'deleted') return null;
   const daySnap = await getDb().collection('blog_days').where('tripId', '==', tripId).where('localDate', '==', String(data.dayDate)).limit(1).get();
   const day = daySnap.empty ? null : daySnap.docs[0].data() as any;
-  return { id: assetId, tripId, dayDate: String(data.dayDate), dayHeadline: day?.headline ?? null, caption: data.caption ?? null, tags: normalizeBlogTags(data.tags ?? []), altText: data.altText ?? null, isDecorative: Boolean(data.isDecorative) };
+  return { id: assetId, tripId, mediaKind: data.mediaKind, dayDate: String(data.dayDate), dayHeadline: day?.headline ?? null, caption: data.caption ?? null, tags: normalizeBlogTags(data.tags ?? []), altText: data.altText ?? null, isDecorative: Boolean(data.isDecorative) };
 };
 
 export const updateMediaMetadata = async (userId: string, tripId: string, assetId: string, patch: BlogMediaMetadataPatch): Promise<BlogMediaAuthoringContext | null> => {

@@ -6,6 +6,19 @@ import { cleanupTestUsersByEmail, confirmWebUser, loginWebUser, registerWebUser,
 import { clearFeatureFlagCacheForTesting } from '../src/services/entitlementService';
 
 jest.mock('axios');
+jest.mock('../src/services/blogStorageClient', () => {
+  const uploadedAudio = new Set<string>();
+  return {
+    ...jest.requireActual('../src/services/blogStorageClient'),
+    createBlogUploadUrl: async (key: string, mimeType: string) => {
+      if (!mimeType.startsWith('audio/')) return null;
+      uploadedAudio.add(key);
+      return 'https://signed.test/upload';
+    },
+    createBlogReadUrl: async () => 'https://signed.test/read',
+    objectExists: async (key: string) => uploadedAudio.has(key),
+  };
+});
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 describe('trip blog voice captions', () => {
@@ -24,7 +37,7 @@ describe('trip blog voice captions', () => {
     process.env.OPENAI_API_KEY = 'test-openai-api-key';
     await initDb();
     await seedTiersForTest();
-    for (const key of ['trip_blog', 'trip_blog_photo_uploads', 'trip_blog_audio_transcription']) await setFeatureFlag(key, true, null);
+    for (const key of ['trip_blog', 'trip_blog_photo_uploads', 'trip_blog_audio', 'trip_blog_audio_transcription']) await setFeatureFlag(key, true, null);
     clearFeatureFlagCacheForTesting();
     await registerWebUser(traveler);
     await confirmWebUser(traveler.email);
@@ -116,10 +129,10 @@ describe('trip blog voice captions', () => {
     const res = await request(app)
       .post(`/api/trips/${tripId}/blog/media/${assetId}/transcribe-caption`)
       .set('Authorization', `Bearer ${token}`)
-      .attach('audio', validM4aBytes, { filename: 'caption.m4a', contentType: 'audio/m4a' })
-      .expect(200);
+      .attach('audio', validM4aBytes, { filename: 'caption.m4a', contentType: 'audio/m4a' });
 
     expect(res.body).toEqual({ caption: 'The lake we saw today.' });
+    expect(res.status).toBe(200);
     expect(mockedAxios.post).toHaveBeenCalledWith(
       'https://api.openai.com/v1/audio/transcriptions',
       expect.anything(),
@@ -141,5 +154,42 @@ describe('trip blog voice captions', () => {
       await setFeatureFlag('trip_blog_audio_transcription', true, null);
       clearFeatureFlagCacheForTesting();
     }
+  });
+
+  it('returns complete text from a WebM story recording and gives the provider a WebM filename', async () => {
+    const text = 'We visited the market. Then we walked to the harbour.';
+    mockedAxios.post.mockResolvedValueOnce({ data: { text } });
+    await request(app).post(`/api/trips/${tripId}/blog/transcribe`).set('Authorization', `Bearer ${token}`)
+      .attach('audio', Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), { filename: 'recording.webm', contentType: 'audio/webm' })
+      .expect(200, { text });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    const form = mockedAxios.post.mock.calls[0][1] as FormData;
+    expect(form.get('file')).toMatchObject({ name: 'recording.webm', type: 'audio/webm' });
+  });
+
+  it('returns the transcribed caption when the cleanup provider fails', async () => {
+    const caption = 'The lake was quiet this morning.';
+    mockedAxios.post.mockResolvedValueOnce({ data: { text: caption } }).mockRejectedValueOnce(new Error('Cleanup unavailable'));
+    await request(app).post(`/api/trips/${tripId}/blog/media/${assetId}/transcribe-caption`).set('Authorization', `Bearer ${token}`)
+      .attach('audio', validM4aBytes, { filename: 'caption.m4a', contentType: 'audio/m4a' })
+      .expect(200, { caption });
+  });
+
+  it('saves the complete voice-note transcript without the photo-caption length limit', async () => {
+    const base = `/api/trips/${tripId}/blog`;
+    const auth = `Bearer ${token}`;
+    const init = await request(app).post(`${base}/media/upload-init`).set('Authorization', auth)
+      .set('Idempotency-Key', 'voice-note-transcript-1')
+      .send({ dayDate: '2027-08-01', mediaKind: 'audio', mimeType: 'audio/mp4', byteSize: 1024 }).expect(201);
+    const id = init.body.asset.id;
+    await request(app).post(`${base}/media/${id}/complete`).set('Authorization', auth).send({ physicalBytes: 1024 }).expect(200);
+    const transcript = 'We returned to the harbour after sunset. '.repeat(20).trim();
+    mockedAxios.post.mockResolvedValueOnce({ data: { text: transcript } });
+    await request(app).post(`${base}/media/${id}/transcribe`).set('Authorization', auth)
+      .attach('audio', validM4aBytes, { filename: 'recording.m4a', contentType: 'audio/mp4' })
+      .expect(200, { caption: transcript });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    const blog = await request(app).get(base).set('Authorization', auth).expect(200);
+    expect(blog.body.days[0].items).toEqual(expect.arrayContaining([expect.objectContaining({ assetId: id, caption: transcript })]));
   });
 });

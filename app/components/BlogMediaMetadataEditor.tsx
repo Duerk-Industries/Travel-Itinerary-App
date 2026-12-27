@@ -5,11 +5,9 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import React, { useEffect, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import AutoGrowTextInput from './AutoGrowTextInput';
-import { useAudioRecorder, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
+import { useVoiceRecording, type RecordedVoiceNote } from '../hooks/useVoiceRecording';
 
 export type BlogMediaMetadataPatch = { caption: string; tags: string[] };
-
-type RecordingState = 'idle' | 'recording' | 'transcribing';
 
 type Props = {
   item: any;
@@ -18,7 +16,7 @@ type Props = {
   busy?: boolean;
   onSave: (patch: BlogMediaMetadataPatch) => Promise<void>;
   onSuggest?: () => Promise<{ caption?: string }>;
-  onTranscribe?: (recording: { uri: string; mimeType?: string; name?: string }) => Promise<{ caption?: string }>;
+  onTranscribe?: (recording: RecordedVoiceNote) => Promise<{ caption?: string }>;
   textColor?: string;
   mutedColor?: string;
   borderColor?: string;
@@ -41,14 +39,20 @@ const BlogMediaMetadataEditor: React.FC<Props> = ({
   const [caption, setCaption] = useState('');
   const [tags, setTags] = useState('');
   const [notice, setNotice] = useState('');
-  const [recordingState, setRecordingState] = useState<RecordingState>('idle');
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const { state: recordingState, toggle: toggleRecording } = useVoiceRecording({
+    permissionMessage: 'Microphone access is needed to record a caption.',
+    onError: setNotice,
+    onRecorded: async recording => {
+      const result = await onTranscribe?.(recording);
+      if (result?.caption) setCaption(result.caption);
+      setNotice('Transcribed. Review your caption before saving.');
+    },
+  });
 
   useEffect(() => {
     setCaption(String(item?.caption ?? ''));
     setTags(Array.isArray(item?.tags) ? item.tags.join(', ') : '');
     setNotice('');
-    setRecordingState('idle');
   }, [item?.assetId, item?.caption, item?.tags]);
 
   const suggest = async () => {
@@ -59,52 +63,6 @@ const BlogMediaMetadataEditor: React.FC<Props> = ({
       setNotice('AI suggestion added as a draft. Review it before saving.');
     } catch (error: any) {
       setNotice(error?.message || 'Unable to suggest text');
-    }
-  };
-
-  // Dictate a caption: record a short clip, then hand it off for transcription + AI cleanup. Only
-  // ever drafts into the caption field below, same as suggest() above — the traveler still has to
-  // review and press Save.
-  const toggleRecording = async () => {
-    if (!onTranscribe || busy) return;
-    if (recordingState === 'idle') {
-      try {
-        const permission = await requestRecordingPermissionsAsync();
-        if (!permission.granted) {
-          setNotice('Microphone access is needed to record a caption.');
-          return;
-        }
-        // iOS (and Android) refuse to record at all until the app's audio session is explicitly
-        // switched into a recording-capable mode -- recorder.record() otherwise throws
-        // RecordingDisabledException: "Recording not allowed on iOS."
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-        await recorder.prepareToRecordAsync();
-        recorder.record();
-        setRecordingState('recording');
-        setNotice('Recording… tap Stop when done.');
-      } catch (error: any) {
-        setNotice(error?.message || 'Unable to start recording');
-      }
-      return;
-    }
-    if (recordingState === 'recording') {
-      setRecordingState('transcribing');
-      setNotice('Transcribing…');
-      try {
-        await recorder.stop();
-        const uri = recorder.uri;
-        if (!uri) throw new Error('No recording was captured');
-        const result = await onTranscribe({ uri, mimeType: 'audio/m4a', name: 'caption-recording.m4a' });
-        if (result.caption) setCaption(result.caption);
-        setNotice('Transcribed. Review your caption before saving.');
-      } catch (error: any) {
-        setNotice(error?.message || 'Unable to transcribe the recording');
-      } finally {
-        // Hand the audio session back so playback elsewhere isn't left routed through the
-        // recording session.
-        try { await setAudioModeAsync({ allowsRecording: false }); } catch { /* best effort */ }
-        setRecordingState('idle');
-      }
     }
   };
 
@@ -158,15 +116,15 @@ const BlogMediaMetadataEditor: React.FC<Props> = ({
             <Text style={styles?.buttonText}>{busy ? 'Working…' : 'Suggest caption with AI'}</Text>
           </TouchableOpacity>
         ) : null}
-        {canRecord ? (
+        {canRecord && onTranscribe ? (
           <TouchableOpacity
             testID="blog-media-record-caption"
-            disabled={busy || recordingState === 'transcribing'}
-            onPress={toggleRecording}
+            disabled={busy || recordingState === 'processing' || recordingState === 'starting'}
+            onPress={() => { setNotice(''); void toggleRecording(); }}
             style={[styles?.button, themeStyle('components_BlogMediaMetadataEditor_12', { recordingState: recordingState, accentColor: accentColor }, (theme ?? _styleTheme))]}
           >
             <IconText style={styles?.buttonText}>
-              {recordingState === 'recording' ? '● Stop' : recordingState === 'transcribing' ? 'Transcribing…' : '🎙 Record caption'}
+              {recordingState === 'recording' ? '● Stop' : recordingState === 'processing' ? 'Transcribing…' : recordingState === 'starting' ? 'Opening microphone…' : '🎙 Record caption'}
             </IconText>
           </TouchableOpacity>
         ) : null}

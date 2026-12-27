@@ -21,7 +21,7 @@ const mount = (props: Partial<React.ComponentProps<typeof BlogDayPlaceRatings>> 
 describe('BlogDayPlaceRatings (R10)', () => {
   let fetchMock: jest.Mock;
   beforeEach(() => {
-    fetchMock = jest.fn(async (url: string) => ({ ok: true, json: async () => (String(url).endsWith('/places/rating') ? { rated: 1, matched: 1 } : { id: 'item-1' }) }));
+    fetchMock = jest.fn(async () => ({ ok: true, json: async () => ({ id: 'item-1' }) }));
     (global as any).fetch = fetchMock;
   });
   afterEach(() => { delete (global as any).fetch; });
@@ -30,9 +30,9 @@ describe('BlogDayPlaceRatings (R10)', () => {
     const view = mount();
     await act(async () => { fireEvent.press(view.getByTestId('blog-day-rate-a1-star-5')); });
     expect(view.queryByTestId('blog-day-place-ratings')).toBeNull();
-    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/places/rating'));
-    expect(call?.[0]).toBe('http://api/api/trips/trip-1/blog/places/rating');
-    expect(JSON.parse(call?.[1].body)).toEqual({ place: 'Belem Tower', stars: 5 });
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/activities/a1/rating'));
+    expect(call?.[0]).toBe('http://api/api/activities/a1/rating');
+    expect(JSON.parse(call?.[1].body)).toEqual({ stars: 5 });
   });
 
   it('hides the place the traveler already rated in the itinerary', () => {

@@ -40,6 +40,7 @@ export const mutationCategories = (path: string): HttpCacheCategory[] => {
   if (/^\/api\/billing(\/|$)/.test(path)) return ['account', 'sensitive'];
   if (/^\/api\/(ingestion|plaid)(\/|$)/.test(path)) return ['imports', 'trip', 'sensitive'];
   if (/^\/api\/trips\/[^/]+\/blog\/(days\/[^/]+\/ratings|places\/rating)$/.test(path)) return ['blog', 'trip'];
+  if (/^\/api\/trips\/[^/]+\/blog\/(transcribe|media\/[^/]+\/transcribe-caption)$/.test(path)) return [];
   if (/\/blog(?:\/|$)/.test(path)) return ['blog'];
   if (/^\/api\/notifications(\/|$)/.test(path)) return ['sensitive'];
   if (/^\/api\/(account|traits)(\/|$)/.test(path)) return ['account', 'trip', 'sensitive'];

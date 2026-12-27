@@ -62,10 +62,9 @@ describe('TripBlogTab in-app voice note recording', () => {
       }
       if (method === 'PUT' && url === 'https://storage.test/upload') return jsonResponse({});
       if (method === 'POST' && url.includes('/blog/media/asset-new/complete')) return jsonResponse({ ok: true });
-      if (method === 'POST' && url.includes('/blog/media/asset-new/transcribe-caption')) {
+      if (method === 'POST' && url.endsWith('/blog/media/asset-new/transcribe')) {
         return jsonResponse({ caption: 'A quiet walk along the harbor.' });
       }
-      if (method === 'PATCH' && url.includes('/blog/media/asset-new/metadata')) return jsonResponse({ ok: true });
       throw new Error(`Unhandled fetch: ${method} ${url}`);
     });
     (global as any).fetch = fetchMock;
@@ -75,7 +74,7 @@ describe('TripBlogTab in-app voice note recording', () => {
     <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={false} />
   );
 
-  it('records a voice note, uploads it, and saves the transcript as its caption -- no prerecorded file required', async () => {
+  it('records a voice note, uploads it, and requests a saved transcript', async () => {
     const { findByTestId, getByTestId, getByLabelText, queryByTestId } = renderTab();
     await chooseBlogAction({ findByTestId });
 
@@ -91,15 +90,8 @@ describe('TripBlogTab in-app voice note recording', () => {
       expect.objectContaining({ method: 'POST' }),
     ));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/transcribe-caption`,
+      `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/transcribe`,
       expect.objectContaining({ method: 'POST' }),
-    ));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/metadata`,
-      expect.objectContaining({
-        method: 'PATCH',
-        body: JSON.stringify({ caption: 'A quiet walk along the harbor.', altText: '', isDecorative: false }),
-      }),
     ));
   });
 
@@ -117,37 +109,58 @@ describe('TripBlogTab in-app voice note recording', () => {
       `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/complete`,
       expect.objectContaining({ method: 'POST' }),
     ));
-    const transcribeCalls = fetchMock.mock.calls.filter(([reqUrl]: [string]) => String(reqUrl).includes('transcribe-caption'));
+    const transcribeCalls = fetchMock.mock.calls.filter(([reqUrl]: [string]) => String(reqUrl).endsWith('/transcribe'));
     expect(transcribeCalls).toHaveLength(0);
   });
 
-  // Regression test: on web the transcribe request must attach real audio bytes (a browser's
-  // FormData stringifies RN's { uri, name, type } object, so the server saw no file). The recording
-  // is now read once (utils/localBlob.ts) and that same Blob is reused for transcription, because
-  // re-reading the blob: address was a second chance for iPhone Safari's "Load failed".
-  it('reads the recording once on web and sends that Blob to transcription', async () => {
+  it.each([['audio/webm;codecs=opus', 'audio/webm', 'webm'], ['audio/mp4', 'audio/mp4', 'm4a']])(
+    'uploads and transcribes browser recordings in their actual format (%s)', async (codec, mimeType, extension) => {
     Platform.OS = 'web';
-    const { findByTestId, getByTestId, getByLabelText } = renderTab();
-    await chooseBlogAction({ findByTestId });
+    const originalRecorder = globalThis.MediaRecorder;
+    const mediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+    const stopTrack = jest.fn();
+    const getUserMedia = jest.fn(async () => ({ getTracks: () => [{ stop: stopTrack }] }));
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    class BrowserRecorder extends EventTarget {
+      static isTypeSupported(type: string) { return type === codec; }
+      mimeType = codec;
+      state = 'inactive';
+      start() { this.state = 'recording'; }
+      stop() {
+        this.state = 'inactive';
+        this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['audio'], { type: codec }) }));
+        this.dispatchEvent(new Event('stop'));
+      }
+    }
+    globalThis.MediaRecorder = BrowserRecorder as unknown as typeof MediaRecorder;
+    try {
+      const view = renderTab();
+      await chooseBlogAction(view);
+      const recordButton = await view.findByTestId('blog-record-voice-2026-09-01');
+      fireEvent.press(recordButton);
+      await view.findByLabelText('Stop recording');
+      fireEvent.press(recordButton);
 
-    const recordButton = await waitFor(() => getByTestId('blog-record-voice-2026-09-01'));
-    fireEvent.press(recordButton);
-    await waitFor(() => expect(getByLabelText('Stop recording')).toBeTruthy());
-    fireEvent.press(recordButton);
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/transcribe-caption`,
-      expect.objectContaining({ method: 'POST' }),
-    ));
-    const recordingUriFetches = fetchMock.mock.calls.filter(([reqUrl]: [string]) => String(reqUrl) === 'file:///recorded-voice-note.m4a');
-    expect(recordingUriFetches.length).toBeLessThanOrEqual(1);
-    const transcribeCall = fetchMock.mock.calls.find(([reqUrl]: [string]) => String(reqUrl).includes('transcribe-caption'));
-    const audio = (transcribeCall[1].body as FormData).get('audio');
-    expect(audio).toBeInstanceOf(Blob);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/transcribe`, expect.objectContaining({ method: 'POST' }),
+      ));
+      const transcribeCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/transcribe'));
+      const audio = (transcribeCall[1].body as FormData).get('audio');
+      expect(audio).toMatchObject({ name: `recording.${extension}`, type: mimeType, size: 5 });
+      expect(fetchMock).toHaveBeenCalledWith('https://storage.test/upload', expect.objectContaining({
+        headers: { 'Content-Type': mimeType }, body: expect.objectContaining({ type: mimeType, size: 5 }),
+      }));
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.MediaRecorder = originalRecorder;
+      if (mediaDevices) Object.defineProperty(navigator, 'mediaDevices', mediaDevices);
+      else Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
   });
 
-  it('does not re-fetch the recording on native -- the { uri, name, type } FormData convention is used as before', async () => {
-    Platform.OS = 'ios';
+  it.each(['ios', 'android'] as const)('sends the native recording by file URI on %s', async platform => {
+    Platform.OS = platform;
     const { findByTestId, getByTestId, getByLabelText } = renderTab();
     await chooseBlogAction({ findByTestId });
 
@@ -157,7 +170,7 @@ describe('TripBlogTab in-app voice note recording', () => {
     fireEvent.press(recordButton);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/transcribe-caption`,
+      `${backendUrl}/api/trips/${tripId}/blog/media/asset-new/transcribe`,
       expect.objectContaining({ method: 'POST' }),
     ));
     const recordingUriFetches = fetchMock.mock.calls.filter(([reqUrl]: [string]) => String(reqUrl) === 'file:///recorded-voice-note.m4a');

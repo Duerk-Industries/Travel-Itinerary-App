@@ -46,7 +46,7 @@ type DayMediaGalleryProps = {
   metadataBusy?: boolean;
   onSaveMetadata?: (item: any, patch: BlogMediaMetadataPatch) => Promise<void>;
   onSuggestMetadata?: (item: any) => Promise<{ caption?: string; altText?: string }>;
-  onTranscribeMetadata?: (item: any, recording: { uri: string; mimeType?: string; name?: string }) => Promise<{ caption?: string }>;
+  onTranscribeMetadata?: (item: any, recording: import('../hooks/useVoiceRecording').RecordedVoiceNote) => Promise<{ caption?: string }>;
   proposedCoverAssetId?: string | null;
   compactControls?: boolean;
   /** The day editor's controls for a photo. Given, every photo is shown, and these replace the tile's own buttons. */

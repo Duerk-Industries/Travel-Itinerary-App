@@ -230,12 +230,13 @@ describe('trip blog day editor', () => {
     });
 
     it('keeps a failed rating available and clears the last unrated place after saving', async () => {
-      days[0].activities = [...activities, itineraryRated, newPlace];
+      days[0].activities = [...activities, itineraryRated, newPlace,
+        { ...newPlace, id: 'a-repeat', name: ' forum ' }, { ...itineraryRated, id: 'a-rated-repeat' }];
       days[0].items.push(text('friend-review', 'Good visit', { authorUserId: 'friend', sourceType: 'place_rating', plannedActivityRef: newPlace.id }));
       const screen = await open({ tours: [{ ...itineraryRated, userStars: 4 }] });
       await add(screen, 'Rate a place');
       const dialog = within(await screen.findByTestId('blog-rate-place'));
-      for (const id of ['a-done', 'a-rated', 'a-plan']) expect(dialog.queryByTestId(`blog-rate-${id}`)).toBeNull();
+      for (const id of ['a-done', 'a-rated', 'a-rated-repeat', 'a-plan', 'a-repeat']) expect(dialog.queryByTestId(`blog-rate-${id}`)).toBeNull();
       fireEvent.press(dialog.getByTestId('blog-rate-a-new-star-5'));
       expect(dialog.getByTestId('blog-rate-note').props.value).toBe('');
       fireEvent.changeText(dialog.getByTestId('blog-rate-note'), 'Worth it');

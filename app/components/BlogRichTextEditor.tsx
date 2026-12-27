@@ -12,14 +12,18 @@ import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 //
 // Content is stored/exchanged as an HTML string, matching blog_item.body in the
 // existing schema — no changes needed server-side.
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useEditorBridge, RichText, Toolbar, DEFAULT_TOOLBAR_ITEMS, TenTapStartKit, CoreBridge } from '@10play/tentap-editor';
 import BlogRichTextView from './BlogRichTextView';
+import VoiceNoteRecorder from './VoiceNoteRecorder';
+import type { RecordedVoiceNote } from '../hooks/useVoiceRecording';
+import { ThemedText as Text } from './ThemedText';
 
 type Props = {
   value: string;
   onChangeHTML?: (html: string) => void;
+  onTranscribe?: (recording: RecordedVoiceNote) => Promise<string>;
   editable?: boolean;
   minHeight?: number;
   borderColor?: string;
@@ -33,6 +37,7 @@ type Props = {
 const BlogRichTextEditable = ({
   value,
   onChangeHTML,
+  onTranscribe,
   editable = true,
   minHeight = 160,
   borderColor: _borderColorOverride,
@@ -45,6 +50,12 @@ const BlogRichTextEditable = ({
   const borderColor = _borderColorOverride ?? themeStyle('components_BlogRichTextEditor_4', {  }, _styleTheme);
   const backgroundColor = _backgroundColorOverride ?? themeStyle('components_BlogRichTextEditor_5', {  }, _styleTheme);
   const textColor = _textColorOverride ?? themeStyle('components_BlogRichTextEditor_6', {  }, _styleTheme);
+  const [dictationError, setDictationError] = useState('');
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   // theme.webview.backgroundColor (below) only paints the WebView/iframe's own background — it
   // doesn't touch the actual document text color, which TipTap otherwise renders in its default
   // black regardless of the app's light/dark theme (illegible against a dark background). Rather
@@ -95,6 +106,24 @@ const BlogRichTextEditable = ({
     >
       <RichText editor={editor} />
       {editable ? <Toolbar editor={editor} items={DEFAULT_TOOLBAR_ITEMS} /> : null}
+      {editable && onTranscribe ? <View>
+        <VoiceNoteRecorder label="Dictate text" testID={testID ? `${testID}-dictate` : undefined} processingLabel="Transcribing…"
+          style={themeStyle('blogDayTarget', {}, _styleTheme)} textStyle={themeStyle('blogPublicationText', {}, _styleTheme)}
+          onError={setDictationError} onRecorded={async recording => {
+            setDictationError('');
+            const text = await onTranscribe(recording);
+            if (!text || !mounted.current) return;
+            const previous = await editor.getHTML();
+            if (!mounted.current) return;
+            const paragraphs = text.split(/\r?\n/).filter(line => line.trim()).map(line =>
+              `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`,
+            ).join('');
+            const html = (previous === '<p></p>' ? '' : previous) + paragraphs;
+            editor.setContent(html, { emitUpdate: false });
+            onChangeHTML?.(html);
+          }} />
+        {dictationError ? <Text accessibilityRole="alert">{dictationError}</Text> : null}
+      </View> : null}
     </View>
   );
 };
