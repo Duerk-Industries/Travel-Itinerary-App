@@ -114,13 +114,21 @@ describe('PhotoFirstComposer', () => {
     expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
   });
 
-  it('requires an explicit day for an out-of-range photo', async () => {
+  it('requires an explicit day for an out-of-range photo when no day was chosen', async () => {
     mockFetch({ buckets: [], unassigned: [], outOfRange: [{ clientId: 'f0', capturedAt: '2025-01-01T09:00:00' }] });
-    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate='2026-09-02' files={[file('old.jpg', '2025-01-01T09:00:00')]} />);
-    await waitFor(() => expect(screen.getByText(/outside this trip.s dates/)).toBeTruthy());
+    const screen = render(<PhotoFirstComposer {...baseProps} files={[file('old.jpg', '2025-01-01T09:00:00')]} />);
+    await waitFor(() => expect(screen.getByText(/outside this trip.s dates. Pick a day/)).toBeTruthy());
     expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
     await act(async () => { fireEvent.press(screen.getByTestId('pc-file-f0-day-2026-09-01')); });
     await waitFor(() => expect(screen.getByTestId('pc-commit').props.disabled).toBe(false));
+  });
+
+  it('puts an out-of-range photo on the day it was added from', async () => {
+    mockFetch({ buckets: [], unassigned: [], outOfRange: [{ clientId: 'f0', capturedAt: '2025-01-01T09:00:00' }] });
+    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate='2026-09-02' files={[file('old.jpg', '2025-01-01T09:00:00')]} />);
+    await waitFor(() => expect(screen.getByText(/outside this trip.s dates\.$/)).toBeTruthy());
+    expect(screen.queryByText(/Pick a day/)).toBeNull();
+    expect(screen.getByTestId('pc-commit').props.disabled).toBe(false);
   });
 
   it('renders a thumbnail from previewUri', async () => {
@@ -182,14 +190,33 @@ describe('PhotoFirstComposer', () => {
     expect(uploadBlogFiles).toHaveBeenCalledTimes(1);
   });
 
-  it('uses the capture day even when opened from a different day and asks where to put undated photos', async () => {
+  it('puts every photo on the day it was added from, whatever its capture day, and keeps that day on upload', async () => {
     mockFetch({ buckets: [{ dayDate: '2026-09-01', clientIds: ['f0'] }], unassigned: ['f1'], outOfRange: [] });
-    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate="2026-09-02"
+    const onCommitted = jest.fn();
+    const screen = render(<PhotoFirstComposer {...baseProps} onCommitted={onCommitted} defaultDayDate="2026-09-02"
       files={[file('dated.jpg', '2026-09-01T23:30:00-04:00'), file('undated.jpg')]} />);
-    expect(await screen.findByTestId('pc-day-2026-09-01-count')).toBeTruthy();
-    expect(screen.queryByTestId('pc-file-f0-day-2026-09-02')).toBeNull();
-    expect(screen.getByTestId('pc-unplaced-count')).toBeTruthy();
-    expect(screen.getByTestId('pc-commit').props.disabled).toBe(true);
+    expect(await screen.findByTestId('pc-day-2026-09-02-count')).toBeTruthy();
+    expect(screen.getByTestId('pc-day-2026-09-02-count').props.children).toMatch(/2 photos/);
+    expect(screen.queryByTestId('pc-unplaced-count')).toBeNull();
+    expect(screen.queryByText('No capture date. Choose a day.')).toBeNull();
+    expect(screen.getByTestId('pc-commit').props.disabled).toBe(false);
+
+    await act(async () => { fireEvent.press(screen.getByTestId('pc-commit')); });
+    await waitFor(() => expect(onCommitted).toHaveBeenCalled());
+    expect(uploadBlogFiles).toHaveBeenCalledTimes(1);
+    const [, dayDate, uploaded] = uploadBlogFiles.mock.calls[0];
+    expect(dayDate).toBe('2026-09-02');
+    // The camera said 2026-09-01, so the server is told to keep the chosen day.
+    expect(uploaded.find((f: any) => f.name === 'dated.jpg').useSelectedDay).toBe(true);
+  });
+
+  it('still lets a photo be moved off the day it was added from', async () => {
+    mockFetch({ buckets: [{ dayDate: '2026-09-01', clientIds: ['f0'] }], unassigned: [], outOfRange: [] });
+    const screen = render(<PhotoFirstComposer {...baseProps} defaultDayDate="2026-09-02" files={[file('dated.jpg', '2026-09-01T10:00:00')]} />);
+    await screen.findByTestId('pc-day-2026-09-02-count');
+    await act(async () => { fireEvent.press(screen.getByTestId('pc-file-f0-day-2026-09-01')); });
+    await waitFor(() => expect(screen.getByTestId('pc-day-2026-09-01-count')).toBeTruthy());
+    expect(screen.queryByTestId('pc-day-2026-09-02-count')).toBeNull();
   });
 
   describe('mosaics', () => {

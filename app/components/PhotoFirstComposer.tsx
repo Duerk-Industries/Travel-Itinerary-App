@@ -121,15 +121,15 @@ const PhotoFirstComposer: React.FC<Props> = ({
     if (resume || offline) {
       const knownDays = new Set(dayDates);
       const knownCaptureDays: Record<string, string> = {};
+      const chosenDay = !existingMosaic && defaultDayDate && knownDays.has(defaultDayDate) ? defaultDayDate : null;
       const next = clientFiles.map((file, index) => {
         if (resume) return [file.clientId, resume.days[index] ?? null];
         const day = photoCaptureDay(file.capturedAt);
         if (day && knownDays.has(day)) {
           knownCaptureDays[file.clientId] = day;
-          return [file.clientId, !existingMosaic || existingMosaic.dayDate === day ? day : null];
+          return [file.clientId, chosenDay ?? (!existingMosaic || existingMosaic.dayDate === day ? day : null)];
         }
-        const videoDay = file.mimeType?.startsWith('video/') && defaultDayDate && knownDays.has(defaultDayDate) ? defaultDayDate : null;
-        return [file.clientId, existingMosaic?.dayDate ?? videoDay];
+        return [file.clientId, existingMosaic?.dayDate ?? chosenDay];
       });
       setCaptureDays(knownCaptureDays);
       setAssignment(Object.fromEntries(next));
@@ -163,16 +163,18 @@ const PhotoFirstComposer: React.FC<Props> = ({
         const oor: Record<string, string> = {};
         for (const item of grouped.outOfRange ?? []) oor[item.clientId] = item.capturedAt;
         const validDays = grouped.dayDates ?? dayDates;
+        // Opened from a specific day ("Add a photo or story", "+ Add"): everything starts on that day, whatever the
+        // camera says. The traveler can still move any of them before posting; a different day than the camera's is
+        // sent as useSelectedDay, so the server keeps it.
+        const chosenDay = defaultDayDate && validDays.includes(defaultDayDate) ? defaultDayDate : null;
         setCaptureDays(matchedDays);
         setAssignment(Object.fromEntries(clientFiles.map((file) => {
           const takenDay = matchedDays[file.clientId];
-          const fallbackDay = file.mimeType?.startsWith('video/') && defaultDayDate && validDays.includes(defaultDayDate)
-            ? defaultDayDate : null;
           if (existingMosaic) {
             const fits = !takenDay || takenDay === existingMosaic.dayDate;
             return [file.clientId, fits && !oor[file.clientId] ? existingMosaic.dayDate : null];
           }
-          return [file.clientId, takenDay ?? fallbackDay];
+          return [file.clientId, chosenDay ?? takenDay ?? null];
         })));
         setOutOfRange(oor);
 
@@ -332,11 +334,13 @@ const PhotoFirstComposer: React.FC<Props> = ({
           <Text style={themeStyle('components_PhotoFirstComposer_13', { theme: theme }, (theme ?? _styleTheme))}>
             {existingMosaic
               ? `Taken ${formatDateLong(photoCaptureDay(oor) ?? oor)} outside this trip’s dates. Remove this photo to continue.`
-              : `Taken ${formatDateLong(photoCaptureDay(oor) ?? oor)} outside this trip’s dates. Pick a day or remove it.`}
+              : assignment[file.clientId]
+                ? `Taken ${formatDateLong(photoCaptureDay(oor) ?? oor)}, outside this trip’s dates.`
+                : `Taken ${formatDateLong(photoCaptureDay(oor) ?? oor)} outside this trip’s dates. Pick a day or remove it.`}
           </Text>
         ) : file.capturedAt ? (
           <Text style={themeStyle('components_PhotoFirstComposer_14', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>Taken {formatDateLong(photoCaptureDay(file.capturedAt) ?? file.capturedAt)}</Text>
-        ) : !existingMosaic ? (
+        ) : !existingMosaic && !assignment[file.clientId] ? (
           <Text style={themeStyle('components_PhotoFirstComposer_15', { mutedColor: mutedColor }, (theme ?? _styleTheme))}>No capture date. Choose a day.</Text>
         ) : null}
         {simplified ? <>
@@ -349,7 +353,7 @@ const PhotoFirstComposer: React.FC<Props> = ({
             <Text style={styles.linkText}>Change day</Text>
           </TouchableOpacity> : null}
         </> : null}
-        {!attempted && !existingMosaic && (!capturedDay || isVideo || choosingDay === file.clientId) ? dayChips(file.clientId) : null}
+        {!attempted && !existingMosaic && (!capturedDay || isVideo || choosingDay === file.clientId || assignment[file.clientId] !== capturedDay) ? dayChips(file.clientId) : null}
         </View>
       </View>
     );
