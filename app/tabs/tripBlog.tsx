@@ -875,7 +875,9 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   // R5: a traveler who joined after the blog went public gets the "now public" notice on their first visit (once per trip).
   const noticedTripRef = useRef<string | null>(null);
   const loadPublicationStatus = async () => {
-    if (!activeTripId || readOnly) return;
+    if (!activeTripId) return;
+    // The publication endpoint is for travelers. Followers use the blog's visibility state.
+    if (readOnly) { setPublication(null); return; }
     try {
       const response = await fetch(`${backendUrl}/api/trips/${activeTripId}/blog/publication/status`, { headers, cache: 'no-store', isCurrent: () => blogReadScopeRef.current === blogReadScope });
       if (blogReadScopeRef.current !== blogReadScope) return;
