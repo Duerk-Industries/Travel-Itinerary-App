@@ -3923,6 +3923,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   flights={flights}
                   lodgings={lodgings}
                   tours={tours}
+                  onPlaceRatingSaved={fetchTours}
                   carRentals={carRentals}
                   autoOpenAddPhotos={autoOpenAddPhotos}
                   onAutoOpenHandled={() => setAutoOpenAddPhotos(false)}

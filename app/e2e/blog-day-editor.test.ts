@@ -35,6 +35,10 @@ for (const width of [390, 1280]) {
     expect((await request.get(base, { headers })).ok()).toBeTruthy();
     const activity = await request.post(`${API_BASE}/api/activities`, { headers, data: { tripId, status: 'Completed', activityType: 'Other', name: 'Harbour walk', date: day, paidBy: [], travelerIds: [] } });
     expect(activity.ok()).toBeTruthy();
+    const ratedActivity = await request.post(`${API_BASE}/api/activities`, { headers, data: { tripId, status: 'Completed', activityType: 'Other', name: 'Market visit', date: day, paidBy: [], travelerIds: [] } });
+    expect(ratedActivity.ok()).toBeTruthy();
+    const { id: ratedActivityId } = await ratedActivity.json();
+    expect((await request.post(`${API_BASE}/api/activities/${ratedActivityId}/rating`, { headers, data: { stars: 3 } })).ok()).toBeTruthy();
     const post = async (body: string, extra: object = {}) => expect((await request.post(`${base}/items`, { headers, data: { kindKey: 'core.text', dayDate: day, body, audience: 'public', ...extra } })).ok()).toBeTruthy();
     await post('We walked along the harbour until the lights came on.');
     await post('Only for us: the hotel surprise.', { audience: 'travelers' });
@@ -93,12 +97,17 @@ for (const width of [390, 1280]) {
     await editor.getByTestId(`blog-add-day-${day}`).click();
     await page.getByTestId('blog-day-add-menu').getByText('Rate a place', { exact: true }).click();
     const dialog = page.getByTestId('blog-rate-place');
+    await expect(dialog.getByText('Market visit', { exact: true })).toHaveCount(0);
     await dialog.getByTestId(/^blog-rate-.*-star-4$/).click();
     await dialog.getByTestId('blog-rate-note').fill('Go at sunset');
     await page.screenshot({ path: testInfo.outputPath('rating.png') });
     await dialog.getByTestId('blog-rate-save').click();
     await expect(dialog).toHaveCount(0);
     await expect(editor.getByText('Go at sunset')).toBeVisible();
+    await editor.getByTestId(`blog-add-day-${day}`).click();
+    const addMenu = page.getByTestId('blog-day-add-menu');
+    await expect(addMenu.getByText('Rate a place', { exact: true })).toHaveCount(0);
+    await addMenu.getByText('Cancel', { exact: true }).click();
 
     await editor.getByTestId(`blog-day-editor-done-${day}`).focus();
     await page.keyboard.press('Enter');

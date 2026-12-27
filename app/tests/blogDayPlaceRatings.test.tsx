@@ -3,7 +3,7 @@
 /// <reference types="node" />
 
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
 import { ThemeProvider } from '../theme/ThemeContext';
 import { getAppTheme } from '../theme/theme';
@@ -28,17 +28,17 @@ describe('BlogDayPlaceRatings (R10)', () => {
 
   it('rates a planned activity with one tap on a star, saving the same stars the itinerary uses', async () => {
     const view = mount();
-    fireEvent.press(view.getByTestId('blog-day-rate-a1-star-5'));
-    await waitFor(() => expect(view.getByText('Your rating is saved.')).toBeTruthy());
+    await act(async () => { fireEvent.press(view.getByTestId('blog-day-rate-a1-star-5')); });
+    expect(view.queryByTestId('blog-day-place-ratings')).toBeNull();
     const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/places/rating'));
     expect(call?.[0]).toBe('http://api/api/trips/trip-1/blog/places/rating');
     expect(JSON.parse(call?.[1].body)).toEqual({ place: 'Belem Tower', stars: 5 });
   });
 
-  it('shows a rating the traveler already gave in the itinerary', () => {
+  it('hides the place the traveler already rated in the itinerary', () => {
     const view = mount();
-    expect(view.getByTestId('blog-day-rate-a2-fill-4')).toBeTruthy();
-    expect(view.queryByTestId('blog-day-rate-a2-fill-5')).toBeNull();
+    expect(view.getByTestId('blog-day-rate-a1')).toBeTruthy();
+    expect(view.queryByTestId('blog-day-rate-a2')).toBeNull();
   });
 
   it('files a one-line opinion on the activity\'s day, and tells the blog to reload', async () => {
@@ -68,6 +68,7 @@ describe('BlogDayPlaceRatings (R10)', () => {
     const view = mount();
     fireEvent.press(view.getByTestId('blog-day-rate-a1-star-3'));
     await waitFor(() => expect(view.getByText('Rating is closed')).toBeTruthy());
+    expect(view.getByTestId('blog-day-rate-a1-star-3').props.accessibilityState.selected).toBe(false);
   });
 
   it('renders nothing for a day with no planned activities', () => {

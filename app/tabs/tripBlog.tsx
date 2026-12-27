@@ -55,7 +55,9 @@ import SaveToTripButton from '../components/SaveToTripButton';
 import { PRIVATE_BLOG_AUDIENCE, audienceOf, describeAudience, fetchAudienceLists, sameBlogAudience, saveItemAudience } from './audienceLists';
 import TripRecapCards from '../components/TripRecapCards';
 import BlogDiscoveryPanel from '../components/BlogDiscoveryPanel';
-import BlogRatePlaceDialog, { reviewNoteOf } from '../components/BlogRatePlaceDialog';
+import BlogRatePlaceDialog, { reviewNoteOf, type RateablePlace } from '../components/BlogRatePlaceDialog';
+import { canRateItem, normalizeStarRating } from '../utils/votes';
+import type { BlogDay } from '../../server/src/blog/types';
 import BlogDayPlaceRatings from '../components/BlogDayPlaceRatings';
 import BlogAiDraftCard, { hasAiDraftToShow } from '../components/BlogAiDraftCard';
 import { blogAiDraftActions, BlogAiDraftDialogs, BlogAiDraftNotice } from '../components/BlogAiDraftControls';
@@ -111,7 +113,7 @@ const isUnavailableVoiceNote = (item) =>
 
 const isUnfinishedMedia = (item) => item?.state === 'uploading' || item?.state === 'quarantined';
 
-const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null as string | null, isTripOwnerOrAdmin = false, flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, publicationRequest = null as { tripId: string; preview: boolean } | null, onPublicationRequestHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null }) => {
+const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null as string | null, isTripOwnerOrAdmin = false, flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, publicationRequest = null as { tripId: string; preview: boolean } | null, onPublicationRequestHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null, onPlaceRatingSaved = null as (() => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
   const finalTripDay = String(tripEndDate ?? trips.find((trip) => trip.id === activeTripId)?.endDate ?? '').slice(0, 10);
   const canReliveTrip = /^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && currentDay > finalTripDay;
@@ -212,7 +214,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [newNoteAudienceOpen, setNewNoteAudienceOpen] = useState(false);
   const [audienceItem, setAudienceItem] = useState<string | null>(null);
   const [orderNotice, setOrderNotice] = useState('');
-  const [ratingDay, setRatingDay] = useState<string | null>(null);
+  const [ratingTarget, setRatingTarget] = useState<{ date: string; activityId?: string } | null>(null);
+  const [savedPlaceRatings, setSavedPlaceRatings] = useState<{ scope: string; stars: Record<string, number> } | null>(null);
   // Days whose new story was typed but not added yet; the text itself is kept by blogJournalDraft.
   const [unfinishedDays, setUnfinishedDays] = useState(new Set<string>());
   const markUnfinished = (dayDate: string, unfinished: boolean) => setUnfinishedDays((current) => {
@@ -1459,7 +1462,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     setFocusedStoryItem(null);
     setAudienceItem(null);
     setOrderNotice('');
-    setRatingDay(null);
+    setRatingTarget(null);
+    setSavedPlaceRatings(null);
     setUnfinishedDays(new Set());
     setOpenDayComments(new Set());
     setLightboxDay(null);
@@ -1909,6 +1913,23 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     return 'Not saved';
   };
   const canReviewPhotoSuggestions = !readOnly && capabilities.agent_blog_photos;
+  const starsForActivity = (activityId: string) => normalizeStarRating(
+    (savedPlaceRatings?.scope === blogReadScope ? savedPlaceRatings.stars[activityId] : null)
+      ?? tours.find(tour => String(tour.id) === activityId)?.userStars,
+  );
+  const ownPlaceReviews = (day: BlogDay | undefined) => (day?.items ?? []).filter(item =>
+    item.sourceType === 'place_rating' && item.authorUserId === currentUserId && item.plannedActivityRef,
+  );
+  const placesToRate = (day: BlogDay | undefined, activityId?: string): RateablePlace[] => {
+    const reviewed = new Set(ownPlaceReviews(day).map(item => item.plannedActivityRef));
+    return (day?.activities ?? []).filter(activity => canRateItem(activity.status)).flatMap(activity => {
+      const userStars = starsForActivity(activity.id);
+      const include = activityId ? activity.id === activityId : userStars === null && !reviewed.has(activity.id);
+      return include ? [{ id: activity.id, name: activity.name, userStars }] : [];
+    });
+  };
+  const ratingDay = ratingTarget ? blog?.days?.find(day => day.localDate === ratingTarget.date) : undefined;
+  const ratingPlaces = ratingTarget ? placesToRate(ratingDay, ratingTarget.activityId) : [];
   const blogActions: DropdownAction[] = [];
   if (!readOnly) {
     const publicationLabels = {
@@ -2043,7 +2064,6 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           // Your own text opens ready to type in. Somebody else's keeps the same permission, behind "Edit".
           const isReview = (item) => dayEditor && item.sourceType === 'place_rating';
           const canWrite = (item) => canEdit && !isReview(item) && (!dayEditor || item.authorUserId === currentUserId || focusedStoryItem === item.id);
-          const hasActivities = (blog?.days?.find(entry => entry.localDate === day.localDate)?.activities ?? []).length > 0;
           const emptyDay = (day.items || []).length === 0;
           const heading = (content) => editDay ? (
             <TouchableOpacity testID={`blog-day-heading-${day.localDate}`} accessibilityRole="button"
@@ -2269,6 +2289,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                 headers={headers}
                 tripId={activeTripId}
                 activities={(tours as any[]).filter((tour) => String(tour?.date ?? '').slice(0, 10) === day.localDate && tour?.name).map((tour) => ({ id: String(tour.id), name: String(tour.name), date: day.localDate, userStars: tour.userStars ?? null }))}
+                onRated={onPlaceRatingSaved ?? undefined}
                 onNoteAdded={() => { void load(); }}
                 theme={theme}
               />
@@ -2379,8 +2400,8 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
                         </Text>
                       ) : null}
                       {editOptions(item, [
-                        ...(isReview(item) ? (item.authorUserId === currentUserId && hasActivities
-                          ? [{ id: `blog-change-rating-${item.id}`, label: 'Change rating', onSelect: () => setRatingDay(day.localDate) }] : [])
+                        ...(isReview(item) ? (item.authorUserId === currentUserId && item.plannedActivityRef && placesToRate(day, item.plannedActivityRef).length
+                          ? [{ id: `blog-change-rating-${item.id}`, label: 'Change rating', onSelect: () => setRatingTarget({ date: day.localDate, activityId: item.plannedActivityRef }) }] : [])
                           : canWrite(item) ? [{ id: `blog-planning-facts-${item.id}`, label: 'Planning facts and recap', onSelect: () => setEditJournal({ id: item.id, details: item.journalDetails ?? emptyJournalDetails() }) }]
                           : [{ id: `blog-edit-entry-${item.id}`, label: 'Edit', onSelect: () => setFocusedStoryItem(item.id) }]),
                         ...moveActions(item), removeAction(item),
@@ -2767,19 +2788,25 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
             else void openNoteComposer(addToDay);
           } },
           ...(capabilities.trip_blog_audio ? [{ label: 'Voice note', action: () => { openDayEditor(addToDay); setVoiceDay(addToDay); } }] : []),
-          ...(blog?.days?.find(day => day.localDate === addToDay)?.activities?.length ? [{ label: 'Rate a place', action: () => setRatingDay(addToDay) }] : []),
+          ...(placesToRate(blog?.days?.find(day => day.localDate === addToDay)).length ? [{ label: 'Rate a place', action: () => setRatingTarget({ date: addToDay }) }] : []),
           { label: 'Cancel', action: () => {} },
         ].map(({ label, action }) => <TouchableOpacity key={label} accessibilityRole="button" style={themeStyle('blogDayTarget', {}, theme)}
           onPress={() => { setAddToDay(null); void action(); }}><Text style={styles.linkText}>{label}</Text></TouchableOpacity>)}
       </DialogShell>}
-      {ratingDay && !readOnly && dayEditor && activeTripId ? (
-        <BlogRatePlaceDialog key={ratingDay} backendUrl={backendUrl} headers={headers} tripId={activeTripId} dayDate={ratingDay} styles={styles}
-          places={(blog?.days?.find(day => day.localDate === ratingDay)?.activities ?? []).filter(activity => activity.status !== 'Cancelled')
-            .map(activity => ({ id: activity.id, name: activity.name, status: activity.status, userStars: tours.find(tour => String(tour.id) === activity.id)?.userStars ?? null }))}
-          notes={Object.fromEntries((blog?.days?.find(day => day.localDate === ratingDay)?.items ?? [])
-            .filter(item => item.sourceType === 'place_rating' && item.authorUserId === currentUserId && item.plannedActivityRef)
-            .map(item => [item.plannedActivityRef, reviewNoteOf(item.body)]))}
-          onClose={() => setRatingDay(null)} onSaved={() => load()} />
+      {ratingTarget && !readOnly && dayEditor && activeTripId ? (
+        <BlogRatePlaceDialog key={`${activeTripId}:${ratingTarget.date}:${ratingTarget.activityId ?? ''}`} backendUrl={backendUrl} headers={headers}
+          tripId={activeTripId} dayDate={ratingTarget.date} styles={styles} places={ratingPlaces} editing={Boolean(ratingTarget.activityId)}
+          notes={Object.fromEntries(ownPlaceReviews(ratingDay).map(item => [item.plannedActivityRef, reviewNoteOf(item.body)]))}
+          onClose={() => setRatingTarget(null)} onSaved={(activityId, stars) => {
+            if (blogReadScopeRef.current !== blogReadScope) return;
+            setSavedPlaceRatings(current => ({
+              scope: blogReadScope,
+              stars: { ...(current?.scope === blogReadScope ? current.stars : {}), [activityId]: stars },
+            }));
+            setRatingTarget(null);
+            onPlaceRatingSaved?.();
+            void load(null, true);
+          }} />
       ) : null}
       <PhotoFirstComposer
         simplified={dayEditor}
@@ -3254,7 +3281,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
           borderColor={borderColor}
           backgroundColor={inputColor}
           theme={theme}
-          onRated={() => { void load(); }}
+          onRated={() => { onPlaceRatingSaved?.(); void load(); }}
         />
         <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setBlogPanel(null)}><Text style={styles.buttonText}>Done</Text></TouchableOpacity>
       </DialogShell>}

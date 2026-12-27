@@ -216,23 +216,28 @@ describe('trip blog day editor', () => {
   });
 
   describe('Rate a place', () => {
-    it('is offered only on days with planned activities', async () => {
-      const screen = await open();
+    const newPlace = { id: 'a-new', name: 'Forum', status: 'Completed' };
+    const itineraryRated = { id: 'a-rated', name: 'Pantheon', status: 'Completed' };
+
+    it('offers rating only on days with a completed place the traveler has not rated', async () => {
+      days[1].activities = [newPlace];
+      const screen = await open({ tours: [] });
       fireEvent.press(screen.getByTestId(`blog-add-day-${DAY1}`));
-      expect(within(await screen.findByTestId('blog-day-add-menu')).getByText('Rate a place')).toBeTruthy();
+      expect(within(await screen.findByTestId('blog-day-add-menu')).queryByText('Rate a place')).toBeNull();
       fireEvent.press(within(screen.getByTestId('blog-day-add-menu')).getByText('Cancel'));
       fireEvent.press(screen.getByTestId(`blog-add-day-${DAY2}`));
-      expect(within(await screen.findByTestId('blog-day-add-menu')).queryByText('Rate a place')).toBeNull();
+      expect(within(await screen.findByTestId('blog-day-add-menu')).getByText('Rate a place')).toBeTruthy();
     });
 
-    it('saves in four steps from the day, and keeps what was typed when saving fails', async () => {
-      const screen = await open();
+    it('keeps a failed rating available and clears the last unrated place after saving', async () => {
+      days[0].activities = [...activities, itineraryRated, newPlace];
+      days[0].items.push(text('friend-review', 'Good visit', { authorUserId: 'friend', sourceType: 'place_rating', plannedActivityRef: newPlace.id }));
+      const screen = await open({ tours: [{ ...itineraryRated, userStars: 4 }] });
       await add(screen, 'Rate a place');
       const dialog = within(await screen.findByTestId('blog-rate-place'));
-      expect(dialog.queryByTestId('blog-rate-a-plan-star-5')).toBeNull();
-      expect(dialog.getByText(/Mark this Completed/)).toBeTruthy();
-      fireEvent.press(dialog.getByTestId('blog-rate-a-done-star-5'));
-      expect(dialog.getByTestId('blog-rate-note').props.value).toBe('Go "early"');
+      for (const id of ['a-done', 'a-rated', 'a-plan']) expect(dialog.queryByTestId(`blog-rate-${id}`)).toBeNull();
+      fireEvent.press(dialog.getByTestId('blog-rate-a-new-star-5'));
+      expect(dialog.getByTestId('blog-rate-note').props.value).toBe('');
       fireEvent.changeText(dialog.getByTestId('blog-rate-note'), 'Worth it');
 
       ratingStatus = 503;
@@ -243,17 +248,24 @@ describe('trip blog day editor', () => {
       await act(async () => { fireEvent.press(dialog.getByTestId('blog-rate-save')); });
       await waitFor(() => expect(screen.queryByTestId('blog-rate-place')).toBeNull());
       const sent = requests.filter(entry => entry.url === `/days/${DAY1}/ratings`);
-      expect(sent.map(entry => entry.body)).toEqual(Array(2).fill({ activityId: 'a-done', stars: 5, note: 'Worth it' }));
+      expect(sent.map(entry => entry.body)).toEqual(Array(2).fill({ activityId: 'a-new', stars: 5, note: 'Worth it' }));
       expect(sent[0].key).toBeTruthy();
       expect(sent[0].key).toBe(sent[1].key);
+      fireEvent.press(screen.getByTestId(`blog-add-day-${DAY1}`));
+      expect(within(await screen.findByTestId('blog-day-add-menu')).queryByText('Rate a place')).toBeNull();
     });
 
     it('is changed through the same dialog, not as free text', async () => {
+      days[0].activities = [...activities, newPlace];
       const screen = await open();
       await edit(screen);
       expect(screen.queryByTestId('blog-item-editor-review')).toBeNull();
       await choose(screen, 'blog-item-menu-review', 'blog-change-rating-review');
-      expect(await screen.findByTestId('blog-rate-place')).toBeTruthy();
+      const dialog = within(await screen.findByTestId('blog-rate-place'));
+      expect(dialog.queryByTestId('blog-rate-a-new')).toBeNull();
+      expect(dialog.getByTestId('blog-rate-a-done-star-4').props.accessibilityState.selected).toBe(true);
+      fireEvent.press(dialog.getByTestId('blog-rate-a-done-star-5'));
+      expect(dialog.getByTestId('blog-rate-note').props.value).toBe('Go "early"');
     });
   });
 
