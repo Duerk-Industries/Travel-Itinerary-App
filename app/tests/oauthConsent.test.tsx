@@ -134,6 +134,24 @@ describe('ConnectedAppsSection', () => {
     expect(screen.queryByTestId('connected-apps-empty')).toBeNull();
   });
 
+  it('switches a photo permission on for an app that is already connected', async () => {
+    const permissions = [{ scope: 'blog:upload', on: false, description: 'Add photos you give it.' }];
+    ((global as any).fetch as jest.Mock)
+      .mockResolvedValueOnce(json(200, { grants: [{ ...apps[0], permissions }] }))
+      .mockResolvedValueOnce(json(200, { scopes: ['trips:read', 'blog:upload'] }))
+      .mockResolvedValueOnce(json(404, { error: 'Not found' }));
+    const { findByTestId, getByTestId, findByText } = render(<ConnectedAppsSection backendUrl="http://x" headers={{}} styles={styles} />);
+    const box = () => getByTestId('connected-app-permission-g1-blog:upload');
+    expect((await findByTestId('connected-app-permission-g1-blog:upload')).props.accessibilityState.checked).toBe(false);
+    fireEvent.press(box());
+    await waitFor(() => expect(box().props.accessibilityState).toEqual({ checked: true, disabled: false }));
+    const [url, init] = ((global as any).fetch as jest.Mock).mock.calls[1];
+    expect([url, init.method, JSON.parse(init.body)]).toEqual(['http://x/api/agents/grants/g1/permissions', 'PATCH', { scope: 'blog:upload', allowed: true }]);
+    fireEvent.press(box());
+    expect(await findByText('Not found')).toBeTruthy();
+    expect(box().props.accessibilityState.checked).toBe(true);
+  });
+
   it('lists connected apps and disconnects one', async () => {
     ((global as any).fetch as jest.Mock)
       .mockResolvedValueOnce(json(200, { grants: apps }))

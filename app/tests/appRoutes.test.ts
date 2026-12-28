@@ -160,6 +160,7 @@ describe('assistant page links', () => {
   it('parses share-request and assistants paths only', () => {
     expect(parseAgentPagePath(`/app/trips/${trip}/share-requests/${req}`)).toEqual({ kind: 'share-request', tripId: trip, requestId: req });
     expect(parseAgentPagePath(`/app/trips/${trip}/assistants/`)).toEqual({ kind: 'trip-assistants', tripId: trip });
+    expect(parseAgentPagePath(`/app/trips/${trip}/photos`)).toEqual({ kind: 'add-photos', tripId: trip });
     expect(parseAgentPagePath(`/app/trips/${trip}/share-requests`)).toBeNull();
     expect(parseAgentPagePath(`/app/trips/${trip}/drafts/${req}`)).toBeNull();
     expect(parseAgentPagePath('/app/trips/x/assistants')).toBeNull();

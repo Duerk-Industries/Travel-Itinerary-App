@@ -20,6 +20,13 @@ export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:
 
 /** Only the MCP server has tools for these, so an A2A connection is never offered them. */
 const MCP_ONLY_SCOPES: readonly AgentScope[] = ['blog:photos', 'blog:upload'];
+
+/**
+ * Permissions a traveler can switch on or off for an assistant that is already connected (Connected apps). Assistants
+ * such as Gemini keep refreshing the token they first got and never ask for a permission added later, so for these the
+ * saved connection decides, not the token.
+ */
+export const SWITCHABLE_SCOPES: readonly AgentScope[] = MCP_ONLY_SCOPES;
 export const isA2aScope = (scope: AgentScope): boolean => !MCP_ONLY_SCOPES.includes(scope);
 
 /** Asking to share a trip is held back from new connections until this flag is on. */

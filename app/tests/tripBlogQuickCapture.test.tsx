@@ -62,6 +62,22 @@ describe('TripBlogTab quick photo capture', () => {
     expect(fetcher.mock.calls.filter(([url]) => String(url).includes('cursor='))).toHaveLength(1);
   });
 
+  it.each([[true, false], [false, false], [true, true]])('answers an assistant\'s add-photos link (Google Photos set up: %s, read only: %s)', async (google, readOnly) => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => (String(input).includes('/blog/capabilities')
+      ? jsonResponse({ features: { trip_blog_photo_composer: true, google_photos_picker: google } })
+      : String(input).includes('/blog/publication/status') ? jsonResponse({}, 404) : jsonResponse(blogBody)));
+    const handled = jest.fn();
+    const Host = () => {
+      const [open, setOpen] = React.useState(true);
+      return <TripBlogTab backendUrl={backendUrl} headers={headers} activeTripId={tripId} styles={styles} theme={{ colors: {} }} readOnly={readOnly}
+        autoOpenGooglePhotos={open} onAutoOpenGooglePhotosHandled={(opened) => { handled(opened); setOpen(false); }} />;
+    };
+    const view = render(<Host />);
+    if (readOnly) { await view.findByText('Test Blog'); expect(handled).not.toHaveBeenCalled(); }
+    else await waitFor(() => expect(handled.mock.calls).toEqual([[google]]));
+    expect(Boolean(view.queryByTestId('google-photos-dialog'))).toBe(google && !readOnly);
+  });
+
   it('shows the camera quick-capture button outside edit mode, and hides it in edit mode', async () => {
     Platform.OS = 'ios';
     (global as any).fetch = jest.fn(async (input: RequestInfo | URL) => {

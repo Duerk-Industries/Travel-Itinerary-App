@@ -28,6 +28,8 @@ export type ConnectedApp = {
   tripIds: string[];
   createdAt: string;
   lastUsedAt: string | null;
+  /** Permissions that can be switched without reconnecting. */
+  permissions?: Array<{ scope: string; on: boolean; description: string }>;
 };
 
 export class AgentApiError extends Error {
@@ -58,6 +60,9 @@ export const fetchConnectedApps = async (backendUrl: string, headers: Headers): 
   (await agentApi<{ grants: ConnectedApp[] }>(backendUrl, headers, '/grants')).grants;
 export const revokeConnectedApp = (backendUrl: string, headers: Headers, grantId: string) =>
   agentApi<void>(backendUrl, headers, `/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' });
+
+export const setConnectedAppPermission = (backendUrl: string, headers: Headers, grantId: string, scope: string, allowed: boolean) =>
+  agentApi<{ scopes: string[] }>(backendUrl, headers, `/grants/${encodeURIComponent(grantId)}/permissions`, { method: 'PATCH', body: { scope, allowed } });
 
 /** Only the authorization server may be navigated to: its URL comes back from our own API. */
 const goTo = (url: string) => {
@@ -212,6 +217,8 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
 
 type ConnectedAppsProps = { backendUrl: string; headers: Headers; styles: any };
 
+const PERMISSION_LABELS: Record<string, string> = { 'blog:upload': 'Add photos to trip blogs', 'blog:photos': 'See your blog photos and suggest captions' };
+
 const describeUse = (iso: string | null): string => (iso ? `last used ${iso.slice(0, 10)}` : 'not used yet');
 
 /** Account → Preferences: existing connections remain manageable while plugin access is disabled. */
@@ -248,6 +255,20 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
     }
   };
 
+  const switchPermission = async (app: ConnectedApp, scope: string, allowed: boolean) => {
+    setBusyId(app.id);
+    setError(null);
+    try {
+      const { scopes } = await setConnectedAppPermission(backendUrl, headers, app.id, scope, allowed);
+      setApps((current) => current?.map((item) => (item.id === app.id
+        ? { ...item, scopes, permissions: item.permissions?.map((option) => ({ ...option, on: scopes.includes(option.scope) })) } : item)) ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <View style={styles.card} testID="connected-apps">
       <Text style={styles.sectionTitle}>Connected apps and agents</Text>
@@ -255,7 +276,8 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
       {loading ? <ActivityIndicator color={_styleTheme.colors.textMuted} testID="connected-apps-loading" /> : null}
       {!loading && apps?.length === 0 ? <Text style={styles.helperText} testID="connected-apps-empty">Nothing is connected.</Text> : null}
       {(apps ?? []).map((app) => (
-        <View key={app.id} style={styles.row} testID={`connected-app-${app.id}`}>
+        <View key={app.id} testID={`connected-app-${app.id}`}>
+        <View style={styles.row}>
           <View>
             <Text style={styles.cellText}>{app.clientName ?? 'Unnamed app'}</Text>
             <Text style={app.clientVerified ? styles.helperText : styles.warningText} testID={`connected-app-provenance-${app.id}`}>
@@ -286,6 +308,26 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsProps> = ({ backendUrl,
           >
             <Text style={styles.dangerButtonText}>{busyId === app.id ? 'Disconnecting…' : 'Disconnect'}</Text>
           </TouchableOpacity>
+        </View>
+          {app.permissions?.map(({ scope, on, description }) => (
+            <TouchableOpacity
+              key={scope}
+              style={styles.row}
+              disabled={busyId === app.id}
+              onPress={() => switchPermission(app, scope, !on)}
+              accessibilityRole="checkbox"
+              accessibilityLabel={`${PERMISSION_LABELS[scope] ?? scope}, ${app.clientName ?? 'Unnamed app'}`}
+              accessibilityState={{ checked: on, disabled: busyId === app.id }}
+              testID={`connected-app-permission-${app.id}-${scope}`}
+            >
+              <IconText>{on ? '☑' : '☐'}</IconText>
+              <View style={styles.flex}>
+                <Text style={styles.cellText}>{PERMISSION_LABELS[scope] ?? scope}</Text>
+                <Text style={styles.helperText}>{description}</Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+          {app.permissions?.length ? <Text style={styles.helperText}>After switching one on, start a new chat with the assistant.</Text> : null}
         </View>
       ))}
       {error ? <View>

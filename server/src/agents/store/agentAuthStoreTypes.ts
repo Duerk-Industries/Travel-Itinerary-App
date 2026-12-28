@@ -71,6 +71,8 @@ export interface AgentAuthStore extends AgentDelegationStore, A2aTaskStore {
   /** Marks a grant revoked if it is not already. Returns the grant as stored after the change. */
   revokeAgentGrant(id: string, at: string, reason: NonNullable<AgentGrant['revokedReason']>): Promise<AgentGrant | null>;
   touchAgentGrant(id: string, at: string): Promise<void>;
+  /** Adds or removes one permission of a live grant. Null when the grant is missing or revoked. */
+  setAgentGrantScope(id: string, scope: AgentScope, allowed: boolean): Promise<AgentGrant | null>;
   /** Deletes every grant row of a person (account erasure; Firestore has no cascade). */
   deleteAgentGrantsForUser(userId: string): Promise<number>;
   /** Removes one trip from every grant of a person (they left or were removed from it). */

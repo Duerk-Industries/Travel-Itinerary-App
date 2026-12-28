@@ -18,7 +18,7 @@ import type { UserRole } from '../../types';
 import type { AgentScope } from '../store/agentAuthStoreTypes';
 import { a2aProtectedResourceMetadataUrl, getAgentConfig, mcpProtectedResourceMetadataUrl } from '../config';
 import { getOidcProvider } from './provider';
-import { parseScopeString } from './scopes';
+import { parseScopeString, SWITCHABLE_SCOPES } from './scopes';
 
 export interface AgentAuth {
   userId: string;
@@ -136,9 +136,10 @@ export const authenticateAgentFor = (target: AgentResource) => async (req: Reque
       throw error;
     }
 
-    // Scopes come from the token, never widened past what the grant row allows.
+    // Scopes come from the token, never past what the grant row allows. The exception is the few the traveler switches
+    // on and off in the app: for those the grant row decides alone.
     const tokenScopes = parseScopeString(accessToken.scope);
-    const scopes = tokenScopes.filter((scope) => grant.scopes.includes(scope));
+    const scopes = grant.scopes.filter((scope) => tokenScopes.includes(scope) || SWITCHABLE_SCOPES.includes(scope));
 
     setRequestContextUserId(user.id);
     res.locals.canarySafeMode = await isCanaryRequestUser(user.id);

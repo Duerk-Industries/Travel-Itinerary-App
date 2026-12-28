@@ -19,6 +19,9 @@ export class AgentToolError extends Error {
   }
 }
 
+/** Where a traveler switches on photo permissions for an assistant that is already connected. */
+export const PHOTO_PERMISSION_HELP = 'Ask the traveler to open Account → Preferences → Connected apps and agents in WanderBunnies and switch on the photo permissions for this assistant. They do not need to reconnect. The other photo tools appear in the next chat.';
+
 export const requireScope = (auth: AgentAuth, scope: AgentScope): void => {
   if (!auth.scopes.includes(scope)) {
     throw new AgentToolError('INSUFFICIENT_SCOPE', `This connection was not granted "${scope}".`, 'Ask the traveler to reconnect the assistant and allow that access.');

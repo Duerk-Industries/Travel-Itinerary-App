@@ -279,6 +279,17 @@ export const firebaseAgentAuthStore: AgentAuthStore = {
     const snap = await ref.get();
     if (snap.exists) await ref.update({ lastUsedAt: at });
   },
+  async setAgentGrantScope(id, scope, allowed) {
+    const ref = grants().doc(id);
+    return getDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const grant = snap.exists ? (snap.data() as AgentGrant) : null;
+      if (!grant || grant.revokedAt) return null;
+      const scopes = [...grant.scopes.filter((held) => held !== scope), ...(allowed ? [scope] : [])];
+      tx.update(ref, { scopes });
+      return { ...grant, scopes };
+    });
+  },
   async deleteAgentGrantsForUser(userId) {
     const snap = await grants().where('userId', '==', userId).get();
     for (const doc of snap.docs) {

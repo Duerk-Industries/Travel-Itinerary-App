@@ -115,7 +115,7 @@ const isUnavailableVoiceNote = (item) =>
 
 const isUnfinishedMedia = (item) => item?.state === 'uploading' || item?.state === 'quarantined';
 
-const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null as string | null, isTripOwnerOrAdmin = false, flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, publicationRequest = null as { tripId: string; preview: boolean } | null, onPublicationRequestHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null, onPlaceRatingSaved = null as (() => void) | null }) => {
+const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], tripEndDate = null as string | null, styles, theme: _providedTheme, readOnly = false, currentUserId = null as string | null, isTripOwnerOrAdmin = false, flights = [] as any[], lodgings = [] as any[], tours = [] as any[], carRentals = [] as any[], focusPhoto = null as { tripId: string; dayDate: string | null; assetId: string | null } | null, onPhotoFocusHandled = () => {}, publicationRequest = null as { tripId: string; preview: boolean } | null, onPublicationRequestHandled = () => {}, autoOpenAddPhotos = false, onAutoOpenHandled = () => {}, autoOpenGooglePhotos = false, onAutoOpenGooglePhotosHandled = (_opened: boolean) => {}, autoOpenActivityCapture = null as { date: string; tags: string[] } | null, onAutoOpenActivityCaptureHandled = () => {}, temperatureUnit = defaultTemperatureUnitForRegion() as TemperatureUnit, onChangeTemperatureUnit = null as ((unit: TemperatureUnit) => void) | null, onPlaceRatingSaved = null as (() => void) | null }) => {
   const [currentDay, setCurrentDay] = useState(localTodayDateOnly);
   const finalTripDay = String(tripEndDate ?? trips.find((trip) => trip.id === activeTripId)?.endDate ?? '').slice(0, 10);
   const canReliveTrip = /^\d{4}-\d{2}-\d{2}$/.test(finalTripDay) && currentDay > finalTripDay;
@@ -1192,6 +1192,15 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
     openPhotoComposer(localDateString(), [], uploadTripId || activeTripId);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpenAddPhotos, canEdit, dayEditor, capabilities.trip_blog_photo_composer, visibleDays.length, composerFiles]);
+
+  // An assistant's "choose the photos yourself" link. Without Google Photos it falls back to the ordinary picker.
+  useEffect(() => {
+    if (!autoOpenGooglePhotos || readOnly || !blog || Object.keys(capabilities).length === 0) return;
+    const available = Boolean(capabilities.google_photos_picker && capabilities.trip_blog_photo_composer);
+    onAutoOpenGooglePhotosHandled(available);
+    if (available) openGooglePhotos();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenGooglePhotos, readOnly, blog, capabilities]);
 
   // The activity recap prompt routes here after the traveler chooses photos/videos. It uses the
   // same photo-first composer as every other blog upload, with the activity name stamped as a

@@ -188,13 +188,15 @@ export const initialDraftReviewLink = (
 
 export type AgentPageLink =
   | { kind: 'share-request'; tripId: string; requestId: string }
-  | { kind: 'trip-assistants'; tripId: string };
+  | { kind: 'trip-assistants'; tripId: string }
+  | { kind: 'add-photos'; tripId: string };
 
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 /**
  * `/app/trips/{tripId}/share-requests/{requestId}` (an assistant asked to share a trip: the group
- * owner reviews it) and `/app/trips/{tripId}/assistants` (the owner's direct-apply settings).
+ * owner reviews it), `/app/trips/{tripId}/assistants` (the owner's direct-apply settings) and
+ * `/app/trips/{tripId}/photos` (an assistant that can't send photo files sends the traveler here to choose them).
  */
 export const parseAgentPagePath = (pathname: string): AgentPageLink | null => {
   const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
@@ -202,6 +204,7 @@ export const parseAgentPagePath = (pathname: string): AgentPageLink | null => {
   let tripId: string;
   try { tripId = decodeURIComponent(parts[2]); } catch { return null; }
   if (!ID.test(tripId)) return null;
+  if (parts.length === 4 && parts[3] === 'photos') return { kind: 'add-photos', tripId };
   if (parts.length === 4 && parts[3] === 'assistants') return { kind: 'trip-assistants', tripId };
   if (parts.length === 5 && parts[3] === 'share-requests') {
     let requestId: string;

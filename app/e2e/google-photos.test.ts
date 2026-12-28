@@ -5,13 +5,15 @@ import { API_BASE, loginAsUser, openTab, registerUser } from './fixtures';
 const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
 
 // Google itself is faked; the tab that returns from Google, the hand-over between tabs and the composer are real.
-test('photos chosen in Google Photos open in the add-photos dialog on the day they were taken', async ({ page, context, request }) => {
+for (const way of ['menu', 'link']) test(`photos chosen in Google Photos (${way}) open in the add-photos dialog on the day they were taken`, async ({ page, context, request }) => {
   test.setTimeout(90_000);
   const user = await registerUser(request, { firstName: 'Google', lastName: `Photos_${Date.now()}` });
   const { token } = await (await request.post(`${API_BASE}/api/web-auth/login`, { data: { email: user.email, password: user.password } })).json();
   const day = (offset: number) => new Date(Date.now() + offset * 86400_000).toISOString().slice(0, 10);
   const created = await request.post(`${API_BASE}/api/trips/wizard`, { headers: { Authorization: `Bearer ${token}` }, data: { name: 'Google Photos trip', startDate: day(3), endDate: day(4), participants: [] } });
   expect(created.ok()).toBeTruthy();
+  const trip = await created.json();
+  const tripId = trip.trip?.id ?? trip.id;
 
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Expose-Headers': 'X-Photo-Metadata' };
   await context.route('**/blog/capabilities', async (route) => {
@@ -33,9 +35,13 @@ test('photos chosen in Google Photos open in the add-photos dialog on the day th
   await context.route('https://photos.google.com/**', (route) => route.fulfill({ contentType: 'text/html', body: 'Google Photos' }));
 
   await loginAsUser(page, user);
-  await openTab(page, 'blog');
-  await page.getByTestId('blog-camera-capture').click();
-  await page.getByTestId('blog-photo-google').click();
+  // The link an assistant gives when it can't send the photo files itself.
+  if (way === 'link') await page.goto(`/app/trips/${tripId}/photos`);
+  else {
+    await openTab(page, 'blog');
+    await page.getByTestId('blog-camera-capture').click();
+    await page.getByTestId('blog-photo-google').click();
+  }
   const google = context.waitForEvent('page');
   await page.getByTestId('google-photos-connect').click();
   // Google's tab comes back to the app, hands its answer over and closes.

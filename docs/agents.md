@@ -65,7 +65,7 @@ When `agent_blog_photo_uploads` is on, connect with `blog:upload`. The code is `
 
 ### Blog photo suggestions
 
-When `agent_blog_photos` is enabled, reconnect with `blog:photos` for the chosen trips. Ask the assistant to organize photos for a date or the whole trip. It can call `get_trip_blog_photos` in pages and `suggest_trip_blog_photo_updates` to submit private suggestions. Thumbnail links are optional and expire after five minutes. The assistant can see your ready uploads in those trips, their dates, captions, tags and itinerary activity names. Images and authored metadata can still contain personal details. Raw geotags and original files are excluded.
+When `agent_blog_photos` is enabled, connect with `blog:photos` for the chosen trips, or tick it for an existing connection (see [New permissions on an existing connection](#new-permissions-on-an-existing-connection)). Ask the assistant to organize photos for a date or the whole trip. It can call `get_trip_blog_photos` in pages and `suggest_trip_blog_photo_updates` to submit private suggestions. Thumbnail links are optional and expire after five minutes. The assistant can see your ready uploads in those trips, their dates, captions, tags and itinerary activity names. Images and authored metadata can still contain personal details. Raw geotags and original files are excluded.
 
 Open **Review photo suggestions** in the trip blog. Edit or discard the caption and tags, and decide whether to use the photo as a day cover. Confirming an edit updates the photo with its current audience. Suggestions stop appearing after seven days, and the daily retention run then deletes them, reviewed or not. They are also deleted with the trip or the account. If you've disconnected the assistant, it cannot fetch or suggest anything further.
 
@@ -128,6 +128,18 @@ Use the public MCP URL `https://wander-bunnies.com/mcp`. The client discovers th
 - **Claude (claude.ai and Desktop):** Settings → Connectors → Add custom connector, paste the URL.
 - **ChatGPT:** Settings → Connectors → Developer mode → create a connector with the URL; choose OAuth. ChatGPT registers itself by dynamic client registration.
 - **Gemini:** add the URL as a remote MCP server in the Gemini app or CLI that supports OAuth.
+
+### New permissions on an existing connection
+
+An assistant asks for permissions once, when it connects, and then only refreshes its token. Turning on a feature later therefore changes nothing for it, even in a new chat: `tools/list` still answers for the old permissions. Gemini did exactly this on December 28, 2026.
+
+For the two trip blog photo permissions the traveler can fix that without reconnecting: **Account → Preferences → Connected apps and agents**, tick **Add photos to trip blogs** (or **See your blog photos and suggest captions**), then start a new chat. It is `PATCH /api/agents/grants/:id/permissions`, limited to `SWITCHABLE_SCOPES` in `scopes.ts`. For these the saved grant decides, not the scopes in the token, so unticking stops access on the next call. Each change is in the audit log (`AGENT_GRANT_CHANGED`). Every other permission still needs a reconnect.
+
+Until then the assistant sees `get_trip_blog_coverage`, which answers `INSUFFICIENT_SCOPE` with these steps.
+
+### Assistants that can't send photo files
+
+Some assistants can search a person's Google Photos but get only descriptions, not files or links, so they have nothing to upload. `get_trip_blog_coverage` returns `addPhotosUrl` (`/app/trips/{id}/photos`) for them to pass on. It opens the trip blog with the Google Photos picker, or the ordinary photo picker if Google Photos is not set up. The traveler chooses the photos and each goes to the day it was taken.
 
 In each case the browser opens the consent page: sign in, read the (unverified) client name, pick trips, **Allow**.
 

@@ -5,7 +5,9 @@
 // even if the client still holds an unexpired access token.
 import * as db from '../../db';
 import { logError } from '../../logger';
-import type { AgentGrant } from '../store/agentAuthStoreTypes';
+import type { AgentGrant, AgentScope } from '../store/agentAuthStoreTypes';
+import { getAgentConfig } from '../config';
+import { offeredAgentScopes, SWITCHABLE_SCOPES } from './scopes';
 import { WanderBunniesOidcAdapter } from './oidcAdapter';
 
 export type RevokeReason = NonNullable<AgentGrant['revokedReason']>;
@@ -87,6 +89,26 @@ export const summarizeGrant = (grant: AgentGrant): AgentGrantSummary => ({
   revokedAt: grant.revokedAt,
   revokedReason: grant.revokedReason,
 });
+
+/** The permissions a traveler can switch for a connection now: those offered, and any it already holds. */
+export const switchableScopes = async (grant: { resource: string; scopes: AgentScope[] }): Promise<Array<{ scope: AgentScope; on: boolean }>> => {
+  if (grant.resource !== getAgentConfig().mcpResource) return [];
+  const offered = await offeredAgentScopes();
+  return SWITCHABLE_SCOPES.filter((scope) => offered.includes(scope) || grant.scopes.includes(scope)).map((scope) => ({ scope, on: grant.scopes.includes(scope) }));
+};
+
+/** Null when the connection is not this person's, is gone, or the permission cannot be switched that way. */
+export const setGrantScope = async (userId: string, grantId: string, scope: AgentScope, allowed: boolean): Promise<AgentGrant | null> => {
+  const grant = await db.agentAuthStore().getAgentGrant(grantId);
+  if (!grant || grant.userId !== userId || grant.revokedAt || !(await switchableScopes(grant)).some((option) => option.scope === scope)) return null;
+  if (allowed && !(await offeredAgentScopes()).includes(scope)) return null;
+  const after = await db.agentAuthStore().setAgentGrantScope(grantId, scope, allowed);
+  if (after) await db.writeAuditLog({
+    actorUserId: userId, targetUserId: userId, action: 'AGENT_GRANT_CHANGED',
+    beforeState: { grantId, scopes: grant.scopes }, afterState: { grantId, clientId: after.clientId, scopes: after.scopes },
+  }).catch((err) => logError('[agents.grants] audit write failed', err));
+  return after;
+};
 
 export const listAgentGrantSummaries = async (userId: string): Promise<AgentGrantSummary[]> =>
   (await db.agentAuthStore().listAgentGrantsForUser(userId)).map(summarizeGrant);

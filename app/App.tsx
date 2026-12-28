@@ -691,6 +691,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
   // Set when the traveler taps the evening trip reminder notification — tells TripBlogTab to open
   // the add-photos flow once it's mounted and ready. See tripReminderNotifications.ts.
   const [autoOpenAddPhotos, setAutoOpenAddPhotos] = useState(false);
+  // The trip whose blog should open the Google Photos picker, from an assistant's /app/trips/{id}/photos link.
+  const [googlePhotosTripId, setGooglePhotosTripId] = useState<string | null>(null);
   // One-shot requests from the phone Add menu, cleared by the tab once it opens the form.
   const [pendingExpenseAdd, setPendingExpenseAdd] = useState(false);
   const [pendingItineraryAdd, setPendingItineraryAdd] = useState<Exclude<AddOptionKey, 'expense' | 'blog' | 'import' | 'share'> | null>(null);
@@ -2849,6 +2851,16 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
     }
   }, [pendingDraftLink, userToken]);
 
+  useEffect(() => {
+    if (!userToken || pendingAgentPage?.kind !== 'add-photos') return;
+    setActiveTripId(pendingAgentPage.tripId);
+    setActivePage('blog');
+    setGooglePhotosTripId(pendingAgentPage.tripId);
+    setPendingAgentPage(null);
+    consumeReturnTo();
+    window.history.replaceState(null, '', '/');
+  }, [pendingAgentPage, userToken]);
+
   // Signed in after "Sign in to follow" on a public profile or trip blog: go back to that page.
   useEffect(() => {
     if (!userToken || Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -3844,7 +3856,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
             }}
           />
         </View>
-      ) : userToken && pendingAgentPage ? (
+      ) : userToken && pendingAgentPage && pendingAgentPage.kind !== 'add-photos' ? (
         <View style={styles.contentViewport}>
           {(() => {
             const close = () => {
@@ -3937,6 +3949,8 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   carRentals={carRentals}
                   autoOpenAddPhotos={autoOpenAddPhotos}
                   onAutoOpenHandled={() => setAutoOpenAddPhotos(false)}
+                  autoOpenGooglePhotos={googlePhotosTripId === activeTripId}
+                  onAutoOpenGooglePhotosHandled={(opened) => { setGooglePhotosTripId(null); if (!opened) setAutoOpenAddPhotos(true); }}
                   autoOpenActivityCapture={autoOpenActivityCapture}
                   onAutoOpenActivityCaptureHandled={() => setAutoOpenActivityCapture(null)}
                   temperatureUnit={normalizeTemperatureUnit(accountProfile.temperatureUnit)}

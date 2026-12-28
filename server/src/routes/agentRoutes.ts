@@ -9,10 +9,11 @@ import { assertCanUseFeature } from '../services/entitlementService';
 import * as db from '../db';
 import { AGENT_FEATURE_FLAG } from '../agents/auth/authenticateAgent';
 import { approveConsent, ConsentError, denyConsent, getConsentDetails } from '../agents/auth/consentService';
-import { listAgentGrantSummaries, revokeAgentGrant } from '../agents/auth/agentGrantService';
+import { revokeAgentGrant, setGrantScope, summarizeGrant, switchableScopes } from '../agents/auth/agentGrantService';
 import { approveConnection, getDirectApplyOverview, revokeConnection, setDirectApplyEnabled } from '../agents/core/agentDelegationService';
 import { approveShareRequest, listShareRequestsFor, loadShareRequestFor, rejectShareRequest, shareRequestDto } from '../agents/core/agentShareService';
 import { PlanningError } from '../services/planningOperations';
+import { AGENT_SCOPE_DESCRIPTIONS, SWITCHABLE_SCOPES } from '../agents/auth/scopes';
 import { connectorUrl, listAssistants, isAssistantId } from '../agents/assistants';
 
 const router = Router();
@@ -47,10 +48,28 @@ const requireAgentFeature = async (req: Request): Promise<void> => {
 // or reject/withdraw staged share requests.
 router.get('/grants', async (req, res) => {
   try {
-    const grants = (await listAgentGrantSummaries(userOf(req).userId)).filter((grant) => !grant.revokedAt);
+    const grants = (await db.agentAuthStore().listAgentGrantsForUser(userOf(req).userId)).filter((grant) => !grant.revokedAt);
     const trips = await db.listTrips(userOf(req).userId);
     const names = new Map(trips.map((trip) => [trip.id, String(trip.name ?? '')]));
-    res.json({ grants: grants.map((grant) => ({ ...grant, trips: grant.tripIds.map((id) => ({ id, name: names.get(id) ?? null })) })) });
+    res.json({ grants: await Promise.all(grants.map(async (grant) => {
+      const summary = summarizeGrant(grant);
+      const permissions = (await switchableScopes(grant)).map((option) => ({ ...option, description: AGENT_SCOPE_DESCRIPTIONS[option.scope] }));
+      return { ...summary, trips: summary.tripIds.map((id) => ({ id, name: names.get(id) ?? null })), permissions };
+    })) });
+  } catch (error) { fail(res, error); }
+});
+
+// Some assistants never ask again for a permission added after they connected, so the traveler can switch it here.
+router.patch('/grants/:id/permissions', async (req, res) => {
+  const parsed = z.strictObject({ scope: z.enum(SWITCHABLE_SCOPES as [string, ...string[]]), allowed: z.boolean() }).safeParse(req.body ?? {});
+  if (!parsed.success) { res.status(400).json({ error: 'Send { scope, allowed }.', code: 'INVALID_INPUT' }); return; }
+  if (parsed.data.allowed) {
+    try { await requireAgentFeature(req); } catch (error) { failAgentFeatureGate(res, error); return; }
+  }
+  try {
+    const grant = await setGrantScope(userOf(req).userId, req.params.id, parsed.data.scope as (typeof SWITCHABLE_SCOPES)[number], parsed.data.allowed);
+    if (!grant) { res.status(404).json({ error: 'Not found' }); return; }
+    res.json({ scopes: grant.scopes });
   } catch (error) { fail(res, error); }
 });
 

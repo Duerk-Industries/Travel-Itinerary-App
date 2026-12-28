@@ -8,10 +8,13 @@ import { HttpRateLimitExceededError, reserveRequestRateLimits } from '../../../s
 import { finishPhotoUpload, importPhoto, PHOTO_MAX_BYTES, PhotoImportError, readBlogCoverage, startPhotoUpload } from '../../../services/photoImportService';
 import { PHOTO_ASSISTANT_FLAG } from '../../../services/agentPhotoService';
 import { UserSafetyError } from '../../../services/userBlockService';
+import { isGooglePhotosAvailable } from '../../../services/googlePhotosService';
+import { getAgentConfig } from '../../config';
+import type { AgentScope } from '../../store/agentAuthStoreTypes';
 import type { AgentAuth } from '../../auth/authenticateAgent';
 import { PHOTO_UPLOADS_FLAG } from '../../auth/scopes';
 import { guardedFetch, OutboundFetchError } from '../../core/outboundFetchGuard';
-import { AgentToolError, jsonResult, requireScope, requireTripAccess, toolErrorResult } from '../access';
+import { AgentToolError, jsonResult, PHOTO_PERMISSION_HELP, requireScope, requireTripAccess, toolErrorResult } from '../access';
 
 /** Base64 adds a third, so a larger file has to be linked or uploaded. server.ts sets the request limit from this. */
 export const INLINE_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -46,19 +49,25 @@ const decode = (value: string): Buffer => {
   return bytes;
 };
 
-export function registerPhotoUploadTools(server: McpServer, auth: AgentAuth) {
+/** Opens the trip blog with the photo picker (app/utils/appRoutes.ts parseAgentPagePath). */
+const addPhotosUrl = (tripId: string) => new URL(`/app/trips/${encodeURIComponent(tripId)}/photos`, getAgentConfig().webOrigin).toString();
+
+export function registerPhotoUploadTools(server: McpServer, auth: AgentAuth, offered: readonly AgentScope[] = []) {
   const maySee = auth.scopes.includes('blog:photos'), mayAdd = auth.scopes.includes('blog:upload');
-  if (maySee || mayAdd) server.registerTool('get_trip_blog_coverage', {
+  // Also listed when the permission is only missing, so the assistant can tell the traveler how to switch it on.
+  if (maySee || mayAdd || offered.includes('blog:upload')) server.registerTool('get_trip_blog_coverage', {
     title: 'See which trip days have blog posts and photos',
-    description: 'For every day of a trip: whether someone wrote about it, and how many photos (all travelers\' and this traveler\'s own), videos and voice notes it has. Lists the days with no photos or videos and the days with no text. Counts only, never the content. Use it to find gaps before asking the traveler for photos.',
+    description: 'For every day of a trip: whether someone wrote about it, and how many photos (all travelers\' and this traveler\'s own), videos and voice notes it has. Lists the days with no photos or videos and the days with no text. Counts only, never the content. Use it to find gaps before asking the traveler for photos. addPhotosUrl opens WanderBunnies on this trip so the traveler can choose photos themselves, for when you cannot send the image files.',
     inputSchema: z.object({ tripId: z.string().uuid() }).strict(),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, async ({ tripId }) => {
     try {
       await requireTripAccess(auth, tripId);
+      if (!maySee && !mayAdd) throw new AgentToolError('INSUFFICIENT_SCOPE', 'This connection may not see or add trip blog photos yet.', `${PHOTO_PERMISSION_HELP} Until then the traveler can add photos themselves at ${addPhotosUrl(tripId)}`);
       const on = await Promise.all([maySee && isFeatureEnabled(PHOTO_ASSISTANT_FLAG), mayAdd && isFeatureEnabled(PHOTO_UPLOADS_FLAG)]);
       if (!on.some(Boolean) || !(await isFeatureEnabled('trip_blog'))) throw new AgentToolError('FEATURE_DISABLED', 'Trip blog photos are not available to assistants right now.');
-      return jsonResult(await readBlogCoverage(auth.userId, tripId));
+      const [coverage, googlePhotos] = await Promise.all([readBlogCoverage(auth.userId, tripId), isGooglePhotosAvailable()]);
+      return jsonResult({ ...coverage, addPhotosUrl: addPhotosUrl(tripId), addPhotosFrom: googlePhotos ? 'Google Photos or their device. Each photo goes to the day it was taken.' : 'their device. Each photo goes to the day it was taken.' });
     } catch (error) { return toolError(error); }
   });
   if (!mayAdd) return;

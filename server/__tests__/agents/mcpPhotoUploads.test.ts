@@ -75,6 +75,7 @@ describe('assistants adding trip blog photos', () => {
           { date: days[2], dayNumber: 3, hasText: false, photos: 0, yourPhotos: 0, videos: 0, voiceNotes: 0 },
         ],
         photosWithoutADay: 0, daysWithoutPhotosOrVideos: [days[1], days[2]], daysWithoutText: [days[0], days[2]],
+        addPhotosUrl: `${h.origin}/app/trips/${tripId}/photos`, addPhotosFrom: expect.stringContaining('their device'),
       });
       expect((await callTool(agent, 'get_trip_blog_coverage', { tripId: outside })).body.error.code).toBe('TRIP_NOT_FOUND');
     } finally { await agent.close(); }
@@ -158,6 +159,44 @@ describe('assistants adding trip blog photos', () => {
       expect((await send({ imageBase64: plain, date: days[0] })).body.error.code).toBe('FEATURE_DISABLED');
       expect((await callTool(agent, 'get_trip_blog_coverage', { tripId })).body.error.code).toBe('FEATURE_DISABLED');
     } finally { await flag('agent_blog_photo_uploads', true); await agent.close(); }
+  }, 60_000);
+
+  it('lets a traveler switch photos on for an assistant that connected before, without reconnecting', async () => {
+    const connected = await connectAssistant(h, owner.token, { scope: 'trips:read', tripIds: [tripId] });
+    const session = async <T,>(use: (agent: Awaited<ReturnType<typeof mcpClient>>) => Promise<T>) => { const agent = await mcpClient(h, connected.accessToken); try { return await use(agent); } finally { await agent.close(); } };
+    const mineApp = async () => (await (await api(owner, '/api/agents/grants')).json()).grants.find((grant: any) => grant.clientId === connected.clientId);
+    const grant = await mineApp();
+    const change = (person: Person, body: object) => api(person, `/api/agents/grants/${grant.id}/permissions`, body, 'PATCH');
+    expect(grant.permissions.map(({ scope, on }: any) => [scope, on])).toEqual([['blog:photos', false], ['blog:upload', false]]);
+
+    // Before: only the day list is there, and it says what to do.
+    await session(async (agent) => {
+      expect(agent.getInstructions()).toContain('Connected apps and agents');
+      expect((await toolNames(agent)).filter((name) => UPLOAD_TOOLS.includes(name))).toEqual([]);
+      const { error } = (await callTool(agent, 'get_trip_blog_coverage', { tripId })).body;
+      expect(error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', guidance: expect.stringContaining(`/app/trips/${tripId}/photos`) });
+    });
+    expect((await change(mate, { scope: 'blog:upload', allowed: true })).status).toBe(404);
+    expect((await change(owner, { scope: 'itinerary:apply', allowed: true })).status).toBe(400);
+    expect((await change(owner, { scope: 'blog:upload', allowed: true })).status).toBe(200);
+    // The same token now adds photos, and nothing else changed.
+    await session(async (agent) => {
+      expect(agent.getInstructions()).not.toContain('may not add trip blog photos yet');
+      expect(await toolNames(agent)).toEqual(expect.arrayContaining(UPLOAD_TOOLS));
+      expect(await toolNames(agent)).not.toContain('get_trip_blog_photos');
+      expect((await callTool(agent, 'add_trip_blog_photo', { tripId, operationKey: randomUUID(), imageBase64: await base64(days[0]) })).body.added).toBe(true);
+    });
+    expect((await mineApp()).scopes.sort()).toEqual(['blog:upload', 'trips:read']);
+    expect((await change(owner, { scope: 'blog:upload', allowed: false })).status).toBe(200);
+    await session(async (agent) => { expect((await toolNames(agent)).filter((name) => UPLOAD_TOOLS.includes(name))).toEqual([]); });
+    // With the feature off nothing is offered or mentioned.
+    await flag('agent_blog_photo_uploads', false);
+    try {
+      expect((await change(owner, { scope: 'blog:upload', allowed: true })).status).toBe(404);
+      await session(async (agent) => { expect(await toolNames(agent)).not.toContain('get_trip_blog_coverage'); });
+    } finally { await flag('agent_blog_photo_uploads', true); }
+    await api(owner, `/api/agents/grants/${grant.id}`, undefined, 'DELETE');
+    expect((await change(owner, { scope: 'blog:upload', allowed: true })).status).toBe(404);
   }, 60_000);
 
   it('keeps the location only while the trip keeps photo locations', async () => {

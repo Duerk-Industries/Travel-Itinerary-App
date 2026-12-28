@@ -270,6 +270,13 @@ export const postgresAgentAuthStore: AgentAuthStore = {
     if (!current) return;
     await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1', [id, JSON.stringify({ ...current, lastUsedAt: at })]);
   },
+  async setAgentGrantScope(id, scope, allowed) {
+    const grant = await this.getAgentGrant(id);
+    if (!grant || grant.revokedAt) return null;
+    const next = { ...grant, scopes: [...grant.scopes.filter((held) => held !== scope), ...(allowed ? [scope] : [])] };
+    const { rowCount } = await postgres.queryBlog('UPDATE agent_grants SET data = $2 WHERE id = $1 AND revoked_at IS NULL', [id, JSON.stringify(next)]);
+    return rowCount ? next : null;
+  },
   async deleteAgentGrantsForUser(userId) {
     for (const grant of await this.listAgentGrantsForUser(userId)) {
       await postgres.queryBlog('DELETE FROM agent_direct_apply_approvals WHERE grant_id = $1', [grant.id]);
