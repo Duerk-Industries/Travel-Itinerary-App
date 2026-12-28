@@ -19,7 +19,7 @@ export interface OAuthRecordIndex {
   uidHash?: string | null;
 }
 
-export type AgentScope = 'trips:read' | 'trips:create' | 'itinerary:draft' | 'itinerary:apply' | 'feedback:read' | 'share:manage' | 'costs:read' | 'blog:photos';
+export type AgentScope = 'trips:read' | 'trips:create' | 'itinerary:draft' | 'itinerary:apply' | 'feedback:read' | 'share:manage' | 'costs:read' | 'blog:photos' | 'blog:upload';
 
 export interface AgentGrant {
   /** The oidc-provider grant id. */

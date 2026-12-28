@@ -177,6 +177,7 @@ import AuthForm from './components/AuthForm';
 import ResetPasswordForm from './components/ResetPasswordForm';
 import { newPasswordProblem } from './utils/passwordPolicy';
 import { completeGmailConnection, isGmailApprovalFailure, parseGmailApproval, parseResetToken, type GmailApproval } from './utils/returnLinks';
+import { passOnGooglePhotosReturn } from './utils/googlePhotos';
 import { clearSignInBinding, currentSignInVerifier, startSignInBinding } from './utils/signInBinding';
 import PasswordField from './components/PasswordField';
 import LandingPage from './components/LandingPage';
@@ -240,6 +241,7 @@ import { PAGE_FAB_CLEARANCE, PageScrollClearanceContext } from './contexts/PageS
 const WEB_DOCUMENT_TITLE = 'WanderBunnies | Group trips without the chaos';
 
 WebBrowser.maybeCompleteAuthSession();
+passOnGooglePhotosReturn();
 
 const TOP_BANNER_ICON = require('./assets/wanderbunnies-reference.png');
 type SafeAreaViewCompatProps = React.ComponentProps<typeof View> & { edges?: Array<'top' | 'right' | 'bottom' | 'left'> };

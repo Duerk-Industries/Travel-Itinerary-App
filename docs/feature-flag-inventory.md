@@ -4,7 +4,7 @@
 
 [README](../README.md) · [Feature flag guide](feature-flags.md) · [Feature activation](operations/feature-activation.md) · [Manual administration](operations/manual-administration.md#enable-or-disable-a-feature)
 
-Every flag seeded in `server/config/feature-flags.yaml` (146 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
+Every flag seeded in `server/config/feature-flags.yaml` (147 in total), generated from source. **Seed values are defaults only**: they create missing database rows at startup and never overwrite a live value. Check the live value in Admin → Feature Flags.
 
 - **Seed:** the value a new deployment starts with.
 - **Missing row:** what the server does if the database has no row for the flag. **off** means fail-closed (`FAIL_CLOSED_FLAGS` in `entitlementService.ts`, or the Plaid family's own check).
@@ -15,11 +15,11 @@ Every flag seeded in `server/config/feature-flags.yaml` (146 in total), generate
 - [Planning, maps and discovery](#planning-maps-and-discovery) (15)
 - [Imports and ingestion](#imports-and-ingestion) (9)
 - [Notifications](#notifications) (5)
-- [Trip blog](#trip-blog) (41)
+- [Trip blog](#trip-blog) (40)
 - [Itinerary generation](#itinerary-generation) (20)
 - [Expenses and billing](#expenses-and-billing) (13)
 - [Analytics, privacy and diagnostics](#analytics-privacy-and-diagnostics) (3)
-- [Core and other](#core-and-other) (40)
+- [Core and other](#core-and-other) (42)
 
 ## Planning, maps and discovery
 
@@ -84,7 +84,6 @@ Every flag seeded in `server/config/feature-flags.yaml` (146 in total), generate
 | `trip_blog_day_starter` | on | on |  | A1/A6 — deterministic day-starter template (Use/Rewrite/Not now), never an LLM call itself |
 | `trip_blog_exports` | on | on |  | Phase 8 asynchronous blog export |
 | `trip_blog_galleries` | on | on |  | Photo mosaics: several per blog day, each with its own caption, audience and reactions |
-| `trip_blog_google_photos_import` | on | on |  | Phase 3 Google Photos album import and deep-linking |
 | `trip_blog_item_audiences` | on | on |  | Phase 8 per-item audience controls |
 | `trip_blog_keepsake_export` | on | **off** |  | C9 — local print/share keepsake renderer; no server-side export job |
 | `trip_blog_mentions` | on | **off** |  | Phase 4 @mentions in comments, trip-scoped autocomplete |
@@ -171,6 +170,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (146 in total), generate
 | `activity_recap` | off | **off** |  | Completion recap prompt: rate an activity and add tagged trip-blog notes, photos, or videos |
 | `agent_a2a_planners` | off | **off** |  | Owner: planning. Outside A2A planners inside the app (MCP/A2A plan Phase 6; deferred, not built). Missing row = off. |
 | `agent_a2a_server` | off | **off** |  | Owner: planning. The A2A 1.0 endpoint at /a2a, its Agent Card at /.well-known/agent-card.json and the published itinerary schema (MCP/A2A plan Phase 5). Needs agent_mcp_server too, because both share one OAuth server. All of it answers 404 while this is off. Missing row = off. |
+| `agent_blog_photo_uploads` | off | **off** |  | Owner: planning. Outside assistants can add photos a traveler gives them to that traveler's trip blog, visible to the trip's travelers only, and see which days have text and photos. Needs agent_mcp_server and trip_blog_photo_uploads too. Missing row = off. |
 | `agent_blog_photos` | off | **off** |  | Owner: planning. Outside assistants can read a traveler's own blog photos and suggest captions and tags for review. Missing row = off. |
 | `agent_direct_apply` | off | **off** |  | Owner: planning. Kill switch for outside assistants applying drafts directly to a trip with the group owner's approval, per trip and per connection (MCP/A2A plan Phase 4). While off, new connections are not offered the permission. Missing row = off. |
 | `agent_mcp_server` | off | **off** |  | Owner: planning. OAuth for outside AI assistants (Claude, ChatGPT, Gemini) and the read-only MCP endpoint at /mcp (MCP/A2A plan Phase 2). Off = /mcp and new authorizations answer 404; people can still list and revoke existing connections. Missing row = off. |
@@ -189,6 +189,7 @@ Every flag seeded in `server/config/feature-flags.yaml` (146 in total), generate
 | `feature_quick_start_trip_wizard` | on | on |  | Default the Create Trip wizard to a 3-field Quick Start (name, destination, dates) with a Customize link into the full step wizard. Kill switch for the new entry point; disabling starts every new trip directly in the full step wizard. |
 | `feature_standardized_item_dialogs` | on | on |  | Enable shared flight, accommodation, and activity detail dialogs |
 | `feature_tap_to_edit_tables` | on | on |  | Tap/click a Transfers, Lodging, Activities, or Car Rentals row to edit it, with sticky identity/actions columns. Kill switch for the row-press + sticky-column UX pass; disabling reverts to Edit-button-only rows with no sticky columns. |
+| `google_photos_picker` | off | **off** |  | Choose photos from Google Photos when adding to a trip blog or Story. Needs the Google Photos Picker API, its consent-screen scope and redirect address set up first (docs/operations/feature-activation.md). Missing row = off. |
 | `ground_transfer_csv_export` | off | on |  | Enable CSV export of ground transfers; also needs csv_export. Off until released |
 | `ground_transfer_csv_import` | off | on |  | Enable reviewed CSV imports for ground transfers (train, bus, ferry, transit, private); also needs activity_lodging_csv_import. Off until released |
 | `home_feed` | off | **off** |  | Home feed: the latest blog days from a person's trips, trips they Trip-Follow, and public blogs of people they follow |

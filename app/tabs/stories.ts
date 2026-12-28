@@ -73,7 +73,8 @@ export type NewStory = { tripId: string; localDate: string; caption: string; aud
 export const postStory = async (backendUrl: string, headers: Headers, story: NewStory, onProgress?: (done: number, total: number) => void): Promise<void> => {
   const { photos, audience, ...rest } = story;
   const { id, uploads } = await (await send(`${backendUrl}/api/stories`, 'POST', headers, 'Unable to post your Story', {
-    ...rest, ...audience, photos: photos.map((photo) => ({ mimeType: photo.mimeType, byteSize: photo.size, altText: photo.altText })),
+    ...rest, ...audience, photos: photos.map((photo) => ({ mimeType: photo.mimeType, byteSize: photo.size, altText: photo.altText,
+      capturedAt: photo.capturedAt, capturedLat: photo.capturedLat, capturedLng: photo.capturedLng, photoDetails: photo.photoDetails })),
   })).json() as { id: string; uploads: Array<{ uploadUrl: string | null }> };
   for (let i = 0; i < photos.length; i += 1) {
     onProgress?.(i, photos.length);

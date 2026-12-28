@@ -13,7 +13,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import * as db from '../../db';
 import type { AgentGrant, AgentScope } from '../store/agentAuthStoreTypes';
 import { getAgentConfig } from '../config';
-import { AGENT_SCOPE_DESCRIPTIONS, offeredAgentScopes, parseScopeString } from './scopes';
+import { AGENT_SCOPE_DESCRIPTIONS, isA2aScope, offeredAgentScopes, parseScopeString } from './scopes';
 import { verifiedClientName } from './knownClients';
 import { getOidcProvider } from './provider';
 import { revokeAgentGrant, revokeReplacedGrants } from './agentGrantService';
@@ -80,7 +80,7 @@ const consentResource = (interaction: InteractionLike): string => {
 
 const requestedScopes = async (interaction: InteractionLike): Promise<AgentScope[]> => {
   const isMcp = consentResource(interaction) === getAgentConfig().mcpResource;
-  const offered = (await offeredAgentScopes()).filter(scope => isMcp || scope !== 'blog:photos');
+  const offered = (await offeredAgentScopes()).filter(scope => isMcp || isA2aScope(scope));
   const requested = parseScopeString(String(interaction.params.scope ?? '')).filter((scope) => offered.includes(scope));
   return requested.length ? requested : ['trips:read'];
 };

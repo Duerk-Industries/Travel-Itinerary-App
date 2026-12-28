@@ -32,6 +32,8 @@ import { listReportQueue, resolveReportedTarget } from '../src/services/contentR
 import { clearUserBlockCacheForTesting } from '../src/services/userBlockService';
 import { addTripMemberWithId, docs, firestore, followTripAs, isFirebase, setDateOfBirth, sql } from './providerRows';
 import { registerAndLoginWebUser } from './helpers';
+import { blogMediaRepository, blogRepository } from '../src/blog/repository';
+import { phonePhoto } from './photoFixture';
 
 // Step 7 of docs/social-feed-and-stories-plan.md: photo Stories. Runs on pg-mem and on Firestore.
 type Account = { token: string; userId: string };
@@ -390,5 +392,22 @@ describe('stories', () => {
     await expire(id);
     expect(await runStoryExpiryJob()).toBeGreaterThanOrEqual(1);
     await flag('trip_stories', true);
+  });
+
+  it('keeps when, where and how a photo was taken when it is added to the day, and never shows readers', async () => {
+    const plain = jpeg;
+    const trip = await createTrip(owner, 'Photo details');
+    await blogRepository().updateBlogMeta(owner.userId, trip, { photoLocationEnabled: true });
+    try {
+      jpeg = await phonePhoto(`${DAY1}T09:30:00`);
+      const { id, photoIds } = await post(owner, { tripId: trip, audience: 'followers' });
+      expect(JSON.stringify(await row(owner))).not.toMatch(/captured|iPhone/);
+      await request(app).post(`/api/stories/${id}/keep`).set(auth(owner)).expect(200);
+      const kept = (await blogMediaRepository().listMedia(owner.userId, trip)).find((photo) => photo.id === photoIds[0])!;
+      // It stays on the Story's day, whatever day the photo is from.
+      expect(kept).toMatchObject({ dayDate: DAY2, capturedLat: 38.7, photoDetails: { cameraModel: 'iPhone 17', aperture: 1.78 } });
+      expect(new Date(kept.capturedAt as any).toISOString().slice(0, 10)).toBe(DAY1);
+      await remove(owner, id);
+    } finally { jpeg = plain; }
   });
 });

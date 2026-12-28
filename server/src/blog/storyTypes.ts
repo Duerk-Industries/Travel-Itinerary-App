@@ -1,5 +1,6 @@
 // Step 7 of docs/social-feed-and-stories-plan.md: photo Stories.
 import type { BlogReactionEmoji } from './engagementTypes';
+import type { CaptureMetadata } from '../utils/photoMetadata';
 import type { AudienceItem } from './viewerAccess';
 
 export interface StoryPhoto {
@@ -11,6 +12,8 @@ export interface StoryPhoto {
   bytes: number;
   /** False only where storage can't sign uploads (local development and tests), so there are no files. */
   stored: boolean;
+  /** When, where and how it was taken, so "Add to the day" keeps it. Never sent to readers. */
+  captured?: CaptureMetadata;
 }
 
 export type StoryState = 'draft' | 'processing' | 'live' | 'removing';
@@ -36,6 +39,6 @@ export interface Story extends AudienceItem {
 }
 
 export type StoryReaction = { storyId: string; userId: string; emoji: BlogReactionEmoji };
-export type StoryTrip = { tripId: string; name: string; blogTitle: string | null; startDate: string | null; endDate: string | null };
+export type StoryTrip = { tripId: string; name: string; blogTitle: string | null; startDate: string | null; endDate: string | null; keepLocations: boolean };
 
 export const storyBytes = (photos: StoryPhoto[]): number => photos.reduce((sum, photo) => sum + photo.bytes, 0);

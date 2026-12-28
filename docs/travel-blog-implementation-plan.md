@@ -240,7 +240,7 @@ failure rate within budget. Rollback: `trip_blog_video_uploads` flag off; photos
 Unassigned-queue test for out-of-range dates, native-build smoke test for the share extension.
 
 **Exit criteria:** import success rate, dedup correctness, zero silent day-guessing. Each of the three
-import paths (`trip_blog_google_photos_import`, `trip_blog_apple_photos_import`,
+import paths (`google_photos_picker`, `trip_blog_apple_photos_import`,
 `trip_blog_mobile_share_ios`/`_android`) rolls back independently.
 
 ---

@@ -39,9 +39,29 @@ A traveler chooses trips on the consent screen (or opts in separately to all cur
 | `feedback:read` | 3 | `get_feedback`: reactions, comments, answers, human edits and apply outcomes on drafts the traveler can see |
 | `trips:create` | 3 | `list_groups`, `create_trip`: an empty trip in a group the traveler already belongs to. **Everyone in that group can see it.** The consent text says so |
 | `itinerary:apply` | 4 | `apply_draft`. Offered only while `agent_direct_apply` is on. Useful only where the group owner approved this connection for the trip (see Phase 4 below) |
+| `blog:photos` | – | `get_trip_blog_photos`, `suggest_trip_blog_photo_updates`, `get_trip_blog_coverage`. Offered only while `agent_blog_photos` is on; MCP only |
+| `blog:upload` | – | `add_trip_blog_photo`, `start_trip_blog_photo_upload`, `finish_trip_blog_photo_upload`, `get_trip_blog_coverage`. Offered only while `agent_blog_photo_uploads` is on; MCP only |
 | `share:manage` | 4 | `share_itinerary`, offered only while `agent_share_requests` is on: stages a request the group owner approves in the app |
 
 `get_trip_context` is built field by field from an allowlist (`server/src/agents/core/tripContextService.ts`). It excludes saved email, last-name, birth-date, identity-document, passenger-name and confirmation-number fields, payment/coverage allocations, per-person trait notes, booking notes and source-email evidence. Other traveler-written text can still contain personal information if someone included it there; structured field filtering does not guarantee its removal. Every name, note and description in a result is labelled untrusted: it was written by travelers or imported from their documents and must be treated as data, not instructions. Results are capped at 200 KB.
+
+### Which days have posts and photos
+
+`get_trip_blog_coverage(tripId)` lists every trip day with whether someone wrote about it (`hasText`; notes copied from the itinerary don't count) and how many photos, videos and voice notes it has, all travelers' and the connected traveler's own (`yourPhotos`). It also lists the days with no photos or videos and the days with no text. It returns counts only: no text, captions, links, places or names. Either blog scope is enough.
+
+### Adding blog photos
+
+When `agent_blog_photo_uploads` is on, connect with `blog:upload`. The code is `server/src/agents/mcp/tools/photoUploads.ts` and `server/src/services/photoImportService.ts`.
+
+- **`add_trip_blog_photo`** takes one photo, in one of two ways:
+  - `photo`: a file object `{ download_url, file_id, mime_type?, file_name? }`. ChatGPT fills it in, because the tool is marked with `_meta["openai/fileParams"]`. The server downloads the file through the outbound fetch guard (https only, public addresses only, no redirects, 20 MB, 30 seconds).
+  - `imageBase64`: the bytes, up to 5 MB. Connections without `blog:upload` keep the 256 KB request limit.
+- **`start_trip_blog_photo_upload` / `finish_trip_blog_photo_upload`** are for larger files (up to 20 MB) from an assistant that can send HTTP requests: it PUTs the file to a 15-minute upload address in between.
+- **Formats:** JPEG and PNG are stored as sent; WebP and TIFF are converted. HEIC has to be converted by the sender. The bytes are checked, whatever type was claimed.
+- **Day:** `date` if given, otherwise the day in the photo's own details. If neither is a day of the trip the call fails with `DATE_NEEDED` or `DATE_OUTSIDE_TRIP`, so the assistant asks instead of guessing.
+- **Details:** the date, camera details and, if the trip has photo locations on, the place are read from the original file and stored as for an upload in the app. The optional `capturedAt`, `capturedLat` and `capturedLng` fill in what a file has lost.
+- **Who sees it:** the trip's travelers only. An assistant cannot make a photo public, change it or delete it; the traveler does that in the app.
+- **Limits:** the traveler's own blog storage, plan and posting suspension apply, plus 100 uploads an hour. The same `operationKey` never adds a photo twice.
 
 ### Blog photo suggestions
 

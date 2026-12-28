@@ -90,9 +90,10 @@ export const keepStory = (id: string, now: string): Promise<{ story: Story; item
        VALUES ($1, $2, $3, 'media.photo', 1, $4, $5, $6, $6, $7::jsonb)`,
       [itemId, story.tripId, dayId, story.audience, `${String(Date.parse(now) + i).padStart(16, '0')}-${itemId}`, story.authorUserId, JSON.stringify(story.audienceListIds)]);
     await client.query(
-      `INSERT INTO blog_media_assets (id, trip_id, uploader_user_id, storage_account_user_id, media_kind_key, state, physical_bytes, billable_bytes, source_mime_type, caption, tags, alt_text, source_ref, object_key, created_at, updated_at, kept_story_id)
-       VALUES ($1, $2, $3, $3, 'photo', 'ready', $4, $4, $5, $6, '[]'::jsonb, $7, $8, $9, $10, $10, $11)`,
-      [photo.id, story.tripId, story.authorUserId, photo.bytes, photo.mimeType, i === 0 ? story.caption : null, photo.altText, `story:${photo.id}`, `trip-blog/${story.authorUserId}/${photo.id}/source`, now, story.id]);
+      `INSERT INTO blog_media_assets (id, trip_id, uploader_user_id, storage_account_user_id, media_kind_key, state, physical_bytes, billable_bytes, source_mime_type, caption, tags, alt_text, source_ref, object_key, created_at, updated_at, kept_story_id, captured_at, captured_lat, captured_lng, photo_details)
+       VALUES ($1, $2, $3, $3, 'photo', 'ready', $4, $4, $5, $6, '[]'::jsonb, $7, $8, $9, $10, $10, $11, $12, $13, $14, $15::jsonb)`,
+      [photo.id, story.tripId, story.authorUserId, photo.bytes, photo.mimeType, i === 0 ? story.caption : null, photo.altText, `story:${photo.id}`, `trip-blog/${story.authorUserId}/${photo.id}/source`, now, story.id,
+        photo.captured?.capturedAt ?? null, photo.captured?.capturedLat ?? null, photo.captured?.capturedLng ?? null, JSON.stringify(photo.captured?.photoDetails ?? null)]);
     await client.query("INSERT INTO blog_item_assets (item_id, asset_id, position, role) VALUES ($1, $2, 0, 'primary')", [itemId, photo.id]);
     itemIds.push(itemId);
   }
@@ -139,8 +140,8 @@ export const listMyReactions = async (storyIds: string[], userId: string): Promi
 
 export const listStoryTrips = async (tripIds: string[]): Promise<StoryTrip[]> => {
   if (!tripIds.length) return [];
-  const { rows } = await queryBlog(`SELECT t.id, t.name, t.start_date, t.end_date, b.title FROM trips t LEFT JOIN trip_blogs b ON b.trip_id = t.id WHERE t.id IN (${marks(tripIds.length)})`, tripIds);
-  return rows.map((row) => ({ tripId: String(row.id), name: String(row.name ?? 'Trip'), blogTitle: row.title || null, startDate: blogDateOnly(row.start_date), endDate: blogDateOnly(row.end_date) }));
+  const { rows } = await queryBlog(`SELECT t.id, t.name, t.start_date, t.end_date, b.title, b.photo_location_enabled FROM trips t LEFT JOIN trip_blogs b ON b.trip_id = t.id WHERE t.id IN (${marks(tripIds.length)})`, tripIds);
+  return rows.map((row) => ({ tripId: String(row.id), name: String(row.name ?? 'Trip'), blogTitle: row.title || null, startDate: blogDateOnly(row.start_date), endDate: blogDateOnly(row.end_date), keepLocations: Boolean(row.photo_location_enabled) }));
 };
 
 export const keptPhotos = async (id: string) => {

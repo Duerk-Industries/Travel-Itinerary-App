@@ -5,6 +5,7 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 // (app/utils/incomingShare.ts / app/components/IncomingShareModal.tsx), so upload/init/complete
 // logic, mime-type support, and outcome handling live in exactly one place.
 import { createIdempotencyKey } from './idempotencyKey';
+import type { PhotoDetails } from './exifCapture';
 
 // Mirrors the server's accepted mime types (server/src/blog/postgresMediaRepository.ts /
 // firebaseMediaRepository.ts `allowedMime` lists) so an obviously-unsupported file is filtered out
@@ -47,6 +48,7 @@ export type PickedMediaFile = {
   capturedAt?: string | null;
   capturedLat?: number | null;
   capturedLng?: number | null;
+  photoDetails?: PhotoDetails | null;
   // A local, displayable URI for a pre-upload thumbnail (blob: URL on web, file URI on native).
   // Never sent to the server; the composer revokes web blob URLs when it closes.
   previewUri?: string | null;
@@ -118,6 +120,7 @@ export const uploadOneBlogFile = async (
         capturedAt: typeof pickedFile.capturedAt === 'string' ? pickedFile.capturedAt : null,
         capturedLat: num(pickedFile.capturedLat),
         capturedLng: num(pickedFile.capturedLng),
+        ...(pickedFile.photoDetails ? { photoDetails: pickedFile.photoDetails } : {}),
       }),
     });
   } catch (err) {

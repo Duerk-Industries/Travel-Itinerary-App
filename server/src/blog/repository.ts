@@ -70,6 +70,11 @@ const mediaWithActivity = (repository: typeof postgresMedia): typeof postgresMed
     if (input.mediaKind === 'photo') await keepDraftPhotoLocation(userId, result.asset, input).catch((err) => logError('[blog-ai-draft] could not keep a photo location', err));
     return result;
   },
+  addPhotoFileMetadata: async (userId, assetId, found) => {
+    await repository.addPhotoFileMetadata(userId, assetId, found);
+    const asset = await repository.getAssetForProcessing(assetId);
+    if (asset) await keepDraftPhotoLocation(userId, asset, found).catch((err) => logError('[blog-ai-draft] could not keep a photo location', err));
+  },
   completeUpload: async (...args) => {
     const asset = await repository.completeUpload(...args);
     if (asset.mediaKind === 'photo') await confirmDraftPhotoLocation(asset.uploaderUserId, asset.id).catch((err) => logError('[blog-ai-draft] could not confirm a photo location', err));

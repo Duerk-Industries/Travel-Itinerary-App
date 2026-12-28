@@ -97,7 +97,7 @@ export const keepStory = (id: string, now: string): Promise<{ story: Story; item
       sortKey: `${Date.parse(now) + i}-${itemId}`, authorUserId: story.authorUserId, lastEditorUserId: story.authorUserId, version: 1, deletedAt: null, createdAt: now, updatedAt: now });
     tx.set(db.collection('blog_media_assets').doc(photo.id), {
       tripId: story.tripId, blogItemId: itemId, dayDate: story.localDate, uploaderUserId: story.authorUserId, storageAccountUserId: story.authorUserId, mediaKind: 'photo', state: 'ready',
-      sourceMimeType: photo.mimeType, physicalBytes: photo.bytes, billableBytes: photo.bytes, capturedAt: null, capturedLat: null, capturedLng: null, caption: i === 0 ? story.caption : null, tags: [], altText: photo.altText,
+      sourceMimeType: photo.mimeType, physicalBytes: photo.bytes, billableBytes: photo.bytes, capturedAt: photo.captured?.capturedAt ?? null, capturedLat: photo.captured?.capturedLat ?? null, capturedLng: photo.captured?.capturedLng ?? null, photoDetails: photo.captured?.photoDetails ?? null, caption: i === 0 ? story.caption : null, tags: [], altText: photo.altText,
       objectKey: `trip-blog/${story.authorUserId}/${photo.id}/source`, keptStoryId: id, sourceRef: `story:${photo.id}`, isHighlight: false, parentKindKey: 'media.photo', position: 0, createdAt: now, updatedAt: now });
     return itemId;
   });
@@ -162,7 +162,7 @@ export const listStoryTrips = async (tripIds: string[]): Promise<StoryTrip[]> =>
   ]);
   return trips.flatMap((trip, i) => {
     const data = trip.data(), blog = blogs[i].data();
-    return data ? [{ tripId: trip.id, name: String(data.name ?? 'Trip'), blogTitle: blog?.title ? String(blog.title) : null, startDate: blogDateOnly(data.startDate), endDate: blogDateOnly(data.endDate) }] : [];
+    return data ? [{ tripId: trip.id, name: String(data.name ?? 'Trip'), blogTitle: blog?.title ? String(blog.title) : null, startDate: blogDateOnly(data.startDate), endDate: blogDateOnly(data.endDate), keepLocations: blog?.photoLocationEnabled === true }] : [];
   });
 };
 

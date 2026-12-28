@@ -9,7 +9,8 @@ import { photoCaptureDay } from './photoCaptureDay';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, defaultMosaicCaption, sameAudience } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, defaultMosaicCaption, sameAudience, type OwnPhotoMetadata, type PhotoFileMetadata } from './mediaTypes';
+import { cleanPhotoDetails } from '../utils/photoMetadata';
 import { normalizeBlogTags } from './tags';
 import { clearFirebaseDeletedTarget } from './deletedTargetCleanup';
 import { PhotoBatchError, planPhotoBatch, type PhotoBatch, type PhotoBatchAsset, type PhotoBatchItem } from './photoBatch';
@@ -89,7 +90,7 @@ export const organizeBlogPhotos = async (userId: string, tripId: string, batch: 
 const config = (() => { try { return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../config/blog-storage-tiers.json'), 'utf8')); } catch { return { tiers: { free: { includedBytes: 2 * 1024 ** 3 } } }; } })();
 const included = (tier: string) => Number(config.tiers?.[tier]?.includedBytes ?? config.tiers?.free?.includedBytes ?? 0);
 const nowIso = () => new Date().toISOString();
-const map = (data: any, id: string): BlogMediaAsset => ({ id, tripId: String(data.tripId), blogItemId: String(data.blogItemId), dayDate: String(data.dayDate), uploaderUserId: String(data.uploaderUserId), mediaKind: data.mediaKind, state: String(data.state), sourceMimeType: String(data.sourceMimeType ?? ''), physicalBytes: Number(data.physicalBytes ?? 0), billableBytes: Number(data.billableBytes ?? 0), capturedAt: data.capturedAt ?? null, capturedLat: data.capturedLat == null ? null : Number(data.capturedLat), capturedLng: data.capturedLng == null ? null : Number(data.capturedLng), caption: data.caption ?? null, tags: normalizeBlogTags(data.tags ?? []), altText: data.altText ?? null, isDecorative: Boolean(data.isDecorative), createdAt: data.createdAt ?? undefined, isHighlight: Boolean(data.isHighlight), parentKindKey: data.parentKindKey ?? undefined, position: data.position != null ? Number(data.position) : undefined });
+const map = (data: any, id: string): BlogMediaAsset => ({ id, tripId: String(data.tripId), blogItemId: String(data.blogItemId), dayDate: String(data.dayDate), uploaderUserId: String(data.uploaderUserId), mediaKind: data.mediaKind, state: String(data.state), sourceMimeType: String(data.sourceMimeType ?? ''), physicalBytes: Number(data.physicalBytes ?? 0), billableBytes: Number(data.billableBytes ?? 0), capturedAt: data.capturedAt ?? null, capturedLat: data.capturedLat == null ? null : Number(data.capturedLat), capturedLng: data.capturedLng == null ? null : Number(data.capturedLng), photoDetails: data.photoDetails ?? null, caption: data.caption ?? null, tags: normalizeBlogTags(data.tags ?? []), altText: data.altText ?? null, isDecorative: Boolean(data.isDecorative), createdAt: data.createdAt ?? undefined, isHighlight: Boolean(data.isHighlight), parentKindKey: data.parentKindKey ?? undefined, position: data.position != null ? Number(data.position) : undefined });
 
 export const getMediaAuthoringContext = async (userId: string, tripId: string, assetId: string): Promise<BlogMediaAuthoringContext | null> => {
   if (!(await ensureUserInTrip(tripId, userId))) throw new Error('Not authorized to edit this trip');
@@ -240,7 +241,7 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const locationEnabled = blogDoc.exists && (blogDoc.data() as any)?.photoLocationEnabled === true;
   const capturedLat = locationEnabled && isFiniteLat(input.capturedLat) ? input.capturedLat : null;
   const capturedLng = locationEnabled && isFiniteLng(input.capturedLng) ? input.capturedLng : null;
-  const data = { tripId: input.tripId, blogItemId, dayDate, uploaderUserId: userId, storageAccountUserId: userId, mediaKind: input.mediaKind, state: 'uploading', sourceMimeType: input.mimeType.toLowerCase(), physicalBytes: input.byteSize, billableBytes: input.byteSize, capturedAt: input.capturedAt ?? null, capturedLat, capturedLng, caption: input.caption ?? null, tags: normalizeBlogTags(input.tags ?? []), altText: input.altText ?? null, objectKey, sourceRef: input.idempotencyKey, isHighlight: false, parentKindKey, position, createdAt: nowIso(), updatedAt: nowIso() };
+  const data = { tripId: input.tripId, blogItemId, dayDate, uploaderUserId: userId, storageAccountUserId: userId, mediaKind: input.mediaKind, state: 'uploading', sourceMimeType: input.mimeType.toLowerCase(), physicalBytes: input.byteSize, billableBytes: input.byteSize, capturedAt: input.capturedAt ?? null, capturedLat, capturedLng, photoDetails: cleanPhotoDetails(input.photoDetails) ?? null, caption: input.caption ?? null, tags: normalizeBlogTags(input.tags ?? []), altText: input.altText ?? null, objectKey, sourceRef: input.idempotencyKey, isHighlight: false, parentKindKey, position, createdAt: nowIso(), updatedAt: nowIso() };
   const accountRef = db.collection('blog_storage_accounts').doc(userId);
   await db.runTransaction(async (tx) => {
     const current = (await tx.get(accountRef)).data();
@@ -256,6 +257,30 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
   const uploadUrl = audioUploadUrl ?? await createBlogUploadUrl(objectKey, input.mimeType.toLowerCase());
   return { asset: map(data, assetId), uploadUrl, objectKey, expiresAt: new Date(Date.now() + 900_000).toISOString(), storageMode: uploadUrl ? 'gcs' : 'managed' };
 };
+
+/** Adds what the uploaded file itself says, where the app sent nothing. */
+export const addPhotoFileMetadata = async (userId: string, assetId: string, found: PhotoFileMetadata): Promise<void> => {
+  const db = getDb();
+  await db.runTransaction(async (tx) => {
+    const ref = db.collection('blog_media_assets').doc(assetId);
+    const data = (await tx.get(ref)).data();
+    if (!data || data.uploaderUserId !== userId) return;
+    const blog = (await tx.get(db.collection('trip_blogs').doc(String(data.tripId)))).data();
+    const place = data.capturedLat == null && blog?.photoLocationEnabled === true && isFiniteLat(found.capturedLat) && isFiniteLng(found.capturedLng);
+    tx.update(ref, {
+      capturedAt: data.capturedAt ?? found.capturedAt ?? null,
+      ...(place ? { capturedLat: found.capturedLat, capturedLng: found.capturedLng } : {}),
+      photoDetails: cleanPhotoDetails({ ...data.photoDetails, ...found.photoDetails }) ?? null,
+      updatedAt: nowIso(),
+    });
+  });
+};
+
+/** For the uploader's own data export. */
+export const listOwnPhotoMetadata = async (userId: string): Promise<OwnPhotoMetadata[]> =>
+  (await getDb().collection('blog_media_assets').where('uploaderUserId', '==', userId).get()).docs.map((doc) => map(doc.data(), doc.id))
+    .filter((asset) => asset.mediaKind === 'photo' && asset.state !== 'deleted')
+    .map((asset) => ({ assetId: asset.id, tripId: asset.tripId, capturedAt: asset.capturedAt, lat: asset.capturedLat ?? null, lng: asset.capturedLng ?? null, details: asset.photoDetails ?? null }));
 
 export const completeUpload = async (userId: string, assetId: string, physicalBytes: number, checksum?: string): Promise<BlogMediaAsset> => {
   if (!Number.isSafeInteger(physicalBytes) || physicalBytes <= 0) throw new Error('Uploaded bytes do not match the reservation');

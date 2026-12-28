@@ -182,9 +182,9 @@ flags:
   trip_blog_video_uploads:
     enabled: true
     description: "Phase 2 video upload and transcoding pipeline"
-  trip_blog_google_photos_import:
-    enabled: true
-    description: "Phase 3 Google Photos album import and deep-linking"
+  google_photos_picker:
+    enabled: false
+    description: "Choose photos from Google Photos when adding to a trip blog or Story. Needs the Google Photos Picker API, its consent-screen scope and redirect address set up first (docs/operations/feature-activation.md). Missing row = off."
   trip_blog_apple_photos_import:
     enabled: true
     description: "Apple Photos import"
@@ -468,6 +468,10 @@ flags:
   agent_blog_photos:
     enabled: false
     description: "Owner: planning. Outside assistants can read a traveler's own blog photos and suggest captions and tags for review. Missing row = off."
+
+  agent_blog_photo_uploads:
+    enabled: false
+    description: "Owner: planning. Outside assistants can add photos a traveler gives them to that traveler's trip blog, visible to the trip's travelers only, and see which days have text and photos. Needs agent_mcp_server and trip_blog_photo_uploads too. Missing row = off."
 
   agent_a2a_server:
     enabled: false

@@ -143,7 +143,9 @@ export const presentAudience = (item: AudienceItem, viewerUserId: string | null,
 
 /** Replaces the stored audience fields on a response object with what this viewer may know. */
 export const presentItem = <T extends AudienceItem>(item: T, viewerUserId: string | null, listsEnabled: boolean): T => {
-  const { audienceListIds: _private, ...rest } = item;
+  const { audienceListIds: _private, ...rest } = item as T & { uploaderUserId?: string; capturedLat?: unknown; capturedLng?: unknown; photoDetails?: unknown };
+  // Where a photo was taken and with what is only for the person who added it. Maps are built on the server.
+  if (rest.uploaderUserId !== viewerUserId) { delete rest.capturedLat; delete rest.capturedLng; delete rest.photoDetails; }
   return { ...rest, ...presentAudience(item, viewerUserId, listsEnabled) } as T;
 };
 

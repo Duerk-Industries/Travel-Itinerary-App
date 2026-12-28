@@ -130,7 +130,7 @@ export const OAuthConsentTab: React.FC<ConsentProps> = ({ backendUrl, headers, i
   }
 
   const name = details.client.name ?? 'An assistant';
-  const changesTrips = details.scopes.some(({ scope }) => scope === 'itinerary:apply' || scope === 'trips:create');
+  const changesTrips = details.scopes.some(({ scope }) => scope === 'itinerary:apply' || scope === 'trips:create' || scope === 'blog:upload');
   const canApprove = !busy && (allTrips || selected.length > 0);
   return (
     <View style={styles.card} testID="oauth-consent">

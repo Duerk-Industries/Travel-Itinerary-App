@@ -9,6 +9,8 @@
  * created by a co-traveler in a shared trip). The export is scoped to
  * rows whose ownership/author column equals the exporting user.
  */
+import { blogMediaRepository } from '../blog/repository';
+import type { OwnPhotoMetadata } from '../blog/mediaTypes';
 import { getConsents, listDraftsWithPhotosOf, listPhotoLocationsOf } from '../blog/aiDraftStore';
 import {
   ensureUserInTrip,
@@ -105,6 +107,8 @@ export interface UserDataExport {
   };
   /** Drafts the user created (latest revision's content) and the user's own draft feedback. */
   /** Permission for AI Draft, photo locations kept for it, and unposted drafts written with this person's photos. */
+  /** When, where and with what each of their trip blog photos was taken. */
+  blogPhotoDetails: OwnPhotoMetadata[];
   blogAiDraft: { permission: unknown; photoLocations: Array<{ tripId: string; assetId: string; lat: number; lng: number }>; drafts: Array<{ tripId: string; localDate: string; headline: string | null; body: string | null }> };
   itineraryDrafts: {
     drafts: Array<{ id: string; tripId: string; title: string; visibility: string; status: string; createdAt: string; latestRevision: number; content: unknown }>;
@@ -351,6 +355,7 @@ export const buildUserDataExport = async (userId: string): Promise<UserDataExpor
       estimatedCostUsd: entry.estimatedCostMicros == null ? null : entry.estimatedCostMicros / 1_000_000,
     })),
     diagnostics: { itineraryGenerations },
+    blogPhotoDetails: await blogMediaRepository().listOwnPhotoMetadata(userId).catch(() => []),
     blogAiDraft: await exportAiDraftData(userId).catch(() => ({ permission: null, photoLocations: [], drafts: [] })),
     itineraryDrafts,
     connectedAssistants,

@@ -7,6 +7,10 @@ import path from 'path';
 import os from 'os';
 import { downloadBlogObject, uploadBlogObject, deleteBlogObject, blogRenditionKey } from './blogStorageClient';
 import { BlogMediaAsset } from '../blog/mediaTypes';
+import { readPhotoMetadata, type CaptureMetadata } from '../utils/photoMetadata';
+
+/** What the camera wrote into a photo file. Read before renderPhoto, whose files have none of it. */
+export const readPhotoFile = (file: string): CaptureMetadata => readPhotoMetadata(new Uint8Array(fs.readFileSync(file)).buffer);
 
 /**
  * Turns an uploaded picture into the two files the app shows, and returns their total size. The only place
@@ -65,6 +69,9 @@ export const processMediaUpload = async (userId: string, assetId: string): Promi
       // 2b. Process photo/panorama with sharp — normalize resolution and strip EXIF (sharp drops
       // metadata by default on re-encode except orientation, which .rotate() applies first).
       physicalBytes = await renderPhoto(userId, assetId, localOriginal, tempDir);
+      // Fills in whatever the app could not read. A photo without details, or a problem saving them, is still a photo.
+      const found = readPhotoFile(localOriginal);
+      if (Object.keys(found).length) await blogMediaRepository().addPhotoFileMetadata(userId, assetId, found).catch((err) => logError(`[blog-media] could not save photo details assetId=${assetId}`, err));
     }
 
     // 3. Finalize

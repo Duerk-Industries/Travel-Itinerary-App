@@ -5,7 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import BannerPicturePicker from '../components/BannerPicturePicker';
 import { uploadOneBlogFile } from '../utils/blogUpload';
 
-jest.mock('../utils/blogUpload', () => ({ uploadOneBlogFile: jest.fn() }));
+jest.mock('../utils/blogUpload', () => ({ ...jest.requireActual('../utils/blogUpload'), uploadOneBlogFile: jest.fn() }));
 
 describe('banner picture selection', () => {
   const originalFetch = global.fetch;

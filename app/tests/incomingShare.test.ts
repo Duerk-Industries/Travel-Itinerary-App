@@ -91,7 +91,8 @@ describe('normalizeShareIntentFiles', () => {
     ]);
 
     expect(mockSaveAsync).toHaveBeenCalledWith({ format: 'jpeg', compress: 0.9 });
-    expect(fetched).toEqual(['file:///tmp/converted.jpg']);
+    // The original first, for when and where it was taken; converting drops that.
+    expect(fetched).toEqual(['file:///tmp/IMG_0042.HEIC', 'file:///tmp/converted.jpg']);
     expect(result).toEqual([{ blob: { size: 2048 }, mimeType: 'image/jpeg', size: 2048, name: 'IMG_0042.jpg' }]);
   });
 

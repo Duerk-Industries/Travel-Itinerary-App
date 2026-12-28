@@ -13,14 +13,21 @@ export const ALL_AGENT_SCOPES: readonly AgentScope[] = [
   'share:manage',
   'costs:read',
   'blog:photos',
+  'blog:upload',
 ];
 
-export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage', 'blog:photos'];
+export const ACTIVE_AGENT_SCOPES: readonly AgentScope[] = ['trips:read', 'costs:read', 'trips:create', 'itinerary:draft', 'feedback:read', 'itinerary:apply', 'share:manage', 'blog:photos', 'blog:upload'];
+
+/** Only the MCP server has tools for these, so an A2A connection is never offered them. */
+const MCP_ONLY_SCOPES: readonly AgentScope[] = ['blog:photos', 'blog:upload'];
+export const isA2aScope = (scope: AgentScope): boolean => !MCP_ONLY_SCOPES.includes(scope);
 
 /** Asking to share a trip is held back from new connections until this flag is on. */
 export const SHARE_REQUESTS_FLAG = 'agent_share_requests';
 
-const SCOPE_FLAGS: Partial<Record<AgentScope, string>> = { 'itinerary:apply': 'agent_direct_apply', 'share:manage': SHARE_REQUESTS_FLAG, 'blog:photos': 'agent_blog_photos' };
+export const PHOTO_UPLOADS_FLAG = 'agent_blog_photo_uploads';
+
+const SCOPE_FLAGS: Partial<Record<AgentScope, string>> = { 'itinerary:apply': 'agent_direct_apply', 'share:manage': SHARE_REQUESTS_FLAG, 'blog:photos': 'agent_blog_photos', 'blog:upload': PHOTO_UPLOADS_FLAG };
 
 /**
  * The scopes a new connection may ask for right now: a scope whose feature is switched off is neither advertised nor
@@ -40,6 +47,7 @@ export const AGENT_SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {
   'feedback:read': 'Read what you and your fellow travelers said about drafts you can see.',
   'share:manage': 'Ask to share a trip (a follow link or email invitations). Nothing is shared until the group owner approves each request in WanderBunnies.',
   'blog:photos': 'See the blog photos you uploaded on selected trips, with optional five-minute thumbnail links, captions, tags and itinerary place names. Suggest editable captions and tags for you to review. It cannot apply them or publish photos.',
+  'blog:upload': 'Add photos you give it to the blogs of selected trips, and see how many photos and posts each day has. Only the trip\'s travelers can see photos it adds, until you share them yourself. They use your blog storage. It cannot change or remove photos.',
   'costs:read': 'See booking costs and estimates for those trips.',
 };
 

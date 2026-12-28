@@ -8,7 +8,8 @@ import Modal from './KeyboardAwareModal';
 import BlogAudiencePicker from './BlogAudiencePicker';
 import { PRIVATE_BLOG_AUDIENCE } from '../tabs/audienceLists';
 import { uploadOneBlogFile } from '../utils/blogUpload';
-import { convertImageToJpeg, isHeicMimeType } from '../utils/heicToJpeg';
+import { isHeicMimeType } from '../utils/heicToJpeg';
+import { readPickedAsset } from '../utils/pickPhotos';
 
 type Props = {
   visible: boolean;
@@ -44,20 +45,12 @@ export default function BannerPicturePicker({ visible, backendUrl, headers, trip
         const permission = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) { setError(`Allow ${camera ? 'camera' : 'photo library'} access in Settings to select a picture.`); return; }
       }
-      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 1, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible };
+      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 1, exif: true, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible };
       const result = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
       if (result.canceled || !result.assets?.[0]) return;
-      const asset = result.assets[0];
-      let uri = asset.uri;
-      let mimeType = asset.mimeType || 'image/jpeg';
-      if (isHeicMimeType(mimeType, asset.fileName)) {
-        const converted = await convertImageToJpeg(uri);
-        if (!converted) throw new Error('Please choose a JPEG or PNG picture.');
-        uri = converted;
-        mimeType = 'image/jpeg';
-      }
-      const blob = await (await fetch(uri)).blob();
-      const uploaded = await uploadOneBlogFile({ backendUrl, headers, tripId }, dayDate ?? '', { blob, mimeType, size: blob.size, name: asset.fileName ?? 'picture.jpg' }, null, [], !dayDate, audience);
+      const file = await readPickedAsset(result.assets[0]);
+      if (isHeicMimeType(file.mimeType, file.name)) throw new Error('Please choose a JPEG or PNG picture.');
+      const uploaded = await uploadOneBlogFile({ backendUrl, headers, tripId }, dayDate ?? '', { ...file, mimeType: file.mimeType || 'image/jpeg', ...(dayDate ? { useSelectedDay: true } : {}) }, null, [], !dayDate, audience);
       if (uploaded.outcome !== 'ok' || !uploaded.asset) throw new Error(uploaded.error || (uploaded.outcome === 'quota_exceeded' ? 'Your blog storage is full.' : 'Picture uploads are unavailable.'));
       if (dayDate) {
         const response = await fetch(`${backendUrl}/api/trips/${tripId}/blog/days/${dayDate}/cover`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ assetId: uploaded.asset.id }) });

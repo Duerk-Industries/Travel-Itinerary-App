@@ -1,5 +1,5 @@
 // One-time values that arrive in the URL fragment: a password reset link from an email, and Google's answer to a
-// Gmail approval. Both are read once and taken out of the address bar.
+// Gmail or Google Photos approval. All are read once and taken out of the address bar.
 
 export type GmailApproval = { code: string; state: string };
 
@@ -24,6 +24,14 @@ export const parseGmailApproval = (href: string): GmailApproval | null => {
   const code = params?.get('gmail_import_code');
   const state = params?.get('gmail_import_state');
   return code && state ? { code, state } : null;
+};
+
+export type GooglePhotosReturn = { code: string; state: string } | { error: string };
+/** Google's answer after somebody was asked to share photos from Google Photos, or null. */
+export const parseGooglePhotosReturn = (href: string): GooglePhotosReturn | null => {
+  const params = fragment(href)?.params;
+  const code = params?.get('google_photos_code'), state = params?.get('google_photos_state'), error = params?.get('google_photos_error');
+  return code && state ? { code, state } : error ? { error } : null;
 };
 
 /** Whether Gmail access was declined or failed at Google. */

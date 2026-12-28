@@ -152,6 +152,22 @@ describe('Stories', () => {
     expect(view.queryByTestId('stories-mine')).toBeNull();
   });
 
+  it('offers Google Photos only where it is set up', async () => {
+    const trips = () => json([{ id: 'past', name: 'Old trip', startDate: '2020-01-01', endDate: '2020-01-03' }]);
+    for (const available of [false, true]) {
+      serve({ '/api/trips': trips, '/api/photos/google': () => json({ available }) });
+      const view = await show();
+      fireEvent.press(await view.findByTestId('stories-add'));
+      await view.findByTestId('story-composer-trip-past');
+      expect(Boolean(view.queryByTestId('story-composer-google-photos'))).toBe(available);
+      if (available) {
+        fireEvent.press(view.getByTestId('story-composer-google-photos'));
+        expect(await view.findByTestId('google-photos-dialog')).toBeTruthy();
+      }
+      view.unmount();
+    }
+  });
+
   it('uploads the photos before showing the Story, and is not public unless chosen', async () => {
     (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true });
     (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///a.jpg', mimeType: 'image/jpeg', fileName: 'a.jpg' }] });

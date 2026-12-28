@@ -75,15 +75,16 @@ import {
   createBlogMosaic,
   finishBlogUpload,
 } from '../utils/blogUpload';
-import { convertImageToJpeg, isHeicMimeType, toJpegName } from '../utils/heicToJpeg';
 import { readLocalBlob } from '../utils/localBlob';
 import { defaultTemperatureUnitForRegion, formatWeatherFactValue, type TemperatureUnit } from '../utils/temperatureUnit';
-import { photoCaptureDay, readImageCaptureMetadata, readNativeExifCapture } from '../utils/exifCapture';
+import { photoCaptureDay } from '../utils/exifCapture';
+import { readPickedAsset } from '../utils/pickPhotos';
 import { pickBlogBrowserMedia } from '../utils/blogBrowserPicker';
 import { BlogJournalDetailsEditor, BlogJournalFacts, emptyJournalDetails, type JournalChoice } from '../components/BlogJournalDetails';
 import type { JournalDetails } from '../../server/src/blog/types';
 import { discardPendingBlogPhotos, isEmptyJournalDraft, loadJournalDraft, loadPendingBlogPhotos, persistPendingBlogPhotos, removeJournalDraft, reopenPendingBlogPhotos, saveJournalDraft } from '../utils/blogJournalDraft';
 import AssistantPhotoReview from '../components/AssistantPhotoReview';
+import GooglePhotosDialog from '../components/GooglePhotosDialog';
 import PhotoFirstComposer from '../components/PhotoFirstComposer';
 import BlogMosaicDetails from '../components/BlogMosaicDetails';
 import BlogMosaicMover from '../components/BlogMosaicMover';
@@ -179,6 +180,7 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
   const [pickingBrowserMedia, setPickingBrowserMedia] = useState(false);
   const browserMediaPicker = useRef<AbortController | null>(null);
   const [composerDefaultDay, setComposerDefaultDay] = useState(null); // set when opened from a specific day's button
+  const [googlePhotosFor, setGooglePhotosFor] = useState(null);
   const [composerDefaultTags, setComposerDefaultTags] = useState([]);
   // Everything adds to the open trip, except the masthead button and the evening reminder, which use the trip in the dropdown.
   const [composerMosaic, setComposerMosaic] = useState(null); // set when adding photos to one mosaic
@@ -1082,38 +1084,17 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     });
     if (result.canceled || !result.assets?.length) return [];
-    return Promise.all(result.assets.map(async (asset) => {
-      let mimeType = asset.mimeType || guessMimeTypeFromName(asset.fileName);
-      let uri = asset.uri;
-      let name = asset.fileName ?? null;
-      // Fallback for anything still HEIC/HEIF (e.g. Android, or iOS older than 14): convert here.
-      // EXIF was already read from the picker result, so capture time/location survive.
-      if (isHeicMimeType(mimeType, name)) {
-        const jpegUri = await convertImageToJpeg(uri).catch(() => null);
-        if (jpegUri) {
-          uri = jpegUri;
-          mimeType = 'image/jpeg';
-          name = toJpegName(name);
-        }
-      }
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      const pickerCapture = readNativeExifCapture(asset.exif);
-      const fileCapture = pickerCapture.capturedAt ? {} : await readImageCaptureMetadata(blob, mimeType ?? undefined);
-      const capture = { ...fileCapture, ...pickerCapture };
-      const converted = uri !== asset.uri;
-      return { blob, mimeType, size: converted ? blob.size : (asset.fileSize ?? blob.size), name: name ?? (isVideoMimeType(mimeType) ? 'video' : 'photo'), previewUri: uri ?? null, ...capture };
-    }));
+    return Promise.all(result.assets.map(readPickedAsset));
   };
 
   // Photo-first composer (A2): pick once, sort by day, commit as a batch. The per-day
   // "+ Photo/Video" button (handleUpload) stays for adding to one specific day.
-  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId, mosaic = null, { takeBrowserPhoto = false } = {}) => {
+  const openPhotoComposer = async (defaultDayDate = null, defaultTags = [], targetTripId = activeTripId, mosaic = null, { takeBrowserPhoto = false, chosen = null } = {}) => {
     // Guard: a bare onPress={openPhotoComposer} would hand us the press event here.
     const forDay = typeof defaultDayDate === 'string' ? defaultDayDate : null;
     if (readOnly) return;
     if (pendingPhotos && targetTripId === activeTripId) { alertMessage('Add photos','Resume or discard the saved upload first.'); return; }
-    const picked = await pickMediaFiles(takeBrowserPhoto).catch(() => {
+    const picked = chosen ?? await pickMediaFiles(takeBrowserPhoto).catch(() => {
       alertMessage('Add photos', 'The selected photos could not be read. Try selecting them again.');
       return [];
     });
@@ -1141,11 +1122,26 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
       alertMessage('Add photos', 'The browser could not prepare these photos. Try selecting them again.');
     }
   };
+  const openGooglePhotos = (forDay = null) => {
+    if (pendingPhotos) { alertMessage('Add photos','Resume or discard the saved upload first.'); return; }
+    setGooglePhotosFor({ day: forDay });
+  };
+  const addGooglePhotos = (photos, problem) => {
+    const forDay = googlePhotosFor?.day ?? null, scope = blogReadScopeRef.current;
+    setGooglePhotosFor(null);
+    // iOS can't open the photo dialog while this one is still closing.
+    setTimeout(() => {
+      if (scope !== blogReadScopeRef.current) return;
+      if (problem) alertMessage('Google Photos', problem);
+      void openPhotoComposer(forDay, [], activeTripId, null, { chosen: photos });
+    }, Platform.OS === 'ios' ? 500 : 0);
+  };
   const closePhotoComposer = () => { setResumePhotos(null); setComposerMosaic(null); setComposerFiles(null); setComposerTripId(null); setComposerDefaultDay(null); setComposerDefaultTags([]); };
 
   useEffect(() => {
     let current = true;
     setPendingPhotos(false);
+    setGooglePhotosFor(null);
     setShowPhotoSources(false);
     closePhotoComposer();
     if (currentUserId && activeTripId) void loadPendingBlogPhotos(currentUserId,activeTripId).then(draft => {
@@ -1298,32 +1294,16 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
       });
       if (result.canceled || !result.assets?.length) return;
-      const asset = result.assets[0];
-      let mimeType = asset.mimeType || guessMimeTypeFromName(asset.fileName) || 'image/jpeg';
-      let uri = asset.uri;
-      let name = asset.fileName ?? null;
-      if (isHeicMimeType(mimeType, name)) {
-        const jpegUri = await convertImageToJpeg(uri).catch(() => null);
-        if (jpegUri) { uri = jpegUri; mimeType = 'image/jpeg'; name = toJpegName(name); }
-      }
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      const pickerCapture = readNativeExifCapture(asset.exif);
-      const fileCapture = pickerCapture.capturedAt ? {} : await readImageCaptureMetadata(blob, mimeType);
-      const capture = { ...fileCapture, ...pickerCapture };
-      const converted = uri !== asset.uri;
-      const pickedFile = {
-        blob, mimeType, size: converted ? blob.size : (asset.fileSize ?? blob.size),
-        name: name ?? 'photo', previewUri: uri ?? null, ...capture,
-      };
+      const picked = await readPickedAsset(result.assets[0]);
+      const pickedFile = { ...picked, mimeType: picked.mimeType || 'image/jpeg' };
       // A newly taken photo has today's local date if the camera omitted EXIF.
-      const dayDate = forDay ?? photoCaptureDay(capture.capturedAt) ?? localDateString();
+      const dayDate = forDay ?? photoCaptureDay(pickedFile.capturedAt) ?? localDateString();
       if (capabilities.trip_blog_photo_composer && isOutsideTripDates(dayDate)) {
         closePhotoComposer();
         setComposerTripId(activeTripId);
         setComposerFiles([{
           ...pickedFile,
-          capturedAt: capture.capturedAt ?? dayDate,
+          capturedAt: pickedFile.capturedAt ?? dayDate,
           uploadKey: createIdempotencyKey('blog-photo'),
         }]);
         return;
@@ -2005,6 +1985,10 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
         ? () => void openPhotoComposer(null, [], activeTripId, null, { takeBrowserPhoto: true })
         : () => void quickCapturePhoto(),
     });
+  }
+  const canUseGooglePhotos = Boolean(capabilities.google_photos_picker && capabilities.trip_blog_photo_composer);
+  if (canUseGooglePhotos) {
+    mastheadPhotoActions.push({ id: 'blog-photo-google', label: 'Google Photos', onSelect: () => openGooglePhotos() });
   }
   const canAddMastheadPhoto = !readOnly && !editMode && mastheadPhotoActions.length > 0;
   // Phase 0 of the visual redesign — the trip blog gets its own page shell (renderBoundedPage in
@@ -2778,11 +2762,13 @@ const TripBlogTab = ({ backendUrl, headers, activeTripId, trips = [] as any[], t
 
   // iOS cannot open a dialog behind the phone editor's full-screen sheet, so while it is open these are drawn inside it.
   const editorDialogs = <>
+      {googlePhotosFor && !readOnly ? <GooglePhotosDialog backendUrl={backendUrl} headers={headers} onClose={() => setGooglePhotosFor(null)} onPicked={addGooglePhotos} /> : null}
       {addToDay && !readOnly && dayEditor && <DialogShell visible title={`Add to ${formatDateLong(addToDay)}`} styles={styles} onClose={() => setAddToDay(null)} testID="blog-day-add-menu">
         {[
           { label: 'Photo or video', action: () => capabilities.trip_blog_photo_composer ? openPhotoComposer(addToDay) : handleUpload(addToDay) },
           ...(capabilities.trip_blog_photo_composer ? [{ label: 'Take a photo', action: () => Platform.OS === 'web'
             ? openPhotoComposer(addToDay, [], activeTripId, null, { takeBrowserPhoto: true }) : quickCapturePhoto(addToDay) }] : []),
+          ...(canUseGooglePhotos ? [{ label: 'Google Photos', action: () => openGooglePhotos(addToDay) }] : []),
           { label: 'Story', action: () => {
             const day = blog?.days?.find(day => day.localDate === addToDay);
             if (day) beginEditingDay(day, true);

@@ -202,7 +202,9 @@ const FAIL_CLOSED_FLAGS = new Set([
   'itinerary_anchor_schedule_verification',
   'itinerary_document_import',
   // MCP/A2A plan: every agent surface stays off until switched on, even with no DB row.
-  'agent_mcp_server', 'agent_a2a_server', 'agent_direct_apply', 'agent_share_requests', 'agent_a2a_planners', 'agent_blog_photos',
+  'agent_mcp_server', 'agent_a2a_server', 'agent_direct_apply', 'agent_share_requests', 'agent_a2a_planners', 'agent_blog_photos', 'agent_blog_photo_uploads',
+  // Needs Google Cloud set up first (docs/operations/feature-activation.md).
+  'google_photos_picker',
   // Explicitly "off until infra is provisioned" — see feature-flags.yaml's description
   // (GOOGLE_STATIC_MAPS_API_KEY / GOOGLE_MAPS_API_KEY). An unseeded DB row must default
   // to off, not on, or a deployment whose seeding pass hasn't caught up yet silently

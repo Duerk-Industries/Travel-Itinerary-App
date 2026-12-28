@@ -55,6 +55,11 @@ describe('OAuthConsentTab', () => {
     ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, { ...details, scopes: [...details.scopes, { scope: 'itinerary:apply', description: 'Apply its own drafts.' }] }));
     const applies = renderTab();
     expect(await applies.findByText(/We exclude saved identity fields, booking notes and confirmation-number fields/)).toBeTruthy();
+    applies.unmount();
+    ((global as any).fetch as jest.Mock).mockResolvedValueOnce(json(200, { ...details, scopes: [...details.scopes, { scope: 'blog:upload', description: 'Add photos.' }] }));
+    const uploads = renderTab();
+    await uploads.findByTestId('oauth-consent-scope-blog:upload');
+    expect(uploads.queryByText(/It cannot change your trips/)).not.toBeOnTheScreen();
   });
 
   it('treats all trips as a separate opt-in with a warning', async () => {

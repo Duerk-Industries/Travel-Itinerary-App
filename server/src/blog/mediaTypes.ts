@@ -1,3 +1,4 @@
+import type { CaptureMetadata, PhotoDetails } from '../utils/photoMetadata';
 import type { BlogAudience } from './types';
 
 export type BlogMediaKind = 'photo' | 'video' | 'audio' | 'panorama';
@@ -31,13 +32,15 @@ export interface BlogMediaAsset {
   billableBytes: number;
   capturedAt: string | null;
   // Phase 5 of docs/trip-blog-social-implementation-plan.md, architecture §3.3/§7.1/C2 — EXIF
-  // geotags captured client-side at upload (server never parses EXIF itself), stored only when the
+  // geotags, sent by the app or read from the uploaded file, stored only when the
   // trip's photo_location_enabled toggle was on at upload time (PR-3: enabling later is not
   // retroactive — see initUpload in postgresMediaRepository.ts). `undefined` here means "this read
   // path doesn't project it at all" (e.g. any public/follower-facing asset shape); `null` means "no
   // geotag, or the toggle was off."
   capturedLat?: number | null;
   capturedLng?: number | null;
+  /** What the camera recorded, for the uploader's own records. Never sent to readers. */
+  photoDetails?: PhotoDetails | null;
   caption: string | null;
   tags: string[];
   altText: string | null;
@@ -76,6 +79,7 @@ export interface BlogUploadInitInput {
   // upload time — the route/repository, not the caller, enforces that gate (see initUpload).
   capturedLat?: number | null;
   capturedLng?: number | null;
+  photoDetails?: PhotoDetails | null;
   caption?: string | null;
   tags?: string[];
   altText?: string | null;
@@ -87,6 +91,10 @@ export interface BlogUploadInitInput {
   audience?: BlogAudience;
   audienceListIds?: string[];
 }
+
+/** What was read from a stored photo. Fills gaps only: it never changes a date or place the app already sent. */
+export type PhotoFileMetadata = CaptureMetadata;
+export type OwnPhotoMetadata = { assetId: string; tripId: string; capturedAt: string | null; lat: number | null; lng: number | null; details: PhotoDetails | null };
 
 export type BlogMediaAuthoringContext = {
   id: string;

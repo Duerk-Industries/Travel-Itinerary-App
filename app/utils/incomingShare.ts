@@ -8,7 +8,7 @@ import { screenFetch as fetch } from '../cache/screenFetch';
 import { useShareIntent } from 'expo-share-intent';
 import { guessMimeTypeFromName, isVideoMimeType, type PickedMediaFile } from './blogUpload';
 import { convertImageToJpeg, isHeicMimeType, toJpegName } from './heicToJpeg';
-import { photoCaptureDay, readImageCaptureMetadata } from './exifCapture';
+import { photoCaptureDay, readImageCaptureMetadata, type CaptureMetadata } from './exifCapture';
 
 export { useShareIntent };
 
@@ -64,9 +64,12 @@ export const normalizeShareIntentFiles = async (files: ShareIntentFileLike[]): P
     let mimeType = file.mimeType || guessMimeTypeFromName(file.fileName);
     let path = file.path;
     let name = file.fileName ?? null;
+    let capture: CaptureMetadata = {};
     try {
       // Photos shared from the iPhone Photos app arrive as HEIC; convert to JPEG so they upload.
       if (isHeicMimeType(mimeType, name)) {
+        // Converting drops when and where it was taken, so read those from the original.
+        capture = await fetch(path).then((original) => original.blob()).then((original) => readImageCaptureMetadata(original, 'image/heic')).catch(() => ({}));
         const jpegUri = await convertImageToJpeg(path).catch(() => null);
         if (jpegUri) {
           path = jpegUri;
@@ -77,8 +80,8 @@ export const normalizeShareIntentFiles = async (files: ShareIntentFileLike[]): P
       const response = await fetch(path);
       const blob = await response.blob();
       const converted = path !== file.path;
-      const { capturedAt } = await readImageCaptureMetadata(blob, mimeType ?? undefined);
-      return { blob, mimeType, size: converted ? blob.size : (file.size ?? blob.size), name: name ?? (isVideoMimeType(mimeType) ? 'video' : 'photo'), ...(capturedAt ? { capturedAt } : {}) };
+      if (!converted) capture = await readImageCaptureMetadata(blob, mimeType ?? undefined);
+      return { blob, mimeType, size: converted ? blob.size : (file.size ?? blob.size), name: name ?? (isVideoMimeType(mimeType) ? 'video' : 'photo'), ...capture };
     } catch {
       return null;
     }

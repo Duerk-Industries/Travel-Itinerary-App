@@ -56,7 +56,8 @@ export const pickBlogBrowserMedia = async (signal: AbortSignal, takePhoto = fals
     let name = file.name;
     const reportedType = file.type.toLowerCase();
     let mimeType = SUPPORTED_MIME_TYPES.includes(reportedType) ? reportedType : guessMimeTypeFromName(name) || reportedType;
-    const capture = await readImageCaptureMetadata(file, mimeType);
+    // Some browsers report no type for HEIC.
+    const capture = await readImageCaptureMetadata(file, isHeicMimeType(reportedType, name) ? 'image/heic' : mimeType);
     if (!SUPPORTED_MIME_TYPES.includes(reportedType) && isHeicMimeType(reportedType, name)) {
       const jpeg = await decodeBrowserPhotoAsJpeg(file);
       if (jpeg?.type === 'image/jpeg' && jpeg.size > 0) {

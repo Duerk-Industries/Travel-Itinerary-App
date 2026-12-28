@@ -1,3 +1,5 @@
+import { isGooglePhotosAvailable } from '../services/googlePhotosService';
+import { cleanCaptureMetadata } from '../utils/photoMetadata';
 import { orderBlogDayItems } from '../blog/dayOrder';
 import { MAX_REVIEW_NOTE, PlaceReviewError, reviewPlace } from '../services/blogPlaceReviewService';
 import { dayExcerpt } from '../blog/legacySummary';
@@ -148,6 +150,7 @@ router.get('/:tripId/blog/capabilities', async (req, res) => {
     const featureKeys = ['planning_native_map', 'trip_blog_authoring_assist', 'trip_blog_day_starter', 'trip_blog_day_editor', 'trip_blog_photo_composer', 'trip_blog_galleries', 'trip_blog_ai_highlights', 'trip_blog_ai_drafts', 'trip_blog_reactions', 'trip_blog_spend_summary', 'trip_blog_recap', 'trip_blog_alt_text', 'trip_blog_caption_ai', 'trip_blog_audio', 'trip_blog_audio_transcription', 'trip_blog_search', 'trip_blog_places', 'trip_blog_offline_queue', 'trip_blog_trip_awards', 'trip_blog_keepsake_export', 'trip_blog_mobile_share_ios', 'trip_blog_mobile_share_android', 'activity_recap', 'blog_audience_lists', 'save_to_trip'] as const;
     const featureValues = await Promise.all(featureKeys.map((key) => isFeatureEnabled(key)));
     const features = Object.fromEntries(featureKeys.map((key, index) => [key, master && featureValues[index]]));
+    features.google_photos_picker = writable && master && await isGooglePhotosAvailable();
     features.agent_blog_photos = writable && await photoAssistantEnabled();
     // Stricter than the flag alone: a traveler, in the rollout group, with a provider set up.
     features.trip_blog_ai_drafts = writable && await isAiDraftEnabled(userIdOf(req)) && await isDraftProviderReady();
@@ -640,12 +643,9 @@ router.post('/:tripId/blog/media/upload-init', async (req, res) => {
       byteSize: Number(req.body?.byteSize),
       // Client-read EXIF (web) or expo-image-picker exif (native), naive local wall-clock. Accept
       // only a parseable timestamp — a garbage value must not reach the timestamp column.
-      capturedAt: (typeof req.body?.capturedAt === 'string' && !Number.isNaN(Date.parse(req.body.capturedAt))) ? req.body.capturedAt : null,
-      // Phase 5 (C2, PR-3) — client-supplied EXIF geotag; the repository decides whether to
-      // actually persist it (only when the trip's photo_location_enabled toggle is on). Server
-      // never parses EXIF itself.
-      capturedLat: typeof req.body?.capturedLat === 'number' ? req.body.capturedLat : null,
-      capturedLng: typeof req.body?.capturedLng === 'number' ? req.body.capturedLng : null,
+      // The repository keeps the location only when the trip's photo_location_enabled toggle is on.
+      // processMediaUpload fills in whatever the app could not read, from the uploaded file.
+      ...cleanCaptureMetadata(req.body),
       caption: req.body?.caption ?? null,
       tags: normalizeBlogTags(req.body?.tags),
       altText: req.body?.altText ?? null,

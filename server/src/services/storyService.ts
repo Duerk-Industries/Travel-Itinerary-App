@@ -22,7 +22,8 @@ import { logError, logInfo } from '../logger';
 import { isLocalEnv } from '../env';
 import { isChoosableAudience, resolveRequestedAudience } from './audienceListService';
 import { isBlogFollowingEnabled } from './blogFollowService';
-import { renderPhoto } from './blogMediaProcessingService';
+import { cleanCaptureMetadata, type CaptureMetadata } from '../utils/photoMetadata';
+import { readPhotoFile, renderPhoto } from './blogMediaProcessingService';
 import { blogRenditionKey, createBlogReadUrl, createBlogUploadUrl, downloadBlogObject, objectExists, removeBlogObject } from './blogStorageClient';
 import { evaluateBlogVisibility } from './blogVisibilityService';
 import { isFeatureEnabled } from './entitlementService';
@@ -217,11 +218,18 @@ const cleanText = (value: unknown, max: number, name: string): string | null => 
   return text || null;
 };
 
-const assertDayInTrip = async (tripId: string, localDate: string): Promise<void> => {
+const assertDayInTrip = async (tripId: string, localDate: string): Promise<StoryTrip> => {
   const [trip] = await repository().listStoryTrips([tripId]);
   if (!trip) throw new StoryError('Trip not found', 404);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate) || Number.isNaN(Date.parse(localDate)) || new Date(localDate).toISOString().slice(0, 10) !== localDate) throw new StoryError('Choose a day of the trip', 400);
   if (trip.startDate && (localDate < trip.startDate || localDate > (trip.endDate ?? trip.startDate))) throw new StoryError('Choose a day within the trip\'s dates', 400);
+  return trip;
+};
+
+/** A location is kept only while the trip keeps photo locations. */
+const capturedFor = (keepLocations: boolean, sent: unknown): CaptureMetadata => {
+  const { capturedLat, capturedLng, ...rest } = cleanCaptureMetadata(sent);
+  return keepLocations && capturedLat != null ? { ...rest, capturedLat, capturedLng } : rest;
 };
 
 export type NewStory = { tripId?: unknown; localDate?: unknown; caption?: unknown; audience?: unknown; audienceListIds?: unknown; photos?: unknown };
@@ -233,7 +241,7 @@ export const createStory = async (userId: string, input: NewStory): Promise<{ id
   await assertCanPost(userId);
   const tripId = String(input.tripId ?? ''), localDate = String(input.localDate ?? '');
   if (!UUID.test(tripId) || !(await ensureUserInTrip(tripId, userId))) throw new StoryError('Only travelers on the trip can post a Story', 403);
-  await assertDayInTrip(tripId, localDate);
+  const { keepLocations } = await assertDayInTrip(tripId, localDate);
   const caption = cleanText(input.caption, MAX_CAPTION, 'A caption');
   // Never assumed: a Story sent without an audience must not turn out public.
   if (!isChoosableAudience(input.audience)) throw new StoryError('Choose who can see this Story', 400);
@@ -245,7 +253,7 @@ export const createStory = async (userId: string, input: NewStory): Promise<{ id
     const mimeType = String(file?.mimeType ?? '').toLowerCase(), bytes = Number(file?.byteSize);
     if (!PHOTO_TYPES.includes(mimeType)) throw new StoryError('Stories can use JPEG and PNG photos', 400);
     if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > maxBytes) throw new StoryError(`Each photo can be up to ${Math.floor(maxBytes / 1024 / 1024)} MB`, 400);
-    return { id: randomUUID(), mimeType, bytes, altText: cleanText(file?.altText, MAX_ALT_TEXT, 'A photo description'), stored: true };
+    return { id: randomUUID(), mimeType, bytes, altText: cleanText(file?.altText, MAX_ALT_TEXT, 'A photo description'), stored: true, captured: capturedFor(keepLocations, file) };
   });
   const full = () => new StoryError('Your blog storage is full', 413, 'QUOTA_EXCEEDED');
   const storage = await blogMediaRepository().getStorageSummary(userId);
@@ -272,14 +280,17 @@ export const createStory = async (userId: string, input: NewStory): Promise<{ id
   return { id: story.id, uploads };
 };
 
-const preparePhoto = async (story: Story, photo: StoryPhoto): Promise<StoryPhoto> => {
+const preparePhoto = async (story: Story, photo: StoryPhoto, keepLocations: boolean): Promise<StoryPhoto> => {
   if (!photo.stored) return photo;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'story-'));
   try {
     const original = path.join(dir, 'original');
     await downloadBlogObject(sourceKey(story, photo), original);
     if (fs.statSync(original).size > photo.bytes) throw new StoryError('This photo exceeds its reserved size', 413);
-    return { ...photo, bytes: await renderPhoto(story.authorUserId, photo.id, original, dir) };
+    // The file itself fills in whatever the app could not read.
+    const found = readPhotoFile(original);
+    const captured = capturedFor(keepLocations, { ...found, ...photo.captured, photoDetails: { ...found.photoDetails, ...photo.captured?.photoDetails } });
+    return { ...photo, captured, bytes: await renderPhoto(story.authorUserId, photo.id, original, dir) };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -292,7 +303,7 @@ export const publishStory = async (userId: string, storyId: string): Promise<{ i
   await assertCanPost(userId);
   if (!(await ensureUserInTrip(story.tripId, userId))) throw new StoryError('Only travelers on the trip can post a Story', 403);
   if (!(await isFeatureEnabled('trip_blog_photo_uploads'))) throw new StoryError('Photo uploads are not available', 404, 'FEATURE_DISABLED');
-  await assertDayInTrip(story.tripId, story.localDate);
+  const { keepLocations } = await assertDayInTrip(story.tripId, story.localDate);
   const uploaded = await Promise.all(story.photos.map((photo) => (photo.stored ? objectExists(sourceKey(story, photo)) : true)));
   if (uploaded.includes(false)) throw new StoryError('A photo did not finish uploading. Please try again.', 409, 'UPLOAD_INCOMPLETE');
   await reserveApiUsageOrThrow({ provider: 'GCS', caller: 'BLOG_OBJECT_FINALIZE', units: story.photos.length });
@@ -301,7 +312,7 @@ export const publishStory = async (userId: string, storyId: string): Promise<{ i
   const photos: StoryPhoto[] = [];
   try {
     // One at a time: preparing a large photo takes a lot of memory.
-    for (const photo of story.photos) photos.push(await preparePhoto(story, photo));
+    for (const photo of story.photos) photos.push(await preparePhoto(story, photo, keepLocations));
   } catch (err) {
     logError(`[stories] could not prepare photos for ${story.id}`, err);
     await repository().cancelPublishing(story.id);

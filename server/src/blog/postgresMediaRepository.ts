@@ -7,7 +7,8 @@ import { queryBlog, withBlogTransaction } from '../db.postgres';
 import { getUserTierKey } from '../services/entitlementService';
 import { createBlogUploadUrl } from '../services/blogStorageClient';
 import { getApiCacheSetting } from '../config/apiLimits';
-import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, defaultMosaicCaption, sameAudience } from './mediaTypes';
+import { BlogMediaAsset, BlogMediaAuthoringContext, BlogMediaMetadataPatch, BlogMediaProcessingAsset, BlogStorageSummary, BlogUploadInitInput, BlogUploadInitResult, MoveToGalleryResult, defaultMosaicCaption, sameAudience, type OwnPhotoMetadata, type PhotoFileMetadata } from './mediaTypes';
+import { cleanPhotoDetails } from '../utils/photoMetadata';
 import { normalizeBlogTags } from './tags';
 import { photoCaptureDay } from './photoCaptureDay';
 import { clearPostgresDeletedTarget } from './deletedTargetCleanup';
@@ -57,7 +58,7 @@ export const setIncludedStorage = async (userId: string, includedBytes: number):
   );
 };
 
-const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: String(row.trip_id), blogItemId: String(row.blog_item_id ?? ''), dayDate: dateString(row.local_date), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key, state: String(row.state), sourceMimeType: String(row.source_mime_type ?? ''), physicalBytes: Number(row.physical_bytes ?? 0), billableBytes: Number(row.billable_bytes ?? 0), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null, capturedLat: row.captured_lat == null ? null : Number(row.captured_lat), capturedLng: row.captured_lng == null ? null : Number(row.captured_lng), caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative), sortKey: row.sort_key ?? undefined, createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined, isHighlight: Boolean(row.is_highlight), parentKindKey: row.kind_key ? String(row.kind_key) : undefined, position: row.position != null ? Number(row.position) : undefined,
+const mapAsset = (row: any): BlogMediaAsset => ({ id: String(row.id), tripId: String(row.trip_id), blogItemId: String(row.blog_item_id ?? ''), dayDate: dateString(row.local_date), uploaderUserId: String(row.uploader_user_id), mediaKind: row.media_kind_key, state: String(row.state), sourceMimeType: String(row.source_mime_type ?? ''), physicalBytes: Number(row.physical_bytes ?? 0), billableBytes: Number(row.billable_bytes ?? 0), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null, capturedLat: row.captured_lat == null ? null : Number(row.captured_lat), capturedLng: row.captured_lng == null ? null : Number(row.captured_lng), photoDetails: row.photo_details ?? null, caption: row.caption ?? null, tags: normalizeBlogTags(row.tags ?? []), altText: row.alt_text ?? null, isDecorative: Boolean(row.is_decorative), sortKey: row.sort_key ?? undefined, createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined, isHighlight: Boolean(row.is_highlight), parentKindKey: row.kind_key ? String(row.kind_key) : undefined, position: row.position != null ? Number(row.position) : undefined,
   ...(row.item_audience ? { audience: row.item_audience, audienceListIds: listIdsOf({ audienceListIds: row.item_audience_list_ids }), authorUserId: row.item_author_user_id ? String(row.item_author_user_id) : null } : {}) });
 
 export const getMediaAuthoringContext = async (userId: string, tripId: string, assetId: string): Promise<BlogMediaAuthoringContext | null> => {
@@ -221,9 +222,9 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
     );
   }
   await queryBlog(
-    `INSERT INTO blog_media_assets (id, trip_id, uploader_user_id, storage_account_user_id, media_kind_key, state, physical_bytes, billable_bytes, source_mime_type, captured_at, captured_lat, captured_lng, caption, tags, alt_text, source_ref, object_key, created_at, updated_at)
-     VALUES ($1, $2, $3, $3, $4, 'uploading', $5, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, NOW(), NOW())`,
-    [assetId, input.tripId, userId, input.mediaKind, input.byteSize, input.mimeType.toLowerCase(), input.capturedAt ?? null, capturedLat, capturedLng, input.caption ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), input.altText ?? null, input.idempotencyKey, objectKey]
+    `INSERT INTO blog_media_assets (id, trip_id, uploader_user_id, storage_account_user_id, media_kind_key, state, physical_bytes, billable_bytes, source_mime_type, captured_at, captured_lat, captured_lng, caption, tags, alt_text, source_ref, object_key, photo_details, created_at, updated_at)
+     VALUES ($1, $2, $3, $3, $4, 'uploading', $5, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15::jsonb, NOW(), NOW())`,
+    [assetId, input.tripId, userId, input.mediaKind, input.byteSize, input.mimeType.toLowerCase(), input.capturedAt ?? null, capturedLat, capturedLng, input.caption ?? null, JSON.stringify(normalizeBlogTags(input.tags ?? [])), input.altText ?? null, input.idempotencyKey, objectKey, JSON.stringify(cleanPhotoDetails(input.photoDetails) ?? null)]
   );
   const position = nextPosition;
   const role = input.galleryItemId ? 'gallery_member' : 'primary';
@@ -245,6 +246,26 @@ export const initUpload = async (userId: string, input: BlogUploadInitInput): Pr
     storageMode: uploadUrl ? 'gcs' : 'managed',
   };
 };
+
+/** Adds what the uploaded file itself says, where the app sent nothing. */
+export const addPhotoFileMetadata = async (userId: string, assetId: string, found: PhotoFileMetadata): Promise<void> => {
+  const { rows: [row] } = await queryBlog<any>(
+    `SELECT a.captured_at, a.captured_lat, a.captured_lng, a.photo_details, b.photo_location_enabled
+     FROM blog_media_assets a LEFT JOIN trip_blogs b ON b.trip_id = a.trip_id WHERE a.id = $1 AND a.uploader_user_id = $2`, [assetId, userId]);
+  if (!row) return;
+  const place = row.captured_lat == null && row.photo_location_enabled && isFiniteLat(found.capturedLat) && isFiniteLng(found.capturedLng);
+  const details = cleanPhotoDetails({ ...row.photo_details, ...found.photoDetails }) ?? null;
+  await queryBlog(
+    `UPDATE blog_media_assets SET captured_at = $3, captured_lat = $4, captured_lng = $5, photo_details = $6::jsonb, updated_at = NOW()
+     WHERE id = $1 AND uploader_user_id = $2`,
+    [assetId, userId, row.captured_at ?? found.capturedAt ?? null, place ? found.capturedLat : row.captured_lat, place ? found.capturedLng : row.captured_lng, JSON.stringify(details)]);
+};
+
+/** For the uploader's own data export. */
+export const listOwnPhotoMetadata = async (userId: string): Promise<OwnPhotoMetadata[]> =>
+  (await queryBlog<any>("SELECT id, trip_id, captured_at, captured_lat, captured_lng, photo_details FROM blog_media_assets WHERE uploader_user_id = $1 AND media_kind_key = 'photo' AND state <> 'deleted'", [userId])).rows
+    .map((row) => ({ assetId: String(row.id), tripId: String(row.trip_id), capturedAt: row.captured_at ? new Date(row.captured_at).toISOString() : null,
+      lat: row.captured_lat == null ? null : Number(row.captured_lat), lng: row.captured_lng == null ? null : Number(row.captured_lng), details: row.photo_details ?? null }));
 
 export const completeUpload = async (userId: string, assetId: string, physicalBytes: number, checksum?: string): Promise<BlogMediaAsset> => {
   if (!Number.isSafeInteger(physicalBytes) || physicalBytes <= 0) throw new Error('Uploaded bytes do not match the reservation');

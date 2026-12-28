@@ -68,7 +68,7 @@ export async function persistPendingBlogPhotos(account: string, trip: string, se
     const copy = new File(folder,uploadKey);
     if (!copy.exists) new File(file.previewUri).copy(copy);
     return { previewUri:copy.uri, uploadKey, dayDate, size:copy.size, mimeType:file.mimeType,
-      name:file.name, capturedAt:file.capturedAt, capturedLat:file.capturedLat, capturedLng:file.capturedLng, caption:file.caption, useSelectedDay:file.useSelectedDay };
+      name:file.name, capturedAt:file.capturedAt, capturedLat:file.capturedLat, capturedLng:file.capturedLng, photoDetails:file.photoDetails, caption:file.caption, useSelectedDay:file.useSelectedDay };
   });
   await writeAsyncOrThrow(photosKey(account,trip),JSON.stringify({photos,audience,tags,mosaics} satisfies PendingPhotos));
 }

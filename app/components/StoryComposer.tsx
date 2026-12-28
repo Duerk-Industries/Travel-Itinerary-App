@@ -7,8 +7,10 @@ import { daysOf, defaultDay, fetchStoryTrips, MAX_STORY_CAPTION, MAX_STORY_PHOTO
 import { themeStyle } from '../theme/theme';
 import { useAppTheme as useStyleTheme } from '../theme/ThemeContext';
 import { formatDateLong } from '../utils/formatDateLong';
+import { isGooglePhotosAvailable } from '../utils/googlePhotos';
 import { pickPhotos, type PickedPhoto } from '../utils/pickPhotos';
 import BlogAudiencePicker from './BlogAudiencePicker';
+import GooglePhotosDialog from './GooglePhotosDialog';
 import Modal from './KeyboardAwareModal';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 
@@ -32,13 +34,16 @@ const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, activeTrip
   const [audience, setAudience] = useState<BlogAudienceChoice>({ audience: 'followers', audienceListIds: [] });
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
+  const [googlePhotos, setGooglePhotos] = useState(false);
+  const [choosingGoogle, setChoosingGoogle] = useState(false);
   const busy = Boolean(progress);
   const close = () => { if (!busy) onClose(); };
-  useEscapeToClose(true, close);
+  useEscapeToClose(!choosingGoogle, close);
 
   const chooseTrip = (next: StoryTrip) => { setTrip(next); setDay(defaultDay(next)); };
   useEffect(() => {
     let current = true;
+    void isGooglePhotosAvailable({ backendUrl, headers }).then((available) => { if (current) setGooglePhotos(available); });
     fetchStoryTrips(backendUrl, headers)
       .then((found) => {
         if (!current) return;
@@ -52,11 +57,11 @@ const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, activeTrip
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const add = (picked: PickedPhoto[]) => setPhotos((existing) => [...existing, ...picked.map((photo) => ({ ...photo, altText: '' }))].slice(0, MAX_STORY_PHOTOS));
   const addPhotos = async () => {
     setError('');
     try {
-      const picked = await pickPhotos(MAX_STORY_PHOTOS - photos.length);
-      setPhotos((existing) => [...existing, ...picked.map((photo) => ({ ...photo, altText: '' }))].slice(0, MAX_STORY_PHOTOS));
+      add(await pickPhotos(MAX_STORY_PHOTOS - photos.length));
     } catch (err: any) { setError(err?.message || 'Unable to use those photos'); }
   };
   const post = async () => {
@@ -101,6 +106,7 @@ const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, activeTrip
               </View>
             ))}
             {photos.length < MAX_STORY_PHOTOS ? link('add-photos', photos.length ? 'Add more photos' : 'Choose photos', () => { void addPhotos(); }) : null}
+            {googlePhotos && photos.length < MAX_STORY_PHOTOS ? link('google-photos', 'Choose from Google Photos', () => setChoosingGoogle(true)) : null}
 
             {heading('Trip')}
             {trips === null ? <ActivityIndicator accessibilityLabel="Loading your trips" color={theme.colors.textMuted} /> : null}
@@ -132,6 +138,8 @@ const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, activeTrip
           </View>
         </View>
       </View>
+      {choosingGoogle ? <GooglePhotosDialog backendUrl={backendUrl} headers={headers} limit={MAX_STORY_PHOTOS - photos.length} onClose={() => setChoosingGoogle(false)}
+        onPicked={(picked, problem) => { setChoosingGoogle(false); setError(problem); add(picked.map(({ previewUri, ...photo }) => ({ ...photo, uri: previewUri }) as PickedPhoto)); }} /> : null}
     </Modal>
   );
 };

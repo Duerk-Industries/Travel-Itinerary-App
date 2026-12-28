@@ -981,7 +981,7 @@ the flag service permits it, emit evaluation metrics, and declare dependencies.
 | `trip_blog_item_audiences` | Traveler/follower/public item-level audience choices |
 | `trip_blog_panorama_media` | Panorama/360 ingestion, normalization, and viewer |
 | `trip_blog_translation` | On-demand machine translation of text blocks for public/follower viewers (named as a target modality in sections 2/4/15 but previously missing its own flag/entitlement — added here for consistency with the "every registered kind names its flag explicitly" rule) |
-| `trip_blog_google_photos_import` | Picker import |
+| `google_photos_picker` | Google Photos picker |
 | `trip_blog_google_photos_links` | Experimental outbound/deep-link behavior — deprioritized, not required for launch |
 | `trip_blog_apple_photos_import` | Native PhotoKit batch import |
 | `trip_blog_mobile_share_ios` | iOS Share Extension |
