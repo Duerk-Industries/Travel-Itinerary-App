@@ -16,7 +16,6 @@ const pageSize = 20;
 const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 const store = 'agent_photo_suggestions';
 const uuid = z.string().uuid();
-export const photoDay = z.string().date();
 export const photoEdits = z.object({
   caption: z.string().trim().max(1800),
   dayCover: z.boolean().optional(),

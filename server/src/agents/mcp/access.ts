@@ -3,6 +3,7 @@
 // The grant is re-read from the database on every call (authenticateAgent), so a revoked grant
 // stops working immediately. Trip access is checked live here too: the trip must be in the grant,
 // and the person must still be an active traveler on it (not removed, not a follower).
+import { z } from 'zod';
 import * as db from '../../db';
 import { EntitlementError } from '../../errors';
 import { PlanningError } from '../../services/planningOperations';
@@ -10,6 +11,12 @@ import { canUseFeature } from '../../services/entitlementService';
 import { PastTripDateError } from '../../services/tripCreationChecks';
 import type { AgentScope } from '../store/agentAuthStoreTypes';
 import type { AgentAuth } from '../auth/authenticateAgent';
+
+/**
+ * A calendar day. Written this way, not as z.string().date(), because assistants read our input rules as JSON Schema and
+ * some (Gemini) support only part of it: a rule one tool needs must not cost the traveler the whole connection.
+ */
+export const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((day) => z.string().date().safeParse(day).success, 'Not a real date.');
 
 /** An error a tool reports to the assistant with a stable code and next-step guidance. */
 export class AgentToolError extends Error {

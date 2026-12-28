@@ -14,7 +14,7 @@ import type { AgentScope } from '../../store/agentAuthStoreTypes';
 import type { AgentAuth } from '../../auth/authenticateAgent';
 import { PHOTO_UPLOADS_FLAG } from '../../auth/scopes';
 import { guardedFetch, OutboundFetchError } from '../../core/outboundFetchGuard';
-import { AgentToolError, jsonResult, PHOTO_PERMISSION_HELP, requireScope, requireTripAccess, toolErrorResult } from '../access';
+import { AgentToolError, calendarDay, jsonResult, PHOTO_PERMISSION_HELP, requireScope, requireTripAccess, toolErrorResult } from '../access';
 
 /** Base64 adds a third, so a larger file has to be linked or uploaded. server.ts sets the request limit from this. */
 export const INLINE_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -27,9 +27,8 @@ const toolError = (error: unknown) => toolErrorResult(
         : error instanceof OutboundFetchError ? new AgentToolError('PHOTO_DOWNLOAD_FAILED', `The photo could not be downloaded: ${error.message}`, 'Send it again, as imageBase64, or with start_trip_blog_photo_upload.')
           : error);
 
-const day = z.string().date();
 const details = {
-  date: day.optional().describe('The trip day to file the photo under. Omit it to use the day the photo was taken.'),
+  date: calendarDay.optional().describe('The trip day to file the photo under. Omit it to use the day the photo was taken.'),
   capturedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/).optional().describe('When it was taken, in local time without a time zone. Only if you know it and the file may have lost it.'),
   capturedLat: z.number().min(-90).max(90).optional(),
   capturedLng: z.number().min(-180).max(180).optional(),
@@ -85,7 +84,7 @@ export function registerPhotoUploadTools(server: McpServer, auth: AgentAuth, off
     description: `Add one photo the traveler gave you to their trip blog. Send the file in photo if your app passes files, or its bytes in imageBase64 (up to ${INLINE_PHOTO_BYTES / 1024 / 1024} MB); use start_trip_blog_photo_upload for a larger one. JPEG, PNG and WebP work. The date, place and camera details in the file are kept, so send the original, not a screenshot or a resized copy. Without a date it goes to the day it was taken; if that is unknown you get DATE_NEEDED, so ask the traveler. Only add photos the traveler asked you to add. Only the trip's travelers can see it.`,
     inputSchema: z.object({
       tripId: z.string().uuid(), operationKey,
-      photo: z.object({ download_url: z.string().url().max(4096), file_id: z.string().max(500), mime_type: z.string().max(100).optional(), file_name: z.string().max(500).optional() }).strict().optional()
+      photo: z.object({ download_url: z.string().max(4096), file_id: z.string().max(500), mime_type: z.string().max(100).optional(), file_name: z.string().max(500).optional() }).strict().optional()
         .describe('The photo file, filled in by apps that pass files to tools.'),
       imageBase64: z.string().max(Math.ceil(INLINE_PHOTO_BYTES * 1.4)).optional(),
       ...details,
@@ -106,7 +105,7 @@ export function registerPhotoUploadTools(server: McpServer, auth: AgentAuth, off
   server.registerTool('start_trip_blog_photo_upload', {
     title: 'Start uploading a large photo',
     description: 'For a photo too large for add_trip_blog_photo, if you can send HTTP requests. Returns an address: PUT the original file\'s bytes there with the given headers within 15 minutes, then call finish_trip_blog_photo_upload with the uploadId. Give date, or capturedAt if you know when it was taken.',
-    inputSchema: z.object({ tripId: z.string().uuid(), operationKey, mimeType: z.enum(['image/jpeg', 'image/png']), byteSize: z.number().int().positive().max(PHOTO_MAX_BYTES), ...details }).strict(),
+    inputSchema: z.object({ tripId: z.string().uuid(), operationKey, mimeType: z.enum(['image/jpeg', 'image/png']), byteSize: z.number().int().min(1).max(PHOTO_MAX_BYTES), ...details }).strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async ({ tripId, operationKey: key, ...input }) => {
     try {

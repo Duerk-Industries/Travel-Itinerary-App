@@ -137,6 +137,10 @@ For the two trip blog photo permissions the traveler can fix that without reconn
 
 Until then the assistant sees `get_trip_blog_coverage`, which answers `INSUFFICIENT_SCOPE` with these steps.
 
+### Input rules
+
+Assistants read each tool's input rules as JSON Schema, and some support only part of it. On December 28, 2026 Gemini stopped offering WanderBunnies right after it fetched a tool list with `exclusiveMinimum` and the `date` and `uri` formats in it. That they were the cause is not confirmed, but no tool uses them now, and `mcpPhotoUploads.test.ts` fails on any rule not already seen to work. Use `calendarDay` (`mcp/access.ts`) for dates and `.min(1)` instead of `.positive()`.
+
 ### Assistants that can't send photo files
 
 Some assistants can search a person's Google Photos but get only descriptions, not files or links, so they have nothing to upload. `get_trip_blog_coverage` returns `addPhotosUrl` (`/app/trips/{id}/photos`) for them to pass on. It opens the trip blog with the Google Photos picker, or the ordinary photo picker if Google Photos is not set up. The traveler chooses the photos and each goes to the day it was taken.

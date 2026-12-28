@@ -199,6 +199,28 @@ describe('assistants adding trip blog photos', () => {
     expect((await change(owner, { scope: 'blog:upload', allowed: true })).status).toBe(404);
   }, 60_000);
 
+  it('describes its tools only with input rules every assistant has been seen to accept', async () => {
+    const agent = await connect('trips:read trips:create costs:read itinerary:draft itinerary:apply feedback:read share:manage blog:photos blog:upload');
+    try {
+      const { tools } = await agent.listTools();
+      expect(tools.map(({ name }) => name)).toEqual(expect.arrayContaining(['get_trip_blog_photos', 'propose_itinerary', ...UPLOAD_TOOLS]));
+      // Add a rule here only after checking a real Gemini and ChatGPT chat still lists the WanderBunnies tools.
+      const known = new Set(['$schema', 'additionalProperties', 'anyOf', 'const', 'description', 'enum', 'format', 'items', 'maxItems', 'maxLength', 'maximum', 'minItems', 'minLength', 'minimum', 'oneOf', 'pattern', 'properties', 'propertyNames', 'required', 'type']);
+      const strange: string[] = [];
+      const check = (tool: string, schema: any): void => {
+        if (!schema || typeof schema !== 'object') return;
+        if (Array.isArray(schema)) { schema.forEach((part) => check(tool, part)); return; }
+        for (const [rule, value] of Object.entries<any>(schema)) {
+          if (!known.has(rule) || (rule === 'format' && !['date-time', 'uuid'].includes(value))) strange.push(`${tool}: ${rule}=${JSON.stringify(value)}`);
+          if (rule === 'properties') Object.values(value).forEach((part) => check(tool, part));
+          else if (!['const', 'enum', 'required'].includes(rule)) check(tool, value);
+        }
+      };
+      tools.forEach((tool) => check(tool.name, tool.inputSchema));
+      expect(strange).toEqual([]);
+    } finally { await agent.close(); }
+  }, 60_000);
+
   it('keeps the location only while the trip keeps photo locations', async () => {
     await blogRepository().updateBlogMeta(owner.userId, tripId, { photoLocationEnabled: false } as any);
     const agent = await connect('trips:read blog:upload');
