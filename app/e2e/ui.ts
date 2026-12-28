@@ -30,7 +30,8 @@ export async function openTab(page: Page, tabKey: string) {
     await expect(page.getByTestId('ledger-settlement')).toBeVisible();
     return;
   }
-  await page.getByTestId(`home-nav-${tabKey}`).click();
+  // The feed covers every trip, so it is in the top bar and not in the trip's own list.
+  await page.getByTestId(tabKey === 'feed' ? 'topbar-feed' : `home-nav-${tabKey}`).click();
   if (headings[tabKey]) await expect(page.getByText(headings[tabKey], { exact: true }).last()).toBeVisible();
   if (tabKey === 'overview') await expect(page.getByTestId('overview-actions-menu')).toBeVisible();
 }

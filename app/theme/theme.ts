@@ -4883,6 +4883,9 @@ const styleFactories = {
   components_RetryableErrorBanner_5: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ opacity: 0.6 }),
   // components/RetryableErrorBanner.tsx
   components_RetryableErrorBanner_6: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ opacity: 0.6 }),
+  // App.tsx: the Feed button beside the offline download button, which it matches in size
+  App_topBarFeed: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ minWidth: 44, minHeight: 44, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 8 }),
+  App_topBarFeedText: (_theme: AppTheme, {  }: ThemeStyleValues): any => ({ color: _theme.colors.text, fontWeight: '600' as const }),
   // components/SaveTripOffline.tsx
   components_SaveTripOffline_1: (_theme: AppTheme, { controller }: ThemeStyleValues): any => ({ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 8, opacity: controller.disabled ? 0.5 : 1 }),
   // components/SaveTripOffline.tsx

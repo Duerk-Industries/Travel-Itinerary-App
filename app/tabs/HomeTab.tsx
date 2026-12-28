@@ -56,7 +56,6 @@ type HomeTabProps = {
   // Defaults to `true`; `false` reverts to the plain empty fallback tile.
   featureCoverPhotoFallbackV2?: boolean;
   /** Shows the Feed button (docs/social-feed-and-stories-plan.md, step 5). */
-  showFeed?: boolean;
 };
 
 const formatTripDuration = (trip?: Trip | null): string | null => {
@@ -84,7 +83,6 @@ const HomeTab: React.FC<HomeTabProps> = ({
   onNavigate,
   onDeleteTrip,
   onShareTrip,
-  showFeed = false,
   disabledPages,
   hiddenPages,
   featureCoverPhotoFallbackV2 = true,
@@ -275,14 +273,6 @@ const HomeTab: React.FC<HomeTabProps> = ({
             <Text style={styles.homeNavLabel}>Change or Create Trip</Text>
             <Text style={styles.homeNavArrow}>{'>'}</Text>
           </Pressable>
-          {showFeed ? (
-            <Pressable accessibilityRole="button" testID="home-nav-feed" onPress={() => onNavigate('feed')}
-              style={({ pressed }: { pressed: boolean }) => [styles.homeNavButton, pressed && styles.homeNavButtonPressed]}>
-              <View style={styles.homeNavIcon}><Icon name="camera" color={navIconColor} size={22} /></View>
-              <Text style={styles.homeNavLabel}>Feed</Text>
-              <Text style={styles.homeNavArrow}>{'>'}</Text>
-            </Pressable>
-          ) : null}
           {navItems.map((item) => (
             <Pressable
               key={item.key}

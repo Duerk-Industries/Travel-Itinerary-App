@@ -209,9 +209,11 @@ type Props = {
   /** Opens a day in a trip this person travels on or Trip-Follows. */
   onOpenTripDay: (tripId: string, localDate: string) => void;
   readOnly?: boolean;
+  /** The selected trip. The feed covers every trip; only a new Story starts on it. */
+  activeTripId?: string | null;
 };
 
-const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, readOnly = false }) => {
+const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, readOnly = false, activeTripId = null }) => {
   const theme = useStyleTheme();
   const scrollClearance = usePageScrollClearance();
   const [cards, setCards] = useState<FeedCard[]>([]);
@@ -284,7 +286,7 @@ const HomeFeedTab: React.FC<Props> = ({ backendUrl, headers, onOpenTripDay, read
         </Pressable>
       </View>
       {notice ? <Text accessibilityLiveRegion="polite" style={themeStyle('tabs_homeFeed_meta', {}, theme)}>{notice}</Text> : null}
-      <StoriesRow key={refreshes} backendUrl={backendUrl} headers={headers} refreshKey={refreshes} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={() => afterAction(false)} onPosted={() => void load(null,true)} />
+      <StoriesRow key={refreshes} backendUrl={backendUrl} headers={headers} refreshKey={refreshes} activeTripId={activeTripId} readOnly={readOnly} onOpenDay={open} onAuthorBlocked={() => afterAction(false)} onPosted={() => void load(null,true)} />
       {cards.map((card) => (
         <FeedDayCard key={card.id} card={card} onOpen={open} onReact={react}
           canReact={!readOnly && (card.publicPath ? Boolean(publicVisitorId(card.publicPath)) : true)}>

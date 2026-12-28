@@ -179,6 +179,23 @@ describe('Stories', () => {
     expect(sent('/api/stories/new/publish', 'POST')).toBeTruthy();
   });
 
+  it.each([
+    ['the selected trip, listed first', 'e', 'e'],
+    ['the trip under way when the selected one is only followed', 'followed', 'now'],
+    ['the trip under way when no trip is selected', null, 'now'],
+  ])('starts a new Story on %s', async (_name, activeTripId, expected) => {
+    const past = ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({ id, name: `Trip ${id}`, startDate: `201${9 - i}-01-01`, endDate: `201${9 - i}-01-03` }));
+    serve({
+      '/api/trips': () => json([...past, { id: 'now', name: 'Now', startDate: '2020-01-01', endDate: '2099-01-01' }]),
+      '/api/stories': () => json({ mine: [], people: [] }),
+    });
+    const view = await show({ activeTripId });
+    fireEvent.press(await view.findByTestId('stories-add'));
+    const chip = await view.findByTestId(`story-composer-trip-${expected}`);
+    expect(chip.props.accessibilityState).toMatchObject({ checked: true });
+    expect(view.getAllByTestId(/^story-composer-trip-/)[0].props.testID).toBe(`story-composer-trip-${expected}`);
+  });
+
   it('picks a sensible day', () => {
     const trip = { id: 't', name: 'T', startDate: '2026-02-27', endDate: '2026-03-01' };
     expect(daysOf(trip)).toEqual(['2026-02-27', '2026-02-28', '2026-03-01']);

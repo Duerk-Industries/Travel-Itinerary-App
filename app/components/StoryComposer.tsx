@@ -12,7 +12,7 @@ import BlogAudiencePicker from './BlogAudiencePicker';
 import Modal from './KeyboardAwareModal';
 import { SharedScrollView as ScrollView } from './SharedScrollView';
 
-type Props = { backendUrl: string; headers: Record<string, string>; lists: AudienceList[]; onClose: () => void; onPosted: () => void };
+type Props = { backendUrl: string; headers: Record<string, string>; lists: AudienceList[]; activeTripId?: string | null; onClose: () => void; onPosted: () => void };
 
 const FIRST_TRIPS = 4;
 const HINTS = {
@@ -20,7 +20,7 @@ const HINTS = {
   followers: 'Travelers and every Trip Follower.',
 };
 
-const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, onClose, onPosted }) => {
+const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, activeTripId = null, onClose, onPosted }) => {
   const theme = useStyleTheme();
   const [trips, setTrips] = useState<StoryTrip[] | null>(null);
   const [allTrips, setAllTrips] = useState(false);
@@ -40,7 +40,13 @@ const StoryComposer: React.FC<Props> = ({ backendUrl, headers, lists, onClose, o
   useEffect(() => {
     let current = true;
     fetchStoryTrips(backendUrl, headers)
-      .then((found) => { if (current) { setTrips(found); if (found[0]) chooseTrip(found[0]); } })
+      .then((found) => {
+        if (!current) return;
+        // Only trips the person travels on are listed, so a selected trip they just follow is not found here.
+        const ordered = [...found.filter(({ id }) => id === activeTripId), ...found.filter(({ id }) => id !== activeTripId)];
+        setTrips(ordered);
+        if (ordered[0]) chooseTrip(ordered[0]);
+      })
       .catch((err) => { if (current) { setTrips([]); setError(err?.message || 'Unable to load your trips'); } });
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps

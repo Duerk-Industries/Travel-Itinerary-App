@@ -305,6 +305,7 @@ They combine trip membership, Trip Follower access, blog-follower status (public
 
 ### What people see
 
+- It opens from the **Feed** button in the top bar, beside the button that saves a trip offline. It covers every trip, whichever one is selected.
 - A new **Home feed**, newest first, with the latest blog days from three sources:
   - trips the person is on;
   - trips they are a **Trip Follower** of;
@@ -434,7 +435,7 @@ Cost grows with the number of trips one viewer follows, which is capped, not wit
     - its Trip Followers;
     - a list (step 4);
     - **public**.
-  - Every Story belongs to a trip and day, so it follows that trip's rules.
+  - Every Story belongs to a trip and day, so it follows that trip's rules. The form starts on the selected trip if the person travels on it, otherwise on the trip under way or the latest one.
 - **Viewing a Story:** each photo shows for 5 seconds. Tap to go forward or back, and hold to pause. The viewer can react with an emoji.
 - A Story disappears after **24 hours**. Before then, the author can choose **Add to the day**, which moves the photo into the trip blog so it is kept.
 - **Blog followers** see a person's Story only if it is public and that trip's blog is currently public under the existing rules. Otherwise they see nothing, the same as for blog posts.

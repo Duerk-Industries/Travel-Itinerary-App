@@ -9,6 +9,33 @@ const headersFor = async (request: APIRequestContext, user: UserCredentials): Pr
   return { Authorization: `Bearer ${(await login.json()).token}` };
 };
 
+test('the Feed button sits beside the download button and fits on small phones', async ({ page, request }) => {
+  const features = await (await request.get(`${API_BASE}/api/auth/features`)).json();
+  if (process.env.REQUIRE_SOCIAL_E2E) expect(features.featureHomeFeed).toBe(true);
+  test.skip(features.featureHomeFeed !== true, 'Start the e2e server with STARTUP_FORCE_ENABLE_FEATURE_FLAGS=home_feed,blog_following');
+  const user = await registerUser(request, { firstName: 'Feed', lastName: `Bar_${Date.now()}` });
+  const day = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+  const created = await request.post(`${API_BASE}/api/trips/wizard`, { headers: await headersFor(request, user), data: { name: 'Top bar trip', startDate: day, endDate: day, participants: [] } });
+  expect(created.ok()).toBeTruthy();
+  await loginAsUser(page, user);
+  const feed = page.getByTestId('topbar-feed');
+  const download = page.getByTestId('offline-save-button');
+  await expect(download).toBeVisible();
+  await expect(page.getByTestId('home-nav-feed')).toHaveCount(0);
+  for (const width of [320, 390, 800, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(feed).toBeVisible();
+    await expect.poll(async () => {
+      const [a, b] = [(await feed.boundingBox())!, (await download.boundingBox())!];
+      return { sameRow: Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 4, touching: b.x >= a.x + a.width && b.x - a.x - a.width <= 24, tall: a.height >= 44, onScreen: a.x >= 0 && b.x + b.width <= width };
+    }).toEqual({ sameRow: true, touching: true, tall: true, onScreen: true });
+    await page.screenshot({ path: `test-results/feed-button-${width}.png`, clip: { x: 0, y: 0, width, height: 160 } });
+  }
+  await feed.click();
+  await expect(page.getByTestId('home-feed')).toBeVisible();
+  await expect(feed).toHaveAttribute('aria-current', 'page');
+});
+
 test('a traveler opens their trip from the feed, and a blog follower only ever gets the public page', async ({ browser, request }) => {
   test.setTimeout(120000);
   const features = await (await request.get(`${API_BASE}/api/auth/features`)).json();

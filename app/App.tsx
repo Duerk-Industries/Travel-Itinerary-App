@@ -9,6 +9,7 @@ import { ScreenCacheProvider } from './cache/ScreenCacheProvider';
 import { clearScreenCache } from './cache/screenCache';
 import { amountInTripCurrency, formatMoney } from '../packages/domain/src/money';
 import IconText from './components/IconText';
+import Icon from './components/Icon';
 import { getStandaloneTheme, applyDocumentLayout, buildStyles, rootErrorStyles, themeStyle, getAppTheme, hitSlop } from './theme/theme';
 
 
@@ -3734,6 +3735,13 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
         {userToken ? (
           <View style={[styles.topRightWrapper, isNarrowLayout && !showBottomTabs && styles.topRightWrapperNarrow, showBottomTabs && styles.topBarActionsPhone]}>
             <View style={[styles.topRight, isNarrowLayout && !showBottomTabs && styles.topRightNarrow, showBottomTabs && styles.topBarActionsPhone]}>
+              {featureHomeFeed ? (
+                <TouchableOpacity testID="topbar-feed" accessibilityRole="button" accessibilityLabel="Feed" aria-current={activePage === 'feed' ? 'page' : undefined}
+                  onPress={() => { if (activePage !== 'feed') requestPageChange('feed'); }} style={themeStyle('App_topBarFeed', {}, _styleTheme)}>
+                  <Icon name="feed" color={theme.colors.text} size={22} />
+                  {isPhoneLayout ? null : <Text style={themeStyle('App_topBarFeedText', {}, _styleTheme)}>Feed</Text>}
+                </TouchableOpacity>
+              ) : null}
               <OfflineSaveButton controller={offlineSave} theme={theme} />
               {!offlineReadOnly && <NotificationInbox backendUrl={backendUrl} token={userToken} openNotificationId={pendingNotificationId} onOpenHandled={() => setPendingNotificationId(null)} onOpen={target => {
                 if (target.page === 'public_blog') { if (target.publicPath) openPublicPath(target.publicPath); return; }
@@ -3873,7 +3881,6 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
                   disabledPages={disabledPages}
                   hiddenPages={hiddenPages}
                   featureCoverPhotoFallbackV2={featureCoverPhotoFallbackV2}
-                  showFeed={featureHomeFeed}
                 />
               )
             : null}
@@ -3881,6 +3888,7 @@ const AppShell: React.FC<AppShellProps> = ({ initialAdminSection = 'overview', o
           {activePage === 'feed' && featureHomeFeed
             ? renderBoundedPage(
                 <HomeFeedTab
+                  activeTripId={activeTripId}
                   backendUrl={backendUrl}
                   headers={headers}
                   readOnly={offlineReadOnly}
